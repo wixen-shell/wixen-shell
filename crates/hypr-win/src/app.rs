@@ -25,7 +25,7 @@ use crate::input::InputEvent;
 use crate::monitor::{self, Monitor};
 use crate::notify;
 use crate::win::{self, BorderColor, Win};
-use crate::{capture, conf, dim, events, input, ipc, recovery, testwin, tray};
+use crate::{capture, conf, dim, events, input, ipc, recovery, taskbar, testwin, tray};
 
 pub struct Opts {
     /// Spawn N synthetic windows and manage only those.
@@ -324,6 +324,9 @@ impl App {
             input::set_binds(cfg.binds.clone(), cfg.mouse_binds.clone());
             input::set_follow(cfg.follow_mouse);
             input::set_close_intercept(cfg.animate_system_close);
+        }
+        if !cfg.taskbar_per_workspace {
+            recovery::restore_tabs();
         }
         if !self.only_test {
             if cfg.follow_mouse && cfg.disable_windows_focus_tracking {
@@ -963,6 +966,7 @@ impl App {
                     let fx = self.wm.remove_window(id);
                     self.parked.remove(&w);
                     recovery::unpark(w);
+                    recovery::tab_shown(w);
                     self.handle(fx);
                 }
             }
@@ -1482,6 +1486,10 @@ impl App {
             }
             match p {
                 Placement::Visible(frame) => {
+                    if recovery::has_hidden_tab(w) {
+                        taskbar::show_tab(w);
+                        recovery::tab_shown(w);
+                    }
                     // Never fight the user's mouse on the window being dragged.
                     if self.drag.is_some_and(|d| {
                         d.win == w && (d.mode == DragMode::Move || (d.mode == DragMode::Resize && !d.by_bind))
@@ -1527,6 +1535,10 @@ impl App {
                         e.insert(r);
                         recovery::park(w, r);
                         hidden.insert(w);
+                        if self.cfg.taskbar_per_workspace {
+                            taskbar::hide_tab(w);
+                            recovery::tab_hidden(w);
+                        }
                         parks.push((w, self.park_x, r.y));
                         let mon = self.win_monitor(w);
                         if let Some((ox, oy)) = slide_of(mon).and_then(|d| self.slide_offset(mon.unwrap(), d)) {

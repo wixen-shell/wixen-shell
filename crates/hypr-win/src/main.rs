@@ -13,6 +13,7 @@ mod monitor;
 mod notify;
 mod proto;
 mod recovery;
+mod taskbar;
 mod testwin;
 mod tray;
 mod win;

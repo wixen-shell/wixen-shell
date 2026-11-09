@@ -154,6 +154,8 @@ pub struct Config {
     /// `misc:focus_on_activate`: follow applications that activate themselves (default false,
     /// like Hyprland): otherwise only the taskbar / Alt+Tab can switch to a hidden window.
     pub focus_on_activate: bool,
+    /// `hyprwin:taskbar_per_workspace`: the taskbar only shows windows of the shown workspaces.
+    pub taskbar_per_workspace: bool,
     /// `hyprwin:animate_system_close`: animate closes through the title-bar X and Alt+F4 too.
     pub animate_system_close: bool,
     /// `hyprwin:drag_size`: size of a tiled window while dragged with the mouse bind.
@@ -192,6 +194,7 @@ impl Default for Config {
             drag_size: (Dim::Pct(40.0), Dim::Pct(40.0)),
             animate_system_close: true,
             focus_on_activate: false,
+            taskbar_per_workspace: true,
             binds: Vec::new(),
             mouse_binds: Vec::new(),
             rules: Vec::new(),
@@ -524,6 +527,7 @@ impl Parser<'_> {
             "hyprwin:disable_windows_focus_tracking" => self.cfg.disable_windows_focus_tracking = boolean!(),
             "hyprwin:animate_system_close" => self.cfg.animate_system_close = boolean!(),
             "misc:focus_on_activate" => self.cfg.focus_on_activate = boolean!(),
+            "hyprwin:taskbar_per_workspace" => self.cfg.taskbar_per_workspace = boolean!(),
             "hyprwin:drag_size" => {
                 let mut it = v.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty());
                 match (it.next().and_then(Dim::parse), it.next().and_then(Dim::parse)) {

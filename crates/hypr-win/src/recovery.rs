@@ -93,6 +93,34 @@ pub fn restore_focus_tracking() {
     }
 }
 
+/// Windows whose taskbar button we removed (given back on exit or crash).
+static HIDDEN_TABS: Mutex<Option<std::collections::HashSet<Win>>> = Mutex::new(None);
+
+pub fn tab_hidden(w: Win) {
+    HIDDEN_TABS.lock().unwrap().get_or_insert_with(Default::default).insert(w);
+}
+
+pub fn tab_shown(w: Win) {
+    if let Some(s) = HIDDEN_TABS.lock().unwrap().as_mut() {
+        s.remove(&w);
+    }
+}
+
+/// Give back every taskbar button we removed.
+pub fn restore_tabs() {
+    let set = match HIDDEN_TABS.lock() {
+        Ok(mut g) => g.take(),
+        Err(p) => p.into_inner().take(),
+    };
+    for w in set.into_iter().flatten().filter(|w| w.exists()) {
+        crate::taskbar::show_tab(w);
+    }
+}
+
+pub fn has_hidden_tab(w: Win) -> bool {
+    HIDDEN_TABS.lock().ok().is_some_and(|g| g.as_ref().is_some_and(|s| s.contains(&w)))
+}
+
 static DECORATED: Mutex<Option<std::collections::HashSet<Win>>> = Mutex::new(None);
 
 /// Remember that we changed `w`'s border colour / corners (reset on exit or crash).
@@ -134,6 +162,7 @@ pub fn unpark(w: Win) {
 
 /// Put every parked window back where it was before being parked, and restore Snap.
 pub fn restore_all() {
+    restore_tabs();
     restore_snap();
     restore_focus_tracking();
     restore_decorations();
@@ -180,5 +209,9 @@ pub fn rescue_offscreen(mons: &[Monitor]) {
     if !items.is_empty() {
         tracing::warn!("rescuing {} off-screen window(s)", items.len());
         set_window_rects(&items, false);
+        // Left parked by a crash: their taskbar button may have been removed too.
+        for (w, _) in &items {
+            crate::taskbar::show_tab(*w);
+        }
     }
 }
