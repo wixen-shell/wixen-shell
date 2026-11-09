@@ -28,15 +28,33 @@ const USAGE: &str = "usage:
   hyprwin proto [--spawn N] [--heavy] [--bench N] [--snap FILE.bmp] [--speed DS]
       M1 compositor prototype / benchmark";
 
+/// Console (RUST_LOG, default info) + a detailed log file `%APPDATA%\hyprwin\hyprwin.log`
+/// (debug, recreated at each start) to diagnose issues after the fact.
+fn init_logging() {
+    use tracing_subscriber::prelude::*;
+    let console = tracing_subscriber::fmt::layer().with_target(false).with_filter(
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+    );
+    // Test runs must not overwrite the log of the real session.
+    let name = if std::env::args().any(|a| a == "--test" || a == "proto") { "hyprwin-test.log" } else { "hyprwin.log" };
+    let path = conf::default_path().with_file_name(name);
+    let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
+    let file = std::fs::File::create(&path).ok().map(|f| {
+        tracing_subscriber::fmt::layer()
+            .with_target(false)
+            .with_ansi(false)
+            .with_writer(std::sync::Mutex::new(f))
+            .with_filter(tracing_subscriber::filter::LevelFilter::DEBUG)
+    });
+    tracing_subscriber::registry().with(console).with(file).init();
+}
+
 fn parse_f64(v: Option<&String>) -> Result<f64> {
     Ok(v.ok_or_else(|| anyhow::anyhow!("missing value"))?.parse()?)
 }
 
 fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
-        .with_target(false)
-        .init();
+    init_logging();
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }

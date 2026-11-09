@@ -103,15 +103,9 @@ struct App {
     drag: Option<Drag>,
     /// Workspace slides waiting for the next `apply`.
     slides: Vec<(usize, i32)>,
-    /// When a managed window was last closed/hidden/minimized: Windows then activates "the next
-    /// window" on its own, possibly a parked one, which must not switch workspaces.
-    focus_lost_at: Option<std::time::Instant>,
     /// Hovered window waiting for `follow_mouse_delay` before getting the focus.
     hover_pending: Option<(Win, Instant)>,
     hover_timer: usize,
-    /// Last workspace switch: right after it, Windows re-activating a now-hidden window (e.g. when
-    /// a launcher process exits) must not switch back.
-    ws_switched_at: Option<Instant>,
     /// Last foreground window (any window), to recognise Windows' fallback activations.
     last_fg: Option<Win>,
     /// Newly opened windows: they pop in on the next layout.
@@ -126,8 +120,6 @@ struct App {
     dimmer: dim::Dimmer,
 }
 
-/// Window after a close/minimize during which a foreground change is Windows' own fallback.
-const FALLBACK_ACTIVATION: Duration = Duration::from_millis(600);
 
 fn waker(tid: u32) -> impl Fn() + Send + Sync + Clone {
     move || unsafe {
@@ -189,10 +181,8 @@ pub fn run(o: Opts) -> Result<()> {
         exit: false,
         drag: None,
         slides: Vec::new(),
-        focus_lost_at: None,
         hover_pending: None,
         hover_timer: 0,
-        ws_switched_at: None,
         last_fg: None,
         opening: HashSet::new(),
         closing: HashSet::new(),
@@ -488,10 +478,19 @@ impl App {
         let mut rect = w.frame_rect();
         let mut silent = false;
         let mut fullscreen = None;
+        let cursor_mon = {
+            let (cx, cy) = win::cursor_pos();
+            self.wm.monitors.iter().position(|m| m.full.contains(cx, cy))
+        };
         let mut target_mon = match place {
             AddPlace::ByRect => self.wm.monitor_at(rect),
+            // Hyprland: new windows open on the focused monitor, which follows the mouse.
+            AddPlace::Focused if self.cfg.follow_mouse => cursor_mon.unwrap_or(self.wm.focused_monitor),
             _ => self.wm.focused_monitor,
         };
+        if place == AddPlace::Focused && target_mon != self.wm.focused_monitor {
+            place = AddPlace::Channel { monitor: target_mon, index: None };
+        }
         let mut ws_index = None;
         for e in &effects {
             match e {
@@ -708,7 +707,6 @@ impl App {
                 self.anim.live_from = None;
                 }
                 if managed {
-                    self.focus_lost_at = Some(std::time::Instant::now());
                     let fx = self.wm.remove_window(id);
                     self.parked.remove(&w);
                     recovery::unpark(w);
@@ -717,13 +715,11 @@ impl App {
             }
             EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED => {
                 if managed && !self.parked.contains_key(&w) && !w.is_visible() || (managed && w.is_cloaked()) {
-                    self.focus_lost_at = Some(std::time::Instant::now());
                     let fx = self.wm.remove_window(id);
                     self.handle(fx);
                 }
             }
             EVENT_SYSTEM_MINIMIZESTART if managed => {
-                self.focus_lost_at = Some(std::time::Instant::now());
                 let fx = self.wm.set_minimized(id, true);
                 self.handle(fx);
             }
@@ -737,26 +733,28 @@ impl App {
                     self.anim.raise();
                 }
                 let hidden_ws = self.wm.windows.get(&id).is_some_and(|s| !self.wm.is_ws_visible(s.ws));
-                // Windows activates the next window *before* reporting the close/minimize, so also
-                // look at whether the window we had focused just went away.
-                let gone = |p: Win| !p.exists() || !p.is_visible() || p.is_minimized();
-                let prev_gone = self.wm.focused.filter(|f| *f != id).is_some_and(|f| gone(Win::from_id(f)))
-                    // Any previous foreground window, managed or not: a launcher (Flow Launcher,
-                    // PowerToys Run...) hiding itself makes Windows activate "the next window".
-                    // The Alt+Tab switcher also hides itself, but there the choice is the user's.
-                    || self.last_fg.filter(|p| *p != w).is_some_and(|p| gone(p) && !is_task_switcher(&p.class()));
+                // Hyprland (misc:focus_on_activate = false): an application activating itself never
+                // switches workspaces. Only the user's shell actions do: taskbar, Alt+Tab, Win+Tab,
+                // notifications. This also covers Windows' own "activate the next window" after a
+                // close, a minimize or a launcher (Flow Launcher...) hiding itself.
+                let prev = self.last_fg.filter(|p| *p != w);
+                let from_shell = prev.is_some_and(|p| is_shell_activator(&p.class()));
+                if prev.is_some() {
+                    debug!(
+                        "foreground {:?} '{}' after {:?} [{}] shell={from_shell}",
+                        w,
+                        w.title(),
+                        prev,
+                        prev.map(|p| p.class()).unwrap_or_default()
+                    );
+                }
                 self.last_fg = Some(w);
                 // A window sent to another workspace by a `silent` rule activates itself on open.
                 let was_silent = self.silent_new.remove(&w);
-                let just_switched = self.ws_switched_at.is_some_and(|t| t.elapsed() < FALLBACK_ACTIVATION);
-                let fallback = was_silent
-                    || prev_gone
-                    || just_switched
-                    || self.focus_lost_at.is_some_and(|t| t.elapsed() < FALLBACK_ACTIVATION);
-                if managed && hidden_ws && fallback {
-                    // Windows picked a parked window after a close/minimize: stay on this
-                    // workspace (even if it is now empty) and give focus back to what is shown.
-                    debug!("ignoring fallback activation of hidden {:?}", w);
+                let user_choice = !was_silent && (from_shell || self.cfg.focus_on_activate);
+                if managed && hidden_ws && !user_choice {
+                    // Stay on this workspace (even if it is empty) and give focus back to what is shown.
+                    debug!("ignoring activation of hidden {:?} (not from the taskbar / Alt+Tab)", w);
                     match self.wm.focused.filter(|f| self.wm.windows.get(f).is_some_and(|s| self.wm.is_ws_visible(s.ws))) {
                         Some(f) => win::focus_window(Win::from_id(f)),
                         None => win::focus_desktop(),
@@ -1145,7 +1143,6 @@ impl App {
                 // the neighbours fill the space at the same time.
                 let shown = self.anim.displayed(w).unwrap_or_else(|| w.window_rect());
                 let to = shown.scale_center(popin_scale(&self.cfg.close_anim));
-                self.focus_lost_at = Some(Instant::now());
                 let more = self.wm.remove_window(c);
                 if fx.focus.is_none() {
                     fx.focus = more.focus;
@@ -1170,9 +1167,6 @@ impl App {
             fx.slides.extend(more.slides);
         }
         let switched = fx.slides.iter().any(|s| s.1 != 0);
-        if switched {
-            self.ws_switched_at = Some(Instant::now());
-        }
         self.slides.append(&mut fx.slides);
         if fx.relayout {
             self.apply(true);
@@ -1331,9 +1325,22 @@ impl App {
     }
 }
 
-/// Windows' task switchers (Alt+Tab, Win+Tab): activating a hidden window from them is a real choice.
-fn is_task_switcher(class: &str) -> bool {
-    matches!(class, "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "TaskSwitcherWnd" | "ForegroundStaging")
+/// Shell surfaces through which the user picks a window: taskbar (and its thumbnails), Alt+Tab,
+/// Win+Tab, notification / Start / search panels. Activating a hidden window from them is a real choice.
+fn is_shell_activator(class: &str) -> bool {
+    matches!(
+        class,
+        "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "TaskListThumbnailWnd"
+            | "XamlExplorerHostIslandWindow"
+            | "MultitaskingViewFrame"
+            | "TaskSwitcherWnd"
+            | "ForegroundStaging"
+            | "Windows.UI.Core.CoreWindow"
+            | "NotifyIconOverflowWindow"
+            | "TopLevelWindowForOverflowXamlIsland"
+    )
 }
 
 /// Scale factor of a `popin N%` animation style (default 80 %).
@@ -1393,6 +1400,12 @@ fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'stati
                     }
                 }
                 "fg" => info!("foreground: {:?}", win::foreground().map(|w| (w.class(), w.title()))),
+                "activate" if a.len() == 1 => {
+                    info!("script: {item}");
+                    if let Some(w) = find_test_window(a[0] as usize) {
+                        win::focus_window(w);
+                    }
+                }
                 "launcher" => {
                     info!("script: {item}");
                     testwin::launcher(rest.trim() != "hide");

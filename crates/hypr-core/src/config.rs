@@ -151,6 +151,9 @@ pub struct Config {
     pub follow_mouse_delay_ms: u32,
     /// `hyprwin:disable_windows_focus_tracking`: turn off Windows' own (slow) "activate on hover".
     pub disable_windows_focus_tracking: bool,
+    /// `misc:focus_on_activate`: follow applications that activate themselves (default false,
+    /// like Hyprland): otherwise only the taskbar / Alt+Tab can switch to a hidden window.
+    pub focus_on_activate: bool,
     /// `hyprwin:animate_system_close`: animate closes through the title-bar X and Alt+F4 too.
     pub animate_system_close: bool,
     /// `hyprwin:drag_size`: size of a tiled window while dragged with the mouse bind.
@@ -188,6 +191,7 @@ impl Default for Config {
             disable_windows_focus_tracking: true,
             drag_size: (Dim::Pct(40.0), Dim::Pct(40.0)),
             animate_system_close: true,
+            focus_on_activate: false,
             binds: Vec::new(),
             mouse_binds: Vec::new(),
             rules: Vec::new(),
@@ -519,6 +523,7 @@ impl Parser<'_> {
             "hyprwin:follow_mouse_delay" => self.cfg.follow_mouse_delay_ms = int!().clamp(0, 5000) as u32,
             "hyprwin:disable_windows_focus_tracking" => self.cfg.disable_windows_focus_tracking = boolean!(),
             "hyprwin:animate_system_close" => self.cfg.animate_system_close = boolean!(),
+            "misc:focus_on_activate" => self.cfg.focus_on_activate = boolean!(),
             "hyprwin:drag_size" => {
                 let mut it = v.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty());
                 match (it.next().and_then(Dim::parse), it.next().and_then(Dim::parse)) {
