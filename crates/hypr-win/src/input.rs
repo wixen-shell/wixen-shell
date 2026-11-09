@@ -17,7 +17,7 @@ use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -84,15 +84,11 @@ const MASK_KEY: u16 = 0xE8;
 const LLMHF_INJECTED: u32 = 1;
 
 thread_local! {
-    /// lwin, rwin, lshift, rshift, lctrl, rctrl, lalt, ralt
-    static MODS: Cell<[bool; 8]> = const { Cell::new([false; 8]) };
     static WIN_USED: Cell<bool> = const { Cell::new(false) };
     /// Keys whose key-down we swallowed (their key-up must be swallowed too).
     static HELD: RefCell<HashSet<u32>> = RefCell::new(HashSet::new());
     /// Mouse button currently grabbed by a bindm.
     static GRAB: Cell<Option<u32>> = const { Cell::new(None) };
-    /// Mouse buttons currently held (no focus changes while dragging/selecting).
-    static BUTTONS: Cell<u8> = const { Cell::new(0) };
     /// We swallowed a left-button down on a close button: swallow its up too.
     static SWALLOW_LUP: Cell<bool> = const { Cell::new(false) };
 }
@@ -108,36 +104,36 @@ fn emit(e: InputEvent) {
     }
 }
 
-fn mod_index(vk: u32) -> Option<usize> {
-    Some(match vk {
-        0x5B => 0,
-        0x5C => 1,
-        0xA0 | 0x10 => 2,
-        0xA1 => 3,
-        0xA2 | 0x11 => 4,
-        0xA3 => 5,
-        0xA4 | 0x12 => 6,
-        0xA5 => 7,
-        _ => return None,
-    })
+fn is_modifier(vk: u32) -> bool {
+    matches!(vk, 0x5B | 0x5C | 0x10 | 0x11 | 0x12 | 0xA0..=0xA5)
+}
+
+/// Is the key/button down right now, according to Windows (not to our own bookkeeping, which
+/// misses releases that happen on the secure desktop: Win+L, Ctrl+Alt+Del, UAC prompts...).
+fn is_down(vk: i32) -> bool {
+    unsafe { (GetAsyncKeyState(vk) as u16) & 0x8000 != 0 }
 }
 
 fn current_mods() -> u8 {
-    let m = MODS.with(|m| m.get());
     let mut out = 0;
-    if m[0] || m[1] {
+    if is_down(0x5B) || is_down(0x5C) {
         out |= MOD_SUPER;
     }
-    if m[2] || m[3] {
+    if is_down(0x10) {
         out |= MOD_SHIFT;
     }
-    if m[4] || m[5] {
+    if is_down(0x11) {
         out |= MOD_CTRL;
     }
-    if m[6] || m[7] {
+    if is_down(0x12) {
         out |= MOD_ALT;
     }
     out
+}
+
+/// Any mouse button physically down (left, right, middle, X1, X2).
+fn any_button_down() -> bool {
+    [0x01, 0x02, 0x04, 0x05, 0x06].iter().any(|vk| is_down(*vk))
 }
 
 fn mark_win_used(mods: u8) {
@@ -172,12 +168,7 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
     let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
     let vk = kb.vkCode;
 
-    if let Some(i) = mod_index(vk) {
-        MODS.with(|m| {
-            let mut s = m.get();
-            s[i] = down;
-            m.set(s);
-        });
+    if is_modifier(vk) {
         if !down && (vk == VK_LWIN || vk == VK_RWIN) && WIN_USED.with(|w| w.replace(false)) {
             send_mask_key();
         }
@@ -200,7 +191,16 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
             }
         }
         if let Some(b) = find_bind(vk, mods) {
-            let repeat = HELD.with(|h| !h.borrow_mut().insert(vk));
+            // Auto-repeat only if Windows says the key was already down (a release we missed
+            // must not turn the next real press into a "repeat").
+            let was_down = is_down(vk as i32);
+            let repeat = HELD.with(|h| {
+                let mut h = h.borrow_mut();
+                if !was_down {
+                    h.remove(&vk);
+                }
+                !h.insert(vk)
+            });
             if !repeat || b.repeat {
                 emit(InputEvent::Action(b.action, None));
             }
@@ -224,16 +224,16 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
     let (x, y) = (ms.pt.x, ms.pt.y);
     match wp.0 as u32 {
         WM_MOUSEMOVE => {
+            // (A bindm-grabbed button was swallowed, so Windows does not see it as down: the grab
+            // keeps its own bookkeeping.)
             if GRAB.with(|g| g.get()).is_some() {
                 emit(InputEvent::MouseMove(x, y));
-            } else if BUTTONS.with(|b| b.get()) == 0
+            } else if !any_button_down()
                 && (FOLLOW.load(Ordering::Relaxed) || CLOSE_INTERCEPT.load(Ordering::Relaxed))
             {
                 emit(InputEvent::Hover(x, y));
             }
         }
-        WM_MBUTTONDOWN | WM_XBUTTONDOWN => BUTTONS.with(|b| b.set(b.get() | 4)),
-        WM_MBUTTONUP | WM_XBUTTONUP => BUTTONS.with(|b| b.set(b.get() & !4)),
         m @ (WM_LBUTTONDOWN | WM_RBUTTONDOWN) => {
             let button = if m == WM_LBUTTONDOWN { BTN_LEFT } else { BTN_RIGHT };
             let mods = current_mods();
@@ -245,7 +245,6 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
                     return LRESULT(1);
                 }
             }
-            BUTTONS.with(|b| b.set(b.get() | if m == WM_LBUTTONDOWN { 1 } else { 2 }));
             if mods != 0 && GRAB.with(|g| g.get()).is_none() {
                 let found = MOUSE_BINDS
                     .lock()
@@ -264,7 +263,6 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
             if m == WM_LBUTTONUP && SWALLOW_LUP.with(|s| s.replace(false)) {
                 return LRESULT(1);
             }
-            BUTTONS.with(|b| b.set(b.get() & !if m == WM_LBUTTONUP { 1 } else { 2 }));
             if GRAB.with(|g| g.get()) == Some(button) {
                 GRAB.with(|g| g.set(None));
                 emit(InputEvent::MouseUp(x, y));
