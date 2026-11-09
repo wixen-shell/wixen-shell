@@ -16,7 +16,8 @@ const USAGE: &str = "usage:
   hyprwin [--speed DS] [--no-keys] [--test N [--heavy]] [--script \"cmd; ...\"]
       run the tiling window manager (Win+M to exit)
       --speed DS   animation duration in deciseconds (Hyprland unit, default 4)
-      --no-keys    do not install the keyboard hook
+      --ws-anim A  workspace switch animation: slidevert (default) | slide | none
+      --no-keys    do not install the keyboard/mouse hooks
       --test N     spawn N synthetic windows and manage only those (your windows are left alone)
       --script S   drive the WM: 'workspace 2; sleep 500; snap out.bmp; quit'
 
@@ -57,7 +58,7 @@ fn main() -> Result<()> {
         return proto::run(o);
     }
 
-    let mut o = app::Opts { test: 0, heavy: false, keys: true, script: None, speed: 4.0 };
+    let mut o = app::Opts { test: 0, heavy: false, keys: true, script: None, speed: 4.0, ws_anim: app::WsAnim::SlideVert };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -66,6 +67,14 @@ fn main() -> Result<()> {
             "--no-keys" => o.keys = false,
             "--script" => o.script = it.next().cloned(),
             "--speed" => o.speed = parse_f64(it.next())?,
+            "--ws-anim" => {
+                o.ws_anim = match it.next().map(String::as_str) {
+                    Some("slidevert") => app::WsAnim::SlideVert,
+                    Some("slide") => app::WsAnim::Slide,
+                    Some("none") => app::WsAnim::None,
+                    other => bail!("--ws-anim expects slidevert|slide|none, got {other:?}"),
+                }
+            }
             other => bail!("unknown option {other}\n{USAGE}"),
         }
     }

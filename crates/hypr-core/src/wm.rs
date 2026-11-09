@@ -21,6 +21,8 @@ pub struct MonitorState {
     pub work: Rect,
     pub full: Rect,
     pub active_ws: WsId,
+    /// This monitor's own ordered list of workspaces (its "channel"). Never empty.
+    pub channel: Vec<WsId>,
 }
 
 #[derive(Clone, Debug)]
@@ -65,10 +67,13 @@ pub struct Effects {
     pub exec: Vec<String>,
     pub exit: bool,
     pub reload: bool,
+    /// Workspace changes to animate: (monitor, +1 = moved forward in the channel, -1 = backward).
+    pub slides: Vec<(usize, i32)>,
 }
 
 impl Effects {
     pub fn merge(&mut self, o: Effects) {
+        self.slides.extend(o.slides);
         self.relayout |= o.relayout;
         if o.focus.is_some() {
             self.focus = o.focus;
@@ -97,6 +102,16 @@ pub struct Wm {
     last_rects: HashMap<WinId, Rect>,
     /// Tiled window currently lifted out of its layout by a mouse move: (window, ws, tree before).
     lift: Option<(WinId, WsId, Dwindle)>,
+    next_ws: WsId,
+}
+
+/// Result of resolving a workspace target on the focused monitor's channel.
+enum Resolved {
+    Ws(WsId),
+    /// Append a new workspace at the end of the channel.
+    New,
+    /// Not allowed (butée, or leaving an empty workspace to create another one).
+    Stay,
 }
 
 impl Wm {
@@ -115,22 +130,36 @@ impl Wm {
             prev_ws: None,
             last_rects: HashMap::new(),
             lift: None,
+            next_ws: 1,
         };
         for (i, (work, full)) in monitors.iter().enumerate() {
-            let id = i as WsId + 1;
-            wm.monitors.push(MonitorState { work: *work, full: *full, active_ws: id });
-            wm.ensure_ws(id, i);
+            wm.monitors.push(MonitorState { work: *work, full: *full, active_ws: 0, channel: Vec::new() });
+            let id = wm.create_ws(i);
+            wm.monitors[i].active_ws = id;
         }
         wm
     }
 
-    fn ensure_ws(&mut self, id: WsId, monitor: usize) {
-        let preserve = self.preserve_split;
-        self.workspaces.entry(id).or_insert_with(|| {
-            let mut tree = Dwindle::new();
-            tree.preserve_split = preserve;
-            Workspace { id, monitor, tree, floating: Vec::new(), fullscreen: None }
-        });
+    /// Append a new workspace at the end of `monitor`'s channel.
+    fn create_ws(&mut self, monitor: usize) -> WsId {
+        let id = self.next_ws;
+        self.next_ws += 1;
+        let mut tree = Dwindle::new();
+        tree.preserve_split = self.preserve_split;
+        self.workspaces.insert(id, Workspace { id, monitor, tree, floating: Vec::new(), fullscreen: None });
+        self.monitors[monitor].channel.push(id);
+        id
+    }
+
+    fn is_ws_empty(&self, ws: WsId) -> bool {
+        !self.windows.values().any(|s| s.ws == ws)
+    }
+
+    /// (monitor, 1-based position in that monitor's channel, channel length).
+    pub fn ws_position(&self, ws: WsId) -> Option<(usize, usize, usize)> {
+        let m = self.workspaces.get(&ws)?.monitor;
+        let ch = &self.monitors[m].channel;
+        Some((m, ch.iter().position(|x| *x == ws)? + 1, ch.len()))
     }
 
     pub fn current_ws(&self) -> WsId {
@@ -209,15 +238,17 @@ impl Wm {
         }
     }
 
-    /// Delete `ws` if it is empty and not shown.
+    /// Delete `ws` if it is empty and not shown; the channel closes up behind it.
     fn gc_ws(&mut self, ws: WsId) {
-        if self.is_ws_visible(ws) {
+        if self.is_ws_visible(ws) || !self.is_ws_empty(ws) {
             return;
         }
-        if self.windows.values().any(|s| s.ws == ws) {
-            return;
+        if let Some(w) = self.workspaces.remove(&ws) {
+            self.monitors[w.monitor].channel.retain(|x| *x != ws);
         }
-        self.workspaces.remove(&ws);
+        if self.prev_ws == Some(ws) {
+            self.prev_ws = None;
+        }
     }
 
     pub fn add_window(&mut self, w: WinId, floating: bool, rect: Rect, place: AddPlace) -> bool {
@@ -227,10 +258,8 @@ impl Wm {
         let ws = match place {
             AddPlace::Focused => self.current_ws(),
             AddPlace::ByRect => self.monitors[self.monitor_at(rect)].active_ws,
-            AddPlace::Ws(id) => {
-                self.ensure_ws(id, self.focused_monitor);
-                id
-            }
+            AddPlace::Ws(id) if self.workspaces.contains_key(&id) => id,
+            AddPlace::Ws(_) => self.create_ws(self.focused_monitor),
         };
         self.windows.insert(w, WindowState { ws, floating, float_rect: rect, minimized: false });
         self.attach(w);
@@ -283,9 +312,17 @@ impl Wm {
             self.focused_monitor = m;
         }
         if !self.is_ws_visible(ws) {
-            fx.relayout = self.activate(ws);
+            fx.relayout = self.activate(ws, &mut fx.slides);
         }
         fx
+    }
+
+    /// Make the monitor under (x, y) the focused one (mouse-driven binds).
+    pub fn focus_monitor_at(&mut self, x: i32, y: i32) -> Effects {
+        match self.monitors.iter().position(|m| m.full.contains(x, y)) {
+            Some(m) if m != self.focused_monitor => self.focus_monitor(m),
+            _ => Effects::default(),
+        }
     }
 
     /// Floating window moved/resized by the user.
@@ -297,67 +334,100 @@ impl Wm {
         }
     }
 
-    /// Show `ws` on its monitor. Returns true if anything changed.
-    fn activate(&mut self, ws: WsId) -> bool {
+    /// Show `ws` on its monitor (records the slide direction). Returns true if anything changed.
+    fn activate(&mut self, ws: WsId, slides: &mut Vec<(usize, i32)>) -> bool {
         let Some(m) = self.workspaces.get(&ws).map(|x| x.monitor) else { return false };
         let old = self.monitors[m].active_ws;
         if old == ws {
             return false;
         }
+        let ch = &self.monitors[m].channel;
+        let pos = |id| ch.iter().position(|x| *x == id).unwrap_or(0) as i32;
+        slides.push((m, (pos(ws) - pos(old)).signum()));
         self.monitors[m].active_ws = ws;
         self.prev_ws = Some(old);
         self.gc_ws(old);
         true
     }
 
-    fn resolve_ws(&self, t: &WsTarget) -> Option<WsId> {
-        let cur = self.current_ws();
-        Some(match t {
-            WsTarget::Id(n) => *n,
-            WsTarget::Relative(d) => (cur + d).max(1),
-            WsTarget::Previous => self.prev_ws?,
-            WsTarget::Empty => (1..).find(|i| !self.workspaces.contains_key(i))?,
-            WsTarget::RelativeExisting(d) => {
-                let ids: Vec<WsId> =
-                    self.workspaces.values().filter(|w| w.monitor == self.focused_monitor).map(|w| w.id).collect();
-                let pos = ids.iter().position(|i| *i == cur)? as i32;
-                let n = ids.len() as i32;
-                ids[(((pos + d) % n + n) % n) as usize]
+    /// Resolve a target on the focused monitor's channel.
+    /// Going past the end creates a workspace only if the current one holds a window
+    /// (or if a window is being moved there); there is no wrap-around.
+    fn resolve_ws(&self, t: &WsTarget, moving_window: bool) -> Resolved {
+        let m = self.focused_monitor;
+        let ch = &self.monitors[m].channel;
+        let cur = self.monitors[m].active_ws;
+        let ci = ch.iter().position(|x| *x == cur).unwrap_or(0) as i64;
+        let may_create = moving_window || !self.is_ws_empty(cur);
+        let at = |i: i64, create: bool| {
+            if i < 0 {
+                Resolved::Stay
+            } else if (i as usize) < ch.len() {
+                Resolved::Ws(ch[i as usize])
+            } else if create && may_create {
+                Resolved::New
+            } else {
+                Resolved::Stay
             }
-        })
+        };
+        match t {
+            WsTarget::Id(n) => at(*n as i64 - 1, true),
+            WsTarget::Relative(d) => at(ci + *d as i64, true),
+            WsTarget::RelativeExisting(d) => at(ci + *d as i64, false),
+            WsTarget::Previous => match self.prev_ws.filter(|p| self.workspaces.contains_key(p)) {
+                Some(p) => Resolved::Ws(p),
+                None => Resolved::Stay,
+            },
+            WsTarget::Empty => {
+                if may_create {
+                    Resolved::New
+                } else {
+                    Resolved::Stay
+                }
+            }
+        }
     }
 
     fn switch_workspace(&mut self, t: &WsTarget) -> Effects {
         let mut fx = Effects::default();
-        let Some(id) = self.resolve_ws(t) else { return fx };
-        if id == self.current_ws() {
-            return fx;
+        let id = match self.resolve_ws(t, false) {
+            Resolved::Ws(id) => id,
+            Resolved::New => self.create_ws(self.focused_monitor),
+            Resolved::Stay => return fx,
+        };
+        self.show_ws(id, &mut fx);
+        fx
+    }
+
+    fn show_ws(&mut self, id: WsId, fx: &mut Effects) {
+        if self.is_ws_visible(id) && self.workspaces[&id].monitor == self.focused_monitor {
+            return;
         }
-        match self.workspaces.get(&id) {
-            Some(ws) => self.focused_monitor = ws.monitor,
-            None => self.ensure_ws(id, self.focused_monitor),
-        }
-        self.activate(id);
+        self.focused_monitor = self.workspaces[&id].monitor;
+        self.activate(id, &mut fx.slides);
         self.focused = self.mru_on(id, false, None);
         fx.focus = self.focused;
         fx.relayout = true;
-        fx
     }
 
     fn move_to_workspace(&mut self, t: &WsTarget, silent: bool) -> Effects {
         let mut fx = Effects::default();
-        let (Some(w), Some(id)) = (self.focused, self.resolve_ws(t)) else { return fx };
+        let Some(w) = self.focused.filter(|f| self.windows.contains_key(f)) else { return fx };
+        let id = match self.resolve_ws(t, true) {
+            Resolved::Ws(id) => id,
+            Resolved::New => self.create_ws(self.focused_monitor),
+            Resolved::Stay => return fx,
+        };
         let old = self.windows[&w].ws;
         if id == old {
             return fx;
         }
-        self.ensure_ws(id, self.focused_monitor);
         self.move_window_to_ws(w, id);
         if silent {
             self.focused = self.mru_on(old, false, Some(w));
             fx.focus = self.focused;
         } else {
-            fx.merge(self.switch_workspace(&WsTarget::Id(id)));
+            self.show_ws(id, &mut fx);
             self.focused = Some(w);
             fx.focus = Some(w);
         }
@@ -794,13 +864,59 @@ mod tests {
         wm.on_focus(2);
         wm.placements();
         d(&mut wm, "movetoworkspace", "4");
-        assert_eq!(wm.current_ws(), 4);
+        // Past the end of the channel: a new workspace is appended (position 2).
+        assert_eq!(wm.ws_position(wm.current_ws()), Some((0, 2, 2)));
         assert_eq!(wm.focused, Some(2));
         let p = wm.placements();
         assert_eq!(vis(&p, 2), Some(Rect::new(0, 0, 1920, 1080)));
         assert_eq!(vis(&p, 1), None);
         d(&mut wm, "workspace", "previous");
         assert_eq!(wm.current_ws(), 1);
+    }
+
+    #[test]
+    fn channel_rules() {
+        let mut wm = two_monitors();
+        let pos = |wm: &Wm| wm.ws_position(wm.current_ws()).map(|p| (p.1, p.2));
+        // Empty current workspace: "next" does not create anything.
+        d(&mut wm, "workspace", "m+1");
+        assert_eq!(pos(&wm), Some((1, 1)));
+        // Butée at the start, no wrap.
+        d(&mut wm, "workspace", "m-1");
+        assert_eq!(pos(&wm), Some((1, 1)));
+        // With a window: next creates #2 and goes there.
+        wm.add_window(1, false, Rect::new(10, 10, 10, 10), AddPlace::Focused);
+        wm.on_focus(1);
+        let fx = d(&mut wm, "workspace", "m+1");
+        assert_eq!(pos(&wm), Some((2, 2)));
+        assert_eq!(fx.slides, vec![(0, 1)]);
+        // #2 is empty: next stays.
+        d(&mut wm, "workspace", "m+1");
+        assert_eq!(pos(&wm), Some((2, 2)));
+        // Fill #2, create #3 and fill it.
+        wm.add_window(2, false, Rect::default(), AddPlace::Focused);
+        wm.on_focus(2);
+        d(&mut wm, "workspace", "m+1");
+        wm.add_window(3, false, Rect::default(), AddPlace::Focused);
+        wm.on_focus(3);
+        assert_eq!(pos(&wm), Some((3, 3)));
+        // Empty #2 (close its window) then leave it: deleted, channel closes up.
+        d(&mut wm, "workspace", "m-1");
+        assert_eq!(pos(&wm), Some((2, 3)));
+        wm.remove_window(2);
+        let fx = d(&mut wm, "workspace", "m-1");
+        assert_eq!(fx.slides, vec![(0, -1)]);
+        assert_eq!(pos(&wm), Some((1, 2)));
+        d(&mut wm, "workspace", "m+1");
+        assert_eq!(wm.windows[&3].ws, wm.current_ws());
+        assert_eq!(pos(&wm), Some((2, 2)));
+        // Second monitor has its own independent channel.
+        assert_eq!(wm.monitors[1].channel.len(), 1);
+        // Mouse wheel on the other monitor acts there.
+        wm.focus_monitor_at(2500, 500);
+        assert_eq!(wm.focused_monitor, 1);
+        d(&mut wm, "workspace", "m+1");
+        assert_eq!(wm.monitors[1].channel.len(), 1);
     }
 
     #[test]
@@ -815,10 +931,11 @@ mod tests {
         assert_eq!(wm.focused_monitor, 1);
         // Focusing a window on a hidden workspace switches to it.
         d(&mut wm, "movetoworkspacesilent", "5");
-        assert_eq!(wm.windows[&2].ws, 5);
+        let ws = wm.windows[&2].ws;
+        assert_eq!(wm.ws_position(ws), Some((1, 2, 2)));
         let fx = wm.on_focus(2);
         assert!(fx.relayout);
-        assert_eq!(wm.monitors[1].active_ws, 5);
+        assert_eq!(wm.monitors[1].active_ws, ws);
     }
 
     #[test]

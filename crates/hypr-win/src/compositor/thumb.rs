@@ -221,6 +221,20 @@ impl ThumbOverlay {
         }
     }
 
+    pub fn raise(&mut self) {
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            );
+        }
+    }
+
     pub fn hide(&mut self) {
         if !self.visible {
             return;

@@ -104,9 +104,10 @@ impl Animator {
         for (i, ov) in self.overlays.iter_mut().enumerate() {
             let area = ov.area();
             let mut moving = false;
+            // Hidden (parked) windows stay in the scene only if they animate out (workspace slide).
             let scene: Vec<(Win, Rect)> = z
                 .iter()
-                .filter(|w| !hidden.contains(w))
+                .filter(|w| !hidden.contains(w) || self.items.contains_key(w))
                 .filter_map(|w| match self.items.get(w) {
                     Some((f, t)) => (f.intersects(&area) || t.intersects(&area)).then(|| {
                         moving = true;
@@ -162,6 +163,15 @@ impl Animator {
             // One extra composition so late repaints land before we reveal the real windows.
             wait_vblank();
             self.finish_now();
+        }
+    }
+
+    /// Put visible overlays back on top (activating an always-on-top window can pass above them).
+    pub fn raise(&mut self) {
+        for ov in &mut self.overlays {
+            if ov.is_visible() {
+                ov.raise();
+            }
         }
     }
 

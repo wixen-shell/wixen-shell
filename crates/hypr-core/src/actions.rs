@@ -50,6 +50,12 @@ fn parse_ws(arg: &str) -> Result<WsTarget, String> {
     if a == "empty" {
         return Ok(WsTarget::Empty);
     }
+    // m+1 / r+1: relative on the monitor's channel (creating past the end when allowed).
+    if let Some(r) = a.strip_prefix('m').or_else(|| a.strip_prefix('r')) {
+        if r.starts_with('+') || r.starts_with('-') {
+            return r.parse::<i32>().map(WsTarget::Relative).map_err(|_| format!("bad workspace '{a}'"));
+        }
+    }
     if let Some(r) = a.strip_prefix('e') {
         if r.starts_with('+') || r.starts_with('-') {
             return r.parse::<i32>().map(WsTarget::RelativeExisting).map_err(|_| format!("bad workspace '{a}'"));

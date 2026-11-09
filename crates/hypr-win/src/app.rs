@@ -1,4 +1,4 @@
-//! The window-manager daemon: OS events and keybinds in, animated placements out.
+//! The window-manager daemon: OS events and binds in, animated placements out.
 
 use std::collections::{HashMap, HashSet};
 use std::os::windows::process::CommandExt;
@@ -6,10 +6,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use hypr_core::actions::{self, Action};
+use hypr_core::actions::{self, Action, WsTarget};
 use hypr_core::anim::{AnimSpec, CubicBezier};
 use hypr_core::geom::Rect;
-use hypr_core::keys::default_binds;
+use hypr_core::keys::{default_binds, default_mouse_binds, MouseAction};
 use hypr_core::layout::Gaps;
 use hypr_core::wm::{AddPlace, Effects, Placement, Wm};
 use tracing::{debug, info, warn};
@@ -18,9 +18,18 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::compositor::{Animator, Move};
+use crate::input::InputEvent;
 use crate::monitor::{self, Monitor};
 use crate::win::{self, Win};
 use crate::{capture, events, input, recovery, testwin};
+
+/// Workspace switch animation (Hyprland `animation = workspaces, ..., slide | slidevert`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WsAnim {
+    SlideVert,
+    Slide,
+    None,
+}
 
 pub struct Opts {
     /// Spawn N synthetic windows and manage only those.
@@ -29,10 +38,12 @@ pub struct Opts {
     pub keys: bool,
     pub script: Option<String>,
     pub speed: f64,
+    pub ws_anim: WsAnim,
 }
 
 pub enum Cmd {
     Action(Action),
+    Input(InputEvent),
     Quit,
     /// Test only: like EVENT_SYSTEM_MOVESIZESTART on test window N.
     SimDragStart(usize),
@@ -53,17 +64,27 @@ enum DragMode {
 #[derive(Clone, Copy, Debug)]
 struct Drag {
     win: Win,
+    /// Frame rect at drag start.
     start: Rect,
     last: Rect,
     mode: DragMode,
+    /// Started by a `bindm` (Win + mouse button) rather than the window's own title/border.
+    by_bind: bool,
+    /// Cursor at drag start (bindm).
+    grab: (i32, i32),
+    /// Edges moved by a bindm resize: -1 = left/top, +1 = right/bottom.
+    edges: (i32, i32),
 }
 
 const TEST_CLASS: &str = "HyprwinTestWin";
+const MIN_W: i32 = 120;
+const MIN_H: i32 = 80;
 
 struct App {
     wm: Wm,
     mons: Vec<Monitor>,
     anim: Animator,
+    ws_anim: WsAnim,
     only_test: bool,
     overlays: HashSet<Win>,
     /// Parked (hidden workspace) windows and their pre-park window rect.
@@ -72,6 +93,8 @@ struct App {
     exit: bool,
     /// Window being moved/resized by the user.
     drag: Option<Drag>,
+    /// Workspace slides waiting for the next `apply`.
+    slides: Vec<(usize, i32)>,
 }
 
 fn waker(tid: u32) -> impl Fn() + Send + Sync + Clone {
@@ -96,13 +119,13 @@ pub fn run(o: Opts) -> Result<()> {
     let (tx, rx) = mpsc::channel::<Cmd>();
     let wake = waker(unsafe { GetCurrentThreadId() });
     if o.keys {
-        input::set_binds(default_binds());
+        input::set_binds(default_binds(), default_mouse_binds());
         let (tx, wake) = (tx.clone(), wake.clone());
-        input::start(move |a| {
-            let _ = tx.send(Cmd::Action(a));
+        input::start(move |e| {
+            let _ = tx.send(Cmd::Input(e));
             wake();
         })?;
-        info!("keybinds active (Win+M to exit)");
+        info!("binds active (Win+M to exit)");
     }
     if let Some(s) = o.script.clone() {
         let all = mons.iter().skip(1).fold(mons[0].rect, |a, m| {
@@ -119,12 +142,14 @@ pub fn run(o: Opts) -> Result<()> {
         wm,
         overlays: anim.overlay_wins().into_iter().collect(),
         anim,
+        ws_anim: o.ws_anim,
         mons,
         only_test: o.test > 0,
         parked: HashMap::new(),
         park_x,
         exit: false,
         drag: None,
+        slides: Vec::new(),
     };
     // Windows' own Snap (edge drag, snap layouts, Snap Assist) fights a tiler: off while we run.
     // Session-only change, restored on exit/crash.
@@ -140,16 +165,27 @@ pub fn run(o: Opts) -> Result<()> {
 
 impl App {
     fn summary(&self) -> String {
-        let mons: Vec<String> = self.wm.monitors.iter().map(|m| m.active_ws.to_string()).collect();
+        let mons: Vec<String> = self
+            .wm
+            .monitors
+            .iter()
+            .map(|m| match self.wm.ws_position(m.active_ws) {
+                Some((_, p, n)) => format!("{p}/{n}"),
+                None => "?".into(),
+            })
+            .collect();
         let mut wins: Vec<String> = self
             .wm
             .windows
             .iter()
-            .map(|(id, s)| format!("{}@{}{}", Win::from_id(*id).title().replace("hyprwin test ", "t"), s.ws, if s.floating { "f" } else { "" }))
+            .map(|(id, s)| {
+                let pos = self.wm.ws_position(s.ws).map(|(m, p, _)| format!("m{m}#{p}")).unwrap_or_default();
+                format!("{}@{}{}", Win::from_id(*id).title().replace("hyprwin test ", "t"), pos, if s.floating { "f" } else { "" })
+            })
             .collect();
         wins.sort();
         format!(
-            "state: monitors active=[{}] focused_mon={} focused={:?} wins=[{}] parked={}",
+            "state: monitors=[{}] focused_mon={} focused={:?} wins=[{}] parked={}",
             mons.join(","),
             self.wm.focused_monitor,
             self.wm.focused.map(|f| Win::from_id(f).title()),
@@ -224,32 +260,60 @@ impl App {
             for (ev, w) in events::drain() {
                 self.on_event(ev, w);
             }
+            // Mouse moves arrive at the mouse's polling rate: only the latest one matters.
+            let mut mouse_move = None;
             while let Ok(c) = rx.try_recv() {
                 match c {
-                    Cmd::Action(a) => {
-                        let fx = self.wm.dispatch(&a);
-                        debug!("dispatch {a:?} -> {fx:?}");
-                        self.handle(fx);
-                        debug!("{}", self.summary());
-                    }
-                    Cmd::Quit => self.exit = true,
-                    Cmd::SimDragStart(i) => {
-                        if let Some(w) = self.test_window(i) {
-                            self.on_event(EVENT_SYSTEM_MOVESIZESTART, w);
+                    Cmd::Input(InputEvent::MouseMove(x, y)) => mouse_move = Some((x, y)),
+                    other => {
+                        if let Some(p) = mouse_move.take() {
+                            self.on_mouse_move(p);
                         }
-                    }
-                    Cmd::SimDragEnd(i, x, y) => {
-                        if let Some(w) = self.test_window(i) {
-                            self.on_drag_end(w, (x, y));
-                        }
+                        self.on_cmd(other);
                     }
                 }
+            }
+            if let Some(p) = mouse_move {
+                self.on_mouse_move(p);
             }
             if self.exit {
                 break;
             }
             self.anim.frame();
         }
+    }
+
+    fn on_cmd(&mut self, c: Cmd) {
+        match c {
+            Cmd::Action(a) => self.dispatch(a, None),
+            Cmd::Input(InputEvent::Action(a, at)) => self.dispatch(a, at),
+            Cmd::Input(InputEvent::MouseDown(act, x, y)) => self.on_mouse_down(act, x, y),
+            Cmd::Input(InputEvent::MouseMove(x, y)) => self.on_mouse_move((x, y)),
+            Cmd::Input(InputEvent::MouseUp(x, y)) => self.on_mouse_up((x, y)),
+            Cmd::Quit => self.exit = true,
+            Cmd::SimDragStart(i) => {
+                if let Some(w) = self.test_window(i) {
+                    self.on_event(EVENT_SYSTEM_MOVESIZESTART, w);
+                }
+            }
+            Cmd::SimDragEnd(i, x, y) => {
+                if let Some(w) = self.test_window(i) {
+                    self.on_drag_end(w, (x, y));
+                }
+            }
+        }
+    }
+
+    /// Run a dispatcher. Mouse-triggered binds act on the monitor under the cursor.
+    fn dispatch(&mut self, a: Action, at: Option<(i32, i32)>) {
+        let mut fx = Effects::default();
+        if let Some((x, y)) = at {
+            fx.merge(self.wm.focus_monitor_at(x, y));
+        }
+        fx.merge(self.wm.dispatch(&a));
+        debug!("dispatch {a:?} -> {fx:?}");
+        self.handle(fx);
+        debug!("{}", self.summary());
     }
 
     fn on_event(&mut self, ev: u32, w: Win) {
@@ -290,6 +354,10 @@ impl App {
                 self.handle(fx);
             }
             EVENT_SYSTEM_FOREGROUND => {
+                // Activation is asynchronous: an always-on-top window may just have jumped above us.
+                if self.anim.active() {
+                    self.anim.raise();
+                }
                 if managed {
                     let fx = self.wm.on_focus(id);
                     self.handle(fx);
@@ -299,14 +367,22 @@ impl App {
                     self.handle(fx);
                 }
             }
-            EVENT_SYSTEM_MOVESIZESTART if managed => {
+            EVENT_SYSTEM_MOVESIZESTART if managed && self.drag.is_none() => {
                 let f = w.frame_rect();
-                self.drag = Some(Drag { win: w, start: f, last: f, mode: DragMode::Pending });
+                self.drag = Some(Drag {
+                    win: w,
+                    start: f,
+                    last: f,
+                    mode: DragMode::Pending,
+                    by_bind: false,
+                    grab: (0, 0),
+                    edges: (0, 0),
+                });
             }
             EVENT_SYSTEM_MOVESIZEEND if managed => {
                 self.on_drag_end(w, win::cursor_pos());
             }
-            EVENT_OBJECT_LOCATIONCHANGE if self.drag.is_some_and(|d| d.win == w) => {
+            EVENT_OBJECT_LOCATIONCHANGE if self.drag.is_some_and(|d| d.win == w && !d.by_bind) => {
                 self.on_drag_motion(w);
             }
             EVENT_OBJECT_LOCATIONCHANGE if managed && self.drag.is_none() && w.is_maximized() => {
@@ -327,12 +403,16 @@ impl App {
         self.wm.windows.keys().map(|id| Win::from_id(*id)).find(|w| w.title() == title)
     }
 
-    /// The dragged window moved or changed size.
+    fn is_floating(&self, w: Win) -> bool {
+        self.wm.windows.get(&w.id()).is_some_and(|s| s.floating)
+    }
+
+    /// The dragged window moved or changed size (window's own title bar / border drag).
     fn on_drag_motion(&mut self, w: Win) {
         let Some(mut d) = self.drag else { return };
         let id = w.id();
         let cur = w.frame_rect();
-        let floating = self.wm.windows.get(&id).is_some_and(|s| s.floating);
+        let floating = self.is_floating(w);
         if d.mode == DragMode::Pending {
             let resized = (cur.w - d.start.w).abs() > 1 || (cur.h - d.start.h).abs() > 1;
             let moved = cur.x != d.start.x || cur.y != d.start.y;
@@ -362,13 +442,14 @@ impl App {
         self.drag = Some(d);
     }
 
-    /// End of a user move/resize.
+    /// End of a move/resize through the window's own title bar / border.
     fn on_drag_end(&mut self, w: Win, (x, y): (i32, i32)) {
         let id = w.id();
-        let d = match self.drag.take() {
-            Some(d) if d.win == w => d,
+        let d = match self.drag {
+            Some(d) if d.win == w && !d.by_bind => d,
             _ => return,
         };
+        self.drag = None;
         self.anim.live = None;
         if w.is_maximized() {
             unsafe {
@@ -376,9 +457,8 @@ impl App {
             }
         }
         let end = w.frame_rect();
-        let floating = self.wm.windows.get(&id).is_some_and(|s| s.floating);
         debug!("drag end {:?} mode={:?} start={:?} end={end:?} cursor=({x},{y})", w, d.mode, d.start);
-        let mut fx = if floating {
+        let mut fx = if self.is_floating(w) {
             self.wm.drop_floating(id, end)
         } else {
             match d.mode {
@@ -390,6 +470,118 @@ impl App {
                 DragMode::Pending => Effects::default(),
             }
         };
+        fx.relayout = true;
+        self.handle(fx);
+    }
+
+    /// Topmost managed window under the cursor (ignores our own overlays).
+    fn window_at(&self, x: i32, y: i32) -> Option<Win> {
+        win::enum_windows()
+            .into_iter()
+            .find(|w| self.wm.is_managed(w.id()) && w.is_drawable() && w.frame_rect().contains(x, y))
+    }
+
+    /// Win + left/right button pressed (bindm movewindow / resizewindow).
+    fn on_mouse_down(&mut self, act: MouseAction, x: i32, y: i32) {
+        if self.drag.is_some() {
+            return;
+        }
+        let Some(w) = self.window_at(x, y) else { return };
+        let id = w.id();
+        let f = w.frame_rect();
+        win::focus_window(w);
+        let mut fx = self.wm.on_focus(id);
+        let (cx, cy) = f.center();
+        let mut d = Drag {
+            win: w,
+            start: f,
+            last: f,
+            mode: DragMode::Move,
+            by_bind: true,
+            grab: (x, y),
+            edges: (if x < cx { -1 } else { 1 }, if y < cy { -1 } else { 1 }),
+        };
+        match act {
+            MouseAction::Move => {
+                self.drag = Some(d);
+                if !self.is_floating(w) {
+                    self.anim.live = Some(w);
+                    fx.merge(self.wm.begin_move(id));
+                }
+            }
+            MouseAction::Resize => {
+                d.mode = DragMode::Resize;
+                self.drag = Some(d);
+            }
+        }
+        debug!("bindm {act:?} on {:?} at ({x},{y})", w);
+        self.handle(fx);
+    }
+
+    fn on_mouse_move(&mut self, (x, y): (i32, i32)) {
+        let Some(mut d) = self.drag.filter(|d| d.by_bind) else { return };
+        let (w, id) = (d.win, d.win.id());
+        let (dx, dy) = (x - d.grab.0, y - d.grab.1);
+        let floating = self.is_floating(w);
+        match d.mode {
+            DragMode::Move => {
+                let nf = d.start.translate(dx, dy);
+                let wr = w.window_rect_for(nf);
+                win::move_windows(&[(w, wr.x, wr.y)]);
+                if floating {
+                    self.wm.set_float_rect(id, nf);
+                }
+                d.last = nf;
+            }
+            DragMode::Resize => {
+                let s = d.start;
+                let (mut l, mut t, mut r, mut b) = (s.x, s.y, s.right(), s.bottom());
+                if d.edges.0 < 0 {
+                    l = (l + dx).min(r - MIN_W);
+                } else {
+                    r = (r + dx).max(l + MIN_W);
+                }
+                if d.edges.1 < 0 {
+                    t = (t + dy).min(b - MIN_H);
+                } else {
+                    b = (b + dy).max(t + MIN_H);
+                }
+                let nf = Rect::from_ltrb(l, t, r, b);
+                if nf == d.last {
+                    return;
+                }
+                if floating {
+                    win::set_window_rects(&[(w, w.window_rect_for(nf))], true);
+                    self.wm.set_float_rect(id, nf);
+                    d.last = nf;
+                } else {
+                    // Tiled: move the dividers and relayout live (the window itself included).
+                    self.wm.resize_tiled(id, d.last, nf);
+                    d.last = nf;
+                    self.drag = Some(d);
+                    self.apply(false);
+                    return;
+                }
+            }
+            DragMode::Pending => {}
+        }
+        self.drag = Some(d);
+    }
+
+    fn on_mouse_up(&mut self, (x, y): (i32, i32)) {
+        let Some(d) = self.drag.filter(|d| d.by_bind) else { return };
+        self.drag = None;
+        self.anim.live = None;
+        let (w, id) = (d.win, d.win.id());
+        let mut fx = if self.is_floating(w) {
+            self.wm.drop_floating(id, w.frame_rect())
+        } else if d.mode == DragMode::Move {
+            let cancelled = (x - d.grab.0).abs() <= 3 && (y - d.grab.1).abs() <= 3;
+            self.wm.end_move(id, x, y, cancelled)
+        } else {
+            Effects::default()
+        };
+        debug!("bindm end {:?} mode={:?} at ({x},{y})", w, d.mode);
         fx.relayout = true;
         self.handle(fx);
     }
@@ -410,18 +602,43 @@ impl App {
         if let Some(f) = fx.focus {
             let more = self.wm.on_focus(f);
             fx.relayout |= more.relayout;
+            fx.slides.extend(more.slides);
         }
+        self.slides.append(&mut fx.slides);
         if fx.relayout {
             self.apply(true);
         }
         // Focus after the relayout so the target is already on screen (unparked).
         if let Some(f) = fx.focus {
             win::focus_window(Win::from_id(f));
+            if self.anim.active() {
+                self.anim.raise();
+            }
+        }
+    }
+
+    fn win_monitor(&self, w: Win) -> Option<usize> {
+        let ws = self.wm.windows.get(&w.id())?.ws;
+        Some(self.wm.workspaces.get(&ws)?.monitor)
+    }
+
+    /// Offset by which a workspace slides out (the incoming one comes from the opposite side).
+    fn slide_offset(&self, mon: usize, dir: i32) -> Option<(i32, i32)> {
+        let wk = self.mons.get(mon)?.work;
+        match self.ws_anim {
+            WsAnim::SlideVert => Some((0, -dir * wk.h)),
+            WsAnim::Slide => Some((-dir * wk.w, 0)),
+            WsAnim::None => None,
         }
     }
 
     /// Bring the real windows (and the overlay animation) in line with the WM state.
     fn apply(&mut self, animate: bool) {
+        let slides = std::mem::take(&mut self.slides);
+        let slide_of = |mon: Option<usize>| -> Option<i32> {
+            let m = mon?;
+            slides.iter().rev().find(|s| s.0 == m).map(|s| s.1).filter(|d| *d != 0)
+        };
         let mut moves = Vec::new();
         let mut hidden = HashSet::new();
         let mut parks = Vec::new();
@@ -432,8 +649,10 @@ impl App {
             }
             match p {
                 Placement::Visible(frame) => {
-                    // Never fight the user's mouse on the window being resized.
-                    if self.drag.is_some_and(|d| d.win == w && d.mode == DragMode::Resize) {
+                    // Never fight the user's mouse on the window being dragged.
+                    if self.drag.is_some_and(|d| {
+                        d.win == w && (d.mode == DragMode::Move || (d.mode == DragMode::Resize && !d.by_bind))
+                    }) {
                         continue;
                     }
                     let to = w.window_rect_for(frame);
@@ -446,7 +665,17 @@ impl App {
                     if !was_parked && real == to && shown == to {
                         continue;
                     }
-                    moves.push(Move { win: w, from: if was_parked { to } else { shown }, to });
+                    let from = if was_parked {
+                        // Incoming workspace slides in from the opposite side.
+                        let mon = self.win_monitor(w);
+                        match slide_of(mon).and_then(|d| self.slide_offset(mon.unwrap(), d)) {
+                            Some((ox, oy)) => to.translate(-ox, -oy),
+                            None => to,
+                        }
+                    } else {
+                        shown
+                    };
+                    moves.push(Move { win: w, from, to });
                 }
                 Placement::Hidden => {
                     if let std::collections::hash_map::Entry::Vacant(e) = self.parked.entry(w) {
@@ -455,6 +684,11 @@ impl App {
                         recovery::park(w, r);
                         hidden.insert(w);
                         parks.push((w, self.park_x, r.y));
+                        let mon = self.win_monitor(w);
+                        if let Some((ox, oy)) = slide_of(mon).and_then(|d| self.slide_offset(mon.unwrap(), d)) {
+                            let shown = self.anim.displayed(w).unwrap_or(r);
+                            moves.push(Move { win: w, from: shown, to: shown.translate(ox, oy) });
+                        }
                     }
                 }
             }
@@ -462,7 +696,8 @@ impl App {
         if moves.is_empty() && parks.is_empty() {
             return;
         }
-        let real: Vec<(Win, Rect)> = moves.iter().map(|m| (m.win, m.to)).collect();
+        let real: Vec<(Win, Rect)> =
+            moves.iter().filter(|m| !hidden.contains(&m.win)).map(|m| (m.win, m.to)).collect();
         let commit = || {
             win::set_window_rects(&real, true);
             win::move_windows(&parks);
@@ -497,12 +732,18 @@ fn find_test_window(i: usize) -> Option<Win> {
         .map(Win::from_hwnd)
 }
 
-/// Test driver: `dispatcher arg; sleep MS; snap FILE.bmp; quit`.
+/// Test driver: `dispatcher arg; sleep MS; snap FILE.bmp; quit`, plus mouse simulation.
 fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'static, snap_area: Rect) {
     std::thread::spawn(move || {
+        let send = |c: Cmd| {
+            let _ = tx.send(c);
+            wake();
+        };
         std::thread::sleep(Duration::from_millis(800));
         for item in script.split(';').map(str::trim).filter(|s| !s.is_empty()) {
             let (head, rest) = item.split_once(' ').unwrap_or((item, ""));
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            let a: Vec<i32> = words.iter().filter_map(|s| s.parse().ok()).collect();
             match head {
                 "sleep" => std::thread::sleep(Duration::from_millis(rest.trim().parse().unwrap_or(500))),
                 "snap" => {
@@ -514,49 +755,59 @@ fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'stati
                     }
                 }
                 "quit" => {
-                    let _ = tx.send(Cmd::Quit);
-                    wake();
+                    send(Cmd::Quit);
                     return;
                 }
-                // Mouse simulation. `movewin`/`close` act on the window directly from this thread,
-                // so the WM only learns about them through real WinEvents.
+                // Win+wheel at (x, y): `wheel X Y down|up`.
+                "wheel" if a.len() == 2 => {
+                    info!("script: {item}");
+                    let d = if words.get(2) == Some(&"up") { -1 } else { 1 };
+                    send(Cmd::Input(InputEvent::Action(Action::Workspace(WsTarget::Relative(d)), Some((a[0], a[1])))));
+                }
+                // bindm simulation: `mousedown move|resize X Y`, `mousemove X Y`, `mouseup X Y`.
+                "mousedown" if a.len() == 2 => {
+                    info!("script: {item}");
+                    let act = if words.first() == Some(&"resize") { MouseAction::Resize } else { MouseAction::Move };
+                    send(Cmd::Input(InputEvent::MouseDown(act, a[0], a[1])));
+                }
+                "mousemove" if a.len() == 2 => send(Cmd::Input(InputEvent::MouseMove(a[0], a[1]))),
+                "mouseup" if a.len() == 2 => {
+                    info!("script: {item}");
+                    send(Cmd::Input(InputEvent::MouseUp(a[0], a[1])));
+                }
+                // Title-bar drag simulation. `movewin`/`close` act on the window directly from this
+                // thread, so the WM only learns about them through real WinEvents.
                 "dragstart" | "dragend" | "movewin" | "shiftwin" | "growwin" | "close" => {
-                    let a: Vec<i32> = rest.split_whitespace().filter_map(|s| s.parse().ok()).collect();
                     let Some(&i) = a.first() else {
                         warn!("script: bad '{item}'");
                         continue;
                     };
                     info!("script: {item}");
+                    let tw = || find_test_window(i as usize);
                     match (head, a.len()) {
-                        ("dragstart", _) => {
-                            let _ = tx.send(Cmd::SimDragStart(i as usize));
-                            wake();
-                        }
-                        ("dragend", 3) => {
-                            let _ = tx.send(Cmd::SimDragEnd(i as usize, a[1], a[2]));
-                            wake();
-                        }
+                        ("dragstart", _) => send(Cmd::SimDragStart(i as usize)),
+                        ("dragend", 3) => send(Cmd::SimDragEnd(i as usize, a[1], a[2])),
                         ("movewin", 5) => {
-                            if let Some(w) = find_test_window(i as usize) {
+                            if let Some(w) = tw() {
                                 let to = w.window_rect_for(Rect::new(a[1], a[2], a[3], a[4]));
                                 win::set_window_rects(&[(w, to)], false);
                             }
                         }
                         ("shiftwin", 3) => {
-                            if let Some(w) = find_test_window(i as usize) {
+                            if let Some(w) = tw() {
                                 let r = w.window_rect();
                                 win::set_window_rects(&[(w, r.translate(a[1], a[2]))], false);
                             }
                         }
                         ("growwin", 3) => {
-                            if let Some(w) = find_test_window(i as usize) {
+                            if let Some(w) = tw() {
                                 let f = w.frame_rect();
                                 let to = w.window_rect_for(Rect::new(f.x, f.y, f.w + a[1], f.h + a[2]));
                                 win::set_window_rects(&[(w, to)], false);
                             }
                         }
                         ("close", _) => {
-                            if let Some(w) = find_test_window(i as usize) {
+                            if let Some(w) = tw() {
                                 win::close_window(w);
                             }
                         }
@@ -566,8 +817,7 @@ fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'stati
                 _ => match actions::parse(head, rest) {
                     Ok(a) => {
                         info!("script: {item}");
-                        let _ = tx.send(Cmd::Action(a));
-                        wake();
+                        send(Cmd::Action(a));
                     }
                     Err(e) => warn!("script: {e}"),
                 },

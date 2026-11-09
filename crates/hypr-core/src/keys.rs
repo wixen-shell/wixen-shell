@@ -7,6 +7,53 @@ pub const MOD_SHIFT: u8 = 2;
 pub const MOD_CTRL: u8 = 4;
 pub const MOD_ALT: u8 = 8;
 
+/// Pseudo key codes for the mouse wheel (`mouse_down` / `mouse_up` in Hyprland binds).
+pub const VK_WHEEL_DOWN: u32 = 0x1_0001;
+pub const VK_WHEEL_UP: u32 = 0x1_0002;
+
+/// Hyprland/evdev button codes used by `bindm = MODS, mouse:272, movewindow`.
+pub const BTN_LEFT: u32 = 272;
+pub const BTN_RIGHT: u32 = 273;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseAction {
+    Move,
+    Resize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MouseBind {
+    pub mods: u8,
+    pub button: u32,
+    pub action: MouseAction,
+}
+
+impl MouseBind {
+    /// `key` like `mouse:272`, `dispatcher` `movewindow` / `resizewindow`.
+    pub fn new(mods: u8, key: &str, dispatcher: &str) -> Result<Self, String> {
+        let button = key
+            .trim()
+            .strip_prefix("mouse:")
+            .and_then(|b| b.parse().ok())
+            .filter(|b| *b == BTN_LEFT || *b == BTN_RIGHT)
+            .ok_or_else(|| format!("unsupported mouse button '{key}' (use mouse:272 or mouse:273)"))?;
+        let action = match dispatcher.trim() {
+            "movewindow" => MouseAction::Move,
+            "resizewindow" => MouseAction::Resize,
+            other => return Err(format!("bindm dispatcher must be movewindow or resizewindow, got '{other}'")),
+        };
+        Ok(Self { mods, button, action })
+    }
+}
+
+/// Hyprland's default `bindm`: SUPER + left drag moves, SUPER + right drag resizes.
+pub fn default_mouse_binds() -> Vec<MouseBind> {
+    vec![
+        MouseBind::new(MOD_SUPER, "mouse:272", "movewindow").expect("default bindm"),
+        MouseBind::new(MOD_SUPER, "mouse:273", "resizewindow").expect("default bindm"),
+    ]
+}
+
 /// Parse `SUPER SHIFT`, `SUPER_SHIFT`, `$mainMod CTRL` (after variable expansion).
 pub fn parse_mods(s: &str) -> Result<u8, String> {
     let mut m = 0;
@@ -40,6 +87,8 @@ pub fn vk_from_name(name: &str) -> Option<u32> {
         }
     }
     Some(match lower.as_str() {
+        "mouse_down" => VK_WHEEL_DOWN,
+        "mouse_up" => VK_WHEEL_UP,
         "return" | "enter" => 0x0D,
         "space" => 0x20,
         "tab" => 0x09,
@@ -110,8 +159,13 @@ pub fn default_binds() -> Vec<Bind> {
         (ss, "up", "movewindow", "u"),
         (ss, "down", "movewindow", "d"),
         (s, "tab", "cyclenext", ""),
-        (s, "next", "workspace", "e+1"),
-        (s, "prior", "workspace", "e-1"),
+        // Per-monitor workspace channel: wheel / PageDown = next, wheel up / PageUp = previous.
+        (s, "mouse_down", "workspace", "m+1"),
+        (s, "mouse_up", "workspace", "m-1"),
+        (s, "next", "workspace", "m+1"),
+        (s, "prior", "workspace", "m-1"),
+        (ss, "next", "movetoworkspace", "m+1"),
+        (ss, "prior", "movetoworkspace", "m-1"),
     ]
     .iter()
     .map(|(m, k, d, a)| Bind::new(*m, k, d, a).expect("default bind"))
@@ -144,6 +198,9 @@ mod tests {
         assert_eq!(vk_from_name("Return"), Some(0x0D));
         assert_eq!(vk_from_name("F12"), Some(0x7B));
         assert_eq!(vk_from_name("nope"), None);
+        assert_eq!(vk_from_name("mouse_down"), Some(VK_WHEEL_DOWN));
+        assert_eq!(MouseBind::new(MOD_SUPER, "mouse:273", "resizewindow").unwrap().action, MouseAction::Resize);
+        assert!(MouseBind::new(MOD_SUPER, "mouse:999", "movewindow").is_err());
     }
 
     #[test]

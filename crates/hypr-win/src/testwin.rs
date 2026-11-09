@@ -92,8 +92,9 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
         for i in 0..n {
             let title: Vec<u16> = format!("hyprwin test {i}\0").encode_utf16().collect();
             let off = 40 * i as i32;
+            // Topmost so test snapshots are not hidden behind the user's own windows.
             if let Ok(h) = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
+                WS_EX_TOPMOST,
                 w!("HyprwinTestWin"),
                 windows::core::PCWSTR(title.as_ptr()),
                 WS_OVERLAPPEDWINDOW | WS_VISIBLE,
