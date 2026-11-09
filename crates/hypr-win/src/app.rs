@@ -112,11 +112,13 @@ struct App {
     /// Last workspace switch: right after it, Windows re-activating a now-hidden window (e.g. when
     /// a launcher process exits) must not switch back.
     ws_switched_at: Option<Instant>,
+    /// Last foreground window (any window), to recognise Windows' fallback activations.
+    last_fg: Option<Win>,
     /// Newly opened windows: they pop in on the next layout.
     opening: HashSet<Win>,
     /// Windows playing their close animation (no longer managed).
     closing: HashSet<Win>,
-    /// Extra animated items for the next pply (close animation).
+    /// Extra animated items for the next `apply` (close animation).
     extra_moves: Vec<Move>,
     /// Current DWM border colour of each window, and running colour fades.
     border_colors: HashMap<Win, u32>,
@@ -191,6 +193,7 @@ pub fn run(o: Opts) -> Result<()> {
         hover_pending: None,
         hover_timer: 0,
         ws_switched_at: None,
+        last_fg: None,
         opening: HashSet::new(),
         closing: HashSet::new(),
         extra_moves: Vec::new(),
@@ -736,10 +739,13 @@ impl App {
                 let hidden_ws = self.wm.windows.get(&id).is_some_and(|s| !self.wm.is_ws_visible(s.ws));
                 // Windows activates the next window *before* reporting the close/minimize, so also
                 // look at whether the window we had focused just went away.
-                let prev_gone = self.wm.focused.filter(|f| *f != id).is_some_and(|f| {
-                    let p = Win::from_id(f);
-                    !p.exists() || !p.is_visible() || p.is_minimized()
-                });
+                let gone = |p: Win| !p.exists() || !p.is_visible() || p.is_minimized();
+                let prev_gone = self.wm.focused.filter(|f| *f != id).is_some_and(|f| gone(Win::from_id(f)))
+                    // Any previous foreground window, managed or not: a launcher (Flow Launcher,
+                    // PowerToys Run...) hiding itself makes Windows activate "the next window".
+                    // The Alt+Tab switcher also hides itself, but there the choice is the user's.
+                    || self.last_fg.filter(|p| *p != w).is_some_and(|p| gone(p) && !is_task_switcher(&p.class()));
+                self.last_fg = Some(w);
                 // A window sent to another workspace by a `silent` rule activates itself on open.
                 let was_silent = self.silent_new.remove(&w);
                 let just_switched = self.ws_switched_at.is_some_and(|t| t.elapsed() < FALLBACK_ACTIVATION);
@@ -1071,6 +1077,14 @@ impl App {
         }
         let Some(t) = self.hover_target(x, y) else {
             self.hover_pending = None;
+            // Over an empty area: that monitor becomes the focused one anyway (Hyprland), so a
+            // window opened now (launcher, Win+E...) lands where the mouse is.
+            if let Some(m) = self.wm.monitors.iter().position(|m| m.full.contains(x, y)) {
+                if m != self.wm.focused_monitor {
+                    debug!("follow_mouse: focused monitor -> {m}");
+                    self.wm.focused_monitor = m;
+                }
+            }
             return;
         };
         if self.wm.focused == Some(t.id()) && win::foreground() == Some(t) {
@@ -1317,6 +1331,11 @@ impl App {
     }
 }
 
+/// Windows' task switchers (Alt+Tab, Win+Tab): activating a hidden window from them is a real choice.
+fn is_task_switcher(class: &str) -> bool {
+    matches!(class, "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "TaskSwitcherWnd" | "ForegroundStaging")
+}
+
 /// Scale factor of a `popin N%` animation style (default 80 %).
 fn popin_scale(spec: &AnimSpec) -> f64 {
     match spec.style {
@@ -1374,6 +1393,10 @@ fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'stati
                     }
                 }
                 "fg" => info!("foreground: {:?}", win::foreground().map(|w| (w.class(), w.title()))),
+                "launcher" => {
+                    info!("script: {item}");
+                    testwin::launcher(rest.trim() != "hide");
+                }
                 "spawnwin" => {
                     info!("script: {item}");
                     testwin::spawn_one();

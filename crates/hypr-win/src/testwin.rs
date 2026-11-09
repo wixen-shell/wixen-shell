@@ -20,6 +20,18 @@ use crate::win::Win;
 static HEAVY: AtomicBool = AtomicBool::new(false);
 static TEST_TID: AtomicU32 = AtomicU32::new(0);
 const WM_SPAWN: u32 = WM_APP + 1;
+const WM_LAUNCHER: u32 = WM_APP + 2;
+
+/// Show (true) or hide (false) a fake launcher popup, like Flow Launcher (unmanaged, takes
+/// the focus, then hides itself).
+pub fn launcher(show: bool) {
+    let tid = TEST_TID.load(Ordering::Relaxed);
+    if tid != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_LAUNCHER, WPARAM(show as usize), LPARAM(0));
+        }
+    }
+}
 
 /// Ask the test thread to open one more test window (exercises the open animation).
 pub fn spawn_one() {
@@ -130,8 +142,35 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
         TEST_TID.store(GetCurrentThreadId(), Ordering::Relaxed);
         let _ = tx.send((GetCurrentThreadId(), hs.clone()));
         let mut next = n;
+        let mut launcher_win: Option<HWND> = None;
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if msg.message == WM_LAUNCHER {
+                let h = *launcher_win.get_or_insert_with(|| {
+                    CreateWindowExW(
+                        WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                        w!("HyprwinTestWin"),
+                        w!("fake launcher"),
+                        WS_POPUP,
+                        area.x + area.w / 2 - 300,
+                        area.y + 200,
+                        600,
+                        60,
+                        None,
+                        None,
+                        Some(hinst.into()),
+                        None,
+                    )
+                    .unwrap_or_default()
+                });
+                if msg.wParam.0 != 0 {
+                    let _ = ShowWindow(h, SW_SHOW);
+                    crate::win::focus_window(crate::win::Win::from_hwnd(h));
+                } else {
+                    let _ = ShowWindow(h, SW_HIDE);
+                }
+                continue;
+            }
             if msg.message == WM_SPAWN {
                 hs.extend(create(next));
                 next += 1;
