@@ -25,7 +25,7 @@ use crate::input::InputEvent;
 use crate::monitor::{self, Monitor};
 use crate::notify;
 use crate::win::{self, BorderColor, Win};
-use crate::{capture, conf, dim, events, input, recovery, testwin};
+use crate::{capture, conf, dim, events, input, ipc, recovery, testwin, tray};
 
 pub struct Opts {
     /// Spawn N synthetic windows and manage only those.
@@ -43,6 +43,8 @@ pub enum Cmd {
     Action(Action),
     Input(InputEvent),
     Quit,
+    /// A hyprctl request (answered on its reply channel).
+    Ipc(ipc::Request),
     /// Test only: pretend only these monitors (indexes at startup) exist; None = the real ones.
     SimMonitors(Option<Vec<usize>>),
     /// Test only: like EVENT_SYSTEM_MOVESIZESTART on test window N.
@@ -136,6 +138,21 @@ fn waker(tid: u32) -> impl Fn() + Send + Sync + Clone {
 }
 
 pub fn run(o: Opts) -> Result<()> {
+    // One hyprwin per session (test runs excepted).
+    let _instance = if o.test == 0 {
+        match single_instance() {
+            Some(h) => Some(h),
+            None => {
+                warn!("hyprwin is already running");
+                unsafe {
+                    MessageBoxW(None, windows::core::w!("hyprwin est déjà lancé (icône dans la zone de notification)."), windows::core::w!("hyprwin"), MB_OK | MB_ICONINFORMATION);
+                }
+                return Ok(());
+            }
+        }
+    } else {
+        None
+    };
     recovery::install();
     let mons = monitor::enumerate();
     if mons.is_empty() {
@@ -157,6 +174,15 @@ pub fn run(o: Opts) -> Result<()> {
             wake();
         })?;
         info!("binds active (Win+M to exit)");
+    }
+    {
+        // hyprctl socket (a separate pipe for test runs, so they never talk to the real session).
+        let (tx, wake) = (tx.clone(), wake.clone());
+        let pipe = if o.test > 0 { ipc::PIPE_TEST } else { ipc::PIPE };
+        ipc::start(pipe, move |r| {
+            let _ = tx.send(Cmd::Ipc(r));
+            wake();
+        });
     }
     if let Some(s) = o.script.clone() {
         let all = mons.iter().skip(1).fold(mons[0].rect, |a, m| {
@@ -210,6 +236,8 @@ pub fn run(o: Opts) -> Result<()> {
         SetTimer(None, 0, 500, None);
     }
     let _hooks = events::install();
+    // No tray icon for test runs.
+    let _tray = if o.test == 0 || std::env::var_os("HYPRWIN_TEST_TRAY").is_some() { tray::Tray::create() } else { None };
     app.startup();
     app.run_loop(&rx);
     app.shutdown();
@@ -322,6 +350,137 @@ impl App {
             }
             self.border_focus = self.wm.focused.map(Win::from_id);
             self.apply(true);
+        }
+    }
+
+    // ── hyprctl ──────────────────────────────────────────────────────────────────────────────
+
+    fn client_json(&self, id: u64) -> serde_json::Value {
+        let w = Win::from_id(id);
+        let Some(s) = self.wm.windows.get(&id) else { return serde_json::json!({}) };
+        let pos = self.wm.ws_position(s.ws);
+        let r = self.wm.last_rect(id).unwrap_or_else(|| w.frame_rect());
+        let exe = w.exe();
+        let class = exe.strip_suffix(".exe").or_else(|| exe.strip_suffix(".EXE")).unwrap_or(&exe).to_string();
+        let fullscreen = self.wm.workspaces.get(&s.ws).and_then(|x| x.fullscreen).is_some_and(|(f, _)| f == id);
+        serde_json::json!({
+            "address": format!("0x{id:x}"),
+            "class": class,
+            "title": w.title(),
+            "wclass": w.class(),
+            "pid": w.pid(),
+            "monitor": pos.map(|p| p.0),
+            "workspace": { "id": s.ws, "name": pos.map(|p| p.1.to_string()) },
+            "floating": s.floating,
+            "fullscreen": fullscreen,
+            "minimized": s.minimized,
+            "hidden": !self.wm.is_ws_visible(s.ws),
+            "at": [r.x, r.y],
+            "size": [r.w, r.h],
+            "focused": self.wm.focused == Some(id),
+        })
+    }
+
+    fn workspace_json(&self, ws: i32) -> serde_json::Value {
+        let pos = self.wm.ws_position(ws);
+        let windows = self.wm.windows.values().filter(|s| s.ws == ws).count();
+        serde_json::json!({
+            "id": ws,
+            "name": pos.map(|p| p.1.to_string()),
+            "monitor": pos.map(|p| p.0),
+            "monitorName": pos.and_then(|p| self.mons.get(p.0)).map(|m| m.device.clone()),
+            "windows": windows,
+            "active": self.wm.is_ws_visible(ws),
+        })
+    }
+
+    fn monitor_json(&self, i: usize) -> serde_json::Value {
+        let (Some(st), Some(m)) = (self.wm.monitors.get(i), self.mons.get(i)) else { return serde_json::json!({}) };
+        let pos = self.wm.ws_position(st.active_ws);
+        serde_json::json!({
+            "id": i,
+            "name": m.device,
+            "description": m.key,
+            "x": m.rect.x, "y": m.rect.y, "width": m.rect.w, "height": m.rect.h,
+            "workArea": [m.work.x, m.work.y, m.work.w, m.work.h],
+            "refreshRate": m.refresh_hz,
+            "scale": m.dpi as f64 / 96.0,
+            "primary": m.primary,
+            "focused": self.wm.focused_monitor == i,
+            "activeWorkspace": { "id": st.active_ws, "name": pos.map(|p| p.1.to_string()) },
+            "workspaces": st.channel.len(),
+        })
+    }
+
+    /// Answer a hyprctl request: `[j/]command args` (j/ = JSON output).
+    fn ipc_answer(&mut self, text: &str) -> String {
+        let (json, rest) = match text.strip_prefix("j/") {
+            Some(r) => (true, r),
+            None => (false, text.trim_start_matches('/')),
+        };
+        let (cmd, args) = rest.split_once(' ').map(|(a, b)| (a, b.trim())).unwrap_or((rest, ""));
+        debug!("hyprctl: {text}");
+        let value = match cmd {
+            "dispatch" => {
+                let (d, a) = args.split_once(' ').unwrap_or((args, ""));
+                return match actions::parse(d, a) {
+                    Ok(act) => {
+                        self.dispatch(act, None);
+                        "ok".into()
+                    }
+                    Err(e) => format!("error: {e}"),
+                };
+            }
+            "reload" => {
+                self.load_config(false);
+                return "ok".into();
+            }
+            "version" => serde_json::json!({ "name": "hyprwin", "version": env!("CARGO_PKG_VERSION") }),
+            "clients" => {
+                let mut ids: Vec<u64> = self.wm.windows.keys().copied().collect();
+                ids.sort();
+                serde_json::Value::Array(ids.into_iter().map(|id| self.client_json(id)).collect())
+            }
+            "activewindow" => self.wm.focused.map(|f| self.client_json(f)).unwrap_or_else(|| serde_json::json!({})),
+            "workspaces" => serde_json::Value::Array(
+                self.wm.monitors.iter().flat_map(|m| m.channel.clone()).map(|ws| self.workspace_json(ws)).collect(),
+            ),
+            "activeworkspace" => self.workspace_json(self.wm.current_ws()),
+            "monitors" => serde_json::Value::Array((0..self.wm.monitors.len()).map(|i| self.monitor_json(i)).collect()),
+            _ => {
+                return format!(
+                    "error: unknown request '{cmd}' (dispatch, reload, clients, activewindow, workspaces, \
+                     activeworkspace, monitors, version)"
+                )
+            }
+        };
+        if json {
+            serde_json::to_string_pretty(&value).unwrap_or_default()
+        } else {
+            text_format(&value)
+        }
+    }
+
+    // ── Tray ─────────────────────────────────────────────────────────────────────────────────
+
+    fn on_tray(&mut self, t: tray::TrayCmd) {
+        let config = self.config_path.clone().unwrap_or_else(conf::default_path);
+        match t {
+            tray::TrayCmd::Reload => self.load_config(false),
+            tray::TrayCmd::OpenConfig => tray::open_file(&config),
+            tray::TrayCmd::OpenLog => tray::open_file(&config.with_file_name("hyprwin.log")),
+            tray::TrayCmd::ToggleAutostart => {
+                let on = !tray::autostart_enabled();
+                match tray::set_autostart(on) {
+                    Ok(()) => {
+                        let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
+                        let msg = if on { "hyprwin démarrera avec Windows" } else { "démarrage automatique désactivé" };
+                        notify::show(&[format!("hyprwin: {msg}")], notify::Kind::Info, area, 3);
+                    }
+                    Err(e) => warn!("autostart: {e:#}"),
+                }
+            }
+            tray::TrayCmd::Quit => self.exit = true,
         }
     }
 
@@ -657,6 +816,9 @@ impl App {
             for (ev, w) in events::drain() {
                 self.on_event(ev, w);
             }
+            for t in tray::drain() {
+                self.on_tray(t);
+            }
             // Mouse moves arrive at the mouse's polling rate: only the latest one matters.
             let mut mouse_move = None;
             let mut hover = None;
@@ -727,6 +889,10 @@ impl App {
                 }
             }
             Cmd::Quit => self.exit = true,
+            Cmd::Ipc(r) => {
+                let answer = self.ipc_answer(&r.text);
+                let _ = r.reply.send(answer);
+            }
             Cmd::SimMonitors(keep) => {
                 let mons = match keep {
                     Some(k) => {
@@ -1428,6 +1594,38 @@ fn is_shell_activator(class: &str) -> bool {
             | "NotifyIconOverflowWindow"
             | "TopLevelWindowForOverflowXamlIsland"
     )
+}
+
+/// Named mutex owned for the whole session; None if another hyprwin already owns it.
+fn single_instance() -> Option<windows::Win32::Foundation::HANDLE> {
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+    unsafe {
+        let h = CreateMutexW(None, true, windows::core::w!("Local\\hyprwin-instance")).ok()?;
+        (GetLastError() != ERROR_ALREADY_EXISTS).then_some(h)
+    }
+}
+
+/// Human-readable hyprctl output: one `key: value` block per object.
+fn text_format(v: &serde_json::Value) -> String {
+    use serde_json::Value;
+    match v {
+        Value::Array(items) => items.iter().map(text_format).collect::<Vec<_>>().join("\n\n"),
+        Value::Object(map) => map
+            .iter()
+            .map(|(k, v)| match v {
+                Value::String(s) => format!("{k}: {s}"),
+                Value::Null => format!("{k}: -"),
+                Value::Object(o) if o.contains_key("id") => {
+                    let name = o.get("name").and_then(|n| n.as_str()).unwrap_or("-");
+                    format!("{k}: {} ({name})", o["id"])
+                }
+                other => format!("{k}: {other}"),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => other.to_string(),
+    }
 }
 
 /// Scale factor of a `popin N%` animation style (default 80 %).

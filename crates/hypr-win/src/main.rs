@@ -1,3 +1,6 @@
+// No console window when started with Windows; a console is re-attached when run from a terminal.
+#![windows_subsystem = "windows"]
+
 mod app;
 mod capture;
 mod compositor;
@@ -5,11 +8,13 @@ mod conf;
 mod dim;
 mod events;
 mod input;
+mod ipc;
 mod monitor;
 mod notify;
 mod proto;
 mod recovery;
 mod testwin;
+mod tray;
 mod win;
 
 use anyhow::{bail, Result};
@@ -27,6 +32,32 @@ const USAGE: &str = "usage:
 
   hyprwin proto [--spawn N] [--heavy] [--bench N] [--snap FILE.bmp] [--speed DS]
       M1 compositor prototype / benchmark";
+
+/// GUI-subsystem binary: when launched from a terminal (no redirected handles), print there.
+fn attach_parent_console() {
+    use windows::core::w;
+    use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
+    use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+    use windows::Win32::System::Console::{AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE};
+    unsafe {
+        let redirected = GetStdHandle(STD_ERROR_HANDLE).is_ok_and(|h| !h.is_invalid() && !h.0.is_null());
+        if redirected || AttachConsole(ATTACH_PARENT_PROCESS).is_err() {
+            return;
+        }
+        if let Ok(h) = CreateFileW(
+            w!("CONOUT$"),
+            (GENERIC_READ | GENERIC_WRITE).0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            None,
+        ) {
+            let _ = SetStdHandle(STD_OUTPUT_HANDLE, h);
+            let _ = SetStdHandle(STD_ERROR_HANDLE, h);
+        }
+    }
+}
 
 /// Console (RUST_LOG, default info) + a detailed log file `%APPDATA%\hyprwin\hyprwin.log`
 /// (debug, recreated at each start) to diagnose issues after the fact.
@@ -54,6 +85,7 @@ fn parse_f64(v: Option<&String>) -> Result<f64> {
 }
 
 fn main() -> Result<()> {
+    attach_parent_console();
     init_logging();
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
