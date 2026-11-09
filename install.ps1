@@ -34,7 +34,11 @@ function Stop-Hyprwin {
     if (-not (Get-Process hyprwin -ErrorAction SilentlyContinue)) { return }
     Write-Host 'Stopping the running hyprwin...'
     $ctl = @("$dest\hyprctl.exe", "$repo\target\release\hyprctl.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if ($ctl) { & $ctl dispatch exit | Out-Null }
+    if ($ctl) {
+        $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        & $ctl dispatch exit 2>&1 | Out-Null
+        $ErrorActionPreference = $eap
+    }
     for ($i = 0; $i -lt 50 -and (Get-Process hyprwin -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
     if (Get-Process hyprwin -ErrorAction SilentlyContinue) {
         # Last resort; the next start rescues windows left off-screen.
@@ -66,8 +70,12 @@ if (-not $NoBuild) {
     try {
         $cargo = Get-Command cargo -ErrorAction SilentlyContinue
         if (-not $cargo) { $cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe' }
-        & $cargo build --release
-        if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+        # cargo reports progress on stderr: not an error for PowerShell.
+        $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        & $cargo build --release 2>&1 | ForEach-Object { "$_" }
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = $eap
+        if ($code -ne 0) { throw 'cargo build failed' }
     } finally { Pop-Location }
 }
 
