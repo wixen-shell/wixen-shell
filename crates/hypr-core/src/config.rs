@@ -140,6 +140,14 @@ pub struct Config {
     pub preserve_split: bool,
     pub split_width_multiplier: f64,
     pub disable_windows_snap: bool,
+    /// `input:follow_mouse = 1`: the window under the cursor gets the focus.
+    pub follow_mouse: bool,
+    /// `hyprwin:follow_mouse_delay` (ms) before focusing the hovered window.
+    pub follow_mouse_delay_ms: u32,
+    /// `hyprwin:disable_windows_focus_tracking`: turn off Windows' own (slow) "activate on hover".
+    pub disable_windows_focus_tracking: bool,
+    /// `hyprwin:drag_size`: size of a tiled window while dragged with the mouse bind.
+    pub drag_size: (Dim, Dim),
     pub binds: Vec<Bind>,
     pub mouse_binds: Vec<MouseBind>,
     pub rules: Vec<WindowRule>,
@@ -164,6 +172,11 @@ impl Default for Config {
             preserve_split: true,
             split_width_multiplier: 1.0,
             disable_windows_snap: true,
+            // Hyprland's default.
+            follow_mouse: true,
+            follow_mouse_delay_ms: 0,
+            disable_windows_focus_tracking: true,
+            drag_size: (Dim::Pct(40.0), Dim::Pct(40.0)),
             binds: Vec::new(),
             mouse_binds: Vec::new(),
             rules: Vec::new(),
@@ -480,6 +493,23 @@ impl Parser<'_> {
                 _ => self.error(format!("{key}: expected a positive number, got '{v}'")),
             },
             "hyprwin:disable_windows_snap" => self.cfg.disable_windows_snap = boolean!(),
+            "input:follow_mouse" => match int!() {
+                0 => self.cfg.follow_mouse = false,
+                1 => self.cfg.follow_mouse = true,
+                n => {
+                    self.cfg.follow_mouse = false;
+                    self.ignored(format!("follow_mouse = {n} is not supported (only 0 or 1), using 0"));
+                }
+            },
+            "hyprwin:follow_mouse_delay" => self.cfg.follow_mouse_delay_ms = int!().clamp(0, 5000) as u32,
+            "hyprwin:disable_windows_focus_tracking" => self.cfg.disable_windows_focus_tracking = boolean!(),
+            "hyprwin:drag_size" => {
+                let mut it = v.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty());
+                match (it.next().and_then(Dim::parse), it.next().and_then(Dim::parse)) {
+                    (Some(a), Some(b)) => self.cfg.drag_size = (a, b),
+                    _ => self.error(format!("{key}: expected 'W H' in px or %, got '{v}'")),
+                }
+            }
             "exec-once" => self.cfg.exec_once.push(v.to_string()),
             "exec" => self.cfg.exec.push(v.to_string()),
             "source" => self.source(v),
@@ -783,6 +813,13 @@ mod tests {
         assert!((r.config.move_anim.duration_ms - 479.0).abs() < 1e-6);
         assert_eq!(r.config.active_border, Some(0x33ccff));
         assert_eq!(r.config.corners, Some(Corners::Round));
+        assert!(r.config.follow_mouse);
+        assert_eq!(r.config.drag_size, (Dim::Pct(40.0), Dim::Pct(40.0)));
+        let r = p("input:follow_mouse = 0\nhyprwin:drag_size = 800 500\nhyprwin:follow_mouse_delay = 40\n");
+        assert!(r.diags.is_empty());
+        assert!(!r.config.follow_mouse);
+        assert_eq!(r.config.drag_size, (Dim::Px(800), Dim::Px(500)));
+        assert_eq!(r.config.follow_mouse_delay_ms, 40);
     }
 
     #[test]

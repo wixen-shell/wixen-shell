@@ -28,6 +28,9 @@ pub struct Animator {
     pub spec: AnimSpec,
     /// Window dragged by the user: drawn at its real, current position every frame.
     pub live: Option<Win>,
+    /// Where the live window was drawn when it was grabbed: it morphs from there to its real
+    /// rect over one animation (shrink on grab), while following the cursor.
+    pub live_from: Option<(Rect, Instant)>,
     start: Instant,
     active: bool,
 }
@@ -40,6 +43,7 @@ impl Animator {
             items: HashMap::new(),
             spec,
             live: None,
+            live_from: None,
             start: Instant::now(),
             active: false,
         };
@@ -151,7 +155,18 @@ impl Animator {
             }
             for (j, (w, r)) in self.scenes[i].iter().enumerate() {
                 let rect = if self.live == Some(*w) {
-                    w.window_rect()
+                    let real = w.window_rect();
+                    match self.live_from {
+                        Some((from, t0)) => {
+                            let (le, ldone) = self.spec.progress(t0.elapsed().as_secs_f64() * 1000.0);
+                            if ldone {
+                                real
+                            } else {
+                                Rect::lerp(&from, &real, le)
+                            }
+                        }
+                        None => real,
+                    }
                 } else {
                     self.items.get(w).map(|(f, t)| Rect::lerp(f, t, e)).unwrap_or(*r)
                 };

@@ -9,7 +9,8 @@ use hypr_core::geom::Rect;
 use windows::core::BOOL;
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SystemParametersInfoW, SPI_GETWINARRANGING, SPI_SETWINARRANGING, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SystemParametersInfoW, SPI_GETACTIVEWINDOWTRACKING, SPI_GETWINARRANGING, SPI_SETACTIVEWINDOWTRACKING,
+    SPI_SETWINARRANGING, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
 };
 
 use crate::monitor::Monitor;
@@ -46,6 +47,49 @@ pub fn disable_snap() {
         *SNAP_ORIG.lock().unwrap() = Some(true);
         set_snap(false);
         tracing::info!("Windows Snap disabled while hyprwin runs");
+    }
+}
+
+/// Original Windows "activate window on hover" setting, if we changed it.
+static TRACKING_ORIG: Mutex<Option<bool>> = Mutex::new(None);
+
+fn set_tracking(on: bool) {
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_SETACTIVEWINDOWTRACKING,
+            0,
+            Some(on as usize as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+}
+
+/// Turn off Windows' own focus-follows-mouse for this session (hyprwin does it faster).
+pub fn disable_focus_tracking() {
+    let mut cur = BOOL(0);
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETACTIVEWINDOWTRACKING,
+            0,
+            Some(&mut cur as *mut _ as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    }
+    .is_ok();
+    if ok && cur.as_bool() && TRACKING_ORIG.lock().unwrap().is_none() {
+        *TRACKING_ORIG.lock().unwrap() = Some(true);
+        set_tracking(false);
+        tracing::info!("Windows focus tracking disabled while hyprwin runs");
+    }
+}
+
+pub fn restore_focus_tracking() {
+    let orig = match TRACKING_ORIG.lock() {
+        Ok(mut g) => g.take(),
+        Err(p) => p.into_inner().take(),
+    };
+    if let Some(on) = orig {
+        set_tracking(on);
     }
 }
 
@@ -90,6 +134,7 @@ pub fn unpark(w: Win) {
 /// Put every parked window back where it was before being parked, and restore Snap.
 pub fn restore_all() {
     restore_snap();
+    restore_focus_tracking();
     restore_decorations();
     let items: Vec<(Win, Rect)> = match PARKED.lock() {
         Ok(mut g) => g.take().map(|m| m.into_iter().collect()).unwrap_or_default(),

@@ -4,6 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use anyhow::{anyhow, Result};
@@ -27,6 +28,8 @@ pub enum InputEvent {
     MouseDown(MouseAction, i32, i32),
     MouseMove(i32, i32),
     MouseUp(i32, i32),
+    /// Cursor moved with no button held (focus follows mouse).
+    Hover(i32, i32),
 }
 
 type Sink = Box<dyn Fn(InputEvent) + Send + Sync>;
@@ -34,6 +37,12 @@ type Sink = Box<dyn Fn(InputEvent) + Send + Sync>;
 static BINDS: Mutex<Vec<Bind>> = Mutex::new(Vec::new());
 static MOUSE_BINDS: Mutex<Vec<MouseBind>> = Mutex::new(Vec::new());
 static SINK: OnceLock<Sink> = OnceLock::new();
+/// Emit Hover events (input:follow_mouse).
+static FOLLOW: AtomicBool = AtomicBool::new(false);
+
+pub fn set_follow(on: bool) {
+    FOLLOW.store(on, Ordering::Relaxed);
+}
 
 const VK_LWIN: u32 = 0x5B;
 const VK_RWIN: u32 = 0x5C;
@@ -48,6 +57,8 @@ thread_local! {
     static HELD: RefCell<HashSet<u32>> = RefCell::new(HashSet::new());
     /// Mouse button currently grabbed by a bindm.
     static GRAB: Cell<Option<u32>> = const { Cell::new(None) };
+    /// Mouse buttons currently held (no focus changes while dragging/selecting).
+    static BUTTONS: Cell<u8> = const { Cell::new(0) };
 }
 
 pub fn set_binds(b: Vec<Bind>, m: Vec<MouseBind>) {
@@ -166,10 +177,15 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_MOUSEMOVE => {
             if GRAB.with(|g| g.get()).is_some() {
                 emit(InputEvent::MouseMove(x, y));
+            } else if BUTTONS.with(|b| b.get()) == 0 && FOLLOW.load(Ordering::Relaxed) {
+                emit(InputEvent::Hover(x, y));
             }
         }
+        WM_MBUTTONDOWN | WM_XBUTTONDOWN => BUTTONS.with(|b| b.set(b.get() | 4)),
+        WM_MBUTTONUP | WM_XBUTTONUP => BUTTONS.with(|b| b.set(b.get() & !4)),
         m @ (WM_LBUTTONDOWN | WM_RBUTTONDOWN) => {
             let button = if m == WM_LBUTTONDOWN { BTN_LEFT } else { BTN_RIGHT };
+            BUTTONS.with(|b| b.set(b.get() | if m == WM_LBUTTONDOWN { 1 } else { 2 }));
             let mods = current_mods();
             if mods != 0 && GRAB.with(|g| g.get()).is_none() {
                 let found = MOUSE_BINDS
@@ -186,6 +202,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
         }
         m @ (WM_LBUTTONUP | WM_RBUTTONUP) => {
             let button = if m == WM_LBUTTONUP { BTN_LEFT } else { BTN_RIGHT };
+            BUTTONS.with(|b| b.set(b.get() & !if m == WM_LBUTTONUP { 1 } else { 2 }));
             if GRAB.with(|g| g.get()) == Some(button) {
                 GRAB.with(|g| g.set(None));
                 emit(InputEvent::MouseUp(x, y));

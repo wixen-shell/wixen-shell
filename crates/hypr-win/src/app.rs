@@ -106,6 +106,9 @@ struct App {
     /// When a managed window was last closed/hidden/minimized: Windows then activates "the next
     /// window" on its own, possibly a parked one, which must not switch workspaces.
     focus_lost_at: Option<std::time::Instant>,
+    /// Hovered window waiting for `follow_mouse_delay` before getting the focus.
+    hover_pending: Option<(Win, Instant)>,
+    hover_timer: usize,
 }
 
 /// Window after a close/minimize during which a foreground change is Windows' own fallback.
@@ -172,6 +175,8 @@ pub fn run(o: Opts) -> Result<()> {
         drag: None,
         slides: Vec::new(),
         focus_lost_at: None,
+        hover_pending: None,
+        hover_timer: 0,
     };
     app.load_config(true);
     unsafe {
@@ -260,8 +265,14 @@ impl App {
         self.anim.spec = cfg.move_anim;
         if self.keys {
             input::set_binds(cfg.binds.clone(), cfg.mouse_binds.clone());
+            input::set_follow(cfg.follow_mouse);
         }
         if !self.only_test {
+            if cfg.follow_mouse && cfg.disable_windows_focus_tracking {
+                recovery::disable_focus_tracking();
+            } else {
+                recovery::restore_focus_tracking();
+            }
             if cfg.disable_windows_snap {
                 recovery::disable_snap();
             } else {
@@ -476,9 +487,11 @@ impl App {
             }
             // Mouse moves arrive at the mouse's polling rate: only the latest one matters.
             let mut mouse_move = None;
+            let mut hover = None;
             while let Ok(c) = rx.try_recv() {
                 match c {
                     Cmd::Input(InputEvent::MouseMove(x, y)) => mouse_move = Some((x, y)),
+                    Cmd::Input(InputEvent::Hover(x, y)) => hover = Some((x, y)),
                     other => {
                         if let Some(p) = mouse_move.take() {
                             self.on_mouse_move(p);
@@ -490,6 +503,10 @@ impl App {
             if let Some(p) = mouse_move {
                 self.on_mouse_move(p);
             }
+            if let Some(p) = hover {
+                self.on_hover(p);
+            }
+            self.check_hover_pending();
             self.check_config();
             if self.exit {
                 break;
@@ -505,6 +522,7 @@ impl App {
             Cmd::Input(InputEvent::MouseDown(act, x, y)) => self.on_mouse_down(act, x, y),
             Cmd::Input(InputEvent::MouseMove(x, y)) => self.on_mouse_move((x, y)),
             Cmd::Input(InputEvent::MouseUp(x, y)) => self.on_mouse_up((x, y)),
+            Cmd::Input(InputEvent::Hover(x, y)) => self.on_hover((x, y)),
             Cmd::Quit => self.exit = true,
             Cmd::SimDragStart(i) => {
                 if let Some(w) = self.test_window(i) {
@@ -556,6 +574,7 @@ impl App {
                 if self.drag.is_some_and(|d| d.win == w) {
                     self.drag = None;
                     self.anim.live = None;
+                self.anim.live_from = None;
                 }
                 if managed {
                     self.focus_lost_at = Some(std::time::Instant::now());
@@ -698,6 +717,7 @@ impl App {
         };
         self.drag = None;
         self.anim.live = None;
+                self.anim.live_from = None;
         if w.is_maximized() {
             unsafe {
                 let _ = ShowWindow(w.hwnd(), SW_RESTORE);
@@ -750,10 +770,28 @@ impl App {
         };
         match act {
             MouseAction::Move => {
-                self.drag = Some(d);
                 if !self.is_floating(w) {
+                    // Shrink to drag_size (never larger than the window), keeping the cursor at the
+                    // same relative spot, so it is easy to aim where to drop it.
+                    let wk = self.mons.get(self.wm.monitor_at(f)).map(|m| m.work).unwrap_or(f);
+                    let dw = self.cfg.drag_size.0.resolve(wk.w).clamp(MIN_W, f.w.max(MIN_W));
+                    let dh = self.cfg.drag_size.1.resolve(wk.h).clamp(MIN_H, f.h.max(MIN_H));
+                    let (rx, ry) = ((x - f.x) as f64 / f.w.max(1) as f64, (y - f.y) as f64 / f.h.max(1) as f64);
+                    let small = Rect::new(x - (rx * dw as f64) as i32, y - (ry * dh as f64) as i32, dw, dh);
+                    d.start = small;
+                    d.last = small;
+                    let (from, to) = (w.window_rect(), w.window_rect_for(small));
+                    self.anim.spec = self.cfg.move_anim;
                     self.anim.live = Some(w);
+                    self.anim.live_from = Some((from, Instant::now()));
+                    let shrink = vec![Move { win: w, from, to }];
+                    if let Err(e) = self.anim.start(shrink, &HashSet::new(), || win::set_window_rects(&[(w, to)], true)) {
+                        warn!("animation failed: {e:#}");
+                    }
+                    self.drag = Some(d);
                     fx.merge(self.wm.begin_move(id));
+                } else {
+                    self.drag = Some(d);
                 }
             }
             MouseAction::Resize => {
@@ -819,6 +857,7 @@ impl App {
         let Some(d) = self.drag.filter(|d| d.by_bind) else { return };
         self.drag = None;
         self.anim.live = None;
+                self.anim.live_from = None;
         let (w, id) = (d.win, d.win.id());
         let mut fx = if self.is_floating(w) {
             self.wm.drop_floating(id, w.frame_rect())
@@ -830,6 +869,104 @@ impl App {
         };
         debug!("bindm end {:?} mode={:?} at ({x},{y})", w, d.mode);
         fx.relayout = true;
+        self.handle(fx);
+    }
+
+    /// Topmost window under the cursor if it is a managed window on a shown workspace.
+    /// Uses only z-order and rects (no messages sent, so a hung app cannot block us).
+    fn hover_target(&self, x: i32, y: i32) -> Option<Win> {
+        for w in win::enum_windows() {
+            if self.overlays.contains(&w) || !w.is_visible() || w.is_minimized() || w.is_cloaked() {
+                continue;
+            }
+            // Click-through windows (our banner, other apps' overlays) are not "under" the cursor.
+            if w.ex_style().contains(WS_EX_TRANSPARENT) {
+                continue;
+            }
+            let managed = self.wm.windows.get(&w.id());
+            let r = if managed.is_some() { w.frame_rect() } else { w.window_rect() };
+            if !r.contains(x, y) {
+                continue;
+            }
+            // An unmanaged window on top (menu, taskbar, desktop, dialog) blocks.
+            return managed.filter(|s| self.wm.is_ws_visible(s.ws)).map(|_| w);
+        }
+        None
+    }
+
+    /// Never steal the focus from menus, dialogs, the Start menu or a window being moved.
+    fn may_steal_focus(&self) -> bool {
+        let Some(fg) = win::foreground() else { return true };
+        if self.wm.is_managed(fg.id()) || matches!(fg.class().as_str(), "Progman" | "WorkerW") {
+            return Self::not_in_menu(fg);
+        }
+        if fg.owner().is_some() || win::is_shell_class(&fg.class()) && fg.class() != "Shell_TrayWnd" {
+            return false;
+        }
+        Self::not_in_menu(fg)
+    }
+
+    fn not_in_menu(fg: Win) -> bool {
+        let mut gi = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        let tid = unsafe { GetWindowThreadProcessId(fg.hwnd(), None) };
+        if unsafe { GetGUIThreadInfo(tid, &mut gi) }.is_err() {
+            return true;
+        }
+        let busy = GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE | GUI_INMOVESIZE;
+        (gi.flags & busy).0 == 0
+    }
+
+    fn on_hover(&mut self, (x, y): (i32, i32)) {
+        if !self.cfg.follow_mouse || self.drag.is_some() {
+            return;
+        }
+        let Some(t) = self.hover_target(x, y) else {
+            self.hover_pending = None;
+            return;
+        };
+        if self.wm.focused == Some(t.id()) && win::foreground() == Some(t) {
+            self.hover_pending = None;
+            return;
+        }
+        if self.cfg.follow_mouse_delay_ms == 0 {
+            self.focus_hovered(t);
+        } else if self.hover_pending.map(|p| p.0) != Some(t) {
+            self.hover_pending = Some((t, Instant::now()));
+            unsafe {
+                if self.hover_timer != 0 {
+                    let _ = KillTimer(None, self.hover_timer);
+                }
+                self.hover_timer = SetTimer(None, 0, self.cfg.follow_mouse_delay_ms, None);
+            }
+        }
+    }
+
+    fn check_hover_pending(&mut self) {
+        let Some((t, since)) = self.hover_pending else { return };
+        if since.elapsed() < Duration::from_millis(self.cfg.follow_mouse_delay_ms as u64) {
+            return;
+        }
+        self.hover_pending = None;
+        unsafe {
+            if self.hover_timer != 0 {
+                let _ = KillTimer(None, self.hover_timer);
+                self.hover_timer = 0;
+            }
+        }
+        // Still under the cursor?
+        let (x, y) = win::cursor_pos();
+        if self.hover_target(x, y) == Some(t) || self.only_test {
+            self.focus_hovered(t);
+        }
+    }
+
+    fn focus_hovered(&mut self, t: Win) {
+        if self.drag.is_some() || !self.may_steal_focus() {
+            return;
+        }
+        debug!("follow_mouse: focus {:?} '{}'", t, t.title());
+        let fx = self.wm.on_focus(t.id());
+        win::focus_window(t);
         self.handle(fx);
     }
 
@@ -1022,6 +1159,10 @@ fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'stati
                     send(Cmd::Input(InputEvent::MouseDown(act, a[0], a[1])));
                 }
                 "mousemove" if a.len() == 2 => send(Cmd::Input(InputEvent::MouseMove(a[0], a[1]))),
+                "hover" if a.len() == 2 => {
+                    info!("script: {item}");
+                    send(Cmd::Input(InputEvent::Hover(a[0], a[1])));
+                }
                 "mouseup" if a.len() == 2 => {
                     info!("script: {item}");
                     send(Cmd::Input(InputEvent::MouseUp(a[0], a[1])));
