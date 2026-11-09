@@ -1048,6 +1048,24 @@ mod tests {
     }
 
     #[test]
+    fn workspace_with_only_minimized_windows_survives() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::new(10, 10, 10, 10), AddPlace::Focused);
+        wm.on_focus(1);
+        d(&mut wm, "workspace", "m+1");
+        wm.add_window(2, false, Rect::default(), AddPlace::Focused);
+        wm.on_focus(2);
+        let ws2 = wm.current_ws();
+        wm.set_minimized(2, true);
+        d(&mut wm, "workspace", "m-1");
+        assert!(wm.workspaces.contains_key(&ws2), "minimized windows keep their workspace alive");
+        assert_eq!(wm.monitors[0].channel.len(), 2);
+        // Restoring it brings it back into its own workspace's layout.
+        wm.set_minimized(2, false);
+        assert!(wm.workspaces[&ws2].tree.contains(2));
+    }
+
+    #[test]
     fn emptied_workspace_survives_until_left() {
         let mut wm = two_monitors();
         let pos = |wm: &Wm| wm.ws_position(wm.current_ws()).map(|p| (p.1, p.2));

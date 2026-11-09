@@ -130,6 +130,9 @@ struct App {
     last_bar_refresh: Instant,
     /// Live resize: last time the real windows were updated (throttled).
     last_live_commit: Instant,
+    /// Delayed passes putting floating windows back on top after an activation.
+    raise_at: Vec<Instant>,
+    raise_timer: usize,
     tabs_timer: usize,
     /// Monitor configuration polling (hotplug, resolution, DPI, taskbar), debounced.
     last_mon_check: Instant,
@@ -241,6 +244,8 @@ pub fn run(o: Opts) -> Result<()> {
         bars_allowed: o.test == 0 || std::env::var_os("HYPRWIN_TEST_BAR").is_some(),
         last_bar_refresh: Instant::now(),
         last_live_commit: Instant::now(),
+        raise_at: Vec::new(),
+        raise_timer: 0,
         tabs_timer: 0,
         last_mon_check: Instant::now(),
         pending_mons: None,
@@ -692,6 +697,32 @@ impl App {
     }
 
     /// Hyprland keeps floating (and fullscreen) windows above tiled ones.
+    fn schedule_raise(&mut self) {
+        let now = Instant::now();
+        self.raise_at = vec![now + Duration::from_millis(60), now + Duration::from_millis(250)];
+        if self.raise_timer == 0 {
+            self.raise_timer = unsafe { SetTimer(None, 0, 50, None) };
+        }
+    }
+
+    fn check_raises(&mut self) {
+        if self.raise_at.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let due = self.raise_at.iter().any(|t| *t <= now);
+        self.raise_at.retain(|t| *t > now);
+        if due {
+            self.raise_floating();
+        }
+        if self.raise_at.is_empty() && self.raise_timer != 0 {
+            unsafe {
+                let _ = KillTimer(None, self.raise_timer);
+            }
+            self.raise_timer = 0;
+        }
+    }
+
     fn raise_floating(&self) {
         let focused = self.wm.focused;
         for m in &self.wm.monitors {
@@ -905,6 +936,7 @@ impl App {
             }
             self.check_closing();
             self.check_pending_tabs();
+            self.check_raises();
         }
     }
 
@@ -1056,7 +1088,10 @@ impl App {
                 }
             }
             EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED => {
-                if managed && !self.parked.contains_key(&w) && !w.is_visible() || (managed && w.is_cloaked()) {
+                // Windows hides / cloaks some apps when they are minimized (UWP / XAML: Settings,
+                // Terminal, Explorer...): they still exist and stay on their workspace.
+                let minimized = w.is_minimized() || self.wm.windows.get(&id).is_some_and(|s| s.minimized);
+                if managed && !minimized && (!self.parked.contains_key(&w) && !w.is_visible() || w.is_cloaked()) {
                     let fx = self.wm.remove_window(id);
                     self.handle(fx);
                 }
@@ -1104,6 +1139,10 @@ impl App {
                 } else if managed {
                     let fx = self.wm.on_focus(id);
                     self.handle(fx);
+                    // Windows / the app may finish raising the activated window after this event:
+                    // put the floating windows back on top now and again a moment later.
+                    self.raise_floating();
+                    self.schedule_raise();
                 } else if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
                     self.opening.insert(w);
                     let mut fx = self.wm.on_focus(id);
@@ -1855,6 +1894,14 @@ fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'stati
                     if let Some(w) = find_test_window(a[0] as usize) {
                         send(Cmd::Input(InputEvent::CloseRequest(w.0)));
                     }
+                }
+                "zorder" => {
+                    let order: Vec<String> = win::enum_windows()
+                        .into_iter()
+                        .filter(|w| w.class() == TEST_CLASS && w.is_visible())
+                        .map(|w| w.title().replace("hyprwin test ", "t"))
+                        .collect();
+                    info!("z-order (top first): {}", order.join(" > "));
                 }
                 "fg" => info!("foreground: {:?}", win::foreground().map(|w| (w.class(), w.title()))),
                 "activate" if a.len() == 1 => {
