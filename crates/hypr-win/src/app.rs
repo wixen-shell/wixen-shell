@@ -14,7 +14,7 @@ use hypr_core::anim::{AnimSpec, AnimStyle};
 use hypr_core::config::{Config, Corners, RuleEffect, Severity, WinInfo, WsAnimStyle};
 use hypr_core::geom::Rect;
 use hypr_core::keys::MouseAction;
-use hypr_core::wm::{AddPlace, Effects, Placement, Wm};
+use hypr_core::wm::{AddPlace, Effects, FullscreenMode, Placement, Wm};
 use tracing::{debug, info, warn};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -25,7 +25,7 @@ use crate::input::InputEvent;
 use crate::monitor::{self, Monitor};
 use crate::notify;
 use crate::win::{self, BorderColor, Win};
-use crate::{capture, conf, dim, events, input, ipc, recovery, taskbar, testwin, tray};
+use crate::{bar, capture, conf, dim, events, input, ipc, recovery, taskbar, testwin, tray};
 
 pub struct Opts {
     /// Spawn N synthetic windows and manage only those.
@@ -124,6 +124,10 @@ struct App {
     dimmer: dim::Dimmer,
     /// Taskbar buttons to give back once their window is back on its monitor.
     pending_tabs: Vec<(Win, Instant)>,
+    /// Top bars (one per monitor).
+    bars: bar::Bars,
+    bars_allowed: bool,
+    last_bar_refresh: Instant,
     tabs_timer: usize,
     /// Monitor configuration polling (hotplug, resolution, DPI, taskbar), debounced.
     last_mon_check: Instant,
@@ -228,6 +232,9 @@ pub fn run(o: Opts) -> Result<()> {
         border_fades: Vec::new(),
         dimmer: dim::Dimmer::default(),
         pending_tabs: Vec::new(),
+        bars: bar::Bars::default(),
+        bars_allowed: o.test == 0 || std::env::var_os("HYPRWIN_TEST_BAR").is_some(),
+        last_bar_refresh: Instant::now(),
         tabs_timer: 0,
         last_mon_check: Instant::now(),
         pending_mons: None,
@@ -356,6 +363,10 @@ impl App {
         cfg.exec.iter().for_each(|c| exec(c));
         self.cfg = cfg;
         self.loaded = Some(loaded);
+        if self.bars_allowed && self.bars.configure(&self.cfg.bar, &self.mons) {
+            // The bars reserve screen space: work areas changed.
+            self.apply_monitors(monitor::enumerate());
+        }
         if !first {
             let ids: Vec<u64> = self.wm.windows.keys().copied().collect();
             for id in ids {
@@ -541,6 +552,10 @@ impl App {
         }
         self.overlays = self.anim.overlay_wins().into_iter().collect();
         self.mons = mons;
+        if self.bars_allowed {
+            // Rebuilt only if the monitors themselves changed (not just their work areas).
+            self.bars.configure(&self.cfg.bar, &self.mons);
+        }
         // Parked windows must stay outside every monitor, including a new one on the right.
         self.park_x = self.mons.iter().map(|m| m.rect.right()).max().unwrap_or(0) + 200;
         let reparks: Vec<(Win, i32, i32)> =
@@ -800,6 +815,8 @@ impl App {
 
     fn shutdown(&mut self) {
         self.anim.finish_now();
+        self.bars.remove();
+        bar::release_graphics();
         recovery::restore_all();
         self.parked.clear();
         info!("bye");
@@ -831,6 +848,20 @@ impl App {
             }
             for t in tray::drain() {
                 self.on_tray(t);
+            }
+            for e in bar::drain() {
+                let (m, a) = match e {
+                    bar::BarEvent::Workspace { monitor, index } => (monitor, Action::Workspace(WsTarget::Id(index))),
+                    bar::BarEvent::Scroll { monitor, delta } => (monitor, Action::Workspace(WsTarget::Relative(delta))),
+                };
+                if m < self.wm.monitors.len() {
+                    self.wm.focused_monitor = m;
+                    self.dispatch(a, None);
+                }
+            }
+            if self.last_bar_refresh.elapsed() >= Duration::from_secs(1) {
+                // Window titles change without events we listen to.
+                self.update_bars();
             }
             // Mouse moves arrive at the mouse's polling rate: only the latest one matters.
             let mut mouse_move = None;
@@ -1496,6 +1527,41 @@ impl App {
         self.update_borders();
         if self.keys {
             input::set_managed(self.wm.windows.keys().map(|id| *id as isize).collect());
+        }
+        self.update_bars();
+    }
+
+    fn bar_states(&self) -> Vec<bar::BarState> {
+        self.wm
+            .monitors
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let ws = self.wm.workspaces.get(&m.active_ws);
+                let title = self
+                    .wm
+                    .focused
+                    .filter(|f| self.wm.windows.get(f).is_some_and(|s| s.ws == m.active_ws))
+                    .map(|f| Win::from_id(f).title())
+                    .unwrap_or_default();
+                bar::BarState {
+                    workspaces: m
+                        .channel
+                        .iter()
+                        .map(|id| (*id == m.active_ws, self.wm.windows.values().any(|s| s.ws == *id)))
+                        .collect(),
+                    title,
+                    focused: self.wm.focused_monitor == i,
+                    fullscreen: ws.and_then(|w| w.fullscreen).is_some_and(|(_, mode)| mode == FullscreenMode::Full),
+                }
+            })
+            .collect()
+    }
+
+    fn update_bars(&mut self) {
+        if self.bars_allowed && self.cfg.bar.enabled {
+            self.bars.update(&self.bar_states());
+            self.last_bar_refresh = Instant::now();
         }
     }
 

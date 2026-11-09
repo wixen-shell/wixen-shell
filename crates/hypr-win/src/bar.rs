@@ -1,0 +1,658 @@
+//! Top bar: one AppBar window per monitor (the shell reserves the space, so the work area and the
+//! tiles start below it), drawn with Direct2D / DirectWrite.
+//!
+//! Modules: workspaces (click / scroll), title, clock, date, cpu, ram, disks.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Mutex, Once};
+use std::time::Instant;
+
+use hypr_core::config::BarConfig;
+use hypr_core::geom::Rect;
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_FORMAT_FLAGS};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Shell::{SHAppBarMessage, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::monitor::Monitor;
+use crate::stats::Stats;
+use crate::win::Win;
+
+/// What the bar of one monitor shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BarState {
+    /// (shown, has windows) for each workspace of the monitor, in order.
+    pub workspaces: Vec<(bool, bool)>,
+    pub title: String,
+    /// This monitor is the focused one.
+    pub focused: bool,
+    /// A window is in real fullscreen on this monitor: hide the bar.
+    pub fullscreen: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum BarEvent {
+    /// Click on the N-th workspace (1-based) of a monitor.
+    Workspace { monitor: usize, index: i32 },
+    /// Wheel on the bar of a monitor: +1 next, -1 previous.
+    Scroll { monitor: usize, delta: i32 },
+}
+
+const WM_APPBAR: u32 = WM_APP + 60;
+const TIMER_TICK: usize = 1;
+const ABN_POSCHANGED: u32 = 1;
+const ABN_FULLSCREENAPP: u32 = 2;
+
+struct Bar {
+    monitor: usize,
+    rect: Rect,
+    state: BarState,
+    target: Option<ID2D1HwndRenderTarget>,
+    /// Clickable workspace pills: (x0, x1, index).
+    hits: Vec<(f32, f32, i32)>,
+    hidden: bool,
+}
+
+struct Shared {
+    cfg: BarConfig,
+    stats: Stats,
+    last_sample: Option<Instant>,
+    d2d: ID2D1Factory,
+    normal: IDWriteTextFormat,
+    bold: IDWriteTextFormat,
+    dw: IDWriteFactory,
+}
+
+thread_local! {
+    static BARS: RefCell<HashMap<isize, Bar>> = RefCell::new(HashMap::new());
+    static SHARED: RefCell<Option<Shared>> = const { RefCell::new(None) };
+    static EVENTS: RefCell<VecDeque<BarEvent>> = const { RefCell::new(VecDeque::new()) };
+}
+
+/// Bar windows, for the crash handler (the reserved space must be given back).
+static APPBARS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+pub fn drain() -> Vec<BarEvent> {
+    EVENTS.with(|e| e.borrow_mut().drain(..).collect())
+}
+
+fn push(e: BarEvent) {
+    EVENTS.with(|q| q.borrow_mut().push_back(e));
+    unsafe {
+        let _ = PostThreadMessageW(windows::Win32::System::Threading::GetCurrentThreadId(), WM_APP, WPARAM(0), LPARAM(0));
+    }
+}
+
+/// Give back the space reserved by every bar (exit / crash).
+pub fn remove_all_appbars() {
+    let hs: Vec<isize> = match APPBARS.lock() {
+        Ok(mut g) => g.drain(..).collect(),
+        Err(p) => p.into_inner().drain(..).collect(),
+    };
+    for h in hs {
+        let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: HWND(h as *mut _), ..Default::default() };
+        unsafe {
+            SHAppBarMessage(ABM_REMOVE, &mut abd);
+        }
+    }
+}
+
+fn color(rgb: u32, a: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: ((rgb >> 16) & 0xFF) as f32 / 255.0,
+        g: ((rgb >> 8) & 0xFF) as f32 / 255.0,
+        b: (rgb & 0xFF) as f32 / 255.0,
+        a,
+    }
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn format_now(time: bool, picture: &str) -> String {
+    let pic = wide(picture);
+    let mut buf = [0u16; 128];
+    let n = unsafe {
+        if time {
+            GetTimeFormatEx(PCWSTR::null(), TIME_FORMAT_FLAGS(0), None, PCWSTR(pic.as_ptr()), Some(&mut buf))
+        } else {
+            GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), None, PCWSTR(pic.as_ptr()), Some(&mut buf), PCWSTR::null())
+        }
+    };
+    String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
+}
+
+/// Something drawn by a module, laid out left to right.
+enum Item {
+    Text(String, bool, u32),
+    /// Workspace pills (shown, has windows).
+    Pills(Vec<(bool, bool)>),
+    /// Small usage meter (0..1).
+    Meter(f64),
+    Space(f32),
+}
+
+const PILL_GAP: f32 = 6.0;
+const DOT: f32 = 8.0;
+const PILL_ACTIVE: f32 = 26.0;
+const METER_W: f32 = 34.0;
+const METER_H: f32 = 6.0;
+const MODULE_GAP: f32 = 18.0;
+
+fn module_items(name: &str, st: &BarState, sh: &Shared) -> Vec<Item> {
+    let c = &sh.cfg;
+    let usage = |frac: f64| if frac > 0.85 { c.warning } else { c.text };
+    match name {
+        "workspaces" => vec![Item::Pills(st.workspaces.clone())],
+        "title" => {
+            if st.title.is_empty() {
+                return vec![];
+            }
+            let mut t: String = st.title.chars().take(70).collect();
+            if st.title.chars().count() > 70 {
+                t.push('…');
+            }
+            vec![Item::Text(t, false, if st.focused { c.text } else { c.dim })]
+        }
+        "clock" => vec![Item::Text(format_now(true, &c.time_format), true, c.text)],
+        "date" => vec![Item::Text(format_now(false, &c.date_format), false, c.dim)],
+        "cpu" => vec![
+            Item::Text("CPU".into(), false, c.dim),
+            Item::Space(6.0),
+            Item::Text(format!("{:>3.0}%", sh.stats.cpu * 100.0), false, usage(sh.stats.cpu)),
+            Item::Space(6.0),
+            Item::Meter(sh.stats.cpu),
+        ],
+        "ram" => vec![
+            Item::Text("RAM".into(), false, c.dim),
+            Item::Space(6.0),
+            Item::Text(format!("{:.1}/{:.0} Go", sh.stats.ram_used_gb, sh.stats.ram_total_gb), false, usage(sh.stats.ram)),
+            Item::Space(6.0),
+            Item::Meter(sh.stats.ram),
+        ],
+        "disks" => {
+            let mut v = Vec::new();
+            for (i, d) in sh.stats.disks.iter().enumerate() {
+                if i > 0 {
+                    v.push(Item::Space(14.0));
+                }
+                v.push(Item::Text(d.name.clone(), false, c.dim));
+                v.push(Item::Space(6.0));
+                v.push(Item::Text(format!("{:.0}%", d.used * 100.0), false, usage(d.used)));
+                v.push(Item::Space(6.0));
+                v.push(Item::Meter(d.used));
+            }
+            v
+        }
+        _ => vec![],
+    }
+}
+
+fn text_width(sh: &Shared, s: &str, bold: bool) -> f32 {
+    let t: Vec<u16> = s.encode_utf16().collect();
+    let fmt = if bold { &sh.bold } else { &sh.normal };
+    unsafe {
+        let Ok(layout) = sh.dw.CreateTextLayout(&t, fmt, 4000.0, 100.0) else { return 0.0 };
+        let mut m = DWRITE_TEXT_METRICS::default();
+        if layout.GetMetrics(&mut m).is_ok() {
+            m.widthIncludingTrailingWhitespace
+        } else {
+            0.0
+        }
+    }
+}
+
+fn items_width(sh: &Shared, items: &[Item]) -> f32 {
+    items
+        .iter()
+        .map(|it| match it {
+            Item::Text(s, b, _) => text_width(sh, s, *b),
+            Item::Pills(p) => {
+                p.iter().map(|(a, _)| if *a { PILL_ACTIVE } else { DOT }).sum::<f32>()
+                    + PILL_GAP * (p.len().saturating_sub(1)) as f32
+            }
+            Item::Meter(_) => METER_W,
+            Item::Space(s) => *s,
+        })
+        .sum()
+}
+
+/// Draw `items` from `x`; returns the clickable pills.
+unsafe fn draw_items(rt: &ID2D1RenderTarget, sh: &Shared, items: &[Item], mut x: f32, h: f32) -> Vec<(f32, f32, i32)> {
+    let c = &sh.cfg;
+    let mut hits = Vec::new();
+    let brush = |rgb: u32, a: f32| rt.CreateSolidColorBrush(&color(rgb, a), None).ok();
+    for it in items {
+        match it {
+            Item::Text(s, b, col) => {
+                let t: Vec<u16> = s.encode_utf16().collect();
+                let wdt = text_width(sh, s, *b);
+                if let Some(br) = brush(*col, 1.0) {
+                    let r = D2D_RECT_F { left: x, top: 0.0, right: x + wdt + 1.0, bottom: h };
+                    rt.DrawText(&t, if *b { &sh.bold } else { &sh.normal }, &r, &br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+                }
+                x += wdt;
+            }
+            Item::Pills(p) => {
+                for (i, (active, occupied)) in p.iter().enumerate() {
+                    let wdt = if *active { PILL_ACTIVE } else { DOT };
+                    let (rgb, a) = if *active {
+                        (c.accent, 1.0)
+                    } else if *occupied {
+                        (c.text, 0.85)
+                    } else {
+                        (c.dim, 0.7)
+                    };
+                    if let Some(br) = brush(rgb, a) {
+                        let y = (h - DOT) / 2.0;
+                        let rr = D2D1_ROUNDED_RECT {
+                            rect: D2D_RECT_F { left: x, top: y, right: x + wdt, bottom: y + DOT },
+                            radiusX: DOT / 2.0,
+                            radiusY: DOT / 2.0,
+                        };
+                        rt.FillRoundedRectangle(&rr, &br);
+                    }
+                    // Generous hit box around each pill.
+                    hits.push((x - PILL_GAP / 2.0, x + wdt + PILL_GAP / 2.0, i as i32 + 1));
+                    x += wdt + PILL_GAP;
+                }
+                x -= if p.is_empty() { 0.0 } else { PILL_GAP };
+            }
+            Item::Meter(f) => {
+                let y = (h - METER_H) / 2.0;
+                let bg = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F { left: x, top: y, right: x + METER_W, bottom: y + METER_H },
+                    radiusX: METER_H / 2.0,
+                    radiusY: METER_H / 2.0,
+                };
+                if let Some(br) = brush(c.dim, 0.45) {
+                    rt.FillRoundedRectangle(&bg, &br);
+                }
+                let fill = (METER_W * f.clamp(0.0, 1.0) as f32).max(METER_H);
+                let fg = D2D1_ROUNDED_RECT { rect: D2D_RECT_F { right: x + fill, ..bg.rect }, ..bg };
+                if let Some(br) = brush(if *f > 0.85 { c.warning } else { c.accent }, 1.0) {
+                    rt.FillRoundedRectangle(&fg, &br);
+                }
+                x += METER_W;
+            }
+            Item::Space(s) => x += s,
+        }
+    }
+    hits
+}
+
+unsafe fn paint(h: HWND) {
+    let hk = h.0 as isize;
+    SHARED.with(|s| {
+        let s = s.borrow();
+        let Some(sh) = s.as_ref() else { return };
+        BARS.with(|b| {
+            let mut b = b.borrow_mut();
+            let Some(bar) = b.get_mut(&hk) else { return };
+            if bar.target.is_none() {
+                let props = D2D1_RENDER_TARGET_PROPERTIES {
+                    r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                    pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+                    // Physical pixels (the process is per-monitor DPI aware).
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                    ..Default::default()
+                };
+                let hprops = D2D1_HWND_RENDER_TARGET_PROPERTIES {
+                    hwnd: h,
+                    pixelSize: D2D_SIZE_U { width: bar.rect.w as u32, height: bar.rect.h as u32 },
+                    presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+                };
+                bar.target = sh.d2d.CreateHwndRenderTarget(&props, &hprops).ok();
+            }
+            let Some(target) = bar.target.clone() else { return };
+            let rt: ID2D1RenderTarget = target.clone().into();
+            let (wdt, hgt) = (bar.rect.w as f32, bar.rect.h as f32);
+            rt.BeginDraw();
+            rt.Clear(Some(&color(sh.cfg.background, 1.0)));
+            let pad = 12.0;
+            let build = |mods: &[String]| -> Vec<Item> {
+                let mut v = Vec::new();
+                for (i, m) in mods.iter().enumerate() {
+                    let items = module_items(m, &bar.state, sh);
+                    if items.is_empty() {
+                        continue;
+                    }
+                    if i > 0 && !v.is_empty() {
+                        v.push(Item::Space(MODULE_GAP));
+                    }
+                    v.extend(items);
+                }
+                v
+            };
+            let left = build(&sh.cfg.modules_left);
+            let center = build(&sh.cfg.modules_center);
+            let right = build(&sh.cfg.modules_right);
+            let mut hits = draw_items(&rt, sh, &left, pad, hgt);
+            let cw = items_width(sh, &center);
+            hits.extend(draw_items(&rt, sh, &center, ((wdt - cw) / 2.0).max(pad), hgt));
+            let rw = items_width(sh, &right);
+            hits.extend(draw_items(&rt, sh, &right, (wdt - pad - rw).max(pad), hgt));
+            bar.hits = hits;
+            if rt.EndDraw(None, None).is_err() {
+                // Device lost: recreated at the next paint.
+                bar.target = None;
+            }
+        });
+    });
+}
+
+fn bar_monitor(h: HWND) -> Option<usize> {
+    BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.monitor))
+}
+
+unsafe fn set_appbar_pos(h: HWND, r: Rect) -> Rect {
+    let mut abd = APPBARDATA {
+        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+        hWnd: h,
+        uEdge: ABE_TOP,
+        rc: RECT { left: r.x, top: r.y, right: r.right(), bottom: r.bottom() },
+        ..Default::default()
+    };
+    SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+    abd.rc.bottom = abd.rc.top + r.h;
+    SHAppBarMessage(ABM_SETPOS, &mut abd);
+    let got = Rect::from_ltrb(abd.rc.left, abd.rc.top, abd.rc.right, abd.rc.bottom);
+    let _ = SetWindowPos(h, Some(HWND_TOPMOST), got.x, got.y, got.w, got.h, SWP_NOACTIVATE);
+    got
+}
+
+unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            BeginPaint(h, &mut ps);
+            paint(h);
+            let _ = EndPaint(h, &ps);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1),
+        WM_TIMER => {
+            SHARED.with(|s| {
+                if let Some(sh) = s.borrow_mut().as_mut() {
+                    if sh.last_sample.is_none_or(|t| t.elapsed().as_millis() >= 1900) {
+                        sh.stats.sample();
+                        sh.last_sample = Some(Instant::now());
+                    }
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            LRESULT(0)
+        }
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_LBUTTONUP => {
+            let x = (lp.0 & 0xFFFF) as i16 as f32;
+            let hit = BARS.with(|b| {
+                b.borrow().get(&(h.0 as isize)).and_then(|bar| {
+                    bar.hits.iter().find(|(x0, x1, _)| x >= *x0 && x <= *x1).map(|(_, _, i)| (bar.monitor, *i))
+                })
+            });
+            if let Some((monitor, index)) = hit {
+                push(BarEvent::Workspace { monitor, index });
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16;
+            if let Some(monitor) = bar_monitor(h) {
+                push(BarEvent::Scroll { monitor, delta: if delta < 0 { 1 } else { -1 } });
+            }
+            LRESULT(0)
+        }
+        WM_APPBAR => {
+            match wp.0 as u32 {
+                ABN_POSCHANGED => {
+                    let r = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect));
+                    if let Some(r) = r {
+                        set_appbar_pos(h, r);
+                    }
+                }
+                ABN_FULLSCREENAPP => {
+                    // A fullscreen app (game, video...) on this monitor: step aside.
+                    let full = lp.0 != 0 && {
+                        let fg = GetForegroundWindow();
+                        let r = Win::from_hwnd(fg).window_rect();
+                        BARS.with(|b| b.borrow().get(&(h.0 as isize)).is_some_and(|x| r.contains(x.rect.x + 1, x.rect.y + 1)))
+                    };
+                    set_hidden(h, full);
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(h, msg, wp, lp),
+    }
+}
+
+fn set_hidden(h: HWND, hidden: bool) {
+    let changed = BARS.with(|b| {
+        b.borrow_mut().get_mut(&(h.0 as isize)).is_some_and(|x| {
+            let c = x.hidden != hidden;
+            x.hidden = hidden;
+            c
+        })
+    });
+    if changed {
+        unsafe {
+            let _ = ShowWindow(h, if hidden { SW_HIDE } else { SW_SHOWNOACTIVATE });
+        }
+    }
+}
+
+fn register_class() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| unsafe {
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(wndproc),
+            hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
+            lpszClassName: w!("HyprwinBar"),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+    });
+}
+
+fn make_shared(cfg: &BarConfig) -> Option<Shared> {
+    unsafe {
+        let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
+        let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+        let family = wide(&cfg.font);
+        let fmt = |weight| -> Option<IDWriteTextFormat> {
+            let f = dw
+                .CreateTextFormat(
+                    PCWSTR(family.as_ptr()),
+                    None,
+                    weight,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    cfg.font_size * 96.0 / 72.0,
+                    w!(""),
+                )
+                .ok()?;
+            let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            Some(f)
+        };
+        let mut stats = Stats::default();
+        stats.sample();
+        Some(Shared {
+            cfg: cfg.clone(),
+            stats,
+            last_sample: Some(Instant::now()),
+            normal: fmt(DWRITE_FONT_WEIGHT_NORMAL)?,
+            bold: fmt(DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+            d2d,
+            dw,
+        })
+    }
+}
+
+/// Release Direct2D / DirectWrite objects while the libraries are still loaded (call at exit).
+pub fn release_graphics() {
+    BARS.with(|b| b.borrow_mut().clear());
+    SHARED.with(|s| *s.borrow_mut() = None);
+}
+
+/// The set of bars, one per monitor.
+#[derive(Default)]
+pub struct Bars {
+    /// (monitor key, monitor rect, bar hwnd)
+    bars: Vec<(String, Rect, isize)>,
+}
+
+impl Bars {
+    /// Create / remove / rebuild bars for this config and these monitors.
+    /// Returns true if the reserved screen space changed (work areas will change).
+    pub fn configure(&mut self, cfg: &BarConfig, mons: &[Monitor]) -> bool {
+        let font_changed = SHARED.with(|s| {
+            s.borrow().as_ref().is_none_or(|sh| sh.cfg.font != cfg.font || sh.cfg.font_size != cfg.font_size)
+        });
+        if !cfg.enabled {
+            let had = !self.bars.is_empty();
+            self.remove();
+            return had;
+        }
+        if font_changed {
+            let sh = make_shared(cfg);
+            if sh.is_none() {
+                tracing::warn!("bar: Direct2D / DirectWrite unavailable");
+            }
+            SHARED.with(|s| *s.borrow_mut() = sh);
+            // Text formats changed: render targets are kept, layouts are recomputed at paint.
+        } else {
+            SHARED.with(|s| {
+                if let Some(sh) = s.borrow_mut().as_mut() {
+                    sh.cfg = cfg.clone();
+                }
+            });
+        }
+        let wanted: Vec<(String, Rect)> = mons.iter().map(|m| (m.key.clone(), m.rect)).collect();
+        let current: Vec<(String, Rect)> = self.bars.iter().map(|(k, r, _)| (k.clone(), *r)).collect();
+        let height_changed = BARS.with(|b| b.borrow().values().any(|x| x.rect.h != cfg.height));
+        if wanted == current && !height_changed {
+            self.repaint();
+            return false;
+        }
+        self.remove();
+        register_class();
+        for (i, m) in mons.iter().enumerate() {
+            // Full monitor width minus side taskbars (work area extents), on the top edge.
+            let r = Rect::new(m.work.x, m.rect.y, m.work.w, cfg.height);
+            unsafe {
+                let Ok(h) = CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                    w!("HyprwinBar"),
+                    w!("hyprwin bar"),
+                    WS_POPUP,
+                    r.x,
+                    r.y,
+                    r.w,
+                    r.h,
+                    None,
+                    None,
+                    GetModuleHandleW(None).ok().map(|h| h.into()),
+                    None,
+                ) else {
+                    continue;
+                };
+                let mut abd = APPBARDATA {
+                    cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+                    hWnd: h,
+                    uCallbackMessage: WM_APPBAR,
+                    ..Default::default()
+                };
+                SHAppBarMessage(ABM_NEW, &mut abd);
+                APPBARS.lock().unwrap().push(h.0 as isize);
+                BARS.with(|b| {
+                    b.borrow_mut().insert(
+                        h.0 as isize,
+                        Bar { monitor: i, rect: r, state: BarState::default(), target: None, hits: Vec::new(), hidden: false },
+                    )
+                });
+                let got = set_appbar_pos(h, r);
+                BARS.with(|b| {
+                    if let Some(x) = b.borrow_mut().get_mut(&(h.0 as isize)) {
+                        x.rect = Rect::new(got.x, got.y, got.w.max(1), got.h.max(1));
+                    }
+                });
+                let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                SetTimer(Some(h), TIMER_TICK, 1000, None);
+                self.bars.push((m.key.clone(), m.rect, h.0 as isize));
+            }
+        }
+        tracing::info!("bar: {} bar(s)", self.bars.len());
+        true
+    }
+
+    /// New state for each monitor (same order as the monitors given to `configure`).
+    pub fn update(&self, states: &[BarState]) {
+        for (i, (_, _, h)) in self.bars.iter().enumerate() {
+            let Some(st) = states.get(i) else { continue };
+            let changed = BARS.with(|b| {
+                b.borrow_mut().get_mut(h).is_some_and(|x| {
+                    let c = x.state != *st;
+                    x.state = st.clone();
+                    c
+                })
+            });
+            set_hidden(HWND(*h as *mut _), st.fullscreen);
+            if changed {
+                unsafe {
+                    let _ = InvalidateRect(Some(HWND(*h as *mut _)), None, false);
+                }
+            }
+        }
+    }
+
+    fn repaint(&self) {
+        for (_, _, h) in &self.bars {
+            unsafe {
+                let _ = InvalidateRect(Some(HWND(*h as *mut _)), None, false);
+            }
+        }
+    }
+
+    pub fn remove(&mut self) {
+        for (_, _, h) in self.bars.drain(..) {
+            let hwnd = HWND(h as *mut _);
+            let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, ..Default::default() };
+            unsafe {
+                SHAppBarMessage(ABM_REMOVE, &mut abd);
+                let _ = DestroyWindow(hwnd);
+            }
+            APPBARS.lock().unwrap().retain(|x| *x != h);
+            BARS.with(|b| b.borrow_mut().remove(&h));
+        }
+    }
+
+}
+
+impl Drop for Bars {
+    fn drop(&mut self) {
+        self.remove();
+    }
+}

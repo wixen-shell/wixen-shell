@@ -162,6 +162,7 @@ pub fn unpark(w: Win) {
 
 /// Put every parked window back where it was before being parked, and restore Snap.
 pub fn restore_all() {
+    crate::bar::remove_all_appbars();
     restore_tabs();
     crate::taskbar::restore_where_window_open();
     restore_snap();

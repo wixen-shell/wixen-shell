@@ -182,6 +182,7 @@ pub fn is_shell_class(class: &str) -> bool {
             | "HyprwinOverlay"
             | "HyprwinNotify"
             | "HyprwinDim"
+            | "HyprwinBar"
             | "HyprwinBlack"
     )
 }

@@ -123,6 +123,51 @@ impl WindowRule {
     }
 }
 
+/// Modules the top bar can show.
+pub const BAR_MODULES: [&str; 7] = ["workspaces", "title", "clock", "cpu", "ram", "disks", "date"];
+
+/// The top bar (`bar { ... }`). Colours are 0xRRGGBB.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BarConfig {
+    pub enabled: bool,
+    pub height: i32,
+    pub font: String,
+    pub font_size: f32,
+    pub background: u32,
+    pub text: u32,
+    pub dim: u32,
+    pub accent: u32,
+    pub warning: u32,
+    /// Windows date/time pictures (`HH:mm`, `dddd d MMMM`...).
+    pub time_format: String,
+    pub date_format: String,
+    pub modules_left: Vec<String>,
+    pub modules_center: Vec<String>,
+    pub modules_right: Vec<String>,
+}
+
+impl Default for BarConfig {
+    fn default() -> Self {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect();
+        Self {
+            enabled: true,
+            height: 30,
+            font: "Segoe UI Variable Text".into(),
+            font_size: 13.0,
+            background: 0x1e1e2e,
+            text: 0xe6e6f0,
+            dim: 0x6c7086,
+            accent: 0x33ccff,
+            warning: 0xf38ba8,
+            time_format: "HH:mm".into(),
+            date_format: "ddd d MMM".into(),
+            modules_left: s(&["workspaces", "title"]),
+            modules_center: s(&["clock", "date"]),
+            modules_right: s(&["cpu", "ram", "disks"]),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub gaps: Gaps,
@@ -159,6 +204,8 @@ pub struct Config {
     /// `hyprwin:taskbar_where_window_open`: set Windows' "show taskbar apps on the taskbar where
     /// the window is open" while hyprwin runs (one taskbar per monitor).
     pub taskbar_where_window_open: bool,
+    /// Top bar (`bar { ... }`).
+    pub bar: BarConfig,
     /// `hyprwin:animate_system_close`: animate closes through the title-bar X and Alt+F4 too.
     pub animate_system_close: bool,
     /// `hyprwin:drag_size`: size of a tiled window while dragged with the mouse bind.
@@ -199,6 +246,7 @@ impl Default for Config {
             focus_on_activate: false,
             taskbar_per_workspace: true,
             taskbar_where_window_open: true,
+            bar: BarConfig::default(),
             binds: Vec::new(),
             mouse_binds: Vec::new(),
             rules: Vec::new(),
@@ -533,6 +581,38 @@ impl Parser<'_> {
             "misc:focus_on_activate" => self.cfg.focus_on_activate = boolean!(),
             "hyprwin:taskbar_per_workspace" => self.cfg.taskbar_per_workspace = boolean!(),
             "hyprwin:taskbar_where_window_open" => self.cfg.taskbar_where_window_open = boolean!(),
+            "bar:enabled" => self.cfg.bar.enabled = boolean!(),
+            "bar:height" => self.cfg.bar.height = int!().clamp(16, 120),
+            "bar:font" => self.cfg.bar.font = v.trim().to_string(),
+            "bar:font_size" => match v.trim().parse::<f32>() {
+                Ok(f) if (6.0..=72.0).contains(&f) => self.cfg.bar.font_size = f,
+                _ => self.error(format!("{key}: expected a size between 6 and 72, got '{v}'")),
+            },
+            "bar:time_format" => self.cfg.bar.time_format = v.trim().to_string(),
+            "bar:date_format" => self.cfg.bar.date_format = v.trim().to_string(),
+            "bar:modules_left" | "bar:modules_center" | "bar:modules_right" => {
+                let mods: Vec<String> =
+                    v.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).map(str::to_string).collect();
+                if let Some(bad) = mods.iter().find(|m| !BAR_MODULES.contains(&m.as_str())) {
+                    return self.error(format!("{key}: unknown module '{bad}' (available: {})", BAR_MODULES.join(", ")));
+                }
+                match key {
+                    "bar:modules_left" => self.cfg.bar.modules_left = mods,
+                    "bar:modules_center" => self.cfg.bar.modules_center = mods,
+                    _ => self.cfg.bar.modules_right = mods,
+                }
+            }
+            k if k.starts_with("bar:col.") => match parse_color(v) {
+                Some(c) => match k {
+                    "bar:col.background" => self.cfg.bar.background = c,
+                    "bar:col.text" => self.cfg.bar.text = c,
+                    "bar:col.dim" => self.cfg.bar.dim = c,
+                    "bar:col.accent" => self.cfg.bar.accent = c,
+                    "bar:col.warning" => self.cfg.bar.warning = c,
+                    _ => self.error(format!("unknown option '{k}'")),
+                },
+                None => self.error(format!("{key}: bad colour '{v}'")),
+            },
             "hyprwin:drag_size" => {
                 let mut it = v.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty());
                 match (it.next().and_then(Dim::parse), it.next().and_then(Dim::parse)) {
@@ -558,7 +638,7 @@ impl Parser<'_> {
             "unbind" | "monitor" | "env" | "exec-shutdown" | "layerrule" | "workspace" | "permission" | "plugin"
             | "submap" => self.ignored(format!("'{key}' is not supported on Windows")),
             k if is_known_hyprland_option(k) => self.ignored(format!("option '{k}' is not supported on Windows")),
-            k if ["general:", "decoration:", "animations:", "dwindle:", "hyprwin:"].iter().any(|s| k.starts_with(s)) => {
+            k if ["general:", "decoration:", "animations:", "dwindle:", "hyprwin:", "bar:"].iter().any(|s| k.starts_with(s)) => {
                 self.error(format!("unknown option '{k}'"))
             }
             k => {

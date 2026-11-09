@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod bar;
 mod capture;
 mod compositor;
 mod conf;
@@ -13,6 +14,7 @@ mod monitor;
 mod notify;
 mod proto;
 mod recovery;
+mod stats;
 mod taskbar;
 mod testwin;
 mod tray;

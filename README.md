@@ -15,6 +15,8 @@ cargo build --release
 - Config: `%APPDATA%\hyprwin\hyprwin.conf` (Hyprland syntax, created on first run, applied on save).
   Default: [`config/hyprwin.conf`](config/hyprwin.conf).
 - Log: `%APPDATA%\hyprwin\hyprwin.log` (debug level, recreated at each start).
+- Top bar on each monitor (`bar { ... }` in the config): workspaces (click / scroll), focused window
+  title, clock, date, CPU, RAM and disk usage.
 - Tray icon: reload / open config / open log / start with Windows / quit.
 - Quitting (or a crash) puts every window back and restores the Windows settings hyprwin changed
   (Snap, focus tracking, border colours, transitions).
