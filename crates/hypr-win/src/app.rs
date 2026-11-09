@@ -334,6 +334,11 @@ impl App {
             recovery::restore_tabs();
         }
         if !self.only_test {
+            if cfg.taskbar_where_window_open {
+                taskbar::enable_where_window_open();
+            } else {
+                taskbar::restore_where_window_open();
+            }
             if cfg.follow_mouse && cfg.disable_windows_focus_tracking {
                 recovery::disable_focus_tracking();
             } else {

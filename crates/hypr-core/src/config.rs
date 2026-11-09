@@ -156,6 +156,9 @@ pub struct Config {
     pub focus_on_activate: bool,
     /// `hyprwin:taskbar_per_workspace`: the taskbar only shows windows of the shown workspaces.
     pub taskbar_per_workspace: bool,
+    /// `hyprwin:taskbar_where_window_open`: set Windows' "show taskbar apps on the taskbar where
+    /// the window is open" while hyprwin runs (one taskbar per monitor).
+    pub taskbar_where_window_open: bool,
     /// `hyprwin:animate_system_close`: animate closes through the title-bar X and Alt+F4 too.
     pub animate_system_close: bool,
     /// `hyprwin:drag_size`: size of a tiled window while dragged with the mouse bind.
@@ -195,6 +198,7 @@ impl Default for Config {
             animate_system_close: true,
             focus_on_activate: false,
             taskbar_per_workspace: true,
+            taskbar_where_window_open: true,
             binds: Vec::new(),
             mouse_binds: Vec::new(),
             rules: Vec::new(),
@@ -528,6 +532,7 @@ impl Parser<'_> {
             "hyprwin:animate_system_close" => self.cfg.animate_system_close = boolean!(),
             "misc:focus_on_activate" => self.cfg.focus_on_activate = boolean!(),
             "hyprwin:taskbar_per_workspace" => self.cfg.taskbar_per_workspace = boolean!(),
+            "hyprwin:taskbar_where_window_open" => self.cfg.taskbar_where_window_open = boolean!(),
             "hyprwin:drag_size" => {
                 let mut it = v.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty());
                 match (it.next().and_then(Dim::parse), it.next().and_then(Dim::parse)) {

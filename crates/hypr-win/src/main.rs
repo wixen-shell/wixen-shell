@@ -97,6 +97,12 @@ fn main() -> Result<()> {
         println!("{USAGE}");
         return Ok(());
     }
+    if args.first().map(String::as_str) == Some("taskbar-status") {
+        // Diagnostic (read-only): Windows' multi-monitor taskbar setting.
+        let (enabled, mode) = taskbar::where_window_open_status();
+        println!("MMTaskbarEnabled={enabled:?} MMTaskbarMode={mode:?} (2 = taskbar where window is open)");
+        return Ok(());
+    }
     if args.first().map(String::as_str) == Some("probe-close") {
         // Diagnostic: which windows report their title-bar X as HTCLOSE (read-only).
         for w in win::enum_windows().into_iter().filter(|w| w.is_manageable()) {
