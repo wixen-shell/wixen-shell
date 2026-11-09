@@ -181,6 +181,8 @@ pub fn is_shell_class(class: &str) -> bool {
             | "TopLevelWindowForOverflowXamlIsland"
             | "HyprwinOverlay"
             | "HyprwinNotify"
+            | "HyprwinDim"
+            | "HyprwinBlack"
     )
 }
 

@@ -5,32 +5,64 @@
 //! A new `start` while running retargets from the currently displayed positions.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use hypr_core::anim::AnimSpec;
 use hypr_core::geom::Rect;
 
 use super::{wait_vblank, ThumbOverlay};
-use crate::win::{enum_windows, is_shell_class, Win};
+use crate::win::{close_window, enum_windows, is_shell_class, Win};
 
 pub struct Move {
     pub win: Win,
     /// Window rects (screen coordinates, including invisible borders).
     pub from: Rect,
     pub to: Rect,
+    /// Opacity at the start / end (fade in on open, out on close).
+    pub alpha: (u8, u8),
 }
+
+impl Move {
+    pub fn new(win: Win, from: Rect, to: Rect) -> Self {
+        Self { win, from, to, alpha: (255, 255) }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Item {
+    from: Rect,
+    to: Rect,
+    af: u8,
+    at: u8,
+}
+
+fn lerp_alpha(a: u8, b: u8, e: f64) -> u8 {
+    (a as f64 + (b as f64 - a as f64) * e).round().clamp(0.0, 255.0) as u8
+}
+
+/// After a close animation, how long the overlay may wait for the window to really go away
+/// (an app asking "save changes?" simply reappears).
+const CLOSE_HOLD: Duration = Duration::from_millis(400);
 
 pub struct Animator {
     overlays: Vec<ThumbOverlay>,
     scenes: Vec<Vec<(Win, Rect)>>,
-    items: HashMap<Win, (Rect, Rect)>,
+    items: HashMap<Win, Item>,
     pub spec: AnimSpec,
     /// Window dragged by the user: drawn at its real, current position every frame.
     pub live: Option<Win>,
     /// Where the live window was drawn when it was grabbed: it morphs from there to its real
     /// rect over one animation (shrink on grab), while following the cursor.
     pub live_from: Option<(Rect, Instant)>,
+    /// Windows to send WM_CLOSE to when the current animation ends (close animation).
+    pub close_at_end: Vec<Win>,
+    hold: Vec<Win>,
+    hold_until: Option<Instant>,
+    /// Dim veils (`decoration:dim_inactive`): target window -> its veil window, drawn above it.
+    pub veils: HashMap<Win, Win>,
+    /// Veil opacity (`dim_strength`): DWM thumbnails ignore a layered window's own alpha.
+    pub veil_alpha: u8,
     start: Instant,
     active: bool,
 }
@@ -44,6 +76,11 @@ impl Animator {
             spec,
             live: None,
             live_from: None,
+            close_at_end: Vec::new(),
+            hold: Vec::new(),
+            hold_until: None,
+            veils: HashMap::new(),
+            veil_alpha: 0,
             start: Instant::now(),
             active: false,
         };
@@ -78,22 +115,28 @@ impl Animator {
         if !self.active {
             return None;
         }
-        let (f, t) = self.items.get(&w)?;
-        Some(Rect::lerp(f, t, self.progress().0))
+        let it = self.items.get(&w)?;
+        Some(Rect::lerp(&it.from, &it.to, self.progress().0))
     }
 
     pub fn start(&mut self, moves: Vec<Move>, hidden: &HashSet<Win>, commit: impl FnOnce()) -> Result<()> {
         let mut items = HashMap::new();
         if self.active {
             let e = self.progress().0;
-            for (w, (f, t)) in &self.items {
+            for (w, it) in &self.items {
                 if !hidden.contains(w) {
-                    items.insert(*w, (Rect::lerp(f, t, e), *t));
+                    let a = lerp_alpha(it.af, it.at, e);
+                    items.insert(*w, Item { from: Rect::lerp(&it.from, &it.to, e), to: it.to, af: a, at: it.at });
                 }
             }
         }
         for m in moves {
-            items.insert(m.win, (m.from, m.to));
+            // Retargeting keeps the current opacity unless the move says otherwise.
+            let af = match items.get(&m.win) {
+                Some(it) if m.alpha.0 == 255 => it.af,
+                _ => m.alpha.0,
+            };
+            items.insert(m.win, Item { from: m.from, to: m.to, af, at: m.alpha.1 });
         }
         self.items = items;
 
@@ -105,17 +148,17 @@ impl Animator {
             .collect();
         let hidden_rects: Vec<Rect> = hidden.iter().map(|w| w.window_rect()).collect();
         let mut any = false;
-        for (i, ov) in self.overlays.iter_mut().enumerate() {
-            let area = ov.area();
+        for i in 0..self.overlays.len() {
+            let area = self.overlays[i].area();
             let mut moving = false;
             // Hidden (parked) windows stay in the scene only if they animate out (workspace slide).
             let scene: Vec<(Win, Rect)> = z
                 .iter()
                 .filter(|w| !hidden.contains(w) || self.items.contains_key(w))
                 .filter_map(|w| match self.items.get(w) {
-                    Some((f, t)) => (f.intersects(&area) || t.intersects(&area)).then(|| {
+                    Some(it) => (it.from.intersects(&area) || it.to.intersects(&area)).then(|| {
                         moving = true;
-                        (*w, *f)
+                        (*w, it.from)
                     }),
                     None => {
                         let r = w.window_rect();
@@ -123,9 +166,22 @@ impl Animator {
                     }
                 })
                 .collect();
-            let affected = ov.is_visible() || moving || hidden_rects.iter().any(|r| r.intersects(&area));
+            let affected =
+                self.overlays[i].is_visible() || moving || hidden_rects.iter().any(|r| r.intersects(&area));
             if affected {
-                ov.begin(&scene)?;
+                let veils: Vec<Option<Win>> = scene.iter().map(|(w, _)| self.veils.get(w).copied()).collect();
+                let alphas: Vec<(u8, u8)> = scene
+                    .iter()
+                    .map(|(w, _)| {
+                        let a = self.items.get(w).map(|it| it.af).unwrap_or(255);
+                        (a, (a as u32 * self.veil_alpha as u32 / 255) as u8)
+                    })
+                    .collect();
+                let ov = &mut self.overlays[i];
+                ov.begin(&scene, &veils)?;
+                for (j, (_, r)) in scene.iter().enumerate() {
+                    ov.set(j, *r, alphas[j].0, alphas[j].1);
+                }
                 ov.show();
                 any = true;
             }
@@ -139,6 +195,9 @@ impl Animator {
         self.active = any;
         if !any {
             self.items.clear();
+            for w in self.close_at_end.drain(..) {
+                close_window(w);
+            }
         }
         Ok(())
     }
@@ -149,14 +208,15 @@ impl Animator {
             return;
         }
         let (e, done) = self.progress();
-        for (i, ov) in self.overlays.iter_mut().enumerate() {
-            if !ov.is_visible() {
+        for i in 0..self.overlays.len() {
+            if !self.overlays[i].is_visible() {
                 continue;
             }
-            for (j, (w, r)) in self.scenes[i].iter().enumerate() {
-                let rect = if self.live == Some(*w) {
+            for j in 0..self.scenes[i].len() {
+                let (w, r) = self.scenes[i][j];
+                let (rect, alpha) = if self.live == Some(w) {
                     let real = w.window_rect();
-                    match self.live_from {
+                    let rect = match self.live_from {
                         Some((from, t0)) => {
                             let (le, ldone) = self.spec.progress(t0.elapsed().as_secs_f64() * 1000.0);
                             if ldone {
@@ -166,19 +226,39 @@ impl Animator {
                             }
                         }
                         None => real,
-                    }
+                    };
+                    (rect, 255)
                 } else {
-                    self.items.get(w).map(|(f, t)| Rect::lerp(f, t, e)).unwrap_or(*r)
+                    match self.items.get(&w) {
+                        Some(it) => (Rect::lerp(&it.from, &it.to, e), lerp_alpha(it.af, it.at, e)),
+                        None => (r, 255),
+                    }
                 };
-                ov.set(j, rect, 255);
+                let va = (alpha as u32 * self.veil_alpha as u32 / 255) as u8;
+                self.overlays[i].set(j, rect, alpha, va);
             }
         }
         wait_vblank();
-        if done {
-            // One extra composition so late repaints land before we reveal the real windows.
-            wait_vblank();
-            self.finish_now();
+        if !done {
+            return;
         }
+        // Close animation finished: now ask the windows to close, and keep showing the final
+        // frame until they are gone (or they refuse, e.g. a "save changes?" prompt).
+        if !self.close_at_end.is_empty() {
+            for w in self.close_at_end.drain(..) {
+                close_window(w);
+                self.hold.push(w);
+            }
+            self.hold_until = Some(Instant::now() + CLOSE_HOLD);
+        }
+        if let Some(t) = self.hold_until {
+            if Instant::now() < t && self.hold.iter().any(|w| w.exists() && w.is_visible()) {
+                return;
+            }
+        }
+        // One extra composition so late repaints land before we reveal the real windows.
+        wait_vblank();
+        self.finish_now();
     }
 
     /// Put visible overlays back on top (activating an always-on-top window can pass above them).
@@ -195,6 +275,11 @@ impl Animator {
             ov.hide();
             ov.end();
         }
+        for w in self.close_at_end.drain(..) {
+            close_window(w);
+        }
+        self.hold.clear();
+        self.hold_until = None;
         self.items.clear();
         self.active = false;
     }

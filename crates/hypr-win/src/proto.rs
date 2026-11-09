@@ -1,4 +1,4 @@
-﻿//! M1 prototype: rotate a few windows through a dwindle layout and compare
+//! M1 prototype: rotate a few windows through a dwindle layout and compare
 //! raw `SetWindowPos` animation against the thumbnail-overlay compositor.
 
 use std::path::PathBuf;
@@ -190,7 +190,7 @@ fn animate(mode: Mode, overlay: &mut ThumbOverlay, moves: &[Move], spec: &AnimSp
                     })
                 })
                 .collect();
-            overlay.begin(&scene.iter().map(|(w, f, _)| (*w, *f)).collect::<Vec<_>>())?;
+            overlay.begin(&scene.iter().map(|(w, f, _)| (*w, *f)).collect::<Vec<_>>(), &[])?;
             overlay.show();
             wait_vblank();
             // Relayout the real windows once, hidden behind the overlay.
@@ -202,7 +202,7 @@ fn animate(mode: Mode, overlay: &mut ThumbOverlay, moves: &[Move], spec: &AnimSp
                 let x = ms_since(start) / spec.duration_ms;
                 let (e, done) = spec.progress(ms_since(start));
                 for (i, (_, f, t)) in scene.iter().enumerate() {
-                    overlay.set(i, Rect::lerp(f, t, e), 255);
+                    overlay.set(i, Rect::lerp(f, t, e), 255, 255);
                 }
                 wait_vblank();
                 iv.push(ms_since(last));

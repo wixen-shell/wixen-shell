@@ -1,7 +1,7 @@
 //! Synthetic test windows living on their own thread (like a foreign app would).
 //! `heavy` makes them slow to relayout/repaint, mimicking Electron/Office.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -18,6 +18,18 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::win::Win;
 
 static HEAVY: AtomicBool = AtomicBool::new(false);
+static TEST_TID: AtomicU32 = AtomicU32::new(0);
+const WM_SPAWN: u32 = WM_APP + 1;
+
+/// Ask the test thread to open one more test window (exercises the open animation).
+pub fn spawn_one() {
+    let tid = TEST_TID.load(Ordering::Relaxed);
+    if tid != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_SPAWN, WPARAM(0), LPARAM(0));
+        }
+    }
+}
 
 const COLORS: [u32; 6] = [0x00A0_5A33, 0x0036_7D4C, 0x0080_3D7A, 0x002D_6FA6, 0x006E_6E2A, 0x0040_40A0];
 
@@ -89,7 +101,7 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
         };
         RegisterClassExW(&wc);
         let mut hs = Vec::new();
-        for i in 0..n {
+        let create = |i: usize| -> Option<isize> {
             let title: Vec<u16> = format!("hyprwin test {i}\0").encode_utf16().collect();
             let off = 40 * i as i32;
             // Topmost so test snapshots are not hidden behind the user's own windows.
@@ -108,12 +120,23 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
                 None,
             ) {
                 SetWindowLongPtrW(h, GWLP_USERDATA, i as isize);
-                hs.push(h.0 as isize);
+                return Some(h.0 as isize);
             }
+            None
+        };
+        for i in 0..n {
+            hs.extend(create(i));
         }
+        TEST_TID.store(GetCurrentThreadId(), Ordering::Relaxed);
         let _ = tx.send((GetCurrentThreadId(), hs.clone()));
+        let mut next = n;
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if msg.message == WM_SPAWN {
+                hs.extend(create(next));
+                next += 1;
+                continue;
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

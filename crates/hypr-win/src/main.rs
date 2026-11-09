@@ -2,6 +2,7 @@ mod app;
 mod capture;
 mod compositor;
 mod conf;
+mod dim;
 mod events;
 mod input;
 mod monitor;

@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use hypr_core::actions::{self, Action, WsTarget};
-use hypr_core::anim::AnimSpec;
+use hypr_core::anim::{AnimSpec, AnimStyle};
 use hypr_core::config::{Config, Corners, RuleEffect, Severity, WinInfo, WsAnimStyle};
 use hypr_core::geom::Rect;
 use hypr_core::keys::MouseAction;
@@ -20,12 +20,12 @@ use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::compositor::{Animator, Move};
+use crate::compositor::{self, Animator, Move};
 use crate::input::InputEvent;
 use crate::monitor::{self, Monitor};
 use crate::notify;
 use crate::win::{self, BorderColor, Win};
-use crate::{capture, conf, events, input, recovery, testwin};
+use crate::{capture, conf, dim, events, input, recovery, testwin};
 
 pub struct Opts {
     /// Spawn N synthetic windows and manage only those.
@@ -109,6 +109,16 @@ struct App {
     /// Hovered window waiting for `follow_mouse_delay` before getting the focus.
     hover_pending: Option<(Win, Instant)>,
     hover_timer: usize,
+    /// Newly opened windows: they pop in on the next layout.
+    opening: HashSet<Win>,
+    /// Windows playing their close animation (no longer managed).
+    closing: HashSet<Win>,
+    /// Extra animated items for the next pply (close animation).
+    extra_moves: Vec<Move>,
+    /// Current DWM border colour of each window, and running colour fades.
+    border_colors: HashMap<Win, u32>,
+    border_fades: Vec<(Win, u32, u32, Instant)>,
+    dimmer: dim::Dimmer,
 }
 
 /// Window after a close/minimize during which a foreground change is Windows' own fallback.
@@ -177,6 +187,12 @@ pub fn run(o: Opts) -> Result<()> {
         focus_lost_at: None,
         hover_pending: None,
         hover_timer: 0,
+        opening: HashSet::new(),
+        closing: HashSet::new(),
+        extra_moves: Vec::new(),
+        border_colors: HashMap::new(),
+        border_fades: Vec::new(),
+        dimmer: dim::Dimmer::default(),
     };
     app.load_config(true);
     unsafe {
@@ -222,7 +238,10 @@ impl App {
     }
 
     fn should_manage(&self, w: Win) -> bool {
-        !self.overlays.contains(&w) && w.is_manageable() && (!self.only_test || w.class() == TEST_CLASS)
+        !self.overlays.contains(&w)
+            && !self.closing.contains(&w)
+            && w.is_manageable()
+            && (!self.only_test || w.class() == TEST_CLASS)
     }
 
     /// (Re)load the config file and apply it. `first`: startup (runs `exec-once`).
@@ -308,19 +327,88 @@ impl App {
         }
     }
 
+    fn border_color_for(&self, active: bool) -> BorderColor {
+        if self.cfg.border_size == 0 {
+            return BorderColor::Hidden;
+        }
+        match if active { self.cfg.active_border } else { self.cfg.inactive_border } {
+            Some(c) => BorderColor::Rgb(c),
+            None => BorderColor::Default,
+        }
+    }
+
+    /// Fade the border of `w` towards its active/inactive colour (`animation = border`).
+    fn fade_border(&mut self, w: Win, active: bool) {
+        let target = self.border_color_for(active);
+        let (BorderColor::Rgb(to), true) = (&target, self.cfg.border_anim.enabled) else {
+            self.border_fades.retain(|f| f.0 != w);
+            self.border_colors.remove(&w);
+            win::set_border_color(w, target);
+            return;
+        };
+        let to = *to;
+        let from = self.border_colors.get(&w).copied().or(self.cfg.inactive_border).unwrap_or(to);
+        self.border_fades.retain(|f| f.0 != w);
+        if from != to {
+            self.border_fades.push((w, from, to, Instant::now()));
+        }
+    }
+
+    fn tick_border_fades(&mut self) {
+        if self.border_fades.is_empty() {
+            return;
+        }
+        let spec = self.cfg.border_anim;
+        let mut done_all = Vec::new();
+        for (i, (w, from, to, t0)) in self.border_fades.iter().enumerate() {
+            let (e, done) = spec.progress(t0.elapsed().as_secs_f64() * 1000.0);
+            let e = e.clamp(0.0, 1.0);
+            let ch = |s: u32| {
+                let (a, b) = ((from >> s) & 0xFF, (to >> s) & 0xFF);
+                ((a as f64 + (b as f64 - a as f64) * e).round() as u32) << s
+            };
+            let c = if done { *to } else { ch(16) | ch(8) | ch(0) };
+            if w.exists() {
+                win::set_border_color(*w, BorderColor::Rgb(c));
+            }
+            self.border_colors.insert(*w, c);
+            if done || !w.exists() {
+                done_all.push(i);
+            }
+        }
+        for i in done_all.into_iter().rev() {
+            self.border_fades.remove(i);
+        }
+    }
+
+    /// Inactive, visible managed windows to darken (`decoration:dim_inactive`).
+    fn refresh_dims(&mut self) {
+        let targets: Vec<(Win, Rect)> = if self.cfg.dim_inactive && self.cfg.dim_strength > 0.0 {
+            self.wm
+                .windows
+                .iter()
+                .filter(|(id, s)| Some(**id) != self.wm.focused && !s.minimized && self.wm.is_ws_visible(s.ws))
+                .filter_map(|(id, _)| Some((Win::from_id(*id), self.wm.last_rect(*id)?)))
+                .filter(|(w, _)| self.drag.is_none_or(|d| d.win != *w))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let veil = (self.cfg.dim_strength * 255.0).round() as u8;
+        self.dimmer.update(&targets, veil);
+        self.anim.veils = self.dimmer.veils();
+        self.anim.veil_alpha = veil;
+    }
+
     /// Border colour and corner shape from the config.
-    fn decorate(&self, w: Win, active: bool) {
+    fn decorate(&mut self, w: Win, active: bool) {
         if !w.exists() {
             return;
         }
-        let color = if self.cfg.border_size == 0 {
-            BorderColor::Hidden
-        } else {
-            match if active { self.cfg.active_border } else { self.cfg.inactive_border } {
-                Some(c) => BorderColor::Rgb(c),
-                None => BorderColor::Default,
-            }
-        };
+        let color = self.border_color_for(active);
+        if let BorderColor::Rgb(c) = color {
+            self.border_colors.insert(w, c);
+        }
         win::set_border_color(w, color);
         if let Some(c) = self.cfg.corners {
             win::set_corner_preference(
@@ -364,12 +452,13 @@ impl App {
         }
         self.raise_floating();
         if let Some(old) = self.border_focus.filter(|o| self.wm.is_managed(o.id())) {
-            self.decorate(old, false);
+            self.fade_border(old, false);
         }
         if let Some(new) = now {
-            self.decorate(new, true);
+            self.fade_border(new, true);
         }
         self.border_focus = now;
+        self.refresh_dims();
     }
 
     fn manage(&mut self, w: Win, place: AddPlace) -> bool {
@@ -465,7 +554,7 @@ impl App {
         let mut msg = MSG::default();
         loop {
             unsafe {
-                if self.anim.active() {
+                if self.anim.active() || !self.border_fades.is_empty() {
                     while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                         if msg.message == WM_QUIT {
                             self.exit = true;
@@ -511,7 +600,28 @@ impl App {
             if self.exit {
                 break;
             }
-            self.anim.frame();
+            self.tick_border_fades();
+            if self.anim.active() {
+                self.anim.frame();
+            } else if !self.border_fades.is_empty() {
+                compositor::wait_vblank();
+            }
+            self.check_closing();
+        }
+    }
+
+    /// Windows whose close animation ran but which are still there (e.g. "save changes?"):
+    /// manage them again.
+    fn check_closing(&mut self) {
+        if self.closing.is_empty() || self.anim.active() {
+            return;
+        }
+        let survivors: Vec<Win> = self.closing.drain().filter(|w| w.exists() && w.is_visible()).collect();
+        for w in survivors {
+            if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
+                let fx = self.wm.on_focus(w.id());
+                self.handle(Effects { relayout: true, ..fx });
+            }
         }
     }
 
@@ -563,6 +673,7 @@ impl App {
         match ev {
             EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED => {
                 if !managed && self.should_manage(w) && self.manage(w, AddPlace::Focused) {
+                    self.opening.insert(w);
                     let mut fx = Effects { relayout: true, ..Default::default() };
                     if !self.silent_new.contains(&w) {
                         fx.merge(self.wm.on_focus(id));
@@ -628,6 +739,7 @@ impl App {
                     let fx = self.wm.on_focus(id);
                     self.handle(fx);
                 } else if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
+                    self.opening.insert(w);
                     let mut fx = self.wm.on_focus(id);
                     fx.relayout = true;
                     self.handle(fx);
@@ -784,7 +896,7 @@ impl App {
                     self.anim.spec = self.cfg.move_anim;
                     self.anim.live = Some(w);
                     self.anim.live_from = Some((from, Instant::now()));
-                    let shrink = vec![Move { win: w, from, to }];
+                    let shrink = vec![Move::new(w, from, to)];
                     if let Err(e) = self.anim.start(shrink, &HashSet::new(), || win::set_window_rects(&[(w, to)], true)) {
                         warn!("animation failed: {e:#}");
                     }
@@ -975,7 +1087,25 @@ impl App {
             exec(&cmd);
         }
         if let Some(c) = fx.close {
-            win::close_window(Win::from_id(c));
+            let w = Win::from_id(c);
+            let shown_ws = self.wm.windows.get(&c).is_some_and(|s| self.wm.is_ws_visible(s.ws) && !s.minimized);
+            if self.cfg.close_anim.enabled && shown_ws && w.is_visible() {
+                // Pop out through the overlay, then WM_CLOSE (sent by the animator at the end);
+                // the neighbours fill the space at the same time.
+                let shown = self.anim.displayed(w).unwrap_or_else(|| w.window_rect());
+                let to = shown.scale_center(popin_scale(&self.cfg.close_anim));
+                self.focus_lost_at = Some(Instant::now());
+                let more = self.wm.remove_window(c);
+                if fx.focus.is_none() {
+                    fx.focus = more.focus;
+                }
+                fx.relayout = true;
+                self.closing.insert(w);
+                self.extra_moves.push(Move { win: w, from: shown, to, alpha: (255, 0) });
+                self.anim.close_at_end.push(w);
+            } else {
+                win::close_window(w);
+            }
         }
         if fx.exit {
             self.exit = true;
@@ -1024,7 +1154,9 @@ impl App {
             let m = mon?;
             slides.iter().rev().find(|s| s.0 == m).map(|s| s.1).filter(|d| *d != 0)
         };
-        let mut moves = Vec::new();
+        let mut moves = std::mem::take(&mut self.extra_moves);
+        let has_close = !moves.is_empty();
+        let mut has_open = false;
         let mut hidden = HashSet::new();
         let mut parks = Vec::new();
         for (id, p) in self.wm.placements() {
@@ -1050,6 +1182,17 @@ impl App {
                     if !was_parked && real == to && shown == to {
                         continue;
                     }
+                    if self.opening.remove(&w) {
+                        // New window: pop in at its slot (or appear there directly).
+                        has_open = true;
+                        if self.cfg.open_anim.enabled {
+                            let from = to.scale_center(popin_scale(&self.cfg.open_anim));
+                            moves.push(Move { win: w, from, to, alpha: (0, 255) });
+                        } else {
+                            moves.push(Move::new(w, to, to));
+                        }
+                        continue;
+                    }
                     let from = if was_parked {
                         // Incoming workspace slides in from the opposite side.
                         let mon = self.win_monitor(w);
@@ -1060,7 +1203,7 @@ impl App {
                     } else {
                         shown
                     };
-                    moves.push(Move { win: w, from, to });
+                    moves.push(Move::new(w, from, to));
                 }
                 Placement::Hidden => {
                     if let std::collections::hash_map::Entry::Vacant(e) = self.parked.entry(w) {
@@ -1072,19 +1215,34 @@ impl App {
                         let mon = self.win_monitor(w);
                         if let Some((ox, oy)) = slide_of(mon).and_then(|d| self.slide_offset(mon.unwrap(), d)) {
                             let shown = self.anim.displayed(w).unwrap_or(r);
-                            moves.push(Move { win: w, from: shown, to: shown.translate(ox, oy) });
+                            moves.push(Move::new(w, shown, shown.translate(ox, oy)));
                         }
                     }
                 }
             }
         }
         if moves.is_empty() && parks.is_empty() {
+            self.refresh_dims();
             return;
         }
-        let real: Vec<(Win, Rect)> =
-            moves.iter().filter(|m| !hidden.contains(&m.win)).map(|m| (m.win, m.to)).collect();
-        // Workspace switches use the `workspaces` animation, everything else `windowsMove`.
-        self.anim.spec = if slides.iter().any(|s| s.1 != 0) { self.cfg.ws_anim } else { self.cfg.move_anim };
+        let real: Vec<(Win, Rect)> = moves
+            .iter()
+            .filter(|m| !hidden.contains(&m.win) && !self.closing.contains(&m.win))
+            .map(|m| (m.win, m.to))
+            .collect();
+        // Workspace switches use `workspaces`, closes `windowsOut`, opens `windowsIn`,
+        // everything else `windowsMove`.
+        self.anim.spec = if slides.iter().any(|s| s.1 != 0) {
+            self.cfg.ws_anim
+        } else if has_close {
+            self.cfg.close_anim
+        } else if has_open {
+            self.cfg.open_anim
+        } else {
+            self.cfg.move_anim
+        };
+        // Dimming as it will be after this change (drawn by the overlay during the animation).
+        self.refresh_dims();
         let commit = || {
             win::set_window_rects(&real, true);
             win::move_windows(&parks);
@@ -1095,8 +1253,20 @@ impl App {
             }
         } else {
             commit();
+            for w in self.anim.close_at_end.drain(..) {
+                win::close_window(w);
+            }
         }
         self.raise_floating();
+        self.refresh_dims();
+    }
+}
+
+/// Scale factor of a `popin N%` animation style (default 80 %).
+fn popin_scale(spec: &AnimSpec) -> f64 {
+    match spec.style {
+        AnimStyle::Popin(p) => p.clamp(0.05, 1.0),
+        _ => 0.8,
     }
 }
 
@@ -1141,6 +1311,10 @@ fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'stati
                         Ok(()) => info!("snapshot {}", rest.trim()),
                         Err(e) => warn!("{e:#}"),
                     }
+                }
+                "spawnwin" => {
+                    info!("script: {item}");
+                    testwin::spawn_one();
                 }
                 "quit" => {
                     send(Cmd::Quit);

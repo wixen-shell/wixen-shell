@@ -135,7 +135,12 @@ pub struct Config {
     pub move_anim: AnimSpec,
     pub open_anim: AnimSpec,
     pub close_anim: AnimSpec,
+    /// Border colour fade on focus change.
+    pub border_anim: AnimSpec,
     pub ws_anim: AnimSpec,
+    /// `decoration:dim_inactive` / `dim_strength` (0..1).
+    pub dim_inactive: bool,
+    pub dim_strength: f64,
     pub ws_style: WsAnimStyle,
     pub preserve_split: bool,
     pub split_width_multiplier: f64,
@@ -167,7 +172,10 @@ impl Default for Config {
             move_anim: a,
             open_anim: a,
             close_anim: a,
+            border_anim: a,
             ws_anim: a,
+            dim_inactive: false,
+            dim_strength: 0.5,
             ws_style: WsAnimStyle::Slide,
             preserve_split: true,
             split_width_multiplier: 1.0,
@@ -314,14 +322,13 @@ fn first_int(v: &str) -> Option<i32> {
 /// Real Hyprland options of the sections hyprwin implements, that it does not (yet) apply.
 /// Anything else in those sections is a typo and reported as an error.
 fn is_known_hyprland_option(k: &str) -> bool {
-    const KNOWN: [&str; 37] = [
+    const KNOWN: [&str; 35] = [
         "general:float_gaps", "general:gaps_workspaces", "general:col.nogroup_border",
         "general:col.nogroup_border_active", "general:no_focus_fallback", "general:resize_on_border",
         "general:extend_border_grab_area", "general:hover_icon_on_border", "general:allow_tearing",
         "general:resize_corner", "general:modal_parent_blocking", "general:locale",
         "decoration:rounding_power", "decoration:active_opacity", "decoration:inactive_opacity",
-        "decoration:fullscreen_opacity", "decoration:dim_modal", "decoration:dim_inactive",
-        "decoration:dim_strength", "decoration:dim_special", "decoration:dim_around", "decoration:screen_shader",
+        "decoration:fullscreen_opacity", "decoration:dim_modal", "decoration:dim_special", "decoration:dim_around", "decoration:screen_shader",
         "decoration:border_part_of_window", "animations:first_launch_animation",
         "animations:workspace_wraparound", "dwindle:pseudotile", "dwindle:force_split", "dwindle:smart_split",
         "dwindle:smart_resizing", "dwindle:permanent_direction_override", "dwindle:special_scale_factor",
@@ -484,6 +491,11 @@ impl Parser<'_> {
                     _ => Corners::Round,
                 });
             }
+            "decoration:dim_inactive" => self.cfg.dim_inactive = boolean!(),
+            "decoration:dim_strength" => match v.trim().parse::<f64>() {
+                Ok(f) if (0.0..=1.0).contains(&f) => self.cfg.dim_strength = f,
+                _ => self.error(format!("{key}: expected a number between 0 and 1, got '{v}'")),
+            },
             "animations:enabled" => self.animations_enabled = boolean!(),
             "animations:bezier" | "bezier" => self.bezier(v),
             "animations:animation" | "animation" => self.animation(v),
@@ -767,6 +779,7 @@ impl Parser<'_> {
         self.cfg.move_anim = self.anim_spec("windowsMove");
         self.cfg.open_anim = self.anim_spec("windowsIn");
         self.cfg.close_anim = self.anim_spec("windowsOut");
+        self.cfg.border_anim = self.anim_spec("border");
         self.cfg.ws_anim = self.anim_spec("workspaces");
         let style = self.resolve_anim("workspaces").and_then(|e| e.style.clone());
         let ws_on = self.cfg.ws_anim.enabled;
