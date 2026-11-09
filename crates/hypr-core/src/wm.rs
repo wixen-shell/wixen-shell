@@ -95,6 +95,8 @@ pub struct Wm {
     history: Vec<WinId>,
     prev_ws: Option<WsId>,
     last_rects: HashMap<WinId, Rect>,
+    /// Tiled window currently lifted out of its layout by a mouse move: (window, ws, tree before).
+    lift: Option<(WinId, WsId, Dwindle)>,
 }
 
 impl Wm {
@@ -112,6 +114,7 @@ impl Wm {
             history: Vec::new(),
             prev_ws: None,
             last_rects: HashMap::new(),
+            lift: None,
         };
         for (i, (work, full)) in monitors.iter().enumerate() {
             let id = i as WsId + 1;
@@ -237,6 +240,9 @@ impl Wm {
     pub fn remove_window(&mut self, w: WinId) -> Effects {
         let mut fx = Effects::default();
         let Some(st) = self.windows.get(&w).cloned() else { return fx };
+        if self.lift.as_ref().is_some_and(|(l, _, _)| *l == w) {
+            self.lift = None;
+        }
         self.detach(w);
         self.windows.remove(&w);
         self.history.retain(|x| *x != w);
@@ -563,11 +569,53 @@ impl Wm {
             .map(|(w, _)| w)
     }
 
+    /// The user starts moving a tiled window with the mouse: lift it out of the layout so
+    /// its neighbours fill the space while it follows the cursor (Hyprland behaviour).
+    pub fn begin_move(&mut self, w: WinId) -> Effects {
+        let Some(st) = self.windows.get(&w).cloned() else { return Effects::default() };
+        if st.floating || st.minimized || self.lift.is_some() {
+            return Effects::default();
+        }
+        let Some(ws) = self.workspaces.get_mut(&st.ws) else { return Effects::default() };
+        let saved = ws.tree.clone();
+        ws.tree.remove(w);
+        if ws.fullscreen.is_some_and(|(f, _)| f == w) {
+            ws.fullscreen = None;
+        }
+        self.lift = Some((w, st.ws, saved));
+        self.last_rects.remove(&w);
+        Effects { relayout: true, ..Default::default() }
+    }
+
+    pub fn is_lifted(&self, w: WinId) -> bool {
+        self.lift.as_ref().is_some_and(|(l, _, _)| *l == w)
+    }
+
+    /// End of a mouse move. `cancelled` (Esc) restores the layout as it was.
+    pub fn end_move(&mut self, w: WinId, x: i32, y: i32, cancelled: bool) -> Effects {
+        match self.lift.take() {
+            Some((l, ws, saved)) if l == w => {
+                let still_there = self.windows.get(&w).is_some_and(|s| s.ws == ws);
+                if cancelled && still_there {
+                    if let Some(wsr) = self.workspaces.get_mut(&ws) {
+                        wsr.tree = saved;
+                    }
+                    return Effects { relayout: true, focus: Some(w), ..Default::default() };
+                }
+                self.drop_tiled(w, x, y)
+            }
+            other => {
+                self.lift = other;
+                self.drop_tiled(w, x, y)
+            }
+        }
+    }
+
     /// A tiled window was dragged with the mouse and dropped with the cursor at (x, y):
     /// it is re-inserted next to the window under the cursor, on the side the cursor is
     /// closest to (Hyprland behaviour), or onto the monitor under the cursor.
     pub fn drop_tiled(&mut self, w: WinId, x: i32, y: i32) -> Effects {
-        let mut fx = Effects { relayout: true, focus: Some(w), ..Default::default() };
+        let fx = Effects { relayout: true, focus: Some(w), ..Default::default() };
         let Some(st) = self.windows.get(&w).cloned() else { return Effects::default() };
         if st.floating {
             return fx;
@@ -623,7 +671,11 @@ impl Wm {
                 self.gc_ws(st.ws);
             }
         }
-        fx.focus = Some(w);
+        // A lifted window must end up back in a layout.
+        let ws = self.windows[&w].ws;
+        if !self.workspaces.get(&ws).is_some_and(|x| x.tree.contains(w)) {
+            self.attach(w);
+        }
         fx
     }
 
@@ -845,6 +897,48 @@ mod tests {
         d(&mut wm, "togglefloating", "");
         wm.drop_floating(2, Rect::new(2200, 100, 400, 300));
         assert_eq!(wm.windows[&2].ws, wm.monitors[1].active_ws);
+    }
+
+    #[test]
+    fn lift_drop_and_cancel() {
+        let mut wm = two_monitors();
+        for w in 1..=3 {
+            wm.add_window(w, false, Rect::new(10, 10, 10, 10), AddPlace::ByRect);
+            wm.on_focus(w);
+            wm.placements();
+        }
+        let before = wm.placements();
+        // Lift 1 (left half): 2 and 3 take the whole monitor.
+        assert!(wm.begin_move(1).relayout);
+        let p = wm.placements();
+        assert!(!p.iter().any(|(w, _)| *w == 1));
+        assert_eq!(vis(&p, 2).unwrap().x, 0);
+        // Esc: back to exactly the previous layout.
+        wm.end_move(1, 0, 0, true);
+        let mut a = wm.placements();
+        let mut b = before.clone();
+        a.sort_by_key(|x| x.0);
+        b.sort_by_key(|x| x.0);
+        assert_eq!(a, b);
+        // Lift 1 and drop it on the right part of the screen (over 3, bottom half): goes right of 3.
+        wm.begin_move(1);
+        wm.placements();
+        wm.end_move(1, 1900, 1000, false);
+        let p = wm.placements();
+        assert_eq!(vis(&p, 1).unwrap().right(), 1920);
+        assert!(vis(&p, 1).unwrap().y > 0);
+        // Lift the only window of a monitor and drop it in the void: it comes back.
+        wm.add_window(9, false, Rect::new(2000, 10, 10, 10), AddPlace::ByRect);
+        wm.placements();
+        wm.begin_move(9);
+        wm.placements();
+        wm.end_move(9, 3000, 500, false);
+        let p = wm.placements();
+        assert_eq!(vis(&p, 9), Some(Rect::new(1920, 0, 1920, 1080)));
+        // Closing a lifted window clears the lift.
+        wm.begin_move(9);
+        wm.remove_window(9);
+        assert!(!wm.is_lifted(9));
     }
 
     #[test]

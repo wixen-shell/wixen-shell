@@ -26,6 +26,8 @@ pub struct Animator {
     scenes: Vec<Vec<(Win, Rect)>>,
     items: HashMap<Win, (Rect, Rect)>,
     pub spec: AnimSpec,
+    /// Window dragged by the user: drawn at its real, current position every frame.
+    pub live: Option<Win>,
     start: Instant,
     active: bool,
 }
@@ -37,6 +39,7 @@ impl Animator {
             scenes: Vec::new(),
             items: HashMap::new(),
             spec,
+            live: None,
             start: Instant::now(),
             active: false,
         };
@@ -146,7 +149,11 @@ impl Animator {
                 continue;
             }
             for (j, (w, r)) in self.scenes[i].iter().enumerate() {
-                let rect = self.items.get(w).map(|(f, t)| Rect::lerp(f, t, e)).unwrap_or(*r);
+                let rect = if self.live == Some(*w) {
+                    w.window_rect()
+                } else {
+                    self.items.get(w).map(|(f, t)| Rect::lerp(f, t, e)).unwrap_or(*r)
+                };
                 ov.set(j, rect, 255);
             }
         }

@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use hypr_core::actions::{self, Action};
 use hypr_core::anim::{AnimSpec, CubicBezier};
-use hypr_core::geom::{Direction, Rect};
+use hypr_core::geom::Rect;
 use hypr_core::keys::default_binds;
 use hypr_core::layout::Gaps;
 use hypr_core::wm::{AddPlace, Effects, Placement, Wm};
@@ -34,10 +34,28 @@ pub struct Opts {
 pub enum Cmd {
     Action(Action),
     Quit,
-    /// Test only: simulate dragging test window N and dropping it with the cursor at (x, y).
-    SimDrag(usize, i32, i32),
-    /// Test only: simulate dragging one border of test window N by `px`.
-    SimResize(usize, Direction, i32),
+    /// Test only: like EVENT_SYSTEM_MOVESIZESTART on test window N.
+    SimDragStart(usize),
+    /// Test only: like EVENT_SYSTEM_MOVESIZEEND on test window N with the cursor at (x, y).
+    SimDragEnd(usize, i32, i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DragMode {
+    /// Started, nothing moved yet.
+    Pending,
+    /// Moving: the tiled window is lifted out of its layout and follows the cursor.
+    Move,
+    /// Border drag: dividers follow live.
+    Resize,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Drag {
+    win: Win,
+    start: Rect,
+    last: Rect,
+    mode: DragMode,
 }
 
 const TEST_CLASS: &str = "HyprwinTestWin";
@@ -52,10 +70,8 @@ struct App {
     parked: HashMap<Win, Rect>,
     park_x: i32,
     exit: bool,
-    /// Window being moved/resized by the user, with its frame rect at drag start.
-    drag: Option<(Win, Rect)>,
-    /// A relayout requested during a drag, applied when the drag ends.
-    pending_relayout: bool,
+    /// Window being moved/resized by the user.
+    drag: Option<Drag>,
 }
 
 fn waker(tid: u32) -> impl Fn() + Send + Sync + Clone {
@@ -109,7 +125,6 @@ pub fn run(o: Opts) -> Result<()> {
         park_x,
         exit: false,
         drag: None,
-        pending_relayout: false,
     };
     // Windows' own Snap (edge drag, snap layouts, Snap Assist) fights a tiler: off while we run.
     // Session-only change, restored on exit/crash.
@@ -218,27 +233,14 @@ impl App {
                         debug!("{}", self.summary());
                     }
                     Cmd::Quit => self.exit = true,
-                    Cmd::SimDrag(i, x, y) => {
+                    Cmd::SimDragStart(i) => {
                         if let Some(w) = self.test_window(i) {
-                            self.drag = Some((w, w.frame_rect()));
-                            let f = w.frame_rect();
-                            let to = w.window_rect_for(Rect::new(x - f.w / 2, y - f.h / 2, f.w, f.h));
-                            win::set_window_rects(&[(w, to)], false);
-                            self.on_drag_end(w, (x, y));
+                            self.on_event(EVENT_SYSTEM_MOVESIZESTART, w);
                         }
                     }
-                    Cmd::SimResize(i, edge, px) => {
+                    Cmd::SimDragEnd(i, x, y) => {
                         if let Some(w) = self.test_window(i) {
-                            let f = w.frame_rect();
-                            self.drag = Some((w, f));
-                            let n = match edge {
-                                Direction::Left => Rect::from_ltrb(f.x + px, f.y, f.right(), f.bottom()),
-                                Direction::Right => Rect::from_ltrb(f.x, f.y, f.right() + px, f.bottom()),
-                                Direction::Up => Rect::from_ltrb(f.x, f.y + px, f.right(), f.bottom()),
-                                Direction::Down => Rect::from_ltrb(f.x, f.y, f.right(), f.bottom() + px),
-                            };
-                            win::set_window_rects(&[(w, w.window_rect_for(n))], false);
-                            self.on_drag_end(w, n.center());
+                            self.on_drag_end(w, (x, y));
                         }
                     }
                 }
@@ -262,8 +264,9 @@ impl App {
                 }
             }
             EVENT_OBJECT_DESTROY => {
-                if self.drag.is_some_and(|(d, _)| d == w) {
+                if self.drag.is_some_and(|d| d.win == w) {
                     self.drag = None;
+                    self.anim.live = None;
                 }
                 if managed {
                     let fx = self.wm.remove_window(id);
@@ -297,11 +300,14 @@ impl App {
                 }
             }
             EVENT_SYSTEM_MOVESIZESTART if managed => {
-                let start = self.wm.last_rect(id).unwrap_or_else(|| w.frame_rect());
-                self.drag = Some((w, start));
+                let f = w.frame_rect();
+                self.drag = Some(Drag { win: w, start: f, last: f, mode: DragMode::Pending });
             }
             EVENT_SYSTEM_MOVESIZEEND if managed => {
                 self.on_drag_end(w, win::cursor_pos());
+            }
+            EVENT_OBJECT_LOCATIONCHANGE if self.drag.is_some_and(|d| d.win == w) => {
+                self.on_drag_motion(w);
             }
             EVENT_OBJECT_LOCATIONCHANGE if managed && self.drag.is_none() && w.is_maximized() => {
                 // No "maximize" in a tiler: turn it into Hyprland's fullscreen 1.
@@ -321,14 +327,49 @@ impl App {
         self.wm.windows.keys().map(|id| Win::from_id(*id)).find(|w| w.title() == title)
     }
 
-    /// End of a user move/resize: a size change is a border drag (adjust the split),
-    /// otherwise it is a move (re-insert where the cursor was released).
+    /// The dragged window moved or changed size.
+    fn on_drag_motion(&mut self, w: Win) {
+        let Some(mut d) = self.drag else { return };
+        let id = w.id();
+        let cur = w.frame_rect();
+        let floating = self.wm.windows.get(&id).is_some_and(|s| s.floating);
+        if d.mode == DragMode::Pending {
+            let resized = (cur.w - d.start.w).abs() > 1 || (cur.h - d.start.h).abs() > 1;
+            let moved = cur.x != d.start.x || cur.y != d.start.y;
+            if resized {
+                d.mode = DragMode::Resize;
+            } else if moved {
+                d.mode = DragMode::Move;
+                if !floating {
+                    // Lift it out: neighbours fill the hole while it follows the cursor.
+                    self.drag = Some(d);
+                    self.anim.live = Some(w);
+                    let fx = self.wm.begin_move(id);
+                    debug!("drag: lift {:?}", w);
+                    self.handle(fx);
+                    return;
+                }
+            }
+        }
+        if d.mode == DragMode::Resize && !floating && cur != d.last {
+            // Live: dividers follow the border, neighbours resize immediately (no animation).
+            self.wm.resize_tiled(id, d.last, cur);
+            d.last = cur;
+            self.drag = Some(d);
+            self.apply(false);
+            return;
+        }
+        self.drag = Some(d);
+    }
+
+    /// End of a user move/resize.
     fn on_drag_end(&mut self, w: Win, (x, y): (i32, i32)) {
         let id = w.id();
-        let start = match self.drag.take() {
-            Some((dw, r)) if dw == w => r,
-            _ => self.wm.last_rect(id).unwrap_or_else(|| w.frame_rect()),
+        let d = match self.drag.take() {
+            Some(d) if d.win == w => d,
+            _ => return,
         };
+        self.anim.live = None;
         if w.is_maximized() {
             unsafe {
                 let _ = ShowWindow(w.hwnd(), SW_RESTORE);
@@ -336,26 +377,24 @@ impl App {
         }
         let end = w.frame_rect();
         let floating = self.wm.windows.get(&id).is_some_and(|s| s.floating);
-        let resized = (end.w - start.w).abs() > 2 || (end.h - start.h).abs() > 2;
+        debug!("drag end {:?} mode={:?} start={:?} end={end:?} cursor=({x},{y})", w, d.mode, d.start);
         let mut fx = if floating {
             self.wm.drop_floating(id, end)
-        } else if resized {
-            self.wm.resize_tiled(id, start, end)
         } else {
-            self.wm.drop_tiled(id, x, y)
+            match d.mode {
+                DragMode::Move => {
+                    let cancelled = (end.x - d.start.x).abs() <= 2 && (end.y - d.start.y).abs() <= 2;
+                    self.wm.end_move(id, x, y, cancelled)
+                }
+                DragMode::Resize => self.wm.resize_tiled(id, d.last, end),
+                DragMode::Pending => Effects::default(),
+            }
         };
-        debug!("drag end {:?} start={start:?} end={end:?} cursor=({x},{y}) resized={resized}", w);
         fx.relayout = true;
-        self.pending_relayout = false;
         self.handle(fx);
     }
 
     fn handle(&mut self, mut fx: Effects) {
-        if self.drag.is_some() && fx.relayout {
-            // Never move windows under the user's mouse: wait for the drop.
-            self.pending_relayout = true;
-            fx.relayout = false;
-        }
         for cmd in fx.exec.drain(..) {
             exec(&cmd);
         }
@@ -393,6 +432,10 @@ impl App {
             }
             match p {
                 Placement::Visible(frame) => {
+                    // Never fight the user's mouse on the window being resized.
+                    if self.drag.is_some_and(|d| d.win == w && d.mode == DragMode::Resize) {
+                        continue;
+                    }
                     let to = w.window_rect_for(frame);
                     let was_parked = self.parked.remove(&w).is_some();
                     if was_parked {
@@ -446,6 +489,14 @@ fn exec(cmd: &str) {
     }
 }
 
+fn find_test_window(i: usize) -> Option<Win> {
+    let title: Vec<u16> = format!("hyprwin test {i}\0").encode_utf16().collect();
+    let class: Vec<u16> = format!("{TEST_CLASS}\0").encode_utf16().collect();
+    unsafe { FindWindowW(windows::core::PCWSTR(class.as_ptr()), windows::core::PCWSTR(title.as_ptr())) }
+        .ok()
+        .map(Win::from_hwnd)
+}
+
 /// Test driver: `dispatcher arg; sleep MS; snap FILE.bmp; quit`.
 fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'static, snap_area: Rect) {
     std::thread::spawn(move || {
@@ -467,21 +518,49 @@ fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'stati
                     wake();
                     return;
                 }
-                "drag" | "resizeedge" => {
-                    let a: Vec<&str> = rest.split_whitespace().collect();
-                    let n = |i: usize| a.get(i).and_then(|s| s.parse::<i32>().ok());
-                    let cmd = match (head, n(0)) {
-                        ("drag", Some(i)) => n(1).zip(n(2)).map(|(x, y)| Cmd::SimDrag(i as usize, x, y)),
-                        (_, Some(i)) => a.get(1).and_then(|e| Direction::parse(e)).zip(n(2)).map(|(e, px)| Cmd::SimResize(i as usize, e, px)),
-                        _ => None,
+                // Mouse simulation. `movewin`/`close` act on the window directly from this thread,
+                // so the WM only learns about them through real WinEvents.
+                "dragstart" | "dragend" | "movewin" | "shiftwin" | "growwin" | "close" => {
+                    let a: Vec<i32> = rest.split_whitespace().filter_map(|s| s.parse().ok()).collect();
+                    let Some(&i) = a.first() else {
+                        warn!("script: bad '{item}'");
+                        continue;
                     };
-                    match cmd {
-                        Some(c) => {
-                            info!("script: {item}");
-                            let _ = tx.send(c);
+                    info!("script: {item}");
+                    match (head, a.len()) {
+                        ("dragstart", _) => {
+                            let _ = tx.send(Cmd::SimDragStart(i as usize));
                             wake();
                         }
-                        None => warn!("script: bad '{item}'"),
+                        ("dragend", 3) => {
+                            let _ = tx.send(Cmd::SimDragEnd(i as usize, a[1], a[2]));
+                            wake();
+                        }
+                        ("movewin", 5) => {
+                            if let Some(w) = find_test_window(i as usize) {
+                                let to = w.window_rect_for(Rect::new(a[1], a[2], a[3], a[4]));
+                                win::set_window_rects(&[(w, to)], false);
+                            }
+                        }
+                        ("shiftwin", 3) => {
+                            if let Some(w) = find_test_window(i as usize) {
+                                let r = w.window_rect();
+                                win::set_window_rects(&[(w, r.translate(a[1], a[2]))], false);
+                            }
+                        }
+                        ("growwin", 3) => {
+                            if let Some(w) = find_test_window(i as usize) {
+                                let f = w.frame_rect();
+                                let to = w.window_rect_for(Rect::new(f.x, f.y, f.w + a[1], f.h + a[2]));
+                                win::set_window_rects(&[(w, to)], false);
+                            }
+                        }
+                        ("close", _) => {
+                            if let Some(w) = find_test_window(i as usize) {
+                                win::close_window(w);
+                            }
+                        }
+                        _ => warn!("script: bad '{item}'"),
                     }
                 }
                 _ => match actions::parse(head, rest) {

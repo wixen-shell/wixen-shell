@@ -4,7 +4,8 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -29,7 +30,17 @@ unsafe extern "system" fn on_event(
     if event != EVENT_OBJECT_DESTROY && GetAncestor(hwnd, GA_ROOT) != hwnd {
         return;
     }
-    QUEUE.with(|q| q.borrow_mut().push_back((event, Win::from_hwnd(hwnd))));
+    // GetMessageW runs WinEvent callbacks internally without returning, so post ourselves
+    // a message to make the main loop wake up and drain the queue.
+    let was_empty = QUEUE.with(|q| {
+        let mut q = q.borrow_mut();
+        let e = q.is_empty();
+        q.push_back((event, Win::from_hwnd(hwnd)));
+        e
+    });
+    if was_empty {
+        let _ = PostThreadMessageW(GetCurrentThreadId(), WM_APP, WPARAM(0), LPARAM(0));
+    }
 }
 
 pub struct Hooks(Vec<HWINEVENTHOOK>);
