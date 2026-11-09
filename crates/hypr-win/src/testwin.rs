@@ -1,0 +1,137 @@
+//! Synthetic test windows living on their own thread (like a foreign app would).
+//! `heavy` makes them slow to relayout/repaint, mimicking Electron/Office.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use anyhow::{anyhow, Result};
+use hypr_core::geom::Rect;
+use windows::core::w;
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::win::Win;
+
+static HEAVY: AtomicBool = AtomicBool::new(false);
+
+const COLORS: [u32; 6] = [0x00A0_5A33, 0x0036_7D4C, 0x0080_3D7A, 0x002D_6FA6, 0x006E_6E2A, 0x0040_40A0];
+
+unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_SIZE => {
+            if HEAVY.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            let _ = InvalidateRect(Some(h), None, false);
+            LRESULT(0)
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(h, &mut ps);
+            let mut rc = RECT::default();
+            let _ = GetClientRect(h, &mut rc);
+            let idx = GetWindowLongPtrW(h, GWLP_USERDATA) as usize;
+            let br = CreateSolidBrush(COLORREF(COLORS[idx % COLORS.len()]));
+            FillRect(hdc, &rc, br);
+            let _ = DeleteObject(br.into());
+            // Grid makes stretching visible.
+            let grid = CreateSolidBrush(COLORREF(0x0020_2020));
+            let mut x = 0;
+            while x < rc.right {
+                FillRect(hdc, &RECT { left: x, top: 0, right: x + 1, bottom: rc.bottom }, grid);
+                x += 64;
+            }
+            let mut y = 0;
+            while y < rc.bottom {
+                FillRect(hdc, &RECT { left: 0, top: y, right: rc.right, bottom: y + 1 }, grid);
+                y += 64;
+            }
+            let _ = DeleteObject(grid.into());
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, COLORREF(0x00FF_FFFF));
+            let mut text: Vec<u16> = format!("test {}   {} x {}", idx, rc.right, rc.bottom).encode_utf16().collect();
+            DrawTextW(hdc, &mut text, &mut rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            if HEAVY.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            let _ = EndPaint(h, &ps);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(h, msg, wp, lp),
+    }
+}
+
+pub struct TestWindows {
+    pub wins: Vec<Win>,
+    tid: u32,
+    thread: Option<JoinHandle<()>>,
+}
+
+pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
+    HEAVY.store(heavy, Ordering::Relaxed);
+    let (tx, rx) = mpsc::channel::<(u32, Vec<isize>)>();
+    let thread = std::thread::spawn(move || unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(wndproc),
+            hInstance: hinst.into(),
+            lpszClassName: w!("HyprwinTestWin"),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+        let mut hs = Vec::new();
+        for i in 0..n {
+            let title: Vec<u16> = format!("hyprwin test {i}\0").encode_utf16().collect();
+            let off = 40 * i as i32;
+            if let Ok(h) = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("HyprwinTestWin"),
+                windows::core::PCWSTR(title.as_ptr()),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                area.x + 100 + off,
+                area.y + 100 + off,
+                640,
+                420,
+                None,
+                None,
+                Some(hinst.into()),
+                None,
+            ) {
+                SetWindowLongPtrW(h, GWLP_USERDATA, i as isize);
+                hs.push(h.0 as isize);
+            }
+        }
+        let _ = tx.send((GetCurrentThreadId(), hs.clone()));
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        for h in hs {
+            let _ = DestroyWindow(HWND(h as *mut _));
+        }
+    });
+    let (tid, hs) = rx.recv_timeout(Duration::from_secs(5)).map_err(|_| anyhow!("test windows thread did not start"))?;
+    std::thread::sleep(Duration::from_millis(300));
+    Ok(TestWindows { wins: hs.into_iter().map(Win).collect(), tid, thread: Some(thread) })
+}
+
+impl Drop for TestWindows {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = PostThreadMessageW(self.tid, WM_QUIT, WPARAM(0), LPARAM(0));
+        }
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
