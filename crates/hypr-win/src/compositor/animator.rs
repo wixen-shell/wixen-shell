@@ -63,6 +63,10 @@ pub struct Animator {
     pub veils: HashMap<Win, Win>,
     /// Veil opacity (`dim_strength`): DWM thumbnails ignore a layered window's own alpha.
     pub veil_alpha: u8,
+    /// Manual (live) mode: rects are set directly (resize drag) and the overlay stays up.
+    manual: bool,
+    /// When manual mode ended: keep showing a moment so the apps repaint at their final size.
+    manual_release: Option<Instant>,
     start: Instant,
     active: bool,
 }
@@ -81,6 +85,8 @@ impl Animator {
             hold_until: None,
             veils: HashMap::new(),
             veil_alpha: 0,
+            manual: false,
+            manual_release: None,
             start: Instant::now(),
             active: false,
         };
@@ -104,6 +110,43 @@ impl Animator {
 
     pub fn active(&self) -> bool {
         self.active
+    }
+
+    pub fn is_manual(&self) -> bool {
+        self.active && self.manual
+    }
+
+    /// Enter manual mode: the overlay covers the monitors of `wins` (drawn where they are now)
+    /// until `manual_end`; `manual_set` moves them instantly, with no animation.
+    pub fn manual_begin(&mut self, wins: &[Win]) -> Result<()> {
+        let moves: Vec<Move> = wins
+            .iter()
+            .map(|w| {
+                let r = self.displayed(*w).unwrap_or_else(|| w.window_rect());
+                Move::new(*w, r, r)
+            })
+            .collect();
+        self.start(moves, &HashSet::new(), || {})?;
+        self.manual = self.active;
+        self.manual_release = None;
+        Ok(())
+    }
+
+    pub fn manual_set(&mut self, rects: &[(Win, Rect)]) {
+        for (w, r) in rects {
+            if let Some(it) = self.items.get_mut(w) {
+                it.from = *r;
+                it.to = *r;
+            }
+        }
+    }
+
+    /// Leave manual mode; the overlay stays a moment (apps repaint at their final size).
+    pub fn manual_end(&mut self) {
+        if self.manual {
+            self.manual = false;
+            self.manual_release = Some(Instant::now());
+        }
     }
 
     fn progress(&self) -> (f64, bool) {
@@ -239,6 +282,13 @@ impl Animator {
             }
         }
         wait_vblank();
+        let done = if self.manual {
+            false
+        } else if let Some(t) = self.manual_release {
+            t.elapsed() >= Duration::from_millis(150) && done
+        } else {
+            done
+        };
         if !done {
             return;
         }
@@ -281,6 +331,8 @@ impl Animator {
         self.hold.clear();
         self.hold_until = None;
         self.items.clear();
+        self.manual = false;
+        self.manual_release = None;
         self.active = false;
     }
 }

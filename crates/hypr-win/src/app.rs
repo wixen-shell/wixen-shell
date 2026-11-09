@@ -128,6 +128,8 @@ struct App {
     bars: bar::Bars,
     bars_allowed: bool,
     last_bar_refresh: Instant,
+    /// Live resize: last time the real windows were updated (throttled).
+    last_live_commit: Instant,
     tabs_timer: usize,
     /// Monitor configuration polling (hotplug, resolution, DPI, taskbar), debounced.
     last_mon_check: Instant,
@@ -168,7 +170,10 @@ pub fn run(o: Opts) -> Result<()> {
     for m in &mons {
         info!("monitor {} work={:?} {}Hz dpi={}{} [{}]", m.device, m.work, m.refresh_hz, m.dpi, if m.primary { " (primary)" } else { "" }, m.key);
     }
-    recovery::rescue_offscreen(&mons);
+    // (Not in test mode: windows off-screen may be parked by the real hyprwin session.)
+    if o.test == 0 {
+        recovery::rescue_offscreen(&mons);
+    }
     let primary = mons.iter().find(|m| m.primary).unwrap_or(&mons[0]).clone();
     let _test = if o.test > 0 { Some(testwin::spawn(o.test, o.heavy, primary.work)?) } else { None };
 
@@ -235,6 +240,7 @@ pub fn run(o: Opts) -> Result<()> {
         bars: bar::Bars::default(),
         bars_allowed: o.test == 0 || std::env::var_os("HYPRWIN_TEST_BAR").is_some(),
         last_bar_refresh: Instant::now(),
+        last_live_commit: Instant::now(),
         tabs_timer: 0,
         last_mon_check: Instant::now(),
         pending_mons: None,
@@ -291,7 +297,8 @@ impl App {
         !self.overlays.contains(&w)
             && !self.closing.contains(&w)
             && w.is_manageable()
-            && (!self.only_test || w.class() == TEST_CLASS)
+            // Test windows belong to test runs only (never to the real session).
+            && (self.only_test == (w.class() == TEST_CLASS))
     }
 
     /// (Re)load the config file and apply it. `first`: startup (runs `exec-once`).
@@ -1173,14 +1180,52 @@ impl App {
             self.wm.resize_tiled(id, d.last, cur);
             d.last = cur;
             self.drag = Some(d);
-            self.apply(false);
+            // The window itself follows the OS resize loop: draw it at its real rect.
+            self.anim.live = Some(w);
+            self.live_layout();
             return;
         }
         self.drag = Some(d);
     }
 
+    /// Live resize: the overlay shows the new layout immediately (no waiting for the apps); the
+    /// real windows follow asynchronously, at most every 60 ms, and get their final rect on release.
+    fn live_layout(&mut self) {
+        let drag_win = self.drag.map(|d| d.win);
+        let targets: Vec<(Win, Rect)> = self
+            .wm
+            .placements()
+            .into_iter()
+            .filter_map(|(id, p)| match p {
+                Placement::Visible(frame) => Some((Win::from_id(id), frame)),
+                Placement::Hidden => None,
+            })
+            .filter(|(w, _)| w.exists())
+            .map(|(w, f)| (w, w.window_rect_for(f)))
+            .collect();
+        if !self.anim.is_manual() {
+            // Only the monitor being resized gets the overlay.
+            let mon = drag_win.and_then(|w| self.win_monitor(w));
+            let wins: Vec<Win> =
+                targets.iter().map(|(w, _)| *w).filter(|w| mon.is_none() || self.win_monitor(*w) == mon).collect();
+            self.anim.spec = self.cfg.move_anim;
+            if let Err(e) = self.anim.manual_begin(&wins) {
+                warn!("live resize overlay: {e:#}");
+            }
+        }
+        // The OS-dragged window is drawn live by the animator: don't override its rect.
+        let shown: Vec<(Win, Rect)> = targets.iter().filter(|(w, _)| Some(*w) != self.anim.live).copied().collect();
+        self.anim.manual_set(&shown);
+        if self.last_live_commit.elapsed() >= Duration::from_millis(60) {
+            self.last_live_commit = Instant::now();
+            let real: Vec<(Win, Rect)> = shown.into_iter().filter(|(w, r)| w.window_rect() != *r).collect();
+            win::set_window_rects(&real, true);
+        }
+    }
+
     /// End of a move/resize through the window's own title bar / border.
     fn on_drag_end(&mut self, w: Win, (x, y): (i32, i32)) {
+        self.anim.manual_end();
         let id = w.id();
         let d = match self.drag {
             Some(d) if d.win == w && !d.by_bind => d,
@@ -1315,7 +1360,7 @@ impl App {
                     self.wm.resize_tiled(id, d.last, nf);
                     d.last = nf;
                     self.drag = Some(d);
-                    self.apply(false);
+                    self.live_layout();
                     return;
                 }
             }
@@ -1327,6 +1372,7 @@ impl App {
     fn on_mouse_up(&mut self, (x, y): (i32, i32)) {
         let Some(d) = self.drag.filter(|d| d.by_bind) else { return };
         self.drag = None;
+        self.anim.manual_end();
         self.anim.live = None;
                 self.anim.live_from = None;
         let (w, id) = (d.win, d.win.id());
