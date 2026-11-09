@@ -2,16 +2,62 @@
 //! restored on exit, Ctrl+C, panic, and (after a hard kill) on the next start.
 
 use std::collections::HashMap;
+use std::ffi::c_void;
 use std::sync::Mutex;
 
 use hypr_core::geom::Rect;
 use windows::core::BOOL;
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
+use windows::Win32::UI::WindowsAndMessaging::{
+    SystemParametersInfoW, SPI_GETWINARRANGING, SPI_SETWINARRANGING, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+};
 
 use crate::monitor::Monitor;
 use crate::win::{enum_windows, set_window_rects, Win};
 
 static PARKED: Mutex<Option<HashMap<Win, Rect>>> = Mutex::new(None);
+/// Original "window arranging" (Snap) setting to put back, if we changed it.
+static SNAP_ORIG: Mutex<Option<bool>> = Mutex::new(None);
+
+fn set_snap(on: bool) {
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_SETWINARRANGING,
+            0,
+            Some(on as usize as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+}
+
+/// Turn off Windows Snap for this session (not persisted), remembering the old value.
+pub fn disable_snap() {
+    let mut cur = BOOL(0);
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETWINARRANGING,
+            0,
+            Some(&mut cur as *mut _ as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    }
+    .is_ok();
+    if ok && cur.as_bool() {
+        *SNAP_ORIG.lock().unwrap() = Some(true);
+        set_snap(false);
+        tracing::info!("Windows Snap disabled while hyprwin runs");
+    }
+}
+
+fn restore_snap() {
+    let orig = match SNAP_ORIG.lock() {
+        Ok(mut g) => g.take(),
+        Err(p) => p.into_inner().take(),
+    };
+    if let Some(on) = orig {
+        set_snap(on);
+    }
+}
 
 pub fn park(w: Win, restore: Rect) {
     PARKED.lock().unwrap().get_or_insert_with(HashMap::new).insert(w, restore);
@@ -23,8 +69,9 @@ pub fn unpark(w: Win) {
     }
 }
 
-/// Put every parked window back where it was before being parked.
+/// Put every parked window back where it was before being parked, and restore Snap.
 pub fn restore_all() {
+    restore_snap();
     let items: Vec<(Win, Rect)> = match PARKED.lock() {
         Ok(mut g) => g.take().map(|m| m.into_iter().collect()).unwrap_or_default(),
         Err(p) => p.into_inner().take().map(|m| m.into_iter().collect()).unwrap_or_default(),

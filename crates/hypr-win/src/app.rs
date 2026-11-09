@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use hypr_core::actions::{self, Action};
 use hypr_core::anim::{AnimSpec, CubicBezier};
-use hypr_core::geom::Rect;
+use hypr_core::geom::{Direction, Rect};
 use hypr_core::keys::default_binds;
 use hypr_core::layout::Gaps;
 use hypr_core::wm::{AddPlace, Effects, Placement, Wm};
@@ -34,6 +34,10 @@ pub struct Opts {
 pub enum Cmd {
     Action(Action),
     Quit,
+    /// Test only: simulate dragging test window N and dropping it with the cursor at (x, y).
+    SimDrag(usize, i32, i32),
+    /// Test only: simulate dragging one border of test window N by `px`.
+    SimResize(usize, Direction, i32),
 }
 
 const TEST_CLASS: &str = "HyprwinTestWin";
@@ -48,6 +52,10 @@ struct App {
     parked: HashMap<Win, Rect>,
     park_x: i32,
     exit: bool,
+    /// Window being moved/resized by the user, with its frame rect at drag start.
+    drag: Option<(Win, Rect)>,
+    /// A relayout requested during a drag, applied when the drag ends.
+    pending_relayout: bool,
 }
 
 fn waker(tid: u32) -> impl Fn() + Send + Sync + Clone {
@@ -100,7 +108,14 @@ pub fn run(o: Opts) -> Result<()> {
         parked: HashMap::new(),
         park_x,
         exit: false,
+        drag: None,
+        pending_relayout: false,
     };
+    // Windows' own Snap (edge drag, snap layouts, Snap Assist) fights a tiler: off while we run.
+    // Session-only change, restored on exit/crash.
+    if !app.only_test {
+        recovery::disable_snap();
+    }
     let _hooks = events::install();
     app.startup();
     app.run_loop(&rx);
@@ -203,6 +218,29 @@ impl App {
                         debug!("{}", self.summary());
                     }
                     Cmd::Quit => self.exit = true,
+                    Cmd::SimDrag(i, x, y) => {
+                        if let Some(w) = self.test_window(i) {
+                            self.drag = Some((w, w.frame_rect()));
+                            let f = w.frame_rect();
+                            let to = w.window_rect_for(Rect::new(x - f.w / 2, y - f.h / 2, f.w, f.h));
+                            win::set_window_rects(&[(w, to)], false);
+                            self.on_drag_end(w, (x, y));
+                        }
+                    }
+                    Cmd::SimResize(i, edge, px) => {
+                        if let Some(w) = self.test_window(i) {
+                            let f = w.frame_rect();
+                            self.drag = Some((w, f));
+                            let n = match edge {
+                                Direction::Left => Rect::from_ltrb(f.x + px, f.y, f.right(), f.bottom()),
+                                Direction::Right => Rect::from_ltrb(f.x, f.y, f.right() + px, f.bottom()),
+                                Direction::Up => Rect::from_ltrb(f.x, f.y + px, f.right(), f.bottom()),
+                                Direction::Down => Rect::from_ltrb(f.x, f.y, f.right(), f.bottom() + px),
+                            };
+                            win::set_window_rects(&[(w, w.window_rect_for(n))], false);
+                            self.on_drag_end(w, n.center());
+                        }
+                    }
                 }
             }
             if self.exit {
@@ -224,6 +262,9 @@ impl App {
                 }
             }
             EVENT_OBJECT_DESTROY => {
+                if self.drag.is_some_and(|(d, _)| d == w) {
+                    self.drag = None;
+                }
                 if managed {
                     let fx = self.wm.remove_window(id);
                     self.parked.remove(&w);
@@ -255,20 +296,14 @@ impl App {
                     self.handle(fx);
                 }
             }
-            EVENT_SYSTEM_MOVESIZEEND if managed => {
-                let floating = self.wm.windows.get(&id).is_some_and(|s| s.floating);
-                if floating {
-                    self.wm.set_float_rect(id, w.frame_rect());
-                    return;
-                }
-                let (x, y) = win::cursor_pos();
-                let mut fx = Effects { relayout: true, ..Default::default() };
-                if let Some(t) = self.wm.tiled_at(x, y).filter(|t| *t != id) {
-                    fx.merge(self.wm.swap_tiled(id, t));
-                }
-                self.handle(fx);
+            EVENT_SYSTEM_MOVESIZESTART if managed => {
+                let start = self.wm.last_rect(id).unwrap_or_else(|| w.frame_rect());
+                self.drag = Some((w, start));
             }
-            EVENT_OBJECT_LOCATIONCHANGE if managed && w.is_maximized() => {
+            EVENT_SYSTEM_MOVESIZEEND if managed => {
+                self.on_drag_end(w, win::cursor_pos());
+            }
+            EVENT_OBJECT_LOCATIONCHANGE if managed && self.drag.is_none() && w.is_maximized() => {
                 // No "maximize" in a tiler: turn it into Hyprland's fullscreen 1.
                 unsafe {
                     let _ = ShowWindow(w.hwnd(), SW_RESTORE);
@@ -281,7 +316,46 @@ impl App {
         }
     }
 
+    fn test_window(&self, i: usize) -> Option<Win> {
+        let title = format!("hyprwin test {i}");
+        self.wm.windows.keys().map(|id| Win::from_id(*id)).find(|w| w.title() == title)
+    }
+
+    /// End of a user move/resize: a size change is a border drag (adjust the split),
+    /// otherwise it is a move (re-insert where the cursor was released).
+    fn on_drag_end(&mut self, w: Win, (x, y): (i32, i32)) {
+        let id = w.id();
+        let start = match self.drag.take() {
+            Some((dw, r)) if dw == w => r,
+            _ => self.wm.last_rect(id).unwrap_or_else(|| w.frame_rect()),
+        };
+        if w.is_maximized() {
+            unsafe {
+                let _ = ShowWindow(w.hwnd(), SW_RESTORE);
+            }
+        }
+        let end = w.frame_rect();
+        let floating = self.wm.windows.get(&id).is_some_and(|s| s.floating);
+        let resized = (end.w - start.w).abs() > 2 || (end.h - start.h).abs() > 2;
+        let mut fx = if floating {
+            self.wm.drop_floating(id, end)
+        } else if resized {
+            self.wm.resize_tiled(id, start, end)
+        } else {
+            self.wm.drop_tiled(id, x, y)
+        };
+        debug!("drag end {:?} start={start:?} end={end:?} cursor=({x},{y}) resized={resized}", w);
+        fx.relayout = true;
+        self.pending_relayout = false;
+        self.handle(fx);
+    }
+
     fn handle(&mut self, mut fx: Effects) {
+        if self.drag.is_some() && fx.relayout {
+            // Never move windows under the user's mouse: wait for the drop.
+            self.pending_relayout = true;
+            fx.relayout = false;
+        }
         for cmd in fx.exec.drain(..) {
             exec(&cmd);
         }
@@ -392,6 +466,23 @@ fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'stati
                     let _ = tx.send(Cmd::Quit);
                     wake();
                     return;
+                }
+                "drag" | "resizeedge" => {
+                    let a: Vec<&str> = rest.split_whitespace().collect();
+                    let n = |i: usize| a.get(i).and_then(|s| s.parse::<i32>().ok());
+                    let cmd = match (head, n(0)) {
+                        ("drag", Some(i)) => n(1).zip(n(2)).map(|(x, y)| Cmd::SimDrag(i as usize, x, y)),
+                        (_, Some(i)) => a.get(1).and_then(|e| Direction::parse(e)).zip(n(2)).map(|(e, px)| Cmd::SimResize(i as usize, e, px)),
+                        _ => None,
+                    };
+                    match cmd {
+                        Some(c) => {
+                            info!("script: {item}");
+                            let _ = tx.send(c);
+                            wake();
+                        }
+                        None => warn!("script: bad '{item}'"),
+                    }
                 }
                 _ => match actions::parse(head, rest) {
                     Ok(a) => {

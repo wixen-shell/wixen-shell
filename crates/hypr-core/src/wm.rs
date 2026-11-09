@@ -107,7 +107,8 @@ impl Wm {
             focused: None,
             focused_monitor: 0,
             gaps,
-            preserve_split: false,
+            // Hyprland's default config sets dwindle:preserve_split = true.
+            preserve_split: true,
             history: Vec::new(),
             prev_ws: None,
             last_rects: HashMap::new(),
@@ -562,6 +563,102 @@ impl Wm {
             .map(|(w, _)| w)
     }
 
+    /// A tiled window was dragged with the mouse and dropped with the cursor at (x, y):
+    /// it is re-inserted next to the window under the cursor, on the side the cursor is
+    /// closest to (Hyprland behaviour), or onto the monitor under the cursor.
+    pub fn drop_tiled(&mut self, w: WinId, x: i32, y: i32) -> Effects {
+        let mut fx = Effects { relayout: true, focus: Some(w), ..Default::default() };
+        let Some(st) = self.windows.get(&w).cloned() else { return Effects::default() };
+        if st.floating {
+            return fx;
+        }
+        // Released over its own slot: just snap back.
+        if self.last_rects.get(&w).is_some_and(|r| r.contains(x, y)) {
+            return fx;
+        }
+        let mon = self.monitors.iter().position(|m| m.full.contains(x, y));
+        // Window under the cursor, else the nearest one on that monitor (drops in gaps).
+        let cands: Vec<(WinId, Rect)> = self
+            .visible_rects()
+            .into_iter()
+            .filter(|(t, r)| {
+                *t != w
+                    && self.windows.get(t).is_some_and(|s| !s.floating)
+                    && mon.is_some_and(|m| self.monitors[m].full.intersects(r))
+            })
+            .collect();
+        let dist = |r: &Rect| {
+            let dx = (r.x - x).max(x - r.right()).max(0) as i64;
+            let dy = (r.y - y).max(y - r.bottom()).max(0) as i64;
+            dx * dx + dy * dy
+        };
+        let target = cands.into_iter().min_by_key(|(_, r)| dist(r));
+        if let Some((t, r)) = target {
+            let (cx, cy) = r.center();
+            let dx = (x - cx) as f64 / (r.w.max(2) as f64 / 2.0);
+            let dy = (y - cy) as f64 / (r.h.max(2) as f64 / 2.0);
+            let side = if dx.abs() >= dy.abs() {
+                if dx < 0.0 { Direction::Left } else { Direction::Right }
+            } else if dy < 0.0 {
+                Direction::Up
+            } else {
+                Direction::Down
+            };
+            let tws = self.windows[&t].ws;
+            self.detach(w);
+            self.windows.get_mut(&w).unwrap().ws = tws;
+            self.workspaces.get_mut(&tws).unwrap().tree.insert_beside(w, t, side);
+            if let Some(m) = self.workspaces.get(&tws).map(|x| x.monitor) {
+                self.focused_monitor = m;
+            }
+            self.gc_ws(st.ws);
+            return fx;
+        }
+        // No window under the cursor: move to the monitor under the cursor (if another one).
+        if let Some(m) = self.monitors.iter().position(|m| m.full.contains(x, y)) {
+            let target_ws = self.monitors[m].active_ws;
+            if target_ws != st.ws {
+                self.move_window_to_ws(w, target_ws);
+                self.focused_monitor = m;
+                self.gc_ws(st.ws);
+            }
+        }
+        fx.focus = Some(w);
+        fx
+    }
+
+    /// The user dragged the borders of a tiled window from `old` to `new` (frame rects).
+    pub fn resize_tiled(&mut self, w: WinId, old: Rect, new: Rect) -> Effects {
+        let Some(st) = self.windows.get(&w).cloned() else { return Effects::default() };
+        if !st.floating {
+            let tree = &mut self.workspaces.get_mut(&st.ws).unwrap().tree;
+            tree.resize_edge(w, Direction::Left, new.x - old.x);
+            tree.resize_edge(w, Direction::Right, new.right() - old.right());
+            tree.resize_edge(w, Direction::Up, new.y - old.y);
+            tree.resize_edge(w, Direction::Down, new.bottom() - old.bottom());
+        }
+        Effects { relayout: true, ..Default::default() }
+    }
+
+    /// A floating window was moved/resized to `r`; follow it to another monitor if needed.
+    pub fn drop_floating(&mut self, w: WinId, r: Rect) -> Effects {
+        let Some(st) = self.windows.get(&w).cloned() else { return Effects::default() };
+        if !st.floating {
+            return Effects::default();
+        }
+        self.windows.get_mut(&w).unwrap().float_rect = r;
+        let m = self.monitor_at(r);
+        let target_ws = self.monitors[m].active_ws;
+        if target_ws != st.ws {
+            self.detach(w);
+            self.windows.get_mut(&w).unwrap().ws = target_ws;
+            self.attach(w);
+            self.focused_monitor = m;
+            self.gc_ws(st.ws);
+        }
+        Effects { relayout: true, ..Default::default() }
+    }
+
     pub fn swap_tiled(&mut self, a: WinId, b: WinId) -> Effects {
         let (Some(sa), Some(sb)) = (self.windows.get(&a).cloned(), self.windows.get(&b).cloned()) else {
             return Effects::default();
@@ -704,6 +801,50 @@ mod tests {
         let fx = wm.remove_window(2);
         assert_eq!(fx.focus, Some(1));
         assert_eq!(wm.workspaces[&1].fullscreen, None);
+    }
+
+    #[test]
+    fn mouse_drop_and_border_resize() {
+        let mut wm = two_monitors();
+        for w in 1..=3 {
+            wm.add_window(w, false, Rect::new(10, 10, 10, 10), AddPlace::ByRect);
+            wm.on_focus(w);
+            wm.placements();
+        }
+        // 1 left half; 2 top-right; 3 bottom-right. Drop 3 on the left part of window 1.
+        let p = wm.placements();
+        assert_eq!(vis(&p, 1), Some(Rect::new(0, 0, 960, 1080)));
+        wm.drop_tiled(3, 100, 540);
+        let p = wm.placements();
+        assert_eq!(vis(&p, 3), Some(Rect::new(0, 0, 480, 1080)));
+        assert_eq!(vis(&p, 1), Some(Rect::new(480, 0, 480, 1080)));
+        assert_eq!(vis(&p, 2), Some(Rect::new(960, 0, 960, 1080)));
+        // Drop 3 on the empty second monitor.
+        wm.drop_tiled(3, 2500, 500);
+        let p = wm.placements();
+        assert_eq!(vis(&p, 3), Some(Rect::new(1920, 0, 1920, 1080)));
+        assert_eq!(wm.focused_monitor, 1);
+        // Drop on its own slot: no change (snap back).
+        let before = wm.placements();
+        wm.drop_tiled(3, 3000, 1079);
+        assert_eq!(wm.placements(), before);
+        // Drop in the gap between 1 and 2: goes next to the nearest one (2, on its left side).
+        wm.drop_tiled(3, 961, 500);
+        let p = wm.placements();
+        assert_eq!(vis(&p, 3).unwrap().x, 960);
+        assert_eq!(vis(&p, 3).unwrap().h, 1080);
+        // Border drag: widen 1 to the right by 192 px; preserve_split keeps orientations.
+        let old = vis(&p, 1).unwrap();
+        let new = Rect::new(old.x, old.y, old.w + 192, old.h);
+        wm.resize_tiled(1, old, new);
+        let p2 = wm.placements();
+        assert_eq!(vis(&p2, 1).unwrap().w, old.w + 192);
+        assert_eq!(vis(&p2, 1).unwrap().h, 1080);
+        // Floating window dragged to the other monitor follows it.
+        wm.on_focus(2);
+        d(&mut wm, "togglefloating", "");
+        wm.drop_floating(2, Rect::new(2200, 100, 400, 300));
+        assert_eq!(wm.windows[&2].ws, wm.monitors[1].active_ws);
     }
 
     #[test]

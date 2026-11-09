@@ -125,6 +125,53 @@ impl Dwindle {
         self.last_inserted = Some(w);
     }
 
+    /// Insert `w` next to `target` on side `side` (mouse drop). Orientation is pinned.
+    pub fn insert_beside(&mut self, w: WinId, target: WinId, side: Direction) {
+        if w == target {
+            return;
+        }
+        self.remove(w);
+        let Some(t) = self.leaf_of(target) else {
+            self.insert(w, None);
+            return;
+        };
+        let (old_kind, bbox) = {
+            let n = self.node(t);
+            (n.kind.clone(), n.bbox)
+        };
+        let old = self.alloc(Node { parent: Some(t), kind: old_kind, bbox });
+        let new = self.alloc(Node { parent: Some(t), kind: Kind::Leaf(w), bbox });
+        let first = matches!(side, Direction::Left | Direction::Up);
+        let (a, b) = if first { (new, old) } else { (old, new) };
+        let horizontal = matches!(side, Direction::Left | Direction::Right);
+        self.node_mut(t).kind = Kind::Split { a, b, horizontal, ratio: 0.5, auto: false };
+        self.last_inserted = Some(w);
+    }
+
+    /// Move the divider at one edge of `w` by `delta` pixels (positive = right/down),
+    /// as when the user drags that window border.
+    pub fn resize_edge(&mut self, w: WinId, edge: Direction, delta: i32) {
+        if delta == 0 {
+            return;
+        }
+        let Some(l) = self.leaf_of(w) else { return };
+        let want_h = matches!(edge, Direction::Left | Direction::Right);
+        // Right/Down edge: divider after us (we are in `a`); Left/Up: before us (we are in `b`).
+        let want_a = matches!(edge, Direction::Right | Direction::Down);
+        let mut child = l;
+        while let Some(p) = self.node(child).parent {
+            let bbox = self.node(p).bbox;
+            if let Kind::Split { a, horizontal, ratio, .. } = &mut self.node_mut(p).kind {
+                if *horizontal == want_h && (*a == child) == want_a {
+                    let span = if want_h { bbox.w } else { bbox.h }.max(1) as f64;
+                    *ratio = (*ratio + delta as f64 / span).clamp(MIN_RATIO, 1.0 - MIN_RATIO);
+                    return;
+                }
+            }
+            child = p;
+        }
+    }
+
     fn last_leaf(&self, mut i: usize) -> usize {
         loop {
             match self.node(i).kind {
@@ -239,8 +286,12 @@ impl Dwindle {
         match &mut n.kind {
             Kind::Leaf(w) => out.push((*w, bbox)),
             Kind::Split { a, b, horizontal, ratio, auto } => {
-                if *auto && !preserve {
+                if *auto {
                     *horizontal = auto_h;
+                    // With preserve_split the first real box decides, then it is pinned.
+                    if preserve && !bbox.is_empty() {
+                        *auto = false;
+                    }
                 }
                 let (a, b, h, r) = (*a, *b, *horizontal, *ratio);
                 let (ra, rb) = if h {
@@ -331,6 +382,30 @@ mod tests {
         let l = d.layout(AREA, Gaps { inner: 5, outer: 20 });
         assert_eq!(rect_of(&l, 1), Rect::new(20, 20, 935, 1040));
         assert_eq!(rect_of(&l, 2), Rect::new(965, 20, 935, 1040));
+    }
+
+    #[test]
+    fn insert_beside_and_edge_resize() {
+        let mut d = Dwindle::new();
+        d.insert(1, None);
+        d.insert(2, Some(1));
+        d.layout(AREA, NOGAPS);
+        // Drop 2 above 1.
+        d.insert_beside(2, 1, Direction::Up);
+        let l = d.layout(AREA, NOGAPS);
+        assert_eq!(rect_of(&l, 2), Rect::new(0, 0, 1920, 540));
+        assert_eq!(rect_of(&l, 1), Rect::new(0, 540, 1920, 540));
+        // Drag 2's bottom border down by 108 px.
+        d.resize_edge(2, Direction::Down, 108);
+        let l = d.layout(AREA, NOGAPS);
+        assert_eq!(rect_of(&l, 2).h, 648);
+        // Drag 1's top border (same divider) back up.
+        d.resize_edge(1, Direction::Up, -108);
+        let l = d.layout(AREA, NOGAPS);
+        assert_eq!(rect_of(&l, 2).h, 540);
+        // An edge on the monitor border has no divider: no-op.
+        d.resize_edge(1, Direction::Down, 50);
+        assert_eq!(d.layout(AREA, NOGAPS), l);
     }
 
     #[test]
