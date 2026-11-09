@@ -95,7 +95,13 @@ struct App {
     drag: Option<Drag>,
     /// Workspace slides waiting for the next `apply`.
     slides: Vec<(usize, i32)>,
+    /// When a managed window was last closed/hidden/minimized: Windows then activates "the next
+    /// window" on its own, possibly a parked one, which must not switch workspaces.
+    focus_lost_at: Option<std::time::Instant>,
 }
+
+/// Window after a close/minimize during which a foreground change is Windows' own fallback.
+const FALLBACK_ACTIVATION: Duration = Duration::from_millis(600);
 
 fn waker(tid: u32) -> impl Fn() + Send + Sync + Clone {
     move || unsafe {
@@ -150,6 +156,7 @@ pub fn run(o: Opts) -> Result<()> {
         exit: false,
         drag: None,
         slides: Vec::new(),
+        focus_lost_at: None,
     };
     // Windows' own Snap (edge drag, snap layouts, Snap Assist) fights a tiler: off while we run.
     // Session-only change, restored on exit/crash.
@@ -317,6 +324,14 @@ impl App {
     }
 
     fn on_event(&mut self, ev: u32, w: Win) {
+        let before = self.wm.monitors.iter().map(|m| m.active_ws).collect::<Vec<_>>();
+        self.on_event_inner(ev, w);
+        if before != self.wm.monitors.iter().map(|m| m.active_ws).collect::<Vec<_>>() {
+            debug!("event {ev:#x} on {:?} '{}' switched workspace -> {}", w, w.title(), self.summary());
+        }
+    }
+
+    fn on_event_inner(&mut self, ev: u32, w: Win) {
         let id = w.id();
         let managed = self.wm.is_managed(id);
         match ev {
@@ -333,6 +348,7 @@ impl App {
                     self.anim.live = None;
                 }
                 if managed {
+                    self.focus_lost_at = Some(std::time::Instant::now());
                     let fx = self.wm.remove_window(id);
                     self.parked.remove(&w);
                     recovery::unpark(w);
@@ -341,11 +357,13 @@ impl App {
             }
             EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED => {
                 if managed && !self.parked.contains_key(&w) && !w.is_visible() || (managed && w.is_cloaked()) {
+                    self.focus_lost_at = Some(std::time::Instant::now());
                     let fx = self.wm.remove_window(id);
                     self.handle(fx);
                 }
             }
             EVENT_SYSTEM_MINIMIZESTART if managed => {
+                self.focus_lost_at = Some(std::time::Instant::now());
                 let fx = self.wm.set_minimized(id, true);
                 self.handle(fx);
             }
@@ -358,7 +376,23 @@ impl App {
                 if self.anim.active() {
                     self.anim.raise();
                 }
-                if managed {
+                let hidden_ws = self.wm.windows.get(&id).is_some_and(|s| !self.wm.is_ws_visible(s.ws));
+                // Windows activates the next window *before* reporting the close/minimize, so also
+                // look at whether the window we had focused just went away.
+                let prev_gone = self.wm.focused.filter(|f| *f != id).is_some_and(|f| {
+                    let p = Win::from_id(f);
+                    !p.exists() || !p.is_visible() || p.is_minimized()
+                });
+                let fallback = prev_gone || self.focus_lost_at.is_some_and(|t| t.elapsed() < FALLBACK_ACTIVATION);
+                if managed && hidden_ws && fallback {
+                    // Windows picked a parked window after a close/minimize: stay on this
+                    // workspace (even if it is now empty) and give focus back to what is shown.
+                    debug!("ignoring fallback activation of hidden {:?}", w);
+                    match self.wm.focused.filter(|f| self.wm.windows.get(f).is_some_and(|s| self.wm.is_ws_visible(s.ws))) {
+                        Some(f) => win::focus_window(Win::from_id(f)),
+                        None => win::focus_desktop(),
+                    }
+                } else if managed {
                     let fx = self.wm.on_focus(id);
                     self.handle(fx);
                 } else if self.should_manage(w) && self.manage(w, AddPlace::Focused) {

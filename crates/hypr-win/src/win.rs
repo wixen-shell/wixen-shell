@@ -241,6 +241,16 @@ pub fn focus_window(w: Win) {
     }
 }
 
+/// Give the keyboard focus to the desktop (nothing visible to focus on an empty workspace).
+pub fn focus_desktop() {
+    unsafe {
+        let shell = GetShellWindow();
+        if !shell.is_invalid() {
+            focus_window(Win::from_hwnd(shell));
+        }
+    }
+}
+
 pub fn close_window(w: Win) {
     unsafe {
         let _ = PostMessageW(Some(w.hwnd()), WM_CLOSE, WPARAM(0), LPARAM(0));

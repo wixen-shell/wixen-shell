@@ -875,6 +875,36 @@ mod tests {
     }
 
     #[test]
+    fn emptied_workspace_survives_until_left() {
+        let mut wm = two_monitors();
+        let pos = |wm: &Wm| wm.ws_position(wm.current_ws()).map(|p| (p.1, p.2));
+        // #1 with window 1, #2 with window 2; stand on #2.
+        wm.add_window(1, false, Rect::new(10, 10, 10, 10), AddPlace::Focused);
+        wm.on_focus(1);
+        d(&mut wm, "workspace", "m+1");
+        wm.add_window(2, false, Rect::default(), AddPlace::Focused);
+        wm.on_focus(2);
+        assert_eq!(pos(&wm), Some((2, 2)));
+        // Close every window of #2: we stay on #2, it still exists (empty).
+        let fx = wm.remove_window(2);
+        assert_eq!(fx.focus, None);
+        assert!(fx.slides.is_empty());
+        assert_eq!(pos(&wm), Some((2, 2)));
+        // Open a new window there, leave: #2 survives.
+        wm.add_window(3, false, Rect::default(), AddPlace::Focused);
+        wm.on_focus(3);
+        d(&mut wm, "workspace", "m-1");
+        assert_eq!(pos(&wm), Some((1, 2)));
+        d(&mut wm, "workspace", "m+1");
+        assert_eq!(pos(&wm), Some((2, 2)));
+        // Empty it again and leave: now it is destroyed.
+        wm.remove_window(3);
+        assert_eq!(pos(&wm), Some((2, 2)));
+        d(&mut wm, "workspace", "m-1");
+        assert_eq!(pos(&wm), Some((1, 1)));
+    }
+
+    #[test]
     fn channel_rules() {
         let mut wm = two_monitors();
         let pos = |wm: &Wm| wm.ws_position(wm.current_ws()).map(|p| (p.1, p.2));
