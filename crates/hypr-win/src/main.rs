@@ -1,9 +1,11 @@
 mod app;
 mod capture;
 mod compositor;
+mod conf;
 mod events;
 mod input;
 mod monitor;
+mod notify;
 mod proto;
 mod recovery;
 mod testwin;
@@ -13,12 +15,13 @@ use anyhow::{bail, Result};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 
 const USAGE: &str = "usage:
-  hyprwin [--speed DS] [--no-keys] [--test N [--heavy]] [--script \"cmd; ...\"]
+  hyprwin [--config FILE] [--no-keys] [--speed DS] [--test N [--heavy]] [--script \"cmd; ...\"]
       run the tiling window manager (Win+M to exit)
-      --speed DS   animation duration in deciseconds (Hyprland unit, default 4)
-      --ws-anim A  workspace switch animation: slidevert (default) | slide | none
+      --config F   config file (default %APPDATA%\\hyprwin\\hyprwin.conf, created on first run)
       --no-keys    do not install the keyboard/mouse hooks
-      --test N     spawn N synthetic windows and manage only those (your windows are left alone)
+      --speed DS   override every animation duration (deciseconds)
+      --test N     spawn N synthetic windows and manage only those (your windows are left alone;
+                   uses the built-in config unless --config is given)
       --script S   drive the WM: 'workspace 2; sleep 500; snap out.bmp; quit'
 
   hyprwin proto [--spawn N] [--heavy] [--bench N] [--snap FILE.bmp] [--speed DS]
@@ -58,7 +61,7 @@ fn main() -> Result<()> {
         return proto::run(o);
     }
 
-    let mut o = app::Opts { test: 0, heavy: false, keys: true, script: None, speed: 4.0, ws_anim: app::WsAnim::SlideVert };
+    let mut o = app::Opts { test: 0, heavy: false, keys: true, script: None, speed: None, config: None };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -66,15 +69,8 @@ fn main() -> Result<()> {
             "--heavy" => o.heavy = true,
             "--no-keys" => o.keys = false,
             "--script" => o.script = it.next().cloned(),
-            "--speed" => o.speed = parse_f64(it.next())?,
-            "--ws-anim" => {
-                o.ws_anim = match it.next().map(String::as_str) {
-                    Some("slidevert") => app::WsAnim::SlideVert,
-                    Some("slide") => app::WsAnim::Slide,
-                    Some("none") => app::WsAnim::None,
-                    other => bail!("--ws-anim expects slidevert|slide|none, got {other:?}"),
-                }
-            }
+            "--speed" => o.speed = Some(parse_f64(it.next())?),
+            "--config" => o.config = it.next().map(Into::into),
             other => bail!("unknown option {other}\n{USAGE}"),
         }
     }

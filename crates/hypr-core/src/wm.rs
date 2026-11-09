@@ -56,6 +56,9 @@ pub enum AddPlace {
     /// Active workspace of the monitor the rect is on (windows found at startup).
     ByRect,
     Ws(WsId),
+    /// Window rule: `index`-th workspace of `monitor`'s channel (appended if past the end),
+    /// or its active workspace when `index` is None.
+    Channel { monitor: usize, index: Option<i32> },
 }
 
 /// What the platform must do after an event or dispatcher.
@@ -96,6 +99,7 @@ pub struct Wm {
     pub focused_monitor: usize,
     pub gaps: Gaps,
     pub preserve_split: bool,
+    pub split_width_multiplier: f64,
     /// Focus history, most recent last.
     history: Vec<WinId>,
     prev_ws: Option<WsId>,
@@ -126,6 +130,7 @@ impl Wm {
             gaps,
             // Hyprland's default config sets dwindle:preserve_split = true.
             preserve_split: true,
+            split_width_multiplier: 1.0,
             history: Vec::new(),
             prev_ws: None,
             last_rects: HashMap::new(),
@@ -146,9 +151,20 @@ impl Wm {
         self.next_ws += 1;
         let mut tree = Dwindle::new();
         tree.preserve_split = self.preserve_split;
+        tree.split_width_multiplier = self.split_width_multiplier;
         self.workspaces.insert(id, Workspace { id, monitor, tree, floating: Vec::new(), fullscreen: None });
         self.monitors[monitor].channel.push(id);
         id
+    }
+
+    /// Apply dwindle options to every workspace (config reload).
+    pub fn set_layout_options(&mut self, preserve_split: bool, split_width_multiplier: f64) {
+        self.preserve_split = preserve_split;
+        for ws in self.workspaces.values_mut() {
+            ws.tree.preserve_split = preserve_split;
+            ws.tree.split_width_multiplier = split_width_multiplier;
+        }
+        self.split_width_multiplier = split_width_multiplier;
     }
 
     fn is_ws_empty(&self, ws: WsId) -> bool {
@@ -260,6 +276,16 @@ impl Wm {
             AddPlace::ByRect => self.monitors[self.monitor_at(rect)].active_ws,
             AddPlace::Ws(id) if self.workspaces.contains_key(&id) => id,
             AddPlace::Ws(_) => self.create_ws(self.focused_monitor),
+            AddPlace::Channel { monitor, index } => {
+                let m = monitor.min(self.monitors.len() - 1);
+                match index {
+                    None => self.monitors[m].active_ws,
+                    Some(n) => match self.monitors[m].channel.get((n.max(1) - 1) as usize) {
+                        Some(id) => *id,
+                        None => self.create_ws(m),
+                    },
+                }
+            }
         };
         self.windows.insert(w, WindowState { ws, floating, float_rect: rect, minimized: false });
         self.attach(w);

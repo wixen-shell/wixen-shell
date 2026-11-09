@@ -46,14 +46,6 @@ impl MouseBind {
     }
 }
 
-/// Hyprland's default `bindm`: SUPER + left drag moves, SUPER + right drag resizes.
-pub fn default_mouse_binds() -> Vec<MouseBind> {
-    vec![
-        MouseBind::new(MOD_SUPER, "mouse:272", "movewindow").expect("default bindm"),
-        MouseBind::new(MOD_SUPER, "mouse:273", "resizewindow").expect("default bindm"),
-    ]
-}
-
 /// Parse `SUPER SHIFT`, `SUPER_SHIFT`, `$mainMod CTRL` (after variable expansion).
 pub fn parse_mods(s: &str) -> Result<u8, String> {
     let mut m = 0;
@@ -136,53 +128,6 @@ impl Bind {
     }
 }
 
-/// Hyprland's default keybinds, adapted to Windows (terminal = Windows Terminal).
-pub fn default_binds() -> Vec<Bind> {
-    let s = MOD_SUPER;
-    let ss = MOD_SUPER | MOD_SHIFT;
-    let sc = MOD_SUPER | MOD_CTRL;
-    let mut v: Vec<Bind> = [
-        (s, "Q", "exec", "wt.exe"),
-        (s, "C", "killactive", ""),
-        (s, "M", "exit", ""),
-        (s, "E", "exec", "explorer.exe"),
-        (s, "V", "togglefloating", ""),
-        (s, "J", "togglesplit", ""),
-        (s, "F", "fullscreen", "0"),
-        (ss, "F", "fullscreen", "1"),
-        (s, "left", "movefocus", "l"),
-        (s, "right", "movefocus", "r"),
-        (s, "up", "movefocus", "u"),
-        (s, "down", "movefocus", "d"),
-        (ss, "left", "movewindow", "l"),
-        (ss, "right", "movewindow", "r"),
-        (ss, "up", "movewindow", "u"),
-        (ss, "down", "movewindow", "d"),
-        (s, "tab", "cyclenext", ""),
-        // Per-monitor workspace channel: wheel / PageDown = next, wheel up / PageUp = previous.
-        (s, "mouse_down", "workspace", "m+1"),
-        (s, "mouse_up", "workspace", "m-1"),
-        (s, "next", "workspace", "m+1"),
-        (s, "prior", "workspace", "m-1"),
-        (ss, "next", "movetoworkspace", "m+1"),
-        (ss, "prior", "movetoworkspace", "m-1"),
-    ]
-    .iter()
-    .map(|(m, k, d, a)| Bind::new(*m, k, d, a).expect("default bind"))
-    .collect();
-    for (k, dx, dy) in [("left", -40, 0), ("right", 40, 0), ("up", 0, -40), ("down", 0, 40)] {
-        let mut b = Bind::new(sc, k, "resizeactive", &format!("{dx} {dy}")).expect("default bind");
-        b.repeat = true;
-        v.push(b);
-    }
-    for i in 1..=10 {
-        let key = (i % 10).to_string();
-        v.push(Bind::new(s, &key, "workspace", &i.to_string()).expect("default bind"));
-        v.push(Bind::new(ss, &key, "movetoworkspace", &i.to_string()).expect("default bind"));
-    }
-    v
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,11 +146,5 @@ mod tests {
         assert_eq!(vk_from_name("mouse_down"), Some(VK_WHEEL_DOWN));
         assert_eq!(MouseBind::new(MOD_SUPER, "mouse:273", "resizewindow").unwrap().action, MouseAction::Resize);
         assert!(MouseBind::new(MOD_SUPER, "mouse:999", "movewindow").is_err());
-    }
-
-    #[test]
-    fn defaults_parse() {
-        let b = default_binds();
-        assert!(b.len() > 30);
     }
 }

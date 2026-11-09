@@ -180,6 +180,7 @@ pub fn is_shell_class(class: &str) -> bool {
             | "XamlExplorerHostIslandWindow"
             | "TopLevelWindowForOverflowXamlIsland"
             | "HyprwinOverlay"
+            | "HyprwinNotify"
     )
 }
 
@@ -238,6 +239,41 @@ pub fn focus_window(w: Win) {
         let inputs = [key(Default::default()), key(KEYEVENTF_KEYUP)];
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
         let _ = SetForegroundWindow(w.hwnd());
+    }
+}
+
+/// Windows 11 DWM border colour: `Some(0xRRGGBB)`, `None` = no border, or system default.
+pub enum BorderColor {
+    Rgb(u32),
+    Hidden,
+    Default,
+}
+
+pub fn set_border_color(w: Win, c: BorderColor) {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR};
+    let v: u32 = match c {
+        // COLORREF is 0x00BBGGRR.
+        BorderColor::Rgb(rgb) => ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF),
+        BorderColor::Hidden => 0xFFFF_FFFE,
+        BorderColor::Default => 0xFFFF_FFFF,
+    };
+    unsafe {
+        let _ = DwmSetWindowAttribute(w.hwnd(), DWMWA_BORDER_COLOR, &v as *const _ as *const c_void, 4);
+    }
+}
+
+/// 0 = system default, 1 = square, 2 = round, 3 = small round (DWM_WINDOW_CORNER_PREFERENCE).
+pub fn set_corner_preference(w: Win, pref: u32) {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE};
+    unsafe {
+        let _ = DwmSetWindowAttribute(w.hwnd(), DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as *const c_void, 4);
+    }
+}
+
+/// Put `w` on top of the (non-topmost) z-order without activating it.
+pub fn raise_window(w: Win) {
+    unsafe {
+        let _ = SetWindowPos(w.hwnd(), Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     }
 }
 

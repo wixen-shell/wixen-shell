@@ -5,12 +5,15 @@ use std::os::windows::process::CommandExt;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
+use std::path::PathBuf;
+use std::time::Instant;
+
 use anyhow::{Context, Result};
 use hypr_core::actions::{self, Action, WsTarget};
-use hypr_core::anim::{AnimSpec, CubicBezier};
+use hypr_core::anim::AnimSpec;
+use hypr_core::config::{Config, Corners, RuleEffect, Severity, WinInfo, WsAnimStyle};
 use hypr_core::geom::Rect;
-use hypr_core::keys::{default_binds, default_mouse_binds, MouseAction};
-use hypr_core::layout::Gaps;
+use hypr_core::keys::MouseAction;
 use hypr_core::wm::{AddPlace, Effects, Placement, Wm};
 use tracing::{debug, info, warn};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
@@ -20,16 +23,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::compositor::{Animator, Move};
 use crate::input::InputEvent;
 use crate::monitor::{self, Monitor};
-use crate::win::{self, Win};
-use crate::{capture, events, input, recovery, testwin};
-
-/// Workspace switch animation (Hyprland `animation = workspaces, ..., slide | slidevert`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WsAnim {
-    SlideVert,
-    Slide,
-    None,
-}
+use crate::notify;
+use crate::win::{self, BorderColor, Win};
+use crate::{capture, conf, events, input, recovery, testwin};
 
 pub struct Opts {
     /// Spawn N synthetic windows and manage only those.
@@ -37,8 +33,10 @@ pub struct Opts {
     pub heavy: bool,
     pub keys: bool,
     pub script: Option<String>,
-    pub speed: f64,
-    pub ws_anim: WsAnim,
+    /// Override every animation duration (deciseconds), for tests.
+    pub speed: Option<f64>,
+    /// Config file; default `%APPDATA%\hyprwin\hyprwin.conf` (built-in defaults in test mode).
+    pub config: Option<PathBuf>,
 }
 
 pub enum Cmd {
@@ -84,7 +82,17 @@ struct App {
     wm: Wm,
     mons: Vec<Monitor>,
     anim: Animator,
-    ws_anim: WsAnim,
+    cfg: Config,
+    config_path: Option<PathBuf>,
+    loaded: Option<conf::Loaded>,
+    last_config_check: Instant,
+    speed_override: Option<f64>,
+    keys: bool,
+    /// Windows placed on another workspace by a `workspace N silent` rule: their first
+    /// activation must not switch workspaces.
+    silent_new: HashSet<Win>,
+    /// Window currently painted with the active border colour.
+    border_focus: Option<Win>,
     only_test: bool,
     overlays: HashSet<Win>,
     /// Parked (hidden workspace) windows and their pre-park window rect.
@@ -125,7 +133,6 @@ pub fn run(o: Opts) -> Result<()> {
     let (tx, rx) = mpsc::channel::<Cmd>();
     let wake = waker(unsafe { GetCurrentThreadId() });
     if o.keys {
-        input::set_binds(default_binds(), default_mouse_binds());
         let (tx, wake) = (tx.clone(), wake.clone());
         input::start(move |e| {
             let _ = tx.send(Cmd::Input(e));
@@ -140,15 +147,23 @@ pub fn run(o: Opts) -> Result<()> {
         spawn_script(s, tx.clone(), wake.clone(), all);
     }
 
-    let spec = AnimSpec::from_speed(o.speed, CubicBezier::HYPR_DEFAULT);
-    let anim = Animator::new(&mons.iter().map(|m| m.work).collect::<Vec<_>>(), spec)?;
-    let wm = Wm::new(&mons.iter().map(|m| (m.work, m.rect)).collect::<Vec<_>>(), Gaps::default());
+    let anim = Animator::new(&mons.iter().map(|m| m.work).collect::<Vec<_>>(), AnimSpec::default())?;
+    let wm = Wm::new(&mons.iter().map(|m| (m.work, m.rect)).collect::<Vec<_>>(), Default::default());
     let park_x = mons.iter().map(|m| m.rect.right()).max().unwrap_or(0) + 200;
+    // Test mode never touches the user's config unless one is given explicitly.
+    let config_path = o.config.clone().or_else(|| (o.test == 0).then(conf::default_path));
     let mut app = App {
         wm,
         overlays: anim.overlay_wins().into_iter().collect(),
         anim,
-        ws_anim: o.ws_anim,
+        cfg: Config::default(),
+        config_path,
+        loaded: None,
+        last_config_check: Instant::now(),
+        speed_override: o.speed,
+        keys: o.keys,
+        silent_new: HashSet::new(),
+        border_focus: None,
         mons,
         only_test: o.test > 0,
         parked: HashMap::new(),
@@ -158,10 +173,10 @@ pub fn run(o: Opts) -> Result<()> {
         slides: Vec::new(),
         focus_lost_at: None,
     };
-    // Windows' own Snap (edge drag, snap layouts, Snap Assist) fights a tiler: off while we run.
-    // Session-only change, restored on exit/crash.
-    if !app.only_test {
-        recovery::disable_snap();
+    app.load_config(true);
+    unsafe {
+        // Wake the loop regularly to notice config edits.
+        SetTimer(None, 0, 500, None);
     }
     let _hooks = events::install();
     app.startup();
@@ -205,6 +220,147 @@ impl App {
         !self.overlays.contains(&w) && w.is_manageable() && (!self.only_test || w.class() == TEST_CLASS)
     }
 
+    /// (Re)load the config file and apply it. `first`: startup (runs `exec-once`).
+    fn load_config(&mut self, first: bool) {
+        let loaded = conf::load(self.config_path.as_deref());
+        let errors: Vec<String> = loaded.parsed.errors().map(|d| d.to_string()).collect();
+        let ignored = loaded.parsed.diags.iter().filter(|d| d.severity == Severity::Ignored).count();
+        for d in &loaded.parsed.diags {
+            match d.severity {
+                Severity::Error => warn!("config: {d}"),
+                Severity::Ignored => debug!("config: {d} (ignored)"),
+            }
+        }
+        let where_ = self.config_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "built-in".into());
+        info!("config loaded from {where_}: {} error(s), {ignored} ignored option(s)", errors.len());
+        let banner_area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
+        if !errors.is_empty() {
+            let mut lines: Vec<String> = vec![format!("hyprwin: {} erreur(s) de configuration", errors.len())];
+            lines.extend(errors.iter().take(6).cloned());
+            if errors.len() > 6 {
+                lines.push(format!("… et {} autre(s) (voir le journal)", errors.len() - 6));
+            }
+            notify::show(&lines, notify::Kind::Error, banner_area, 12);
+        } else if !first {
+            let mut msg = "hyprwin: configuration rechargée".to_string();
+            if ignored > 0 {
+                msg += &format!(" ({ignored} option(s) Hyprland ignorée(s) sous Windows)");
+            }
+            notify::show(&[msg], notify::Kind::Info, banner_area, 3);
+        }
+
+        let mut cfg = loaded.parsed.config.clone();
+        if let Some(s) = self.speed_override {
+            for a in [&mut cfg.move_anim, &mut cfg.open_anim, &mut cfg.close_anim, &mut cfg.ws_anim] {
+                a.duration_ms = s * 100.0;
+            }
+        }
+        self.wm.gaps = cfg.gaps;
+        self.wm.set_layout_options(cfg.preserve_split, cfg.split_width_multiplier);
+        self.anim.spec = cfg.move_anim;
+        if self.keys {
+            input::set_binds(cfg.binds.clone(), cfg.mouse_binds.clone());
+        }
+        if !self.only_test {
+            if cfg.disable_windows_snap {
+                recovery::disable_snap();
+            } else {
+                recovery::restore_snap();
+            }
+        }
+        if first {
+            cfg.exec_once.iter().for_each(|c| exec(c));
+        }
+        cfg.exec.iter().for_each(|c| exec(c));
+        self.cfg = cfg;
+        self.loaded = Some(loaded);
+        if !first {
+            let ids: Vec<u64> = self.wm.windows.keys().copied().collect();
+            for id in ids {
+                self.decorate(Win::from_id(id), Some(id) == self.wm.focused);
+            }
+            self.border_focus = self.wm.focused.map(Win::from_id);
+            self.apply(true);
+        }
+    }
+
+    fn check_config(&mut self) {
+        if self.last_config_check.elapsed() < Duration::from_millis(400) {
+            return;
+        }
+        self.last_config_check = Instant::now();
+        if self.loaded.as_ref().is_some_and(|l| l.changed()) {
+            // Editors often write in several steps: let the file settle.
+            std::thread::sleep(Duration::from_millis(60));
+            info!("config changed, reloading");
+            self.load_config(false);
+        }
+    }
+
+    /// Border colour and corner shape from the config.
+    fn decorate(&self, w: Win, active: bool) {
+        if !w.exists() {
+            return;
+        }
+        let color = if self.cfg.border_size == 0 {
+            BorderColor::Hidden
+        } else {
+            match if active { self.cfg.active_border } else { self.cfg.inactive_border } {
+                Some(c) => BorderColor::Rgb(c),
+                None => BorderColor::Default,
+            }
+        };
+        win::set_border_color(w, color);
+        if let Some(c) = self.cfg.corners {
+            win::set_corner_preference(
+                w,
+                match c {
+                    Corners::Square => 1,
+                    Corners::Round => 2,
+                    Corners::Small => 3,
+                },
+            );
+        }
+        recovery::decorated(w);
+    }
+
+    /// Hyprland keeps floating (and fullscreen) windows above tiled ones.
+    fn raise_floating(&self) {
+        let focused = self.wm.focused;
+        for m in &self.wm.monitors {
+            let Some(ws) = self.wm.workspaces.get(&m.active_ws) else { continue };
+            let mut order: Vec<u64> = ws.floating.clone();
+            // The focused floating window ends up on top of the other floating ones.
+            if let Some(f) = focused.filter(|f| order.contains(f)) {
+                order.retain(|x| *x != f);
+                order.push(f);
+            }
+            if let Some((fw, _)) = ws.fullscreen {
+                order.retain(|x| *x != fw);
+                order.push(fw);
+            }
+            for id in order {
+                win::raise_window(Win::from_id(id));
+            }
+        }
+    }
+
+    /// Repaint borders when the focused window changed.
+    fn update_borders(&mut self) {
+        let now = self.wm.focused.map(Win::from_id);
+        if now == self.border_focus {
+            return;
+        }
+        self.raise_floating();
+        if let Some(old) = self.border_focus.filter(|o| self.wm.is_managed(o.id())) {
+            self.decorate(old, false);
+        }
+        if let Some(new) = now {
+            self.decorate(new, true);
+        }
+        self.border_focus = now;
+    }
+
     fn manage(&mut self, w: Win, place: AddPlace) -> bool {
         if w.is_maximized() {
             unsafe {
@@ -212,10 +368,61 @@ impl App {
             }
         }
         // Fixed-size windows (dialogs, some utilities) cannot be tiled sensibly.
-        let floating = !w.style().contains(WS_THICKFRAME);
-        let added = self.wm.add_window(w.id(), floating, w.frame_rect(), place);
+        let mut floating = !w.style().contains(WS_THICKFRAME);
+        let exe = w.exe();
+        let class = exe.strip_suffix(".exe").or_else(|| exe.strip_suffix(".EXE")).unwrap_or(&exe).to_string();
+        let (title, wclass) = (w.title(), w.class());
+        let effects = self.cfg.rules_for(&WinInfo { class: &class, title: &title, wclass: &wclass, floating });
+        let mut place = place;
+        let mut rect = w.frame_rect();
+        let mut silent = false;
+        let mut fullscreen = None;
+        let mut target_mon = match place {
+            AddPlace::ByRect => self.wm.monitor_at(rect),
+            _ => self.wm.focused_monitor,
+        };
+        let mut ws_index = None;
+        for e in &effects {
+            match e {
+                RuleEffect::Float => floating = true,
+                RuleEffect::Tile => floating = false,
+                RuleEffect::Monitor(m) if *m < self.mons.len() => target_mon = *m,
+                RuleEffect::Workspace { n, silent: s } => {
+                    ws_index = Some(*n);
+                    silent = *s;
+                }
+                RuleEffect::Fullscreen => fullscreen = Some(0),
+                RuleEffect::Maximize => fullscreen = Some(1),
+                _ => {}
+            }
+        }
+        if ws_index.is_some() || effects.iter().any(|e| matches!(e, RuleEffect::Monitor(_))) {
+            place = AddPlace::Channel { monitor: target_mon, index: ws_index };
+        }
+        // Geometry rules (floating windows), relative to the target monitor's work area.
+        let wk = self.mons.get(target_mon).map(|m| m.work).unwrap_or(rect);
+        for e in &effects {
+            match e {
+                RuleEffect::Size(sw, sh) => rect = Rect::new(rect.x, rect.y, sw.resolve(wk.w).max(MIN_W), sh.resolve(wk.h).max(MIN_H)),
+                RuleEffect::Move(x, y) => rect = Rect::new(wk.x + x.resolve(wk.w), wk.y + y.resolve(wk.h), rect.w, rect.h),
+                RuleEffect::Center => rect = Rect::new(wk.x + (wk.w - rect.w) / 2, wk.y + (wk.h - rect.h) / 2, rect.w, rect.h),
+                _ => {}
+            }
+        }
+        if floating && !wk.intersects(&rect) {
+            rect = Rect::new(wk.x + (wk.w - rect.w) / 2, wk.y + (wk.h - rect.h) / 2, rect.w, rect.h);
+        }
+        let added = self.wm.add_window(w.id(), floating, rect, place);
         if added {
-            debug!("manage {:?} '{}' [{}] floating={}", w, w.title(), w.class(), floating);
+            debug!("manage {:?} '{}' [{}] class={class} floating={floating} rules={effects:?}", w, title, wclass);
+            self.decorate(w, false);
+            if silent {
+                self.silent_new.insert(w);
+            }
+            if let Some(mode) = fullscreen {
+                self.wm.on_focus(w.id());
+                self.wm.dispatch(&Action::Fullscreen(mode));
+            }
         }
         added
     }
@@ -283,6 +490,7 @@ impl App {
             if let Some(p) = mouse_move {
                 self.on_mouse_move(p);
             }
+            self.check_config();
             if self.exit {
                 break;
             }
@@ -338,7 +546,9 @@ impl App {
             EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED => {
                 if !managed && self.should_manage(w) && self.manage(w, AddPlace::Focused) {
                     let mut fx = Effects { relayout: true, ..Default::default() };
-                    fx.merge(self.wm.on_focus(id));
+                    if !self.silent_new.contains(&w) {
+                        fx.merge(self.wm.on_focus(id));
+                    }
                     self.handle(fx);
                 }
             }
@@ -383,7 +593,10 @@ impl App {
                     let p = Win::from_id(f);
                     !p.exists() || !p.is_visible() || p.is_minimized()
                 });
-                let fallback = prev_gone || self.focus_lost_at.is_some_and(|t| t.elapsed() < FALLBACK_ACTIVATION);
+                // A window sent to another workspace by a `silent` rule activates itself on open.
+                let was_silent = self.silent_new.remove(&w);
+                let fallback =
+                    was_silent || prev_gone || self.focus_lost_at.is_some_and(|t| t.elapsed() < FALLBACK_ACTIVATION);
                 if managed && hidden_ws && fallback {
                     // Windows picked a parked window after a close/minimize: stay on this
                     // workspace (even if it is now empty) and give focus back to what is shown.
@@ -631,7 +844,7 @@ impl App {
             self.exit = true;
         }
         if fx.reload {
-            warn!("reload: config support arrives in M4");
+            self.load_config(false);
         }
         if let Some(f) = fx.focus {
             let more = self.wm.on_focus(f);
@@ -649,6 +862,7 @@ impl App {
                 self.anim.raise();
             }
         }
+        self.update_borders();
     }
 
     fn win_monitor(&self, w: Win) -> Option<usize> {
@@ -659,10 +873,10 @@ impl App {
     /// Offset by which a workspace slides out (the incoming one comes from the opposite side).
     fn slide_offset(&self, mon: usize, dir: i32) -> Option<(i32, i32)> {
         let wk = self.mons.get(mon)?.work;
-        match self.ws_anim {
-            WsAnim::SlideVert => Some((0, -dir * wk.h)),
-            WsAnim::Slide => Some((-dir * wk.w, 0)),
-            WsAnim::None => None,
+        match self.cfg.ws_style {
+            WsAnimStyle::SlideVert => Some((0, -dir * wk.h)),
+            WsAnimStyle::Slide => Some((-dir * wk.w, 0)),
+            WsAnimStyle::None => None,
         }
     }
 
@@ -732,6 +946,8 @@ impl App {
         }
         let real: Vec<(Win, Rect)> =
             moves.iter().filter(|m| !hidden.contains(&m.win)).map(|m| (m.win, m.to)).collect();
+        // Workspace switches use the `workspaces` animation, everything else `windowsMove`.
+        self.anim.spec = if slides.iter().any(|s| s.1 != 0) { self.cfg.ws_anim } else { self.cfg.move_anim };
         let commit = || {
             win::set_window_rects(&real, true);
             win::move_windows(&parks);
@@ -743,6 +959,7 @@ impl App {
         } else {
             commit();
         }
+        self.raise_floating();
     }
 }
 

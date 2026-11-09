@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod anim;
+pub mod config;
 pub mod geom;
 pub mod keys;
 pub mod layout;

@@ -42,14 +42,32 @@ pub fn disable_snap() {
         )
     }
     .is_ok();
-    if ok && cur.as_bool() {
+    if ok && cur.as_bool() && SNAP_ORIG.lock().unwrap().is_none() {
         *SNAP_ORIG.lock().unwrap() = Some(true);
         set_snap(false);
         tracing::info!("Windows Snap disabled while hyprwin runs");
     }
 }
 
-fn restore_snap() {
+static DECORATED: Mutex<Option<std::collections::HashSet<Win>>> = Mutex::new(None);
+
+/// Remember that we changed `w`'s border colour / corners (reset on exit or crash).
+pub fn decorated(w: Win) {
+    DECORATED.lock().unwrap().get_or_insert_with(Default::default).insert(w);
+}
+
+fn restore_decorations() {
+    let set = match DECORATED.lock() {
+        Ok(mut g) => g.take(),
+        Err(p) => p.into_inner().take(),
+    };
+    for w in set.into_iter().flatten().filter(|w| w.exists()) {
+        crate::win::set_border_color(w, crate::win::BorderColor::Default);
+        crate::win::set_corner_preference(w, 0);
+    }
+}
+
+pub fn restore_snap() {
     let orig = match SNAP_ORIG.lock() {
         Ok(mut g) => g.take(),
         Err(p) => p.into_inner().take(),
@@ -72,6 +90,7 @@ pub fn unpark(w: Win) {
 /// Put every parked window back where it was before being parked, and restore Snap.
 pub fn restore_all() {
     restore_snap();
+    restore_decorations();
     let items: Vec<(Win, Rect)> = match PARKED.lock() {
         Ok(mut g) => g.take().map(|m| m.into_iter().collect()).unwrap_or_default(),
         Err(p) => p.into_inner().take().map(|m| m.into_iter().collect()).unwrap_or_default(),

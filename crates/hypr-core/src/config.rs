@@ -1,0 +1,867 @@
+//! Configuration in Hyprland syntax: `$vars`, `section { key = value }`, `section:key = value`,
+//! `bind*`, `bezier`, `animation`, `windowrule[v2]`, `exec[-once]`, `source`.
+//! Hyprland options that do not apply on Windows are accepted and reported as ignored.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use regex::Regex;
+
+use crate::anim::{AnimSpec, AnimStyle, CubicBezier};
+use crate::keys::{parse_mods, Bind, MouseBind};
+use crate::layout::Gaps;
+
+/// The configuration shipped with hyprwin (written to disk on first run).
+pub const DEFAULT_CONFIG: &str = include_str!("../../../config/hyprwin.conf");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    /// Valid Hyprland, but not applicable / not implemented on Windows.
+    Ignored,
+}
+
+#[derive(Clone, Debug)]
+pub struct Diag {
+    pub file: PathBuf,
+    pub line: usize,
+    pub severity: Severity,
+    pub msg: String,
+}
+
+impl std::fmt::Display for Diag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = self.file.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+        write!(f, "{}:{}: {}", name, self.line, self.msg)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WsAnimStyle {
+    SlideVert,
+    Slide,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Corners {
+    Square,
+    Small,
+    Round,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dim {
+    Px(i32),
+    Pct(f64),
+}
+
+impl Dim {
+    fn parse(s: &str) -> Option<Dim> {
+        let s = s.trim();
+        if let Some(p) = s.strip_suffix('%') {
+            p.trim().parse::<f64>().ok().map(Dim::Pct)
+        } else {
+            s.parse::<i32>().ok().map(Dim::Px)
+        }
+    }
+    pub fn resolve(&self, total: i32) -> i32 {
+        match self {
+            Dim::Px(v) => *v,
+            Dim::Pct(p) => (total as f64 * p / 100.0).round() as i32,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RuleEffect {
+    Float,
+    Tile,
+    /// N-th workspace of the target monitor.
+    Workspace { n: i32, silent: bool },
+    Monitor(usize),
+    Size(Dim, Dim),
+    /// Position relative to the monitor work area.
+    Move(Dim, Dim),
+    Center,
+    Fullscreen,
+    Maximize,
+}
+
+#[derive(Clone, Debug)]
+pub enum Matcher {
+    /// Executable name without `.exe`.
+    Class(Regex),
+    Title(Regex),
+    /// Win32 window class.
+    WClass(Regex),
+    Floating(bool),
+}
+
+#[derive(Clone, Debug)]
+pub struct WindowRule {
+    pub effect: RuleEffect,
+    pub matchers: Vec<Matcher>,
+}
+
+/// What a rule is matched against.
+pub struct WinInfo<'a> {
+    pub class: &'a str,
+    pub title: &'a str,
+    pub wclass: &'a str,
+    pub floating: bool,
+}
+
+impl WindowRule {
+    pub fn matches(&self, w: &WinInfo) -> bool {
+        self.matchers.iter().all(|m| match m {
+            Matcher::Class(r) => r.is_match(w.class),
+            Matcher::Title(r) => r.is_match(w.title),
+            Matcher::WClass(r) => r.is_match(w.wclass),
+            Matcher::Floating(f) => *f == w.floating,
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub gaps: Gaps,
+    pub border_size: i32,
+    /// 0xRRGGBB.
+    pub active_border: Option<u32>,
+    pub inactive_border: Option<u32>,
+    pub corners: Option<Corners>,
+    /// Layout changes (windowsMove).
+    pub move_anim: AnimSpec,
+    pub open_anim: AnimSpec,
+    pub close_anim: AnimSpec,
+    pub ws_anim: AnimSpec,
+    pub ws_style: WsAnimStyle,
+    pub preserve_split: bool,
+    pub split_width_multiplier: f64,
+    pub disable_windows_snap: bool,
+    pub binds: Vec<Bind>,
+    pub mouse_binds: Vec<MouseBind>,
+    pub rules: Vec<WindowRule>,
+    pub exec_once: Vec<String>,
+    pub exec: Vec<String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let a = AnimSpec::default();
+        Self {
+            gaps: Gaps::default(),
+            border_size: 1,
+            active_border: None,
+            inactive_border: None,
+            corners: None,
+            move_anim: a,
+            open_anim: a,
+            close_anim: a,
+            ws_anim: a,
+            ws_style: WsAnimStyle::Slide,
+            preserve_split: true,
+            split_width_multiplier: 1.0,
+            disable_windows_snap: true,
+            binds: Vec::new(),
+            mouse_binds: Vec::new(),
+            rules: Vec::new(),
+            exec_once: Vec::new(),
+            exec: Vec::new(),
+        }
+    }
+}
+
+impl Config {
+    /// Effects of every rule matching `w`, in config order.
+    pub fn rules_for(&self, w: &WinInfo) -> Vec<RuleEffect> {
+        self.rules.iter().filter(|r| r.matches(w)).map(|r| r.effect.clone()).collect()
+    }
+}
+
+pub struct Parsed {
+    pub config: Config,
+    pub diags: Vec<Diag>,
+    /// Every file read (main + `source`d), for hot reload.
+    pub files: Vec<PathBuf>,
+}
+
+impl Parsed {
+    pub fn errors(&self) -> impl Iterator<Item = &Diag> {
+        self.diags.iter().filter(|d| d.severity == Severity::Error)
+    }
+}
+
+struct AnimEntry {
+    on: bool,
+    speed: f64,
+    curve: String,
+    style: Option<String>,
+    file: PathBuf,
+    line: usize,
+}
+
+struct Parser<'a> {
+    cfg: Config,
+    diags: Vec<Diag>,
+    files: Vec<PathBuf>,
+    vars: HashMap<String, String>,
+    sections: Vec<String>,
+    beziers: HashMap<String, CubicBezier>,
+    anims: HashMap<String, AnimEntry>,
+    animations_enabled: bool,
+    read: &'a dyn Fn(&Path) -> std::io::Result<String>,
+    file: PathBuf,
+    line: usize,
+    depth: usize,
+}
+
+/// Parse `text` (the content of `path`). `read` loads `source`d files.
+pub fn parse(text: &str, path: &Path, read: &dyn Fn(&Path) -> std::io::Result<String>) -> Parsed {
+    let mut beziers = HashMap::new();
+    beziers.insert("default".to_string(), CubicBezier::HYPR_DEFAULT);
+    beziers.insert("linear".to_string(), CubicBezier::LINEAR);
+    let mut p = Parser {
+        cfg: Config::default(),
+        diags: Vec::new(),
+        files: Vec::new(),
+        vars: HashMap::new(),
+        sections: Vec::new(),
+        beziers,
+        anims: HashMap::new(),
+        animations_enabled: true,
+        read,
+        file: path.to_path_buf(),
+        line: 0,
+        depth: 0,
+    };
+    p.parse_text(text, path);
+    p.finish();
+    Parsed { config: p.cfg, diags: p.diags, files: p.files }
+}
+
+fn strip_comment(raw: &str) -> String {
+    // `##` is an escaped `#`; a single `#` starts a comment.
+    let mut out = String::new();
+    let mut it = raw.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '#' {
+            if it.peek() == Some(&'#') {
+                it.next();
+                out.push('#');
+            } else {
+                break;
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn parse_bool(v: &str) -> Option<bool> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+/// `rgba(33ccffee)`, `rgb(33ccff)`, `rgba(51, 204, 255, 0.9)`, `0xee33ccff`; gradients use the first colour.
+pub fn parse_color(v: &str) -> Option<u32> {
+    let v = v.trim();
+    let lower = v.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("rgba(").or_else(|| lower.strip_prefix("rgb(")) {
+        let inner = &rest[..rest.find(')')?];
+        if inner.contains(',') {
+            let c: Vec<f64> = inner.split(',').map(|s| s.trim().parse::<f64>()).collect::<Result<_, _>>().ok()?;
+            if c.len() < 3 {
+                return None;
+            }
+            let b = |x: f64| (x.round().clamp(0.0, 255.0)) as u32;
+            return Some(b(c[0]) << 16 | b(c[1]) << 8 | b(c[2]));
+        }
+        let hex = inner.trim();
+        if hex.len() != 6 && hex.len() != 8 {
+            return None;
+        }
+        return u32::from_str_radix(&hex[..6], 16).ok();
+    }
+    let first = lower.split_whitespace().next()?;
+    let hex = first.strip_prefix("0x")?;
+    let n = u32::from_str_radix(hex, 16).ok()?;
+    Some(n & 0x00FF_FFFF)
+}
+
+fn first_int(v: &str) -> Option<i32> {
+    v.split(|c: char| c == ',' || c.is_whitespace()).find(|s| !s.is_empty())?.parse().ok()
+}
+
+/// Real Hyprland options of the sections hyprwin implements, that it does not (yet) apply.
+/// Anything else in those sections is a typo and reported as an error.
+fn is_known_hyprland_option(k: &str) -> bool {
+    const KNOWN: [&str; 37] = [
+        "general:float_gaps", "general:gaps_workspaces", "general:col.nogroup_border",
+        "general:col.nogroup_border_active", "general:no_focus_fallback", "general:resize_on_border",
+        "general:extend_border_grab_area", "general:hover_icon_on_border", "general:allow_tearing",
+        "general:resize_corner", "general:modal_parent_blocking", "general:locale",
+        "decoration:rounding_power", "decoration:active_opacity", "decoration:inactive_opacity",
+        "decoration:fullscreen_opacity", "decoration:dim_modal", "decoration:dim_inactive",
+        "decoration:dim_strength", "decoration:dim_special", "decoration:dim_around", "decoration:screen_shader",
+        "decoration:border_part_of_window", "animations:first_launch_animation",
+        "animations:workspace_wraparound", "dwindle:pseudotile", "dwindle:force_split", "dwindle:smart_split",
+        "dwindle:smart_resizing", "dwindle:permanent_direction_override", "dwindle:special_scale_factor",
+        "dwindle:use_active_for_splits", "dwindle:default_split_ratio", "dwindle:split_bias",
+        "dwindle:precise_mouse_move", "dwindle:single_window_aspect_ratio",
+        "dwindle:single_window_aspect_ratio_tolerance",
+    ];
+    const KNOWN_SUBSECTIONS: [&str; 4] = ["general:snap:", "decoration:blur:", "decoration:shadow:", "decoration:glow:"];
+    KNOWN.contains(&k) || KNOWN_SUBSECTIONS.iter().any(|s| k.starts_with(s))
+}
+
+const RULE_PREFIXES: [&str; 6] = ["class:", "title:", "initialclass:", "initialtitle:", "wclass:", "floating:"];
+
+fn anim_parent(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "global" => return None,
+        "windowsIn" | "windowsOut" | "windowsMove" => "windows",
+        "fadeIn" | "fadeOut" | "fadeSwitch" | "fadeShadow" | "fadeDim" | "fadeLayers" | "fadeLayersIn"
+        | "fadeLayersOut" | "fadePopups" | "fadePopupsIn" | "fadePopupsOut" | "fadeDpms" => "fade",
+        "borderangle" => "border",
+        "workspacesIn" | "workspacesOut" | "specialWorkspace" | "specialWorkspaceIn" | "specialWorkspaceOut" => {
+            "workspaces"
+        }
+        "layersIn" | "layersOut" => "layers",
+        "popupsIn" | "popupsOut" => "popups",
+        _ => "global",
+    })
+}
+
+impl Parser<'_> {
+    fn diag(&mut self, severity: Severity, msg: impl Into<String>) {
+        self.diags.push(Diag { file: self.file.clone(), line: self.line, severity, msg: msg.into() });
+    }
+    fn error(&mut self, msg: impl Into<String>) {
+        self.diag(Severity::Error, msg);
+    }
+    fn ignored(&mut self, msg: impl Into<String>) {
+        self.diag(Severity::Ignored, msg);
+    }
+
+    fn parse_text(&mut self, text: &str, path: &Path) {
+        self.files.push(path.to_path_buf());
+        let (saved_file, saved_line) = (std::mem::replace(&mut self.file, path.to_path_buf()), self.line);
+        for (i, raw) in text.lines().enumerate() {
+            self.line = i + 1;
+            self.parse_line(raw);
+        }
+        if !self.sections.is_empty() && self.depth == 0 {
+            self.error(format!("missing '}}' to close '{}'", self.sections.join(":")));
+            self.sections.clear();
+        }
+        self.file = saved_file;
+        self.line = saved_line;
+    }
+
+    fn expand(&mut self, v: &str) -> String {
+        let mut out = String::new();
+        let mut it = v.char_indices().peekable();
+        while let Some((_, c)) = it.next() {
+            if c != '$' {
+                out.push(c);
+                continue;
+            }
+            let mut name = String::new();
+            while let Some(&(_, n)) = it.peek() {
+                if n.is_ascii_alphanumeric() || n == '_' {
+                    name.push(n);
+                    it.next();
+                } else {
+                    break;
+                }
+            }
+            match self.vars.get(&name) {
+                Some(val) => out.push_str(val),
+                None => {
+                    if !name.is_empty() {
+                        self.error(format!("unknown variable ${name}"));
+                    }
+                    out.push('$');
+                    out.push_str(&name);
+                }
+            }
+        }
+        out
+    }
+
+    fn parse_line(&mut self, raw: &str) {
+        let line = strip_comment(raw);
+        let line = line.trim();
+        if line.is_empty() {
+            return;
+        }
+        if line == "}" {
+            if self.sections.pop().is_none() {
+                self.error("unexpected '}'");
+            }
+            return;
+        }
+        if let Some(name) = line.strip_suffix('{') {
+            let name = name.trim();
+            if name.is_empty() || name.contains('=') {
+                self.error(format!("bad section header '{line}'"));
+            }
+            self.sections.push(name.to_string());
+            return;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            self.error(format!("expected 'key = value', got '{line}'"));
+            return;
+        };
+        let (k, v) = (k.trim(), v.trim());
+        if let Some(var) = k.strip_prefix('$') {
+            let val = self.expand(v);
+            self.vars.insert(var.to_string(), val);
+            return;
+        }
+        let v = self.expand(v);
+        let key = if self.sections.is_empty() { k.to_string() } else { format!("{}:{}", self.sections.join(":"), k) };
+        self.set(&key, &v);
+    }
+
+    fn set(&mut self, key: &str, v: &str) {
+        macro_rules! int {
+            () => {
+                match first_int(v) {
+                    Some(n) => n,
+                    None => return self.error(format!("{key}: expected a number, got '{v}'")),
+                }
+            };
+        }
+        macro_rules! boolean {
+            () => {
+                match parse_bool(v) {
+                    Some(b) => b,
+                    None => return self.error(format!("{key}: expected true/false, got '{v}'")),
+                }
+            };
+        }
+        match key {
+            "general:gaps_in" => self.cfg.gaps.inner = int!().max(0),
+            "general:gaps_out" => self.cfg.gaps.outer = int!().max(0),
+            "general:border_size" => self.cfg.border_size = int!().max(0),
+            "general:col.active_border" | "general:col.inactive_border" => match parse_color(v) {
+                Some(c) if key.ends_with("active_border") && !key.ends_with("inactive_border") => {
+                    self.cfg.active_border = Some(c)
+                }
+                Some(c) => self.cfg.inactive_border = Some(c),
+                None => self.error(format!("{key}: bad colour '{v}'")),
+            },
+            "general:layout" => {
+                if v.trim() != "dwindle" {
+                    self.ignored(format!("layout '{}' not available yet, using dwindle", v.trim()));
+                }
+            }
+            "decoration:rounding" => {
+                let r = int!();
+                self.cfg.corners = Some(match r {
+                    i32::MIN..=0 => Corners::Square,
+                    1..=5 => Corners::Small,
+                    _ => Corners::Round,
+                });
+            }
+            "animations:enabled" => self.animations_enabled = boolean!(),
+            "animations:bezier" | "bezier" => self.bezier(v),
+            "animations:animation" | "animation" => self.animation(v),
+            "dwindle:preserve_split" => self.cfg.preserve_split = boolean!(),
+            "dwindle:split_width_multiplier" => match v.trim().parse::<f64>() {
+                Ok(f) if f > 0.0 => self.cfg.split_width_multiplier = f,
+                _ => self.error(format!("{key}: expected a positive number, got '{v}'")),
+            },
+            "hyprwin:disable_windows_snap" => self.cfg.disable_windows_snap = boolean!(),
+            "exec-once" => self.cfg.exec_once.push(v.to_string()),
+            "exec" => self.cfg.exec.push(v.to_string()),
+            "source" => self.source(v),
+            "windowrule" | "windowrulev2" => self.rule(v),
+            "bindm" => {
+                let p: Vec<&str> = v.splitn(3, ',').map(str::trim).collect();
+                if p.len() < 3 {
+                    return self.error("bindm expects 'MODS, mouse:272, movewindow'");
+                }
+                match parse_mods(p[0]).and_then(|m| MouseBind::new(m, p[1], p[2])) {
+                    Ok(b) => self.cfg.mouse_binds.push(b),
+                    Err(e) => self.error(e),
+                }
+            }
+            k if k.starts_with("bind") && !k.contains(':') => self.bind(k, v),
+            "unbind" | "monitor" | "env" | "exec-shutdown" | "layerrule" | "workspace" | "permission" | "plugin"
+            | "submap" => self.ignored(format!("'{key}' is not supported on Windows")),
+            k if is_known_hyprland_option(k) => self.ignored(format!("option '{k}' is not supported on Windows")),
+            k if ["general:", "decoration:", "animations:", "dwindle:", "hyprwin:"].iter().any(|s| k.starts_with(s)) => {
+                self.error(format!("unknown option '{k}'"))
+            }
+            k => {
+                let top = k.split(':').next().unwrap_or("");
+                const HYPR_SECTIONS: [&str; 21] = [
+                    "general", "decoration", "animations", "input", "gestures", "group", "misc", "binds",
+                    "xwayland", "opengl", "render", "cursor", "debug", "dwindle", "master", "ecosystem",
+                    "experimental", "device", "plugin", "hyprwin", "quirks",
+                ];
+                if HYPR_SECTIONS.contains(&top) && k.contains(':') {
+                    self.ignored(format!("option '{k}' is not supported on Windows"));
+                } else {
+                    self.error(format!("unknown keyword '{k}'"));
+                }
+            }
+        }
+    }
+
+    fn bind(&mut self, keyword: &str, v: &str) {
+        let flags = &keyword[4..];
+        let p: Vec<&str> = v.splitn(4, ',').map(str::trim).collect();
+        if p.len() < 3 {
+            return self.error(format!("{keyword} expects 'MODS, KEY, dispatcher[, args]'"));
+        }
+        let mods = match parse_mods(p[0]) {
+            Ok(m) => m,
+            Err(e) => return self.error(e),
+        };
+        match Bind::new(mods, p[1], p[2], p.get(3).copied().unwrap_or("")) {
+            Ok(mut b) => {
+                b.repeat = flags.contains('e');
+                let other: String = flags.chars().filter(|c| *c != 'e').collect();
+                if !other.is_empty() {
+                    self.ignored(format!("bind flags '{other}' are not supported, treated as a plain bind"));
+                }
+                // A later bind on the same key replaces the earlier one.
+                self.cfg.binds.retain(|x| !(x.mods == b.mods && x.vk == b.vk));
+                self.cfg.binds.push(b);
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
+    fn bezier(&mut self, v: &str) {
+        let p: Vec<&str> = v.split(',').map(str::trim).collect();
+        if p.len() != 5 {
+            return self.error("bezier expects 'NAME, X0, Y0, X1, Y1'");
+        }
+        let n: Result<Vec<f64>, _> = p[1..].iter().map(|s| s.parse::<f64>()).collect();
+        match n {
+            Ok(n) => {
+                self.beziers.insert(p[0].to_string(), CubicBezier::new(n[0], n[1], n[2], n[3]));
+            }
+            Err(_) => self.error(format!("bezier '{}': bad numbers", p[0])),
+        }
+    }
+
+    fn animation(&mut self, v: &str) {
+        let p: Vec<&str> = v.split(',').map(str::trim).collect();
+        if p.len() < 2 {
+            return self.error("animation expects 'NAME, ONOFF, SPEED, CURVE[, STYLE]'");
+        }
+        let Some(on) = parse_bool(p[1]) else { return self.error(format!("animation {}: bad on/off '{}'", p[0], p[1])) };
+        let speed = match p.get(2) {
+            Some(s) => match s.parse::<f64>() {
+                Ok(f) if f > 0.0 => f,
+                _ => return self.error(format!("animation {}: bad speed '{s}'", p[0])),
+            },
+            None if !on => 1.0,
+            None => return self.error(format!("animation {}: missing speed", p[0])),
+        };
+        let curve = p.get(3).map(|s| s.to_string()).unwrap_or_else(|| "default".into());
+        let style = p.get(4).map(|s| s.to_string()).filter(|s| !s.is_empty());
+        let entry = AnimEntry { on, speed, curve, style, file: self.file.clone(), line: self.line };
+        self.anims.insert(p[0].to_string(), entry);
+    }
+
+    fn source(&mut self, v: &str) {
+        if self.depth > 8 {
+            return self.error("source nested too deeply");
+        }
+        let mut path = PathBuf::from(v.trim());
+        if let Some(rest) = v.trim().strip_prefix("~/").or_else(|| v.trim().strip_prefix("~\\")) {
+            if let Some(home) = std::env::var_os("USERPROFILE") {
+                path = PathBuf::from(home).join(rest);
+            }
+        }
+        if path.is_relative() {
+            if let Some(dir) = self.file.parent() {
+                path = dir.join(path);
+            }
+        }
+        match (self.read)(&path) {
+            Ok(text) => {
+                self.depth += 1;
+                let sections = std::mem::take(&mut self.sections);
+                self.parse_text(&text, &path);
+                self.sections = sections;
+                self.depth -= 1;
+            }
+            Err(e) => self.error(format!("source {}: {e}", path.display())),
+        }
+    }
+
+    fn rule(&mut self, v: &str) {
+        // Re-join pieces split inside a regex: every matcher starts with a known prefix.
+        let mut parts: Vec<String> = Vec::new();
+        for (i, piece) in v.split(',').enumerate() {
+            let t = piece.trim();
+            let lower = t.to_ascii_lowercase();
+            let is_matcher = RULE_PREFIXES.iter().any(|p| lower.starts_with(p));
+            if i >= 2 && !is_matcher {
+                if let Some(last) = parts.last_mut() {
+                    last.push(',');
+                    last.push_str(piece);
+                    continue;
+                }
+            }
+            parts.push(t.to_string());
+        }
+        if parts.len() < 2 {
+            return self.error("windowrule expects 'EFFECT, class:REGEX[, title:REGEX ...]'");
+        }
+        let effect = match self.rule_effect(&parts[0]) {
+            Some(e) => e,
+            None => return,
+        };
+        let mut matchers = Vec::new();
+        for (i, m) in parts[1..].iter().enumerate() {
+            let m = m.trim();
+            let (field, pat) = match m.split_once(':') {
+                Some((f, p)) if RULE_PREFIXES.contains(&format!("{}:", f.to_ascii_lowercase()).as_str()) => {
+                    (f.to_ascii_lowercase(), p.trim())
+                }
+                // Hyprland v1: `windowrule = float, ^(kitty)$` matches the class.
+                _ if i == 0 => ("class".to_string(), m),
+                _ => return self.error(format!("windowrule: unknown matcher '{m}'")),
+            };
+            if field == "floating" {
+                match parse_bool(pat) {
+                    Some(b) => matchers.push(Matcher::Floating(b)),
+                    None => return self.error(format!("windowrule: floating expects 0/1, got '{pat}'")),
+                }
+                continue;
+            }
+            let re = match Regex::new(pat) {
+                Ok(r) => r,
+                Err(e) => return self.error(format!("windowrule: bad regex '{pat}': {e}")),
+            };
+            matchers.push(match field.as_str() {
+                "class" | "initialclass" => Matcher::Class(re),
+                "title" | "initialtitle" => Matcher::Title(re),
+                _ => Matcher::WClass(re),
+            });
+        }
+        self.cfg.rules.push(WindowRule { effect, matchers });
+    }
+
+    fn rule_effect(&mut self, e: &str) -> Option<RuleEffect> {
+        let w: Vec<&str> = e.split_whitespace().collect();
+        let bad = |s: &mut Self| {
+            s.error(format!("windowrule: bad effect '{e}'"));
+            None
+        };
+        Some(match w.first().map(|s| s.to_ascii_lowercase()).as_deref() {
+            Some("float") => RuleEffect::Float,
+            Some("tile") => RuleEffect::Tile,
+            Some("center") => RuleEffect::Center,
+            Some("fullscreen") => RuleEffect::Fullscreen,
+            Some("maximize") => RuleEffect::Maximize,
+            Some("workspace") => match w.get(1).and_then(|n| n.parse::<i32>().ok()).filter(|n| *n >= 1) {
+                Some(n) => RuleEffect::Workspace { n, silent: w.get(2) == Some(&"silent") },
+                None => return bad(self),
+            },
+            Some("monitor") => match w.get(1).and_then(|n| n.parse::<usize>().ok()) {
+                Some(n) => RuleEffect::Monitor(n),
+                None => return bad(self),
+            },
+            Some(k @ ("size" | "move")) => match (w.get(1).and_then(|s| Dim::parse(s)), w.get(2).and_then(|s| Dim::parse(s))) {
+                (Some(a), Some(b)) if k == "size" => RuleEffect::Size(a, b),
+                (Some(a), Some(b)) => RuleEffect::Move(a, b),
+                _ => return bad(self),
+            },
+            Some(other) => {
+                self.ignored(format!("windowrule effect '{other}' is not supported, rule skipped"));
+                return None;
+            }
+            None => return bad(self),
+        })
+    }
+
+    fn resolve_anim(&self, name: &str) -> Option<&AnimEntry> {
+        let mut n = name;
+        loop {
+            if let Some(e) = self.anims.get(n) {
+                return Some(e);
+            }
+            n = anim_parent(n)?;
+        }
+    }
+
+    fn anim_spec(&mut self, name: &str) -> AnimSpec {
+        let Some(e) = self.resolve_anim(name) else {
+            return AnimSpec { enabled: self.animations_enabled, ..Default::default() };
+        };
+        let (on, speed, curve_name, style, file, line) =
+            (e.on, e.speed, e.curve.clone(), e.style.clone(), e.file.clone(), e.line);
+        let curve = match self.beziers.get(&curve_name) {
+            Some(c) => *c,
+            None => {
+                self.diags.push(Diag {
+                    file,
+                    line,
+                    severity: Severity::Error,
+                    msg: format!("animation uses unknown bezier '{curve_name}'"),
+                });
+                CubicBezier::HYPR_DEFAULT
+            }
+        };
+        let mut spec = AnimSpec::from_speed(speed, curve);
+        spec.enabled = self.animations_enabled && on;
+        if let Some(s) = style {
+            let mut it = s.split_whitespace();
+            if it.next() == Some("popin") {
+                let pct = it.next().and_then(|p| p.trim_end_matches('%').parse::<f64>().ok()).unwrap_or(80.0);
+                spec.style = AnimStyle::Popin(pct / 100.0);
+            }
+        }
+        spec
+    }
+
+    fn finish(&mut self) {
+        if !self.sections.is_empty() {
+            self.error(format!("missing '}}' to close '{}'", self.sections.join(":")));
+        }
+        self.cfg.move_anim = self.anim_spec("windowsMove");
+        self.cfg.open_anim = self.anim_spec("windowsIn");
+        self.cfg.close_anim = self.anim_spec("windowsOut");
+        self.cfg.ws_anim = self.anim_spec("workspaces");
+        let style = self.resolve_anim("workspaces").and_then(|e| e.style.clone());
+        let ws_on = self.cfg.ws_anim.enabled;
+        self.cfg.ws_style = match style.as_deref().map(|s| s.split_whitespace().next().unwrap_or("")) {
+            _ if !ws_on => WsAnimStyle::None,
+            None | Some("slide") | Some("slidefade") => WsAnimStyle::Slide,
+            Some("slidevert") | Some("slidefadevert") => WsAnimStyle::SlideVert,
+            Some(other) => {
+                let other = other.to_string();
+                if let Some(e) = self.resolve_anim("workspaces") {
+                    let (file, line) = (e.file.clone(), e.line);
+                    self.diags.push(Diag {
+                        file,
+                        line,
+                        severity: Severity::Ignored,
+                        msg: format!("workspace animation style '{other}' not available yet, using slide"),
+                    });
+                }
+                WsAnimStyle::Slide
+            }
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actions::{Action, WsTarget};
+    use crate::keys::{MouseAction, MOD_SHIFT, MOD_SUPER};
+
+    fn p(text: &str) -> Parsed {
+        parse(text, Path::new("test.conf"), &|_| Err(std::io::Error::other("no files")))
+    }
+
+    #[test]
+    fn default_config_is_clean() {
+        let r = p(DEFAULT_CONFIG);
+        let errs: Vec<String> = r.errors().map(|d| d.to_string()).collect();
+        assert!(errs.is_empty(), "{errs:?}");
+        assert!(r.config.binds.len() > 40);
+        assert_eq!(r.config.mouse_binds.len(), 2);
+        assert_eq!(r.config.ws_style, WsAnimStyle::SlideVert);
+        assert_eq!(r.config.gaps, Gaps { inner: 5, outer: 20 });
+        assert!((r.config.move_anim.duration_ms - 479.0).abs() < 1e-6);
+        assert_eq!(r.config.active_border, Some(0x33ccff));
+        assert_eq!(r.config.corners, Some(Corners::Round));
+    }
+
+    #[test]
+    fn vars_sections_and_binds() {
+        let r = p("$mod = SUPER\n$t = wt.exe -p \"PS\"\ngeneral {\n  gaps_in = 3 # comment\n}\ngeneral:gaps_out = 7\n\
+                   bind = $mod SHIFT, 2, movetoworkspace, 2\nbind = $mod, Q, exec, $t, extra\nbinde = $mod, L, resizeactive, 10 0\n\
+                   bindm = $mod, mouse:273, resizewindow\n");
+        assert_eq!(r.diags.len(), 0, "{:?}", r.diags.iter().map(|d| d.to_string()).collect::<Vec<_>>());
+        let c = r.config;
+        assert_eq!(c.gaps, Gaps { inner: 3, outer: 7 });
+        assert_eq!(c.binds[0].mods, MOD_SUPER | MOD_SHIFT);
+        assert_eq!(c.binds[0].action, Action::MoveToWorkspace(WsTarget::Id(2)));
+        assert_eq!(c.binds[1].action, Action::Exec("wt.exe -p \"PS\", extra".into()));
+        assert!(c.binds[2].repeat);
+        assert_eq!(c.mouse_binds[0].action, MouseAction::Resize);
+    }
+
+    #[test]
+    fn errors_have_line_numbers_and_ignored_options() {
+        let r = p("general:gaps_inn = 3\ninput:kb_layout = fr\n");
+        assert_eq!(r.diags[0].severity, Severity::Error, "typo in an implemented section");
+        assert_eq!(r.diags[1].severity, Severity::Ignored, "valid Hyprland option, not applicable");
+        let r = p("general {\n gaps_in = abc\n}\nfoo = 1\ndecoration:blur:enabled = true\nbind = SUPER, Q, nope,\n\
+                   monitor = ,preferred,auto,1\ngeneral {\n");
+        let e: Vec<(usize, Severity)> = r.diags.iter().map(|d| (d.line, d.severity)).collect();
+        assert!(e.contains(&(2, Severity::Error)));
+        assert!(e.contains(&(4, Severity::Error)));
+        assert!(e.contains(&(5, Severity::Ignored)));
+        assert!(e.contains(&(6, Severity::Error)));
+        assert!(e.contains(&(7, Severity::Ignored)));
+        assert!(r.diags.iter().any(|d| d.msg.contains("missing '}'")));
+    }
+
+    #[test]
+    fn animation_inheritance_and_styles() {
+        let r = p("animations {\n bezier = q, 0.1, 0.2, 0.3, 1\n animation = global, 1, 10, default\n\
+                   animation = windows, 1, 3, q\n animation = workspaces, 0\n}\n");
+        assert!(r.diags.is_empty());
+        let c = r.config;
+        assert!((c.move_anim.duration_ms - 300.0).abs() < 1e-6, "windowsMove inherits windows");
+        assert_eq!(c.move_anim.curve, CubicBezier::new(0.1, 0.2, 0.3, 1.0));
+        assert_eq!(c.ws_style, WsAnimStyle::None);
+        let r = p("animations {\n enabled = no\n}\n");
+        assert!(!r.config.move_anim.enabled);
+    }
+
+    #[test]
+    fn colors() {
+        assert_eq!(parse_color("rgba(33ccffee)"), Some(0x33ccff));
+        assert_eq!(parse_color("rgb(102030)"), Some(0x102030));
+        assert_eq!(parse_color("rgba(51, 204, 255, 0.9)"), Some(0x33ccff));
+        assert_eq!(parse_color("0xee33ccff"), Some(0x33ccff));
+        assert_eq!(parse_color("rgba(33ccffee) rgba(00ff99ee) 45deg"), Some(0x33ccff));
+        assert_eq!(parse_color("blue"), None);
+    }
+
+    #[test]
+    fn window_rules() {
+        let r = p("windowrulev2 = float, class:^(notepad|Calc)$\nwindowrulev2 = size 50% 600, class:^notepad$, title:Untitled\n\
+                   windowrule = workspace 3 silent, ^(Spotify)$\nwindowrulev2 = opacity 0.9, class:.*\n\
+                   windowrulev2 = move 10 20, class:^a{1,2}$\n");
+        assert_eq!(r.errors().count(), 0, "{:?}", r.diags.iter().map(|d| d.to_string()).collect::<Vec<_>>());
+        assert_eq!(r.config.rules.len(), 4);
+        let w = WinInfo { class: "notepad", title: "Untitled - Notepad", wclass: "Notepad", floating: false };
+        assert_eq!(r.config.rules_for(&w), vec![RuleEffect::Float, RuleEffect::Size(Dim::Pct(50.0), Dim::Px(600))]);
+        let s = WinInfo { class: "Spotify", title: "", wclass: "", floating: false };
+        assert_eq!(r.config.rules_for(&s), vec![RuleEffect::Workspace { n: 3, silent: true }]);
+        let a = WinInfo { class: "aa", title: "", wclass: "", floating: false };
+        assert_eq!(r.config.rules_for(&a), vec![RuleEffect::Move(Dim::Px(10), Dim::Px(20))]);
+        assert_eq!(Dim::Pct(50.0).resolve(1000), 500);
+    }
+
+    #[test]
+    fn source_files() {
+        let r = parse("source = extra.conf\ngeneral:gaps_in = 9\n", Path::new("C:/cfg/main.conf"), &|path| {
+            assert!(path.ends_with("extra.conf"));
+            Ok("general:gaps_out = 11\n".into())
+        });
+        assert_eq!(r.config.gaps, Gaps { inner: 9, outer: 11 });
+        assert_eq!(r.files.len(), 2);
+    }
+}
