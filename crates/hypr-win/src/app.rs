@@ -109,6 +109,9 @@ struct App {
     /// Hovered window waiting for `follow_mouse_delay` before getting the focus.
     hover_pending: Option<(Win, Instant)>,
     hover_timer: usize,
+    /// Last workspace switch: right after it, Windows re-activating a now-hidden window (e.g. when
+    /// a launcher process exits) must not switch back.
+    ws_switched_at: Option<Instant>,
     /// Newly opened windows: they pop in on the next layout.
     opening: HashSet<Win>,
     /// Windows playing their close animation (no longer managed).
@@ -187,6 +190,7 @@ pub fn run(o: Opts) -> Result<()> {
         focus_lost_at: None,
         hover_pending: None,
         hover_timer: 0,
+        ws_switched_at: None,
         opening: HashSet::new(),
         closing: HashSet::new(),
         extra_moves: Vec::new(),
@@ -738,8 +742,11 @@ impl App {
                 });
                 // A window sent to another workspace by a `silent` rule activates itself on open.
                 let was_silent = self.silent_new.remove(&w);
-                let fallback =
-                    was_silent || prev_gone || self.focus_lost_at.is_some_and(|t| t.elapsed() < FALLBACK_ACTIVATION);
+                let just_switched = self.ws_switched_at.is_some_and(|t| t.elapsed() < FALLBACK_ACTIVATION);
+                let fallback = was_silent
+                    || prev_gone
+                    || just_switched
+                    || self.focus_lost_at.is_some_and(|t| t.elapsed() < FALLBACK_ACTIVATION);
                 if managed && hidden_ws && fallback {
                     // Windows picked a parked window after a close/minimize: stay on this
                     // workspace (even if it is now empty) and give focus back to what is shown.
@@ -1148,9 +1155,24 @@ impl App {
             fx.relayout |= more.relayout;
             fx.slides.extend(more.slides);
         }
+        let switched = fx.slides.iter().any(|s| s.1 != 0);
+        if switched {
+            self.ws_switched_at = Some(Instant::now());
+        }
         self.slides.append(&mut fx.slides);
         if fx.relayout {
             self.apply(true);
+        }
+        // On an empty workspace nothing is focused: don't leave the keyboard focus on a
+        // now-hidden window (typing would go to it, and Windows would bring it back later).
+        if switched && fx.focus.is_none() && self.wm.focused.is_none() {
+            let fg_hidden = win::foreground().is_some_and(|f| {
+                self.wm.windows.get(&f.id()).is_some_and(|s| !self.wm.is_ws_visible(s.ws))
+            });
+            if fg_hidden {
+                debug!("empty workspace: focus goes to the desktop");
+                win::focus_desktop();
+            }
         }
         // Focus after the relayout so the target is already on screen (unparked).
         if let Some(f) = fx.focus {
@@ -1351,6 +1373,7 @@ fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'stati
                         send(Cmd::Input(InputEvent::CloseRequest(w.0)));
                     }
                 }
+                "fg" => info!("foreground: {:?}", win::foreground().map(|w| (w.class(), w.title()))),
                 "spawnwin" => {
                     info!("script: {item}");
                     testwin::spawn_one();
