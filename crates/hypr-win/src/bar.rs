@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use hypr_core::config::BarConfig;
 use hypr_core::geom::Rect;
-use windows::core::{w, PCWSTR};
+use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_FORMAT_FLAGS};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U};
@@ -22,7 +22,8 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_FONT_WEIGHT,
+    DWRITE_LINE_METRICS, DWRITE_FONT_METRICS, IDWriteFontCollection,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
@@ -77,6 +78,9 @@ struct Shared {
     normal: IDWriteTextFormat,
     bold: IDWriteTextFormat,
     dw: IDWriteFactory,
+    /// Line top -> visual centre of the text, per format (see `center_offset`).
+    normal_off: f32,
+    bold_off: f32,
 }
 
 thread_local! {
@@ -245,7 +249,8 @@ unsafe fn draw_items(rt: &ID2D1RenderTarget, sh: &Shared, items: &[Item], mut x:
                 let t: Vec<u16> = s.encode_utf16().collect();
                 let wdt = text_width(sh, s, *b);
                 if let Some(br) = brush(*col, 1.0) {
-                    let r = D2D_RECT_F { left: x, top: 0.0, right: x + wdt + 1.0, bottom: h };
+                    let top = (h / 2.0 - if *b { sh.bold_off } else { sh.normal_off }).round();
+                    let r = D2D_RECT_F { left: x, top, right: x + wdt + 1.0, bottom: top + h };
                     rt.DrawText(&t, if *b { &sh.bold } else { &sh.normal }, &r, &br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
                 }
                 x += wdt;
@@ -476,6 +481,41 @@ fn register_class() {
     });
 }
 
+/// Distance from the top of a text line to the middle of its capitals/digits, so that text is
+/// centred on what you see (not on the line box, which has more room above than below).
+unsafe fn center_offset(dw: &IDWriteFactory, fmt: &IDWriteTextFormat, family: &[u16], weight: DWRITE_FONT_WEIGHT, size: f32) -> f32 {
+    // Baseline of a laid-out line.
+    let zero: Vec<u16> = "0".encode_utf16().collect();
+    let mut baseline = size * 0.93;
+    if let Ok(layout) = dw.CreateTextLayout(&zero, fmt, 1000.0, 1000.0) {
+        let mut lm = [DWRITE_LINE_METRICS::default(); 1];
+        let mut n = 0u32;
+        if layout.GetLineMetrics(Some(&mut lm), &mut n).is_ok() && n > 0 {
+            baseline = lm[0].baseline;
+        }
+    }
+    // Cap height from the font's design metrics (≈ 0.7 em if unavailable).
+    let mut cap = size * 0.7;
+    let mut coll: Option<IDWriteFontCollection> = None;
+    if dw.GetSystemFontCollection(&mut coll, false).is_ok() {
+        if let Some(coll) = coll {
+            let (mut idx, mut exists) = (0u32, BOOL(0));
+            if coll.FindFamilyName(PCWSTR(family.as_ptr()), &mut idx, &mut exists).is_ok() && exists.as_bool() {
+                if let Ok(fam) = coll.GetFontFamily(idx) {
+                    if let Ok(font) = fam.GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL) {
+                        let mut m = DWRITE_FONT_METRICS::default();
+                        font.GetMetrics(&mut m);
+                        if m.designUnitsPerEm > 0 && m.capHeight > 0 {
+                            cap = m.capHeight as f32 * size / m.designUnitsPerEm as f32;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    baseline - cap / 2.0
+}
+
 fn make_shared(cfg: &BarConfig) -> Option<Shared> {
     unsafe {
         let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
@@ -493,18 +533,26 @@ fn make_shared(cfg: &BarConfig) -> Option<Shared> {
                     w!(""),
                 )
                 .ok()?;
-            let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            // Top-aligned: we position the line ourselves (see `center_offset`).
+            let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
             let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
             Some(f)
         };
+        let size = cfg.font_size * 96.0 / 72.0;
+        let normal = fmt(DWRITE_FONT_WEIGHT_NORMAL)?;
+        let bold = fmt(DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
+        let normal_off = center_offset(&dw, &normal, &family, DWRITE_FONT_WEIGHT_NORMAL, size);
+        let bold_off = center_offset(&dw, &bold, &family, DWRITE_FONT_WEIGHT_SEMI_BOLD, size);
         let mut stats = Stats::default();
         stats.sample();
         Some(Shared {
             cfg: cfg.clone(),
             stats,
             last_sample: Some(Instant::now()),
-            normal: fmt(DWRITE_FONT_WEIGHT_NORMAL)?,
-            bold: fmt(DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+            normal,
+            bold,
+            normal_off,
+            bold_off,
             d2d,
             dw,
         })
@@ -554,8 +602,30 @@ impl Bars {
         let current: Vec<(String, Rect)> = self.bars.iter().map(|(k, r, _)| (k.clone(), *r)).collect();
         let height_changed = BARS.with(|b| b.borrow().values().any(|x| x.rect.h != cfg.height));
         if wanted == current && !height_changed {
+            // Same monitors: follow the work area's left/right edges (taskbar moved / resized).
+            let mut moved = false;
+            for ((_, _, h), m) in self.bars.iter().zip(mons) {
+                let hwnd = HWND(*h as *mut _);
+                let cur = BARS.with(|b| b.borrow().get(h).map(|x| x.rect));
+                let Some(cur) = cur else { continue };
+                if cur.x == m.work.x && cur.w == m.work.w {
+                    continue;
+                }
+                let want = Rect::new(m.work.x, m.rect.y, m.work.w, cfg.height);
+                let got = unsafe { set_appbar_pos(hwnd, want) };
+                BARS.with(|b| {
+                    if let Some(x) = b.borrow_mut().get_mut(h) {
+                        x.rect = Rect::new(got.x, got.y, got.w.max(1), got.h.max(1));
+                        if let Some(t) = &x.target {
+                            let _ = unsafe { t.Resize(&D2D_SIZE_U { width: x.rect.w as u32, height: x.rect.h as u32 }) };
+                        }
+                    }
+                });
+                tracing::info!("bar: monitor {} work area moved, bar now {:?}", m.device, got);
+                moved = true;
+            }
             self.repaint();
-            return false;
+            return moved;
         }
         self.remove();
         register_class();
