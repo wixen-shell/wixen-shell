@@ -284,13 +284,22 @@ pub fn set_transitions_disabled(w: Win, disabled: bool) {
 /// Is (x, y) over the title-bar close button of `w`? Asks the window (WM_NCHITTEST) with a short
 /// timeout so a hung application cannot block us.
 pub fn is_close_button(w: Win, x: i32, y: i32) -> bool {
-    const HTCLOSE: usize = 20;
+    const HTCLOSE: i64 = 20;
+    hit_test(w, x, y) == HTCLOSE
+}
+
+/// WM_NCHITTEST result at (x, y), -999 on timeout.
+pub fn hit_test(w: Win, x: i32, y: i32) -> i64 {
     let lp = ((y as u32 & 0xFFFF) << 16 | (x as u32 & 0xFFFF)) as isize;
     let mut res = 0usize;
     let ok = unsafe {
         SendMessageTimeoutW(w.hwnd(), WM_NCHITTEST, WPARAM(0), LPARAM(lp), SMTO_ABORTIFHUNG, 30, Some(&mut res))
     };
-    ok.0 != 0 && res == HTCLOSE
+    if ok.0 == 0 {
+        -999
+    } else {
+        res as isize as i64
+    }
 }
 
 /// Put `w` on top of the (non-topmost) z-order without activating it.

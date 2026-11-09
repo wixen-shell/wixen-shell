@@ -46,6 +46,25 @@ fn main() -> Result<()> {
         println!("{USAGE}");
         return Ok(());
     }
+    if args.first().map(String::as_str) == Some("probe-close") {
+        // Diagnostic: which windows report their title-bar X as HTCLOSE (read-only).
+        for w in win::enum_windows().into_iter().filter(|w| w.is_manageable()) {
+            let f = w.frame_rect();
+            let mut hits = 0;
+            let mut codes = std::collections::BTreeSet::new();
+            for dy in (4..48).step_by(4) {
+                for dx in (4..64).step_by(4) {
+                    let (x, y) = (f.right() - dx, f.y + dy);
+                    if win::is_close_button(w, x, y) {
+                        hits += 1;
+                    }
+                    codes.insert(win::hit_test(w, x, y));
+                }
+            }
+            println!("{:>4} HTCLOSE hits  codes={:?}  {} | {}", hits, codes, w.exe(), w.title().chars().take(50).collect::<String>());
+        }
+        return Ok(());
+    }
     if args.first().map(String::as_str) == Some("proto") {
         let mut o = proto::Opts { spawn: 0, heavy: false, bench: 0, snap: None, speed: 4.0 };
         let mut it = args[1..].iter();

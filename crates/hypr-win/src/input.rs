@@ -69,7 +69,9 @@ pub fn set_close_hot(hot: Option<(isize, i32, i32)>) {
 fn close_hot_at(x: i32, y: i32) -> Option<isize> {
     let g = CLOSE_HOT.lock().ok()?;
     let (h, hx, hy, t) = (*g)?;
-    ((x - hx).abs() <= 3 && (y - hy).abs() <= 3 && t.elapsed().as_millis() < 2000).then_some(h)
+    // No expiry: every hover recomputes it, and users often pause on the X (tooltip) before clicking.
+    let _ = t;
+    ((x - hx).abs() <= 6 && (y - hy).abs() <= 6).then_some(h)
 }
 
 fn is_managed(h: isize) -> bool {
