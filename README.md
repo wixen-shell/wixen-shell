@@ -5,7 +5,16 @@ A Hyprland-style tiling window manager for Windows 11, in Rust.
 Animations are drawn by a GPU overlay made of live DWM thumbnails, so applications are moved and
 resized only once per transition (no stutter, no relayout on every frame).
 
-## Build & run
+## Install
+
+```powershell
+.\install.ps1                 # build, install to %LOCALAPPDATA%\Programs\hyprwin, start with Windows, launch
+.\install.ps1 -NoAutostart    # same, without starting with Windows
+.\install.ps1 -Uninstall      # remove (the configuration is kept)
+```Run `.\install.ps1` again after `git pull` / changes to update. No admin rights needed;
+hyprctl is added to the user PATH and a Start menu shortcut is created.
+
+## Build & run (development)
 
 ```powershell
 cargo build --release
