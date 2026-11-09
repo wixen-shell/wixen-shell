@@ -136,7 +136,7 @@ impl Dwindle {
 
     fn auto_orientation(&self, bbox: Rect) -> bool {
         // Hyprland: split top/bottom when h * multiplier > w.
-        !(bbox.h as f64 * self.split_width_multiplier > bbox.w as f64)
+        bbox.h as f64 * self.split_width_multiplier <= bbox.w as f64
     }
 
     pub fn remove(&mut self, w: WinId) -> bool {

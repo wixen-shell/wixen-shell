@@ -1,0 +1,127 @@
+//! Hyprland dispatchers (`bind = MODS, KEY, dispatcher, arg` / `hyprctl dispatch`).
+
+use crate::geom::Direction;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WsTarget {
+    Id(i32),
+    /// `+1` / `-1`: numeric neighbour (created if needed).
+    Relative(i32),
+    /// `e+1` / `e-1`: next/previous existing workspace on the focused monitor.
+    RelativeExisting(i32),
+    Previous,
+    /// First unused workspace id.
+    Empty,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MonTarget {
+    Dir(Direction),
+    Index(usize),
+    Relative(i32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Exec(String),
+    KillActive,
+    Exit,
+    Reload,
+    Workspace(WsTarget),
+    MoveToWorkspace(WsTarget),
+    MoveToWorkspaceSilent(WsTarget),
+    MoveFocus(Direction),
+    MoveWindow(Direction),
+    SwapWindow(Direction),
+    ToggleFloating,
+    /// 0 = real fullscreen, 1 = maximize (keeps gaps and taskbar).
+    Fullscreen(u8),
+    ToggleSplit,
+    ResizeActive(i32, i32),
+    FocusMonitor(MonTarget),
+    CycleNext { prev: bool },
+}
+
+fn parse_ws(arg: &str) -> Result<WsTarget, String> {
+    let a = arg.trim();
+    if a == "previous" {
+        return Ok(WsTarget::Previous);
+    }
+    if a == "empty" {
+        return Ok(WsTarget::Empty);
+    }
+    if let Some(r) = a.strip_prefix('e') {
+        if r.starts_with('+') || r.starts_with('-') {
+            return r.parse::<i32>().map(WsTarget::RelativeExisting).map_err(|_| format!("bad workspace '{a}'"));
+        }
+    }
+    if a.starts_with('+') || a.starts_with('-') {
+        return a.parse::<i32>().map(WsTarget::Relative).map_err(|_| format!("bad workspace '{a}'"));
+    }
+    match a.parse::<i32>() {
+        Ok(n) if n >= 1 => Ok(WsTarget::Id(n)),
+        _ => Err(format!("bad workspace '{a}'")),
+    }
+}
+
+fn parse_dir(arg: &str) -> Result<Direction, String> {
+    Direction::parse(arg).ok_or_else(|| format!("bad direction '{}'", arg.trim()))
+}
+
+pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
+    let arg = arg.trim();
+    Ok(match dispatcher.trim().to_ascii_lowercase().as_str() {
+        "exec" => {
+            if arg.is_empty() {
+                return Err("exec needs a command".into());
+            }
+            Action::Exec(arg.to_string())
+        }
+        "killactive" => Action::KillActive,
+        "exit" => Action::Exit,
+        "reload" | "forcerendererreload" => Action::Reload,
+        "workspace" => Action::Workspace(parse_ws(arg)?),
+        "movetoworkspace" => Action::MoveToWorkspace(parse_ws(arg)?),
+        "movetoworkspacesilent" => Action::MoveToWorkspaceSilent(parse_ws(arg)?),
+        "movefocus" => Action::MoveFocus(parse_dir(arg)?),
+        "movewindow" => Action::MoveWindow(parse_dir(arg)?),
+        "swapwindow" => Action::SwapWindow(parse_dir(arg)?),
+        "togglefloating" => Action::ToggleFloating,
+        "fullscreen" => Action::Fullscreen(if arg.is_empty() { 0 } else { arg.parse().map_err(|_| format!("bad fullscreen mode '{arg}'"))? }),
+        "togglesplit" => Action::ToggleSplit,
+        "resizeactive" => {
+            let mut it = arg.split_whitespace().map(|s| s.parse::<i32>());
+            match (it.next(), it.next()) {
+                (Some(Ok(x)), Some(Ok(y))) => Action::ResizeActive(x, y),
+                _ => return Err(format!("resizeactive expects 'X Y', got '{arg}'")),
+            }
+        }
+        "focusmonitor" => Action::FocusMonitor(if let Some(d) = Direction::parse(arg) {
+            MonTarget::Dir(d)
+        } else if arg.starts_with('+') || arg.starts_with('-') {
+            MonTarget::Relative(arg.parse().map_err(|_| format!("bad monitor '{arg}'"))?)
+        } else {
+            MonTarget::Index(arg.parse().map_err(|_| format!("bad monitor '{arg}'"))?)
+        }),
+        "cyclenext" => Action::CycleNext { prev: arg == "prev" },
+        other => return Err(format!("unknown dispatcher '{other}'")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_common_dispatchers() {
+        assert_eq!(parse("workspace", "3"), Ok(Action::Workspace(WsTarget::Id(3))));
+        assert_eq!(parse("workspace", "e+1"), Ok(Action::Workspace(WsTarget::RelativeExisting(1))));
+        assert_eq!(parse("workspace", "-1"), Ok(Action::Workspace(WsTarget::Relative(-1))));
+        assert_eq!(parse("movefocus", "l"), Ok(Action::MoveFocus(Direction::Left)));
+        assert_eq!(parse("resizeactive", "-20 0"), Ok(Action::ResizeActive(-20, 0)));
+        assert_eq!(parse("exec", "wt.exe -p PowerShell"), Ok(Action::Exec("wt.exe -p PowerShell".into())));
+        assert_eq!(parse("fullscreen", ""), Ok(Action::Fullscreen(0)));
+        assert!(parse("workspace", "0").is_err());
+        assert!(parse("nope", "").is_err());
+    }
+}

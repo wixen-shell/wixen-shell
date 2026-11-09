@@ -1,4 +1,4 @@
-//! Backend based on DWM thumbnails: zero-copy live window images composed by DWM itself.
+﻿//! Backend based on DWM thumbnails: zero-copy live window images composed by DWM itself.
 //!
 //! The overlay is an opaque, topmost, non-activating popup covering a monitor's work area.
 //! While visible it shows the wallpaper plus every window of that area as thumbnails,
@@ -59,6 +59,7 @@ pub struct ThumbOverlay {
     area: Rect,
     bg: Option<isize>,
     thumbs: Vec<Thumb>,
+    wins: Vec<Win>,
     visible: bool,
 }
 
@@ -82,7 +83,7 @@ impl ThumbOverlay {
             )
         }
         .context("CreateWindowExW(overlay)")?;
-        Ok(Self { hwnd, area, bg: None, thumbs: Vec::new(), visible: false })
+        Ok(Self { hwnd, area, bg: None, thumbs: Vec::new(), wins: Vec::new(), visible: false })
     }
 
     pub fn hwnd(&self) -> Win {
@@ -93,6 +94,7 @@ impl ThumbOverlay {
         self.area
     }
 
+    #[allow(dead_code)] // used for monitor hotplug (M6)
     pub fn set_area(&mut self, area: Rect) {
         self.area = area;
         unsafe {
@@ -101,8 +103,19 @@ impl ThumbOverlay {
     }
 
     /// Register the wallpaper plus `scene` (bottom-to-top, screen-space window rects).
+    /// Safe to call while visible: new thumbnails are registered before old ones are dropped,
+    /// and an unchanged window list only updates rects.
     pub fn begin(&mut self, scene: &[(Win, Rect)]) -> Result<()> {
-        self.end();
+        let same = self.wins.len() == scene.len() && self.wins.iter().zip(scene).all(|(a, (b, _))| a == b);
+        if same && self.bg.is_some() {
+            for (i, (_, r)) in scene.iter().enumerate() {
+                self.set(i, *r, 255);
+            }
+            return Ok(());
+        }
+        let old_thumbs = std::mem::take(&mut self.thumbs);
+        let old_bg = self.bg.take();
+        self.wins = scene.iter().map(|(w, _)| *w).collect();
         unsafe {
             if let Ok(progman) = FindWindowW(w!("Progman"), None) {
                 if let Ok(id) = DwmRegisterThumbnail(self.hwnd, progman) {
@@ -133,8 +146,20 @@ impl ThumbOverlay {
                     }
                 }
             }
+            if let Some(id) = old_bg {
+                let _ = DwmUnregisterThumbnail(id);
+            }
+            for t in old_thumbs {
+                if t.id != 0 {
+                    let _ = DwmUnregisterThumbnail(t.id);
+                }
+            }
         }
         Ok(())
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.visible
     }
 
     fn apply(t: &mut Thumb, area: Rect, r: Rect, opacity: u8, force: bool) {
@@ -193,6 +218,7 @@ impl ThumbOverlay {
 
     /// Unregister all thumbnails.
     pub fn end(&mut self) {
+        self.wins.clear();
         unsafe {
             if let Some(id) = self.bg.take() {
                 let _ = DwmUnregisterThumbnail(id);

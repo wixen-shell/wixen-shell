@@ -1,4 +1,4 @@
-use hypr_core::geom::Rect;
+﻿use hypr_core::geom::Rect;
 use windows::core::{BOOL, PCWSTR};
 use windows::Win32::Foundation::{LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -11,6 +11,7 @@ use crate::win::rect_from;
 
 #[derive(Clone, Debug)]
 pub struct Monitor {
+    #[allow(dead_code)]
     pub handle: isize,
     /// GDI device name, e.g. `\\.\DISPLAY1`.
     pub device: String,

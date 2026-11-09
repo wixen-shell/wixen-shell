@@ -1,4 +1,4 @@
-//! M1 prototype: rotate a few windows through a dwindle layout and compare
+﻿//! M1 prototype: rotate a few windows through a dwindle layout and compare
 //! raw `SetWindowPos` animation against the thumbnail-overlay compositor.
 
 use std::path::PathBuf;
@@ -90,7 +90,7 @@ pub fn run(o: Opts) -> Result<()> {
     let period = 1000.0 / mon.refresh_hz as f64;
     info!("animation {} ms, refresh period {:.2} ms", spec.duration_ms, period);
 
-    let mut rotate = |assign: &mut Vec<usize>, mode: Mode, overlay: &mut ThumbOverlay, snap: Option<&PathBuf>| {
+    let rotate = |assign: &mut Vec<usize>, mode: Mode, overlay: &mut ThumbOverlay, snap: Option<&PathBuf>| {
         for a in assign.iter_mut() {
             *a = (*a + 1) % wins.len();
         }

@@ -1,7 +1,11 @@
+mod app;
 mod capture;
 mod compositor;
+mod events;
+mod input;
 mod monitor;
 mod proto;
+mod recovery;
 mod testwin;
 mod win;
 
@@ -9,12 +13,19 @@ use anyhow::{bail, Result};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 
 const USAGE: &str = "usage:
+  hyprwin [--speed DS] [--no-keys] [--test N [--heavy]] [--script \"cmd; ...\"]
+      run the tiling window manager (Win+M to exit)
+      --speed DS   animation duration in deciseconds (Hyprland unit, default 4)
+      --no-keys    do not install the keyboard hook
+      --test N     spawn N synthetic windows and manage only those (your windows are left alone)
+      --script S   drive the WM: 'workspace 2; sleep 500; snap out.bmp; quit'
+
   hyprwin proto [--spawn N] [--heavy] [--bench N] [--snap FILE.bmp] [--speed DS]
-      --spawn N   use N synthetic test windows instead of your real windows
-      --heavy     test windows are slow to relayout/repaint (like Electron)
-      --bench N   run N rotations in raw then thumb mode, print frame stats, exit
-      --snap F    save a screenshot mid-animation (thumb mode, first rotation)
-      --speed DS  animation duration in deciseconds (Hyprland unit, default 4)";
+      M1 compositor prototype / benchmark";
+
+fn parse_f64(v: Option<&String>) -> Result<f64> {
+    Ok(v.ok_or_else(|| anyhow::anyhow!("missing value"))?.parse()?)
+}
 
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -26,26 +37,37 @@ fn main() -> Result<()> {
     }
 
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        Some("proto") => {
-            let mut o = proto::Opts { spawn: 0, heavy: false, bench: 0, snap: None, speed: 4.0 };
-            let mut it = args[1..].iter();
-            while let Some(a) = it.next() {
-                let mut val = || it.next().cloned().unwrap_or_default();
-                match a.as_str() {
-                    "--spawn" => o.spawn = val().parse()?,
-                    "--heavy" => o.heavy = true,
-                    "--bench" => o.bench = val().parse()?,
-                    "--snap" => o.snap = Some(val().into()),
-                    "--speed" => o.speed = val().parse()?,
-                    other => bail!("unknown option {other}\n{USAGE}"),
-                }
+    if matches!(args.first().map(String::as_str), Some("-h" | "--help" | "help")) {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("proto") {
+        let mut o = proto::Opts { spawn: 0, heavy: false, bench: 0, snap: None, speed: 4.0 };
+        let mut it = args[1..].iter();
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "--spawn" => o.spawn = parse_f64(it.next())? as usize,
+                "--heavy" => o.heavy = true,
+                "--bench" => o.bench = parse_f64(it.next())? as usize,
+                "--snap" => o.snap = it.next().map(Into::into),
+                "--speed" => o.speed = parse_f64(it.next())?,
+                other => bail!("unknown option {other}\n{USAGE}"),
             }
-            proto::run(o)
         }
-        _ => {
-            println!("{USAGE}");
-            Ok(())
+        return proto::run(o);
+    }
+
+    let mut o = app::Opts { test: 0, heavy: false, keys: true, script: None, speed: 4.0 };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--test" => o.test = parse_f64(it.next())? as usize,
+            "--heavy" => o.heavy = true,
+            "--no-keys" => o.keys = false,
+            "--script" => o.script = it.next().cloned(),
+            "--speed" => o.speed = parse_f64(it.next())?,
+            other => bail!("unknown option {other}\n{USAGE}"),
         }
     }
+    app::run(o)
 }

@@ -1,0 +1,722 @@
+//! Platform-independent window-manager state: monitors, workspaces, focus and dispatchers.
+//! The platform layer feeds OS events in and applies the resulting `placements()`.
+
+use std::collections::{BTreeMap, HashMap};
+
+use crate::actions::{Action, MonTarget, WsTarget};
+use crate::geom::{pick_neighbor, Direction, Rect};
+use crate::layout::{Dwindle, Gaps, WinId};
+
+pub type WsId = i32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FullscreenMode {
+    Full,
+    Maximize,
+}
+
+#[derive(Clone, Debug)]
+pub struct MonitorState {
+    /// Work area (monitor minus taskbar).
+    pub work: Rect,
+    pub full: Rect,
+    pub active_ws: WsId,
+}
+
+#[derive(Clone, Debug)]
+pub struct Workspace {
+    pub id: WsId,
+    pub monitor: usize,
+    pub tree: Dwindle,
+    pub floating: Vec<WinId>,
+    pub fullscreen: Option<(WinId, FullscreenMode)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct WindowState {
+    pub ws: WsId,
+    pub floating: bool,
+    pub float_rect: Rect,
+    pub minimized: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    /// Visible frame rect (without invisible borders).
+    Visible(Rect),
+    Hidden,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddPlace {
+    /// Active workspace of the focused monitor (new windows).
+    Focused,
+    /// Active workspace of the monitor the rect is on (windows found at startup).
+    ByRect,
+    Ws(WsId),
+}
+
+/// What the platform must do after an event or dispatcher.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Effects {
+    pub relayout: bool,
+    pub focus: Option<WinId>,
+    pub close: Option<WinId>,
+    pub exec: Vec<String>,
+    pub exit: bool,
+    pub reload: bool,
+}
+
+impl Effects {
+    pub fn merge(&mut self, o: Effects) {
+        self.relayout |= o.relayout;
+        if o.focus.is_some() {
+            self.focus = o.focus;
+        }
+        if o.close.is_some() {
+            self.close = o.close;
+        }
+        self.exec.extend(o.exec);
+        self.exit |= o.exit;
+        self.reload |= o.reload;
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Wm {
+    pub monitors: Vec<MonitorState>,
+    pub workspaces: BTreeMap<WsId, Workspace>,
+    pub windows: HashMap<WinId, WindowState>,
+    pub focused: Option<WinId>,
+    pub focused_monitor: usize,
+    pub gaps: Gaps,
+    pub preserve_split: bool,
+    /// Focus history, most recent last.
+    history: Vec<WinId>,
+    prev_ws: Option<WsId>,
+    last_rects: HashMap<WinId, Rect>,
+}
+
+impl Wm {
+    /// `monitors`: (work area, full rect) per monitor.
+    pub fn new(monitors: &[(Rect, Rect)], gaps: Gaps) -> Self {
+        let mut wm = Wm {
+            monitors: Vec::new(),
+            workspaces: BTreeMap::new(),
+            windows: HashMap::new(),
+            focused: None,
+            focused_monitor: 0,
+            gaps,
+            preserve_split: false,
+            history: Vec::new(),
+            prev_ws: None,
+            last_rects: HashMap::new(),
+        };
+        for (i, (work, full)) in monitors.iter().enumerate() {
+            let id = i as WsId + 1;
+            wm.monitors.push(MonitorState { work: *work, full: *full, active_ws: id });
+            wm.ensure_ws(id, i);
+        }
+        wm
+    }
+
+    fn ensure_ws(&mut self, id: WsId, monitor: usize) {
+        let preserve = self.preserve_split;
+        self.workspaces.entry(id).or_insert_with(|| {
+            let mut tree = Dwindle::new();
+            tree.preserve_split = preserve;
+            Workspace { id, monitor, tree, floating: Vec::new(), fullscreen: None }
+        });
+    }
+
+    pub fn current_ws(&self) -> WsId {
+        self.monitors[self.focused_monitor].active_ws
+    }
+
+    pub fn is_ws_visible(&self, ws: WsId) -> bool {
+        self.workspaces.get(&ws).is_some_and(|w| self.monitors.get(w.monitor).is_some_and(|m| m.active_ws == ws))
+    }
+
+    pub fn is_managed(&self, w: WinId) -> bool {
+        self.windows.contains_key(&w)
+    }
+
+    /// Monitor with the largest overlap with `r` (focused monitor if none).
+    pub fn monitor_at(&self, r: Rect) -> usize {
+        self.monitors
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (i, m.full.intersection(&r).area()))
+            .filter(|(_, a)| *a > 0)
+            .max_by_key(|(_, a)| *a)
+            .map(|(i, _)| i)
+            .unwrap_or(self.focused_monitor)
+    }
+
+    pub fn last_rect(&self, w: WinId) -> Option<Rect> {
+        self.last_rects.get(&w).copied()
+    }
+
+    /// Most recently focused window on `ws`, optionally tiled only.
+    fn mru_on(&self, ws: WsId, tiled_only: bool, except: Option<WinId>) -> Option<WinId> {
+        self.history
+            .iter()
+            .rev()
+            .copied()
+            .filter(|w| Some(*w) != except)
+            .find(|w| {
+                self.windows.get(w).is_some_and(|s| s.ws == ws && !s.minimized && (!tiled_only || !s.floating))
+            })
+            .or_else(|| {
+                let wsr = self.workspaces.get(&ws)?;
+                wsr.tree
+                    .windows()
+                    .into_iter()
+                    .chain(if tiled_only { Vec::new() } else { wsr.floating.clone() })
+                    .find(|w| Some(*w) != except)
+            })
+    }
+
+    fn attach(&mut self, w: WinId) {
+        let Some(st) = self.windows.get(&w).cloned() else { return };
+        if st.minimized {
+            return;
+        }
+        let target = self.focused.filter(|f| *f != w && self.windows.get(f).is_some_and(|s| s.ws == st.ws && !s.floating));
+        let target = target.or_else(|| self.mru_on(st.ws, true, Some(w)));
+        let Some(ws) = self.workspaces.get_mut(&st.ws) else { return };
+        if st.floating {
+            if !ws.floating.contains(&w) {
+                ws.floating.push(w);
+            }
+        } else {
+            ws.tree.insert(w, target);
+        }
+    }
+
+    fn detach(&mut self, w: WinId) {
+        let Some(st) = self.windows.get(&w) else { return };
+        if let Some(ws) = self.workspaces.get_mut(&st.ws) {
+            ws.tree.remove(w);
+            ws.floating.retain(|x| *x != w);
+            if ws.fullscreen.is_some_and(|(f, _)| f == w) {
+                ws.fullscreen = None;
+            }
+        }
+    }
+
+    /// Delete `ws` if it is empty and not shown.
+    fn gc_ws(&mut self, ws: WsId) {
+        if self.is_ws_visible(ws) {
+            return;
+        }
+        if self.windows.values().any(|s| s.ws == ws) {
+            return;
+        }
+        self.workspaces.remove(&ws);
+    }
+
+    pub fn add_window(&mut self, w: WinId, floating: bool, rect: Rect, place: AddPlace) -> bool {
+        if self.windows.contains_key(&w) {
+            return false;
+        }
+        let ws = match place {
+            AddPlace::Focused => self.current_ws(),
+            AddPlace::ByRect => self.monitors[self.monitor_at(rect)].active_ws,
+            AddPlace::Ws(id) => {
+                self.ensure_ws(id, self.focused_monitor);
+                id
+            }
+        };
+        self.windows.insert(w, WindowState { ws, floating, float_rect: rect, minimized: false });
+        self.attach(w);
+        true
+    }
+
+    pub fn remove_window(&mut self, w: WinId) -> Effects {
+        let mut fx = Effects::default();
+        let Some(st) = self.windows.get(&w).cloned() else { return fx };
+        self.detach(w);
+        self.windows.remove(&w);
+        self.history.retain(|x| *x != w);
+        self.last_rects.remove(&w);
+        if self.focused == Some(w) {
+            self.focused = self.mru_on(st.ws, false, None);
+            fx.focus = self.focused;
+        }
+        self.gc_ws(st.ws);
+        fx.relayout = true;
+        fx
+    }
+
+    pub fn set_minimized(&mut self, w: WinId, minimized: bool) -> Effects {
+        let Some(st) = self.windows.get(&w).cloned() else { return Effects::default() };
+        if st.minimized == minimized {
+            return Effects::default();
+        }
+        if minimized {
+            self.detach(w);
+            self.windows.get_mut(&w).unwrap().minimized = true;
+        } else {
+            self.windows.get_mut(&w).unwrap().minimized = false;
+            self.attach(w);
+        }
+        Effects { relayout: true, ..Default::default() }
+    }
+
+    /// The OS reports `w` became the foreground window.
+    pub fn on_focus(&mut self, w: WinId) -> Effects {
+        let mut fx = Effects::default();
+        let Some(st) = self.windows.get(&w) else { return fx };
+        let ws = st.ws;
+        self.focused = Some(w);
+        self.history.retain(|x| *x != w);
+        self.history.push(w);
+        if let Some(m) = self.workspaces.get(&ws).map(|x| x.monitor) {
+            self.focused_monitor = m;
+        }
+        if !self.is_ws_visible(ws) {
+            fx.relayout = self.activate(ws);
+        }
+        fx
+    }
+
+    /// Floating window moved/resized by the user.
+    pub fn set_float_rect(&mut self, w: WinId, r: Rect) {
+        if let Some(s) = self.windows.get_mut(&w) {
+            if s.floating {
+                s.float_rect = r;
+            }
+        }
+    }
+
+    /// Show `ws` on its monitor. Returns true if anything changed.
+    fn activate(&mut self, ws: WsId) -> bool {
+        let Some(m) = self.workspaces.get(&ws).map(|x| x.monitor) else { return false };
+        let old = self.monitors[m].active_ws;
+        if old == ws {
+            return false;
+        }
+        self.monitors[m].active_ws = ws;
+        self.prev_ws = Some(old);
+        self.gc_ws(old);
+        true
+    }
+
+    fn resolve_ws(&self, t: &WsTarget) -> Option<WsId> {
+        let cur = self.current_ws();
+        Some(match t {
+            WsTarget::Id(n) => *n,
+            WsTarget::Relative(d) => (cur + d).max(1),
+            WsTarget::Previous => self.prev_ws?,
+            WsTarget::Empty => (1..).find(|i| !self.workspaces.contains_key(i))?,
+            WsTarget::RelativeExisting(d) => {
+                let ids: Vec<WsId> =
+                    self.workspaces.values().filter(|w| w.monitor == self.focused_monitor).map(|w| w.id).collect();
+                let pos = ids.iter().position(|i| *i == cur)? as i32;
+                let n = ids.len() as i32;
+                ids[(((pos + d) % n + n) % n) as usize]
+            }
+        })
+    }
+
+    fn switch_workspace(&mut self, t: &WsTarget) -> Effects {
+        let mut fx = Effects::default();
+        let Some(id) = self.resolve_ws(t) else { return fx };
+        if id == self.current_ws() {
+            return fx;
+        }
+        match self.workspaces.get(&id) {
+            Some(ws) => self.focused_monitor = ws.monitor,
+            None => self.ensure_ws(id, self.focused_monitor),
+        }
+        self.activate(id);
+        self.focused = self.mru_on(id, false, None);
+        fx.focus = self.focused;
+        fx.relayout = true;
+        fx
+    }
+
+    fn move_to_workspace(&mut self, t: &WsTarget, silent: bool) -> Effects {
+        let mut fx = Effects::default();
+        let (Some(w), Some(id)) = (self.focused, self.resolve_ws(t)) else { return fx };
+        let old = self.windows[&w].ws;
+        if id == old {
+            return fx;
+        }
+        self.ensure_ws(id, self.focused_monitor);
+        self.move_window_to_ws(w, id);
+        if silent {
+            self.focused = self.mru_on(old, false, Some(w));
+            fx.focus = self.focused;
+        } else {
+            fx.merge(self.switch_workspace(&WsTarget::Id(id)));
+            self.focused = Some(w);
+            fx.focus = Some(w);
+        }
+        self.gc_ws(old);
+        fx.relayout = true;
+        fx
+    }
+
+    fn move_window_to_ws(&mut self, w: WinId, id: WsId) {
+        let old = self.windows[&w].ws;
+        let (old_m, new_m) = (self.workspaces[&old].monitor, self.workspaces[&id].monitor);
+        self.detach(w);
+        let st = self.windows.get_mut(&w).unwrap();
+        st.ws = id;
+        if st.floating && old_m != new_m {
+            let (a, b) = (self.monitors[old_m].work, self.monitors[new_m].work);
+            st.float_rect = st.float_rect.translate(b.x - a.x, b.y - a.y);
+        }
+        self.attach(w);
+    }
+
+    fn visible_rects(&self) -> Vec<(WinId, Rect)> {
+        self.last_rects
+            .iter()
+            .filter(|(w, _)| self.windows.get(w).is_some_and(|s| self.is_ws_visible(s.ws) && !s.minimized))
+            .map(|(w, r)| (*w, *r))
+            .collect()
+    }
+
+    fn monitor_in_dir(&self, from: usize, dir: Direction) -> Option<usize> {
+        let mons: Vec<(usize, Rect)> = self.monitors.iter().enumerate().map(|(i, m)| (i, m.full)).collect();
+        pick_neighbor(&self.monitors[from].full, &mons, dir)
+    }
+
+    fn focus_monitor(&mut self, m: usize) -> Effects {
+        if m >= self.monitors.len() {
+            return Effects::default();
+        }
+        self.focused_monitor = m;
+        self.focused = self.mru_on(self.monitors[m].active_ws, false, None);
+        Effects { focus: self.focused, ..Default::default() }
+    }
+
+    fn move_focus(&mut self, dir: Direction) -> Effects {
+        let cur = match self.focused.and_then(|f| self.last_rects.get(&f)) {
+            Some(r) => *r,
+            None => self.monitors[self.focused_monitor].work,
+        };
+        let rects = self.visible_rects();
+        let cands: Vec<(WinId, Rect)> = rects.into_iter().filter(|(w, _)| Some(*w) != self.focused).collect();
+        if let Some(n) = pick_neighbor(&cur, &cands, dir) {
+            return Effects { focus: Some(n), ..Default::default() };
+        }
+        match self.monitor_in_dir(self.focused_monitor, dir) {
+            Some(m) => self.focus_monitor(m),
+            None => Effects::default(),
+        }
+    }
+
+    fn move_window(&mut self, dir: Direction, swap_only: bool) -> Effects {
+        let mut fx = Effects::default();
+        let Some(w) = self.focused else { return fx };
+        let st = self.windows[&w].clone();
+        if !st.floating {
+            let ws = self.workspaces.get_mut(&st.ws).unwrap();
+            if let Some(n) = ws.tree.neighbor(w, dir) {
+                ws.tree.swap(w, n);
+                fx.relayout = true;
+                return fx;
+            }
+        }
+        if swap_only {
+            return fx;
+        }
+        let from = self.workspaces[&st.ws].monitor;
+        if let Some(m) = self.monitor_in_dir(from, dir) {
+            let target = self.monitors[m].active_ws;
+            self.move_window_to_ws(w, target);
+            self.focused_monitor = m;
+            self.gc_ws(st.ws);
+            fx.focus = Some(w);
+            fx.relayout = true;
+        }
+        fx
+    }
+
+    pub fn dispatch(&mut self, a: &Action) -> Effects {
+        let focused = self.focused.filter(|f| self.windows.contains_key(f));
+        let mut fx = Effects::default();
+        match a {
+            Action::Exec(cmd) => fx.exec.push(cmd.clone()),
+            Action::KillActive => fx.close = focused,
+            Action::Exit => fx.exit = true,
+            Action::Reload => fx.reload = true,
+            Action::Workspace(t) => fx = self.switch_workspace(t),
+            Action::MoveToWorkspace(t) => fx = self.move_to_workspace(t, false),
+            Action::MoveToWorkspaceSilent(t) => fx = self.move_to_workspace(t, true),
+            Action::MoveFocus(d) => fx = self.move_focus(*d),
+            Action::MoveWindow(d) => fx = self.move_window(*d, false),
+            Action::SwapWindow(d) => fx = self.move_window(*d, true),
+            Action::ToggleFloating => {
+                let Some(w) = focused else { return fx };
+                let last = self.last_rects.get(&w).copied();
+                self.detach(w);
+                let st = self.windows.get_mut(&w).unwrap();
+                st.floating = !st.floating;
+                if st.floating {
+                    if let Some(r) = last {
+                        st.float_rect = r.scale_center(0.85);
+                    }
+                }
+                self.attach(w);
+                fx.relayout = true;
+                fx.focus = Some(w);
+            }
+            Action::Fullscreen(mode) => {
+                let Some(w) = focused else { return fx };
+                let mode = if *mode == 1 { FullscreenMode::Maximize } else { FullscreenMode::Full };
+                let ws = self.workspaces.get_mut(&self.windows[&w].ws).unwrap();
+                ws.fullscreen = match ws.fullscreen {
+                    Some((f, m)) if f == w && m == mode => None,
+                    _ => Some((w, mode)),
+                };
+                fx.relayout = true;
+                fx.focus = Some(w);
+            }
+            Action::ToggleSplit => {
+                let Some(w) = focused else { return fx };
+                let ws = self.windows[&w].ws;
+                self.workspaces.get_mut(&ws).unwrap().tree.toggle_split(w);
+                fx.relayout = true;
+            }
+            Action::ResizeActive(dx, dy) => {
+                let Some(w) = focused else { return fx };
+                let st = self.windows.get_mut(&w).unwrap();
+                if st.floating {
+                    let r = st.float_rect;
+                    st.float_rect = Rect::new(r.x, r.y, (r.w + dx).max(100), (r.h + dy).max(80));
+                } else {
+                    let ws = st.ws;
+                    self.workspaces.get_mut(&ws).unwrap().tree.resize(w, *dx, *dy);
+                }
+                fx.relayout = true;
+            }
+            Action::FocusMonitor(t) => {
+                let n = self.monitors.len() as i32;
+                let m = match t {
+                    MonTarget::Dir(d) => self.monitor_in_dir(self.focused_monitor, *d),
+                    MonTarget::Index(i) => Some(*i),
+                    MonTarget::Relative(d) => Some((((self.focused_monitor as i32 + d) % n + n) % n) as usize),
+                };
+                if let Some(m) = m {
+                    fx = self.focus_monitor(m);
+                }
+            }
+            Action::CycleNext { prev } => {
+                let ws = self.current_ws();
+                let Some(wsr) = self.workspaces.get(&ws) else { return fx };
+                let order: Vec<WinId> = wsr.tree.windows().into_iter().chain(wsr.floating.iter().copied()).collect();
+                if order.is_empty() {
+                    return fx;
+                }
+                let pos = focused.and_then(|f| order.iter().position(|x| *x == f)).unwrap_or(0) as i32;
+                let n = order.len() as i32;
+                let next = if *prev { pos - 1 } else { pos + 1 };
+                fx.focus = Some(order[((next % n + n) % n) as usize]);
+            }
+        }
+        fx
+    }
+
+    /// Desired state of every managed, non-minimized window.
+    pub fn placements(&mut self) -> Vec<(WinId, Placement)> {
+        let mut out = Vec::new();
+        self.last_rects.clear();
+        for m in 0..self.monitors.len() {
+            let (work, full, active) = (self.monitors[m].work, self.monitors[m].full, self.monitors[m].active_ws);
+            let gaps = self.gaps;
+            let Some(ws) = self.workspaces.get_mut(&active) else { continue };
+            let mut vis: Vec<(WinId, Rect)> = ws.tree.layout(work, gaps);
+            vis.extend(ws.floating.iter().map(|f| (*f, self.windows[f].float_rect)));
+            if let Some((fw, mode)) = ws.fullscreen {
+                let r = match mode {
+                    FullscreenMode::Full => full,
+                    FullscreenMode::Maximize => work.shrink(gaps.outer),
+                };
+                if let Some(e) = vis.iter_mut().find(|(w, _)| *w == fw) {
+                    e.1 = r;
+                }
+            }
+            for (w, r) in vis {
+                self.last_rects.insert(w, r);
+                out.push((w, Placement::Visible(r)));
+            }
+        }
+        for (w, s) in &self.windows {
+            if !s.minimized && !self.is_ws_visible(s.ws) {
+                out.push((*w, Placement::Hidden));
+            }
+        }
+        out
+    }
+
+    /// Tiled window under a point on a visible workspace (drag & drop swap).
+    pub fn tiled_at(&self, x: i32, y: i32) -> Option<WinId> {
+        self.visible_rects()
+            .into_iter()
+            .find(|(w, r)| r.contains(x, y) && self.windows.get(w).is_some_and(|s| !s.floating))
+            .map(|(w, _)| w)
+    }
+
+    pub fn swap_tiled(&mut self, a: WinId, b: WinId) -> Effects {
+        let (Some(sa), Some(sb)) = (self.windows.get(&a).cloned(), self.windows.get(&b).cloned()) else {
+            return Effects::default();
+        };
+        if sa.ws == sb.ws {
+            self.workspaces.get_mut(&sa.ws).unwrap().tree.swap(a, b);
+        } else {
+            // Cross-workspace (cross-monitor) swap.
+            self.detach(a);
+            self.detach(b);
+            self.windows.get_mut(&a).unwrap().ws = sb.ws;
+            self.windows.get_mut(&b).unwrap().ws = sa.ws;
+            self.attach(a);
+            self.attach(b);
+        }
+        Effects { relayout: true, ..Default::default() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actions::parse;
+
+    fn two_monitors() -> Wm {
+        let a = Rect::new(0, 0, 1920, 1080);
+        let b = Rect::new(1920, 0, 1920, 1080);
+        Wm::new(&[(a, a), (b, b)], Gaps { inner: 0, outer: 0 })
+    }
+
+    fn vis(p: &[(WinId, Placement)], w: WinId) -> Option<Rect> {
+        p.iter().find(|(x, _)| *x == w).and_then(|(_, pl)| match pl {
+            Placement::Visible(r) => Some(*r),
+            Placement::Hidden => None,
+        })
+    }
+
+    fn d(wm: &mut Wm, disp: &str, arg: &str) -> Effects {
+        let a = parse(disp, arg).unwrap();
+        let fx = wm.dispatch(&a);
+        if let Some(f) = fx.focus {
+            wm.on_focus(f);
+        }
+        wm.placements();
+        fx
+    }
+
+    #[test]
+    fn startup_assigns_by_monitor() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::new(100, 100, 500, 500), AddPlace::ByRect);
+        wm.add_window(2, false, Rect::new(2000, 100, 500, 500), AddPlace::ByRect);
+        let p = wm.placements();
+        assert_eq!(vis(&p, 1), Some(Rect::new(0, 0, 1920, 1080)));
+        assert_eq!(vis(&p, 2), Some(Rect::new(1920, 0, 1920, 1080)));
+        assert_eq!(wm.windows[&2].ws, 2);
+    }
+
+    #[test]
+    fn workspace_switch_hides_and_gc() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::new(0, 0, 10, 10), AddPlace::Focused);
+        wm.on_focus(1);
+        wm.placements();
+        d(&mut wm, "workspace", "3");
+        let p = wm.placements();
+        assert_eq!(vis(&p, 1), None);
+        assert_eq!(wm.current_ws(), 3);
+        assert_eq!(wm.focused, None);
+        // Empty ws 3 is collected when leaving it.
+        d(&mut wm, "workspace", "1");
+        assert!(!wm.workspaces.contains_key(&3));
+        assert_eq!(wm.focused, Some(1));
+    }
+
+    #[test]
+    fn move_to_workspace_follows() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(2, false, Rect::default(), AddPlace::Focused);
+        wm.on_focus(2);
+        wm.placements();
+        d(&mut wm, "movetoworkspace", "4");
+        assert_eq!(wm.current_ws(), 4);
+        assert_eq!(wm.focused, Some(2));
+        let p = wm.placements();
+        assert_eq!(vis(&p, 2), Some(Rect::new(0, 0, 1920, 1080)));
+        assert_eq!(vis(&p, 1), None);
+        d(&mut wm, "workspace", "previous");
+        assert_eq!(wm.current_ws(), 1);
+    }
+
+    #[test]
+    fn focus_moves_across_monitors() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::new(100, 100, 50, 50), AddPlace::ByRect);
+        wm.add_window(2, false, Rect::new(2000, 100, 50, 50), AddPlace::ByRect);
+        wm.on_focus(1);
+        wm.placements();
+        d(&mut wm, "movefocus", "r");
+        assert_eq!(wm.focused, Some(2));
+        assert_eq!(wm.focused_monitor, 1);
+        // Focusing a window on a hidden workspace switches to it.
+        d(&mut wm, "movetoworkspacesilent", "5");
+        assert_eq!(wm.windows[&2].ws, 5);
+        let fx = wm.on_focus(2);
+        assert!(fx.relayout);
+        assert_eq!(wm.monitors[1].active_ws, 5);
+    }
+
+    #[test]
+    fn move_window_to_other_monitor_and_back() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::new(100, 100, 50, 50), AddPlace::ByRect);
+        wm.on_focus(1);
+        wm.placements();
+        d(&mut wm, "movewindow", "r");
+        let p = wm.placements();
+        assert_eq!(vis(&p, 1), Some(Rect::new(1920, 0, 1920, 1080)));
+        d(&mut wm, "movewindow", "l");
+        let p = wm.placements();
+        assert_eq!(vis(&p, 1), Some(Rect::new(0, 0, 1920, 1080)));
+    }
+
+    #[test]
+    fn floating_fullscreen_remove() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(2, false, Rect::default(), AddPlace::Focused);
+        wm.on_focus(2);
+        wm.placements();
+        d(&mut wm, "togglefloating", "");
+        let p = wm.placements();
+        assert_eq!(vis(&p, 1), Some(Rect::new(0, 0, 1920, 1080)));
+        assert!(wm.windows[&2].floating);
+        d(&mut wm, "togglefloating", "");
+        d(&mut wm, "fullscreen", "0");
+        let p = wm.placements();
+        assert_eq!(vis(&p, 2), Some(Rect::new(0, 0, 1920, 1080)));
+        let fx = wm.remove_window(2);
+        assert_eq!(fx.focus, Some(1));
+        assert_eq!(wm.workspaces[&1].fullscreen, None);
+    }
+
+    #[test]
+    fn minimize_detaches() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(2, false, Rect::default(), AddPlace::Focused);
+        wm.set_minimized(2, true);
+        let p = wm.placements();
+        assert_eq!(vis(&p, 1), Some(Rect::new(0, 0, 1920, 1080)));
+        assert!(!p.iter().any(|(w, _)| *w == 2));
+        wm.set_minimized(2, false);
+        let p = wm.placements();
+        assert_eq!(vis(&p, 1).unwrap().w, 960);
+    }
+}

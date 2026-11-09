@@ -4,7 +4,7 @@ use std::ffi::c_void;
 
 use hypr_core::geom::{Insets, Rect};
 use windows::core::{BOOL, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -195,6 +195,69 @@ pub fn enum_windows() -> Vec<Win> {
         let _ = EnumWindows(Some(cb), LPARAM(&mut v as *mut _ as isize));
     }
     v
+}
+
+/// Move without resizing: the app does not relayout or repaint (used for parking).
+pub fn move_windows(items: &[(Win, i32, i32)]) {
+    for (w, x, y) in items {
+        unsafe {
+            let _ = SetWindowPos(
+                w.hwnd(),
+                None,
+                *x,
+                *y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
+            );
+        }
+    }
+}
+
+/// Bring `w` to the foreground, working around the foreground lock.
+pub fn focus_window(w: Win) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+    };
+    unsafe {
+        if GetForegroundWindow() == w.hwnd() {
+            return;
+        }
+        if w.is_minimized() {
+            let _ = ShowWindow(w.hwnd(), SW_RESTORE);
+        }
+        if SetForegroundWindow(w.hwnd()).as_bool() && GetForegroundWindow() == w.hwnd() {
+            return;
+        }
+        // Injecting any input makes us "the process that received the last input event",
+        // which allows SetForegroundWindow. 0xE8 is an unassigned virtual key.
+        let key = |flags| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xE8), dwFlags: flags, ..Default::default() } },
+        };
+        let inputs = [key(Default::default()), key(KEYEVENTF_KEYUP)];
+        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        let _ = SetForegroundWindow(w.hwnd());
+    }
+}
+
+pub fn close_window(w: Win) {
+    unsafe {
+        let _ = PostMessageW(Some(w.hwnd()), WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+}
+
+pub fn foreground() -> Option<Win> {
+    let h = unsafe { GetForegroundWindow() };
+    (!h.is_invalid()).then(|| Win::from_hwnd(h))
+}
+
+pub fn cursor_pos() -> (i32, i32) {
+    let mut p = windows::Win32::Foundation::POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut p);
+    }
+    (p.x, p.y)
 }
 
 /// Move/resize many windows in one batch without activating them.
