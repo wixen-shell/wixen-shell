@@ -121,6 +121,29 @@ pub fn has_hidden_tab(w: Win) -> bool {
     HIDDEN_TABS.lock().ok().is_some_and(|g| g.as_ref().is_some_and(|s| s.contains(&w)))
 }
 
+/// Floating windows we made always-on-top (cleared on exit or crash).
+static TOPMOST: Mutex<Option<std::collections::HashSet<Win>>> = Mutex::new(None);
+
+pub fn topmost_set(w: Win) {
+    TOPMOST.lock().unwrap().get_or_insert_with(Default::default).insert(w);
+}
+
+pub fn topmost_cleared(w: Win) {
+    if let Some(s) = TOPMOST.lock().unwrap().as_mut() {
+        s.remove(&w);
+    }
+}
+
+fn restore_topmost() {
+    let set = match TOPMOST.lock() {
+        Ok(mut g) => g.take(),
+        Err(p) => p.into_inner().take(),
+    };
+    for w in set.into_iter().flatten().filter(|w| w.exists()) {
+        crate::win::set_topmost(w, false);
+    }
+}
+
 static DECORATED: Mutex<Option<std::collections::HashSet<Win>>> = Mutex::new(None);
 
 /// Remember that we changed `w`'s border colour / corners (reset on exit or crash).
@@ -162,6 +185,7 @@ pub fn unpark(w: Win) {
 
 /// Put every parked window back where it was before being parked, and restore Snap.
 pub fn restore_all() {
+    restore_topmost();
     crate::bar::remove_all_appbars();
     restore_tabs();
     crate::taskbar::restore_where_window_open();

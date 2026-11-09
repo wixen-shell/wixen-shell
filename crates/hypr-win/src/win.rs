@@ -305,6 +305,14 @@ pub fn hit_test(w: Win, x: i32, y: i32) -> i64 {
     }
 }
 
+/// Make `w` always-on-top (or not), without activating it.
+pub fn set_topmost(w: Win, on: bool) {
+    let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    unsafe {
+        let _ = SetWindowPos(w.hwnd(), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+}
+
 /// Put `w` on top of the (non-topmost) z-order without activating it.
 pub fn raise_window(w: Win) {
     unsafe {

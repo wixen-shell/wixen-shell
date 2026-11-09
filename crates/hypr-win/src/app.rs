@@ -133,6 +133,9 @@ struct App {
     /// Delayed passes putting floating windows back on top after an activation.
     raise_at: Vec<Instant>,
     raise_timer: usize,
+    /// Floating windows we made always-on-top, and their current order.
+    topmost: HashSet<Win>,
+    float_order: Vec<u64>,
     tabs_timer: usize,
     /// Monitor configuration polling (hotplug, resolution, DPI, taskbar), debounced.
     last_mon_check: Instant,
@@ -246,6 +249,8 @@ pub fn run(o: Opts) -> Result<()> {
         last_live_commit: Instant::now(),
         raise_at: Vec::new(),
         raise_timer: 0,
+        topmost: HashSet::new(),
+        float_order: Vec::new(),
         tabs_timer: 0,
         last_mon_check: Instant::now(),
         pending_mons: None,
@@ -723,23 +728,57 @@ impl App {
         }
     }
 
-    fn raise_floating(&self) {
+    /// Hyprland keeps floating windows above tiled ones. Raising them is not enough on Windows (the
+    /// activated tiled window jumps back above), so a shown floating window is made always-on-top
+    /// while it floats on a shown workspace with no fullscreen window; that is undone when it is
+    /// tiled / hidden / unmanaged and on exit. Windows already topmost by the user are left alone.
+    fn raise_floating(&mut self) {
         let focused = self.wm.focused;
+        let mut want: Vec<u64> = Vec::new();
+        let mut fullscreen = Vec::new();
         for m in &self.wm.monitors {
             let Some(ws) = self.wm.workspaces.get(&m.active_ws) else { continue };
-            let mut order: Vec<u64> = ws.floating.clone();
-            // The focused floating window ends up on top of the other floating ones.
-            if let Some(f) = focused.filter(|f| order.contains(f)) {
-                order.retain(|x| *x != f);
-                order.push(f);
-            }
             if let Some((fw, _)) = ws.fullscreen {
-                order.retain(|x| *x != fw);
-                order.push(fw);
+                fullscreen.push(fw);
+                continue;
             }
-            for id in order {
-                win::raise_window(Win::from_id(id));
+            want.extend(ws.floating.iter().filter(|f| self.wm.windows.get(f).is_some_and(|s| !s.minimized)));
+        }
+        // The focused floating window ends up on top of the other floating ones.
+        if let Some(f) = focused.filter(|f| want.contains(f)) {
+            want.retain(|x| *x != f);
+            want.push(f);
+        }
+        let stale: Vec<Win> = self.topmost.iter().filter(|w| !want.contains(&w.id())).copied().collect();
+        for w in &stale {
+            if w.exists() {
+                win::set_topmost(*w, false);
             }
+            self.topmost.remove(w);
+            recovery::topmost_cleared(*w);
+        }
+        if stale.is_empty() && want == self.float_order && fullscreen.is_empty() {
+            return;
+        }
+        for id in &want {
+            let w = Win::from_id(*id);
+            if !self.topmost.contains(&w) {
+                if w.ex_style().contains(WS_EX_TOPMOST) {
+                    // Already always-on-top on its own: not ours to change.
+                    continue;
+                }
+                self.topmost.insert(w);
+                recovery::topmost_set(w);
+            }
+            win::set_topmost(w, true);
+        }
+        self.float_order = want;
+        for fw in fullscreen {
+            win::raise_window(Win::from_id(fw));
+        }
+        // Our animation overlay must stay above them.
+        if self.anim.active() {
+            self.anim.raise();
         }
     }
 
@@ -1614,6 +1653,7 @@ impl App {
             input::set_managed(self.wm.windows.keys().map(|id| *id as isize).collect());
         }
         self.update_bars();
+        self.raise_floating();
     }
 
     fn bar_states(&self) -> Vec<bar::BarState> {
@@ -1745,6 +1785,27 @@ impl App {
                             moves.push(Move::new(w, shown, shown.translate(ox, oy)));
                         }
                     }
+                }
+            }
+        }
+        // Minimized windows are not parked, but their taskbar button follows their workspace too.
+        if self.cfg.taskbar_per_workspace {
+            let minimized: Vec<(Win, bool)> = self
+                .wm
+                .windows
+                .iter()
+                .filter(|(_, s)| s.minimized)
+                .map(|(id, s)| (Win::from_id(*id), self.wm.is_ws_visible(s.ws)))
+                .collect();
+            for (w, shown) in minimized {
+                let hidden_tab = recovery::has_hidden_tab(w);
+                if !shown && !hidden_tab {
+                    taskbar::hide_tab(w);
+                    recovery::tab_hidden(w);
+                } else if shown && hidden_tab {
+                    // Minimized: no position to wait for, give it back now.
+                    taskbar::show_tab(w);
+                    recovery::tab_shown(w);
                 }
             }
         }
