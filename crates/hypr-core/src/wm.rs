@@ -23,12 +23,16 @@ pub struct MonitorState {
     pub active_ws: WsId,
     /// This monitor's own ordered list of workspaces (its "channel"). Never empty.
     pub channel: Vec<WsId>,
+    /// Stable identity of the physical monitor (survives unplug / replug).
+    pub key: String,
 }
 
 #[derive(Clone, Debug)]
 pub struct Workspace {
     pub id: WsId,
     pub monitor: usize,
+    /// Key of the monitor the workspace belongs to: it goes back there when that monitor returns.
+    pub home: String,
     pub tree: Dwindle,
     pub floating: Vec<WinId>,
     pub fullscreen: Option<(WinId, FullscreenMode)>,
@@ -121,6 +125,13 @@ enum Resolved {
 impl Wm {
     /// `monitors`: (work area, full rect) per monitor.
     pub fn new(monitors: &[(Rect, Rect)], gaps: Gaps) -> Self {
+        let keyed: Vec<(String, Rect, Rect)> =
+            monitors.iter().enumerate().map(|(i, (w, f))| (format!("m{i}"), *w, *f)).collect();
+        Self::new_keyed(&keyed, gaps)
+    }
+
+    /// `monitors`: (stable key, work area, full rect) per monitor.
+    pub fn new_keyed(monitors: &[(String, Rect, Rect)], gaps: Gaps) -> Self {
         let mut wm = Wm {
             monitors: Vec::new(),
             workspaces: BTreeMap::new(),
@@ -137,8 +148,8 @@ impl Wm {
             lift: None,
             next_ws: 1,
         };
-        for (i, (work, full)) in monitors.iter().enumerate() {
-            wm.monitors.push(MonitorState { work: *work, full: *full, active_ws: 0, channel: Vec::new() });
+        for (i, (key, work, full)) in monitors.iter().enumerate() {
+            wm.monitors.push(MonitorState { work: *work, full: *full, active_ws: 0, channel: Vec::new(), key: key.clone() });
             let id = wm.create_ws(i);
             wm.monitors[i].active_ws = id;
         }
@@ -152,7 +163,8 @@ impl Wm {
         let mut tree = Dwindle::new();
         tree.preserve_split = self.preserve_split;
         tree.split_width_multiplier = self.split_width_multiplier;
-        self.workspaces.insert(id, Workspace { id, monitor, tree, floating: Vec::new(), fullscreen: None });
+        let home = self.monitors[monitor].key.clone();
+        self.workspaces.insert(id, Workspace { id, monitor, home, tree, floating: Vec::new(), fullscreen: None });
         self.monitors[monitor].channel.push(id);
         id
     }
@@ -165,6 +177,95 @@ impl Wm {
             ws.tree.split_width_multiplier = split_width_multiplier;
         }
         self.split_width_multiplier = split_width_multiplier;
+    }
+
+    /// Move workspace `ws` to monitor `to`, carrying its floating windows from work area `from_area`.
+    fn retarget_ws(&mut self, ws: WsId, to: usize, from_area: Rect, to_area: Rect) {
+        let Some(w) = self.workspaces.get_mut(&ws) else { return };
+        w.monitor = to;
+        for f in w.floating.clone() {
+            if let Some(s) = self.windows.get_mut(&f) {
+                let r = s.float_rect.translate(to_area.x - from_area.x, to_area.y - from_area.y);
+                let (wd, ht) = (r.w.min(to_area.w), r.h.min(to_area.h));
+                let x = r.x.clamp(to_area.x, to_area.right() - wd);
+                let y = r.y.clamp(to_area.y, to_area.bottom() - ht);
+                s.float_rect = Rect::new(x, y, wd, ht);
+            }
+        }
+    }
+
+    /// The monitors changed (hotplug, resolution, DPI, taskbar). `new`: (key, work, full);
+    /// `primary`: index in `new` that takes the workspaces of removed monitors. Workspaces go
+    /// back to their home monitor when it returns (Hyprland behaviour).
+    pub fn set_monitors(&mut self, new: &[(String, Rect, Rect)], primary: usize) -> Effects {
+        if new.is_empty() {
+            return Effects::default();
+        }
+        let primary = primary.min(new.len() - 1);
+        let old = std::mem::take(&mut self.monitors);
+        let old_focused_key = old.get(self.focused_monitor).map(|m| m.key.clone());
+        self.monitors = new
+            .iter()
+            .map(|(k, w, f)| MonitorState { work: *w, full: *f, active_ws: 0, channel: Vec::new(), key: k.clone() })
+            .collect();
+        let mut orphans = Vec::new();
+        for om in old {
+            match self.monitors.iter().position(|m| m.key == om.key) {
+                Some(ni) => {
+                    let nw = self.monitors[ni].work;
+                    for ws in &om.channel {
+                        self.retarget_ws(*ws, ni, om.work, nw);
+                    }
+                    self.monitors[ni].channel = om.channel;
+                    self.monitors[ni].active_ws = om.active_ws;
+                }
+                None => orphans.push(om),
+            }
+        }
+        // Workspaces of removed monitors go (inactive) to the primary one.
+        for om in orphans {
+            let nw = self.monitors[primary].work;
+            for ws in &om.channel {
+                self.retarget_ws(*ws, primary, om.work, nw);
+            }
+            self.monitors[primary].channel.extend(om.channel);
+        }
+        // A monitor that came back gets its own workspaces back.
+        for ni in 0..self.monitors.len() {
+            let key = self.monitors[ni].key.clone();
+            let homed: Vec<WsId> =
+                self.workspaces.values().filter(|w| w.home == key && w.monitor != ni).map(|w| w.id).collect();
+            for ws in homed {
+                let from = self.workspaces[&ws].monitor;
+                self.monitors[from].channel.retain(|x| *x != ws);
+                if self.monitors[from].active_ws == ws {
+                    self.monitors[from].active_ws = 0;
+                }
+                let (fw, nw) = (self.monitors[from].work, self.monitors[ni].work);
+                self.retarget_ws(ws, ni, fw, nw);
+                self.monitors[ni].channel.push(ws);
+            }
+        }
+        // Every monitor shows a workspace.
+        for ni in 0..self.monitors.len() {
+            if self.monitors[ni].channel.is_empty() {
+                self.create_ws(ni);
+            }
+            let m = &mut self.monitors[ni];
+            if !m.channel.contains(&m.active_ws) {
+                m.active_ws = m.channel[0];
+            }
+        }
+        self.focused_monitor =
+            old_focused_key.and_then(|k| self.monitors.iter().position(|m| m.key == k)).unwrap_or(primary);
+        if !self.focused.is_some_and(|f| self.windows.get(&f).is_some_and(|s| self.is_ws_visible(s.ws))) {
+            self.focused = self.mru_on(self.current_ws(), false, None);
+        }
+        let ids: Vec<WsId> = self.workspaces.keys().copied().collect();
+        for id in ids {
+            self.gc_ws(id);
+        }
+        Effects { relayout: true, focus: self.focused, ..Default::default() }
     }
 
     fn is_ws_empty(&self, ws: WsId) -> bool {
@@ -898,6 +999,52 @@ mod tests {
         assert_eq!(vis(&p, 1), None);
         d(&mut wm, "workspace", "previous");
         assert_eq!(wm.current_ws(), 1);
+    }
+
+    #[test]
+    fn monitor_unplug_and_replug() {
+        let a = Rect::new(0, 0, 1920, 1080);
+        let b = Rect::new(1920, 0, 1920, 1080);
+        let both = vec![("A".to_string(), a, a), ("B".to_string(), b, b)];
+        let mut wm = Wm::new_keyed(&both, Gaps { inner: 0, outer: 0 });
+        wm.add_window(1, false, Rect::new(10, 10, 10, 10), AddPlace::ByRect);
+        wm.add_window(2, false, Rect::new(2000, 10, 10, 10), AddPlace::ByRect);
+        wm.add_window(3, true, Rect::new(2100, 100, 400, 300), AddPlace::ByRect);
+        wm.on_focus(2);
+        wm.placements();
+        let ws_b = wm.windows[&2].ws;
+        // Unplug B: its workspace moves to A, inactive (A keeps showing window 1).
+        wm.set_monitors(&both[..1], 0);
+        let p = wm.placements();
+        assert_eq!(wm.monitors.len(), 1);
+        assert_eq!(wm.workspaces[&ws_b].monitor, 0);
+        assert_eq!(vis(&p, 1), Some(a));
+        assert_eq!(vis(&p, 2), None, "hidden on an inactive workspace of A");
+        assert_eq!(wm.focused_monitor, 0);
+        assert_eq!(wm.monitors[0].channel.len(), 2);
+        // The floating window was brought inside A.
+        let fr = wm.windows[&3].float_rect;
+        assert!(a.contains(fr.x, fr.y) && fr.right() <= a.right());
+        // Replug B: its workspace goes home and is shown there again.
+        wm.set_monitors(&both, 0);
+        let p = wm.placements();
+        assert_eq!(wm.workspaces[&ws_b].monitor, 1);
+        assert_eq!(wm.monitors[1].active_ws, ws_b);
+        assert_eq!(vis(&p, 2), Some(b));
+        assert_eq!(vis(&p, 1), Some(a));
+        assert_eq!(wm.monitors[0].channel.len(), 1);
+        // Resolution change of A: same workspace, new geometry.
+        let a2 = Rect::new(0, 0, 2560, 1440);
+        let moved = vec![("A".to_string(), a2, a2), ("B".to_string(), Rect::new(2560, 0, 1920, 1080), Rect::new(2560, 0, 1920, 1080))];
+        wm.set_monitors(&moved, 0);
+        let p = wm.placements();
+        assert_eq!(vis(&p, 1), Some(a2));
+        // A brand-new monitor gets a fresh empty workspace.
+        let mut three = moved.clone();
+        three.push(("C".to_string(), Rect::new(4480, 0, 800, 600), Rect::new(4480, 0, 800, 600)));
+        wm.set_monitors(&three, 0);
+        assert_eq!(wm.monitors[2].channel.len(), 1);
+        assert!(wm.is_ws_empty(wm.monitors[2].active_ws));
     }
 
     #[test]

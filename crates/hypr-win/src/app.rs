@@ -43,6 +43,8 @@ pub enum Cmd {
     Action(Action),
     Input(InputEvent),
     Quit,
+    /// Test only: pretend only these monitors (indexes at startup) exist; None = the real ones.
+    SimMonitors(Option<Vec<usize>>),
     /// Test only: like EVENT_SYSTEM_MOVESIZESTART on test window N.
     SimDragStart(usize),
     /// Test only: like EVENT_SYSTEM_MOVESIZEEND on test window N with the cursor at (x, y).
@@ -118,6 +120,12 @@ struct App {
     border_colors: HashMap<Win, u32>,
     border_fades: Vec<(Win, u32, u32, Instant)>,
     dimmer: dim::Dimmer,
+    /// Monitor configuration polling (hotplug, resolution, DPI, taskbar), debounced.
+    last_mon_check: Instant,
+    pending_mons: Option<(Vec<Monitor>, Instant)>,
+    /// Test only: monitors are simulated, do not poll the real ones.
+    sim_monitors: bool,
+    all_mons: Vec<Monitor>,
 }
 
 
@@ -134,7 +142,7 @@ pub fn run(o: Opts) -> Result<()> {
         anyhow::bail!("no monitor found");
     }
     for m in &mons {
-        info!("monitor {} work={:?} {}Hz{}", m.device, m.work, m.refresh_hz, if m.primary { " (primary)" } else { "" });
+        info!("monitor {} work={:?} {}Hz dpi={}{} [{}]", m.device, m.work, m.refresh_hz, m.dpi, if m.primary { " (primary)" } else { "" }, m.key);
     }
     recovery::rescue_offscreen(&mons);
     let primary = mons.iter().find(|m| m.primary).unwrap_or(&mons[0]).clone();
@@ -158,7 +166,7 @@ pub fn run(o: Opts) -> Result<()> {
     }
 
     let anim = Animator::new(&mons.iter().map(|m| m.work).collect::<Vec<_>>(), AnimSpec::default())?;
-    let wm = Wm::new(&mons.iter().map(|m| (m.work, m.rect)).collect::<Vec<_>>(), Default::default());
+    let wm = Wm::new_keyed(&mons.iter().map(|m| (m.key.clone(), m.work, m.rect)).collect::<Vec<_>>(), Default::default());
     let park_x = mons.iter().map(|m| m.rect.right()).max().unwrap_or(0) + 200;
     // Test mode never touches the user's config unless one is given explicitly.
     let config_path = o.config.clone().or_else(|| (o.test == 0).then(conf::default_path));
@@ -190,7 +198,12 @@ pub fn run(o: Opts) -> Result<()> {
         border_colors: HashMap::new(),
         border_fades: Vec::new(),
         dimmer: dim::Dimmer::default(),
+        last_mon_check: Instant::now(),
+        pending_mons: None,
+        sim_monitors: false,
+        all_mons: Vec::new(),
     };
+    app.all_mons = app.mons.clone();
     app.load_config(true);
     unsafe {
         // Wake the loop regularly to notice config edits.
@@ -310,6 +323,66 @@ impl App {
             self.border_focus = self.wm.focused.map(Win::from_id);
             self.apply(true);
         }
+    }
+
+    /// Poll the monitor configuration; apply it once it has been stable for a moment
+    /// (spacedesk / docks fluctuate while connecting).
+    fn check_monitors(&mut self) {
+        if self.sim_monitors || self.last_mon_check.elapsed() < Duration::from_millis(700) {
+            return;
+        }
+        self.last_mon_check = Instant::now();
+        let sig = |ms: &[Monitor]| -> Vec<(String, Rect, Rect, u32)> {
+            ms.iter().map(|m| (m.key.clone(), m.rect, m.work, m.dpi)).collect()
+        };
+        let now = monitor::enumerate();
+        if now.is_empty() || sig(&now) == sig(&self.mons) {
+            self.pending_mons = None;
+            return;
+        }
+        match &self.pending_mons {
+            Some((p, since)) if sig(p) == sig(&now) && since.elapsed() >= Duration::from_millis(600) => {
+                self.pending_mons = None;
+                self.apply_monitors(now);
+            }
+            Some((p, _)) if sig(p) == sig(&now) => {}
+            _ => self.pending_mons = Some((now, Instant::now())),
+        }
+    }
+
+    fn apply_monitors(&mut self, mons: Vec<Monitor>) {
+        if mons.is_empty() {
+            return;
+        }
+        for m in &mons {
+            info!("monitor {} work={:?} dpi={}{} [{}]", m.device, m.work, m.dpi, if m.primary { " (primary)" } else { "" }, m.key);
+        }
+        let added = mons.iter().filter(|m| !self.mons.iter().any(|o| o.key == m.key)).count();
+        let removed = self.mons.iter().filter(|o| !mons.iter().any(|m| m.key == o.key)).count();
+        info!("monitors changed: {} now ({added} added, {removed} removed)", mons.len());
+        self.anim.finish_now();
+        let primary = mons.iter().position(|m| m.primary).unwrap_or(0);
+        let keyed: Vec<(String, Rect, Rect)> = mons.iter().map(|m| (m.key.clone(), m.work, m.rect)).collect();
+        let fx = self.wm.set_monitors(&keyed, primary);
+        if let Err(e) = self.anim.set_areas(&mons.iter().map(|m| m.work).collect::<Vec<_>>()) {
+            warn!("overlays: {e:#}");
+        }
+        self.overlays = self.anim.overlay_wins().into_iter().collect();
+        self.mons = mons;
+        // Parked windows must stay outside every monitor, including a new one on the right.
+        self.park_x = self.mons.iter().map(|m| m.rect.right()).max().unwrap_or(0) + 200;
+        let reparks: Vec<(Win, i32, i32)> =
+            self.parked.iter().filter(|(w, _)| w.exists()).map(|(w, r)| (*w, self.park_x, r.y)).collect();
+        win::move_windows(&reparks);
+        if added + removed > 0 {
+            let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
+            let msg = format!("hyprwin: {} écran(s) ({added} ajouté(s), {removed} retiré(s))", self.mons.len());
+            notify::show(&[msg], notify::Kind::Info, area, 3);
+        }
+        // Geometry changed under everyone's feet: place the windows directly, no animation.
+        self.handle(Effects { relayout: false, ..fx });
+        self.apply(false);
+        debug!("{}", self.summary());
     }
 
     fn check_config(&mut self) {
@@ -607,6 +680,7 @@ impl App {
             }
             self.check_hover_pending();
             self.check_config();
+            self.check_monitors();
             if self.exit {
                 break;
             }
@@ -653,6 +727,19 @@ impl App {
                 }
             }
             Cmd::Quit => self.exit = true,
+            Cmd::SimMonitors(keep) => {
+                let mons = match keep {
+                    Some(k) => {
+                        self.sim_monitors = true;
+                        k.iter().filter_map(|i| self.all_mons.get(*i).cloned()).collect()
+                    }
+                    None => {
+                        self.sim_monitors = false;
+                        monitor::enumerate()
+                    }
+                };
+                self.apply_monitors(mons);
+            }
             Cmd::SimDragStart(i) => {
                 if let Some(w) = self.test_window(i) {
                     self.on_event(EVENT_SYSTEM_MOVESIZESTART, w);
@@ -1405,6 +1492,15 @@ fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'stati
                     if let Some(w) = find_test_window(a[0] as usize) {
                         win::focus_window(w);
                     }
+                }
+                // monitors all / monitors 0,1: simulate a monitor configuration.
+                "monitors" => {
+                    info!("script: {item}");
+                    let keep = match rest.trim() {
+                        "all" => None,
+                        s => Some(s.split(',').filter_map(|i| i.trim().parse::<usize>().ok()).collect()),
+                    };
+                    send(Cmd::SimMonitors(keep));
                 }
                 "launcher" => {
                     info!("script: {item}");
