@@ -1,4 +1,4 @@
-﻿//! Backend based on DWM thumbnails: zero-copy live window images composed by DWM itself.
+//! Backend based on DWM thumbnails: zero-copy live window images composed by DWM itself.
 //!
 //! The overlay is an opaque, topmost, non-activating popup covering a monitor's work area.
 //! While visible it shows the wallpaper plus every window of that area as thumbnails,
@@ -7,7 +7,7 @@
 use std::sync::Once;
 
 use anyhow::{Context, Result};
-use hypr_core::geom::Rect;
+use hypr_core::geom::{Insets, Rect};
 use windows::core::{w, BOOL};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -51,6 +51,8 @@ struct Thumb {
     id: isize,
     last: Rect,
     last_opacity: u8,
+    /// Invisible borders of the source window (window rect -> visible frame).
+    inset: Insets,
 }
 
 pub struct ThumbOverlay {
@@ -136,13 +138,25 @@ impl ThumbOverlay {
             for (w, r) in scene {
                 match DwmRegisterThumbnail(self.hwnd, w.hwnd()) {
                     Ok(id) => {
-                        let mut t = Thumb { id, last: Rect::default(), last_opacity: 0 };
+                        if tracing::enabled!(tracing::Level::TRACE) {
+                            if let Ok(sz) = windows::Win32::Graphics::Dwm::DwmQueryThumbnailSourceSize(id) {
+                                tracing::trace!(
+                                    "thumb src size {}x{} window={:?} frame={:?} '{}'",
+                                    sz.cx,
+                                    sz.cy,
+                                    w.window_rect(),
+                                    w.frame_rect(),
+                                    w.title()
+                                );
+                            }
+                        }
+                        let mut t = Thumb { id, last: Rect::default(), last_opacity: 0, inset: w.invisible_borders() };
                         Self::apply(&mut t, self.area, *r, 255, true);
                         self.thumbs.push(t);
                     }
                     Err(e) => {
                         tracing::debug!("DwmRegisterThumbnail({:?}) failed: {e}", w);
-                        self.thumbs.push(Thumb { id: 0, last: *r, last_opacity: 0 });
+                        self.thumbs.push(Thumb { id: 0, last: *r, last_opacity: 0, inset: Insets::default() });
                     }
                 }
             }
@@ -170,7 +184,8 @@ impl ThumbOverlay {
         t.last_opacity = opacity;
         let props = DWM_THUMBNAIL_PROPERTIES {
             dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
-            rcDestination: to_rect(r.translate(-area.x, -area.y)),
+            // The thumbnail only contains the visible frame, not the invisible resize borders.
+            rcDestination: to_rect(r.inset(t.inset).translate(-area.x, -area.y)),
             rcSource: Default::default(),
             opacity,
             fVisible: BOOL((opacity > 0) as i32),
