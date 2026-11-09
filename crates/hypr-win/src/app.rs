@@ -122,6 +122,9 @@ struct App {
     border_colors: HashMap<Win, u32>,
     border_fades: Vec<(Win, u32, u32, Instant)>,
     dimmer: dim::Dimmer,
+    /// Taskbar buttons to give back once their window is back on its monitor.
+    pending_tabs: Vec<(Win, Instant)>,
+    tabs_timer: usize,
     /// Monitor configuration polling (hotplug, resolution, DPI, taskbar), debounced.
     last_mon_check: Instant,
     pending_mons: Option<(Vec<Monitor>, Instant)>,
@@ -224,6 +227,8 @@ pub fn run(o: Opts) -> Result<()> {
         border_colors: HashMap::new(),
         border_fades: Vec::new(),
         dimmer: dim::Dimmer::default(),
+        pending_tabs: Vec::new(),
+        tabs_timer: 0,
         last_mon_check: Instant::now(),
         pending_mons: None,
         sim_monitors: false,
@@ -856,6 +861,43 @@ impl App {
                 compositor::wait_vblank();
             }
             self.check_closing();
+            self.check_pending_tabs();
+        }
+    }
+
+    /// Give taskbar buttons back once the window sits on a monitor (and the animation is over),
+    /// so the button lands on that monitor's taskbar.
+    fn check_pending_tabs(&mut self) {
+        if self.pending_tabs.is_empty() {
+            return;
+        }
+        let mons: Vec<Rect> = self.mons.iter().map(|m| m.rect).collect();
+        let anim = self.anim.active();
+        self.pending_tabs.retain(|(w, since)| {
+            if !w.exists() {
+                recovery::tab_shown(*w);
+                return false;
+            }
+            let r = w.window_rect();
+            let on_screen = mons.iter().any(|m| m.contains(r.center().0, r.center().1));
+            let waited = since.elapsed();
+            if (on_screen && !anim && waited >= Duration::from_millis(60)) || waited >= Duration::from_secs(3) {
+                taskbar::show_tab(*w);
+                recovery::tab_shown(*w);
+                return false;
+            }
+            true
+        });
+        unsafe {
+            if self.pending_tabs.is_empty() {
+                if self.tabs_timer != 0 {
+                    let _ = KillTimer(None, self.tabs_timer);
+                    self.tabs_timer = 0;
+                }
+            } else if self.tabs_timer == 0 {
+                // Keep the loop ticking until they are all back.
+                self.tabs_timer = SetTimer(None, 0, 50, None);
+            }
         }
     }
 
@@ -1486,9 +1528,10 @@ impl App {
             }
             match p {
                 Placement::Visible(frame) => {
-                    if recovery::has_hidden_tab(w) {
-                        taskbar::show_tab(w);
-                        recovery::tab_shown(w);
+                    if recovery::has_hidden_tab(w) && !self.pending_tabs.iter().any(|p| p.0 == w) {
+                        // Not now: the taskbar puts a new button on the monitor where the window is,
+                        // and it is still parked off-screen. Once it is back on its monitor.
+                        self.pending_tabs.push((w, Instant::now()));
                     }
                     // Never fight the user's mouse on the window being dragged.
                     if self.drag.is_some_and(|d| {
