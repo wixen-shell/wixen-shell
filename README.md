@@ -11,7 +11,9 @@ resized only once per transition (no stutter, no relayout on every frame).
 .\install.ps1                 # build, install to %LOCALAPPDATA%\Programs\hyprwin, start with Windows, launch
 .\install.ps1 -NoAutostart    # same, without starting with Windows
 .\install.ps1 -Uninstall      # remove (the configuration is kept)
-```Run `.\install.ps1` again after `git pull` / changes to update. No admin rights needed;
+```
+
+Run `.\install.ps1` again after `git pull` / changes to update. No admin rights needed;
 hyprctl is added to the user PATH and a Start menu shortcut is created.
 
 ## Build & run (development)
