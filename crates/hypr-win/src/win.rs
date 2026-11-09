@@ -272,6 +272,27 @@ pub fn set_corner_preference(w: Win, pref: u32) {
     }
 }
 
+/// Turn Windows' own open/close/minimize animations of `w` off (hyprwin animates instead).
+pub fn set_transitions_disabled(w: Win, disabled: bool) {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+    let v = BOOL(disabled as i32);
+    unsafe {
+        let _ = DwmSetWindowAttribute(w.hwnd(), DWMWA_TRANSITIONS_FORCEDISABLED, &v as *const _ as *const c_void, 4);
+    }
+}
+
+/// Is (x, y) over the title-bar close button of `w`? Asks the window (WM_NCHITTEST) with a short
+/// timeout so a hung application cannot block us.
+pub fn is_close_button(w: Win, x: i32, y: i32) -> bool {
+    const HTCLOSE: usize = 20;
+    let lp = ((y as u32 & 0xFFFF) << 16 | (x as u32 & 0xFFFF)) as isize;
+    let mut res = 0usize;
+    let ok = unsafe {
+        SendMessageTimeoutW(w.hwnd(), WM_NCHITTEST, WPARAM(0), LPARAM(lp), SMTO_ABORTIFHUNG, 30, Some(&mut res))
+    };
+    ok.0 != 0 && res == HTCLOSE
+}
+
 /// Put `w` on top of the (non-topmost) z-order without activating it.
 pub fn raise_window(w: Win) {
     unsafe {

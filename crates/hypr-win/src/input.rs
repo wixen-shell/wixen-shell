@@ -28,8 +28,10 @@ pub enum InputEvent {
     MouseDown(MouseAction, i32, i32),
     MouseMove(i32, i32),
     MouseUp(i32, i32),
-    /// Cursor moved with no button held (focus follows mouse).
+    /// Cursor moved with no button held (focus follows mouse, close-button tracking).
     Hover(i32, i32),
+    /// The title-bar X was clicked or Alt+F4 pressed on a managed window (animated close).
+    CloseRequest(isize),
 }
 
 type Sink = Box<dyn Fn(InputEvent) + Send + Sync>;
@@ -42,6 +44,36 @@ static FOLLOW: AtomicBool = AtomicBool::new(false);
 
 pub fn set_follow(on: bool) {
     FOLLOW.store(on, Ordering::Relaxed);
+}
+
+/// Intercept title-bar X clicks and Alt+F4 on managed windows (hyprwin:animate_system_close).
+static CLOSE_INTERCEPT: AtomicBool = AtomicBool::new(false);
+/// Managed windows (Alt+F4 is only intercepted for those).
+static MANAGED: Mutex<Option<HashSet<isize>>> = Mutex::new(None);
+/// Window whose close button is under the cursor, with the point where that was checked.
+static CLOSE_HOT: Mutex<Option<(isize, i32, i32, std::time::Instant)>> = Mutex::new(None);
+
+pub fn set_close_intercept(on: bool) {
+    CLOSE_INTERCEPT.store(on, Ordering::Relaxed);
+}
+
+pub fn set_managed(set: HashSet<isize>) {
+    *MANAGED.lock().unwrap() = Some(set);
+}
+
+/// Set by the main thread after hit-testing the window under the cursor.
+pub fn set_close_hot(hot: Option<(isize, i32, i32)>) {
+    *CLOSE_HOT.lock().unwrap() = hot.map(|(h, x, y)| (h, x, y, std::time::Instant::now()));
+}
+
+fn close_hot_at(x: i32, y: i32) -> Option<isize> {
+    let g = CLOSE_HOT.lock().ok()?;
+    let (h, hx, hy, t) = (*g)?;
+    ((x - hx).abs() <= 3 && (y - hy).abs() <= 3 && t.elapsed().as_millis() < 2000).then_some(h)
+}
+
+fn is_managed(h: isize) -> bool {
+    MANAGED.lock().ok().is_some_and(|g| g.as_ref().is_some_and(|s| s.contains(&h)))
 }
 
 const VK_LWIN: u32 = 0x5B;
@@ -59,6 +91,8 @@ thread_local! {
     static GRAB: Cell<Option<u32>> = const { Cell::new(None) };
     /// Mouse buttons currently held (no focus changes while dragging/selecting).
     static BUTTONS: Cell<u8> = const { Cell::new(0) };
+    /// We swallowed a left-button down on a close button: swallow its up too.
+    static SWALLOW_LUP: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn set_binds(b: Vec<Bind>, m: Vec<MouseBind>) {
@@ -150,6 +184,19 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
 
     if down {
         let mods = current_mods();
+        // Alt+F4 on a managed window: animated close instead of the app closing at once.
+        const VK_F4: u32 = 0x73;
+        if vk == VK_F4 && mods == MOD_ALT && CLOSE_INTERCEPT.load(Ordering::Relaxed) {
+            let fg = GetForegroundWindow().0 as isize;
+            if is_managed(fg) {
+                if HELD.with(|h| h.borrow_mut().insert(vk)) {
+                    emit(InputEvent::CloseRequest(fg));
+                }
+                // Alt pressed and released alone would open the window's menu bar.
+                send_mask_key();
+                return LRESULT(1);
+            }
+        }
         if let Some(b) = find_bind(vk, mods) {
             let repeat = HELD.with(|h| !h.borrow_mut().insert(vk));
             if !repeat || b.repeat {
@@ -177,7 +224,9 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_MOUSEMOVE => {
             if GRAB.with(|g| g.get()).is_some() {
                 emit(InputEvent::MouseMove(x, y));
-            } else if BUTTONS.with(|b| b.get()) == 0 && FOLLOW.load(Ordering::Relaxed) {
+            } else if BUTTONS.with(|b| b.get()) == 0
+                && (FOLLOW.load(Ordering::Relaxed) || CLOSE_INTERCEPT.load(Ordering::Relaxed))
+            {
                 emit(InputEvent::Hover(x, y));
             }
         }
@@ -185,8 +234,16 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_MBUTTONUP | WM_XBUTTONUP => BUTTONS.with(|b| b.set(b.get() & !4)),
         m @ (WM_LBUTTONDOWN | WM_RBUTTONDOWN) => {
             let button = if m == WM_LBUTTONDOWN { BTN_LEFT } else { BTN_RIGHT };
-            BUTTONS.with(|b| b.set(b.get() | if m == WM_LBUTTONDOWN { 1 } else { 2 }));
             let mods = current_mods();
+            // Plain click on a managed window's title-bar X: animated close.
+            if m == WM_LBUTTONDOWN && mods == 0 && CLOSE_INTERCEPT.load(Ordering::Relaxed) {
+                if let Some(h) = close_hot_at(x, y) {
+                    SWALLOW_LUP.with(|s| s.set(true));
+                    emit(InputEvent::CloseRequest(h));
+                    return LRESULT(1);
+                }
+            }
+            BUTTONS.with(|b| b.set(b.get() | if m == WM_LBUTTONDOWN { 1 } else { 2 }));
             if mods != 0 && GRAB.with(|g| g.get()).is_none() {
                 let found = MOUSE_BINDS
                     .lock()
@@ -202,6 +259,9 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
         }
         m @ (WM_LBUTTONUP | WM_RBUTTONUP) => {
             let button = if m == WM_LBUTTONUP { BTN_LEFT } else { BTN_RIGHT };
+            if m == WM_LBUTTONUP && SWALLOW_LUP.with(|s| s.replace(false)) {
+                return LRESULT(1);
+            }
             BUTTONS.with(|b| b.set(b.get() & !if m == WM_LBUTTONUP { 1 } else { 2 }));
             if GRAB.with(|g| g.get()) == Some(button) {
                 GRAB.with(|g| g.set(None));

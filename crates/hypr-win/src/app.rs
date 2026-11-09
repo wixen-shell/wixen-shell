@@ -285,6 +285,7 @@ impl App {
         if self.keys {
             input::set_binds(cfg.binds.clone(), cfg.mouse_binds.clone());
             input::set_follow(cfg.follow_mouse);
+            input::set_close_intercept(cfg.animate_system_close);
         }
         if !self.only_test {
             if cfg.follow_mouse && cfg.disable_windows_focus_tracking {
@@ -410,6 +411,9 @@ impl App {
             self.border_colors.insert(w, c);
         }
         win::set_border_color(w, color);
+        if self.cfg.animate_system_close {
+            win::set_transitions_disabled(w, true);
+        }
         if let Some(c) = self.cfg.corners {
             win::set_corner_preference(
                 w,
@@ -633,6 +637,15 @@ impl App {
             Cmd::Input(InputEvent::MouseMove(x, y)) => self.on_mouse_move((x, y)),
             Cmd::Input(InputEvent::MouseUp(x, y)) => self.on_mouse_up((x, y)),
             Cmd::Input(InputEvent::Hover(x, y)) => self.on_hover((x, y)),
+            Cmd::Input(InputEvent::CloseRequest(h)) => {
+                let id = Win(h).id();
+                if self.wm.is_managed(id) {
+                    debug!("animated close of {:?} (title-bar X / Alt+F4)", Win(h));
+                    self.handle(Effects { close: Some(id), ..Default::default() });
+                } else {
+                    win::close_window(Win(h));
+                }
+            }
             Cmd::Quit => self.exit = true,
             Cmd::SimDragStart(i) => {
                 if let Some(w) = self.test_window(i) {
@@ -1028,7 +1041,24 @@ impl App {
         (gi.flags & busy).0 == 0
     }
 
+    /// Tell the input hook whether the cursor is over a managed window's close button.
+    fn track_close_button(&self, x: i32, y: i32) {
+        if !self.cfg.animate_system_close {
+            return;
+        }
+        let hot = self.hover_target(x, y).filter(|w| {
+            // Caption buttons live in the top-right corner: only ask the window there.
+            let f = w.frame_rect();
+            y < f.y + 80 && x > f.right() - 320 && win::is_close_button(*w, x, y)
+        });
+        if let Some(w) = hot {
+            debug!("close button of {:?} under the cursor", w);
+        }
+        input::set_close_hot(hot.map(|w| (w.0, x, y)));
+    }
+
     fn on_hover(&mut self, (x, y): (i32, i32)) {
+        self.track_close_button(x, y);
         if !self.cfg.follow_mouse || self.drag.is_some() {
             return;
         }
@@ -1130,6 +1160,9 @@ impl App {
             }
         }
         self.update_borders();
+        if self.keys {
+            input::set_managed(self.wm.windows.keys().map(|id| *id as isize).collect());
+        }
     }
 
     fn win_monitor(&self, w: Win) -> Option<usize> {
@@ -1310,6 +1343,12 @@ fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'stati
                     match r {
                         Ok(()) => info!("snapshot {}", rest.trim()),
                         Err(e) => warn!("{e:#}"),
+                    }
+                }
+                "closereq" if a.len() == 1 => {
+                    info!("script: {item}");
+                    if let Some(w) = find_test_window(a[0] as usize) {
+                        send(Cmd::Input(InputEvent::CloseRequest(w.0)));
                     }
                 }
                 "spawnwin" => {

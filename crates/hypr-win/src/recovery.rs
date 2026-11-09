@@ -108,6 +108,7 @@ fn restore_decorations() {
     for w in set.into_iter().flatten().filter(|w| w.exists()) {
         crate::win::set_border_color(w, crate::win::BorderColor::Default);
         crate::win::set_corner_preference(w, 0);
+        crate::win::set_transitions_disabled(w, false);
     }
 }
 
