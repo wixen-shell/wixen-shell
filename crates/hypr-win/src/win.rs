@@ -151,6 +151,26 @@ impl Win {
         !self.is_minimized() && self.is_app_window()
     }
 
+    /// A dialog of another window (properties, "save as", installer steps...): owned, with a
+    /// title bar. hyprwin floats it above the tiles, on its owner's workspace.
+    pub fn is_dialog(self) -> bool {
+        if !self.is_visible() || self.is_minimized() || self.is_cloaked() || self.owner().is_none() {
+            return false;
+        }
+        if self.pid() == unsafe { GetCurrentProcessId() } {
+            return false;
+        }
+        let ex = self.ex_style();
+        if ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) {
+            return false;
+        }
+        let st = self.style();
+        if st.contains(WS_CHILD) || !st.contains(WS_CAPTION) || self.title().is_empty() {
+            return false;
+        }
+        !is_shell_class(&self.class())
+    }
+
     /// A normal application window, minimized or not (what a taskbar would list).
     pub fn is_app_window(self) -> bool {
         if !self.is_visible() || self.is_cloaked() || self.owner().is_some() {

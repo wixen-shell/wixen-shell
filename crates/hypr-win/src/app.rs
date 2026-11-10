@@ -336,7 +336,7 @@ impl App {
     fn should_manage(&self, w: Win) -> bool {
         !self.overlays.contains(&w)
             && !self.closing.contains(&w)
-            && w.is_manageable()
+            && (w.is_manageable() || w.is_dialog())
             // Test windows belong to test runs only (never to the real session).
             && (self.only_test == (w.class() == TEST_CLASS))
     }
@@ -1004,11 +1004,22 @@ impl App {
         if place == AddPlace::Focused && target_mon != self.wm.focused_monitor {
             place = AddPlace::Channel { monitor: target_mon, index: None };
         }
+        // A dialog floats, on its owner's workspace (it goes with it).
+        let dialog = w.owner().is_some();
+        if dialog {
+            floating = true;
+            let owner_ws = w.owner().and_then(|o| self.wm.windows.get(&o.id())).map(|s| s.ws);
+            if let Some((ws, m)) = owner_ws.and_then(|ws| Some((ws, self.wm.workspaces.get(&ws)?.monitor))) {
+                place = AddPlace::Ws(ws);
+                target_mon = m;
+            }
+        }
         let mut ws_index = None;
         for e in &effects {
             match e {
                 RuleEffect::Float | RuleEffect::Pin => floating = true,
-                RuleEffect::Tile => floating = false,
+                // (A dialog is never tiled.)
+                RuleEffect::Tile => floating = dialog,
                 RuleEffect::Monitor(m) if *m < self.mons.len() => target_mon = *m,
                 RuleEffect::Workspace { n, silent: s } => {
                     ws_index = Some(*n);
