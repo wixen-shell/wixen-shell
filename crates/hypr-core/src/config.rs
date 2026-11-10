@@ -86,6 +86,8 @@ pub enum RuleEffect {
     Center,
     Fullscreen,
     Maximize,
+    /// Floating, shown on every workspace of its monitor.
+    Pin,
 }
 
 #[derive(Clone, Debug)]
@@ -124,8 +126,8 @@ impl WindowRule {
 }
 
 /// Modules the top bar can show.
-pub const BAR_MODULES: [&str; 10] =
-    ["workspaces", "title", "clock", "cpu", "ram", "disks", "date", "network", "volume", "notifications"];
+pub const BAR_MODULES: [&str; 11] =
+    ["workspaces", "minimized", "title", "clock", "cpu", "ram", "disks", "date", "network", "volume", "notifications"];
 
 /// The top bar (`bar { ... }`). Colours are 0xRRGGBB.
 #[derive(Clone, Debug, PartialEq)]
@@ -164,7 +166,7 @@ impl Default for BarConfig {
             date_format: "ddd d MMM".into(),
             modules_left: s(&["workspaces", "title"]),
             modules_center: s(&["clock", "date"]),
-            modules_right: s(&["cpu", "ram", "disks", "network", "volume", "notifications"]),
+            modules_right: s(&["minimized", "cpu", "ram", "disks", "network", "volume", "notifications"]),
         }
     }
 }
@@ -855,6 +857,7 @@ impl Parser<'_> {
             Some("center") => RuleEffect::Center,
             Some("fullscreen") => RuleEffect::Fullscreen,
             Some("maximize") => RuleEffect::Maximize,
+            Some("pin") => RuleEffect::Pin,
             Some("workspace") => match w.get(1).and_then(|n| n.parse::<i32>().ok()).filter(|n| *n >= 1) {
                 Some(n) => RuleEffect::Workspace { n, silent: w.get(2) == Some(&"silent") },
                 None => return bad(self),

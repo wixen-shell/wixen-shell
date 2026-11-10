@@ -44,6 +44,9 @@ pub struct WindowState {
     pub floating: bool,
     pub float_rect: Rect,
     pub minimized: bool,
+    /// `pin`: a floating window shown on every workspace of its monitor (it follows the
+    /// monitor's active workspace).
+    pub pinned: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -388,7 +391,7 @@ impl Wm {
                 }
             }
         };
-        self.windows.insert(w, WindowState { ws, floating, float_rect: rect, minimized: false });
+        self.windows.insert(w, WindowState { ws, floating, float_rect: rect, minimized: false, pinned: false });
         self.attach(w);
         true
     }
@@ -473,8 +476,48 @@ impl Wm {
         slides.push((m, (pos(ws) - pos(old)).signum()));
         self.monitors[m].active_ws = ws;
         self.prev_ws = Some(old);
+        // Pinned windows of this monitor come along to the workspace now shown.
+        let pinned: Vec<WinId> = self
+            .windows
+            .iter()
+            .filter(|(_, s)| s.pinned && s.ws != ws && self.workspaces.get(&s.ws).is_some_and(|x| x.monitor == m))
+            .map(|(w, _)| *w)
+            .collect();
+        for w in pinned {
+            let from = self.windows[&w].ws;
+            self.move_window_to_ws(w, ws);
+            self.gc_ws(from);
+        }
         self.gc_ws(old);
         true
+    }
+
+    /// `pin`: show the focused window on every workspace of its monitor (it becomes floating),
+    /// or stop. Returns whether it is pinned now.
+    pub fn toggle_pin(&mut self, w: WinId) -> Option<bool> {
+        let st = self.windows.get(&w)?.clone();
+        if !st.floating {
+            let last = self.last_rects.get(&w).copied();
+            self.detach(w);
+            let s = self.windows.get_mut(&w).unwrap();
+            s.floating = true;
+            if let Some(r) = last {
+                s.float_rect = r.scale_center(0.85);
+            }
+            self.attach(w);
+        }
+        let s = self.windows.get_mut(&w).unwrap();
+        s.pinned = !st.pinned;
+        let pinned = s.pinned;
+        // Not on the shown workspace (moved silently...): bring it there.
+        let shown = self.workspaces.get(&st.ws).map(|x| self.monitors[x.monitor].active_ws);
+        if pinned {
+            if let Some(active) = shown.filter(|a| *a != st.ws) {
+                self.move_window_to_ws(w, active);
+                self.gc_ws(st.ws);
+            }
+        }
+        Some(pinned)
     }
 
     /// Resolve a target on the focused monitor's channel.
@@ -661,6 +704,8 @@ impl Wm {
                 self.detach(w);
                 let st = self.windows.get_mut(&w).unwrap();
                 st.floating = !st.floating;
+                // Only a floating window can be pinned.
+                st.pinned &= st.floating;
                 if st.floating {
                     if let Some(r) = last {
                         st.float_rect = r.scale_center(0.85);
@@ -723,6 +768,12 @@ impl Wm {
                 fx.focus = Some(order[((next % n + n) % n) as usize]);
             }
             // Handled by the platform layer (a window of its own).
+            Action::Pin => {
+                let Some(w) = focused else { return fx };
+                self.toggle_pin(w);
+                fx.relayout = true;
+                fx.focus = Some(w);
+            }
             Action::Launcher(_) | Action::ToggleTaskbar => {}
         }
         fx
@@ -983,6 +1034,40 @@ mod tests {
         d(&mut wm, "workspace", "1");
         assert!(!wm.workspaces.contains_key(&3));
         assert_eq!(wm.focused, Some(1));
+    }
+
+    #[test]
+    fn pinned_window_follows_the_monitor_workspace() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(2, false, Rect::default(), AddPlace::Focused);
+        wm.on_focus(2);
+        wm.placements();
+        // Pinning a tiled window floats it.
+        d(&mut wm, "pin", "");
+        assert!(wm.windows[&2].floating && wm.windows[&2].pinned);
+        let first = wm.current_ws();
+        // Window 1 is left alone on workspace 1; switch to workspace 2: 2 comes along.
+        d(&mut wm, "workspace", "2");
+        assert_ne!(wm.current_ws(), first);
+        assert_eq!(wm.windows[&2].ws, wm.current_ws());
+        assert_eq!(wm.windows[&1].ws, first);
+        let p = wm.placements();
+        assert!(vis(&p, 2).is_some());
+        assert_eq!(vis(&p, 1), None);
+        // The other monitor's workspaces do not take it.
+        let other = wm.monitors[1].active_ws;
+        d(&mut wm, "focusmonitor", "1");
+        assert_ne!(wm.windows[&2].ws, other);
+        // Tiling it again unpins it.
+        wm.on_focus(2);
+        d(&mut wm, "togglefloating", "");
+        assert!(!wm.windows[&2].pinned);
+        // Unpinned, it stays behind.
+        let here = wm.windows[&2].ws;
+        d(&mut wm, "focusmonitor", "0");
+        d(&mut wm, "workspace", "1");
+        assert_eq!(wm.windows[&2].ws, here);
     }
 
     #[test]

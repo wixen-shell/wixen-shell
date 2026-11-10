@@ -16,7 +16,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_FORMAT_FLAGS};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U};
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_DRAW_TEXT_OPTIONS_CLIP,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
 };
@@ -46,6 +47,10 @@ pub struct BarState {
     pub focused: bool,
     /// A window is in real fullscreen on this monitor: hide the bar.
     pub fullscreen: bool,
+    /// The main monitor (the only one with the network / volume / notifications modules).
+    pub primary: bool,
+    /// Minimized windows of the shown workspace: (window id, executable path for the icon).
+    pub minimized: Vec<(u64, String)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +59,10 @@ pub enum BarEvent {
     Workspace { monitor: usize, index: i32 },
     /// Wheel on the bar of a monitor: +1 next, -1 previous.
     Scroll { monitor: usize, delta: i32 },
+    /// Click on a minimized window's icon: restore it.
+    Restore(u64),
+    /// Middle click on it: close it.
+    Close(u64),
 }
 
 const WM_APPBAR: u32 = WM_APP + 60;
@@ -68,6 +77,8 @@ enum Hit {
     Workspace(i32),
     /// A module (`volume`, `network`...).
     Module(&'static str),
+    /// A minimized window's icon.
+    Window(u64),
 }
 
 struct Bar {
@@ -78,6 +89,8 @@ struct Bar {
     /// Clickable areas: (x0, x1, what).
     hits: Vec<(f32, f32, Hit)>,
     hidden: bool,
+    /// Window icons for this bar's render target (by executable path).
+    icons: HashMap<String, Option<ID2D1Bitmap>>,
 }
 
 struct Shared {
@@ -169,7 +182,13 @@ enum Item {
     Glyph { front: char, back: Option<char>, color: u32 },
     /// Start of a clickable module (zero width).
     Mark(&'static str),
+    /// A minimized window: its application icon (executable path), clickable.
+    WinIcon(u64, String),
 }
+
+/// Size of a minimized window's icon in the bar.
+const WIN_ICON: f32 = 18.0;
+const WIN_ICON_GAP: f32 = 8.0;
 
 /// Segoe Fluent Icons.
 mod glyph {
@@ -220,6 +239,18 @@ fn module_items(name: &str, st: &BarState, sh: &Shared) -> Vec<Item> {
             Item::Space(6.0),
             Item::Meter(sh.stats.ram),
         ],
+        // System modules: on the main monitor only.
+        "volume" | "network" | "notifications" if !st.primary => vec![],
+        "minimized" => {
+            let mut v = Vec::new();
+            for (i, (id, path)) in st.minimized.iter().enumerate() {
+                if i > 0 {
+                    v.push(Item::Space(WIN_ICON_GAP));
+                }
+                v.push(Item::WinIcon(*id, path.clone()));
+            }
+            v
+        }
         "volume" => {
             let mut v = Vec::new();
             match sh.volume {
@@ -315,6 +346,7 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
             Item::Text(s, b, _) => text_width(sh, s, *b),
             Item::Glyph { front, back, .. } => glyph_metrics(sh, *front).0.max(back.map(|b| glyph_metrics(sh, b).0).unwrap_or(0.0)),
             Item::Mark(_) => 0.0,
+            Item::WinIcon(..) => WIN_ICON,
             Item::Pills(p) => {
                 p.iter().map(|(a, _)| if *a { PILL_ACTIVE } else { DOT }).sum::<f32>()
                     + PILL_GAP * (p.len().saturating_sub(1)) as f32
@@ -325,8 +357,34 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
         .sum()
 }
 
-/// Draw `items` from `x`; returns the clickable areas (pills, modules).
-unsafe fn draw_items(rt: &ID2D1RenderTarget, sh: &Shared, items: &[Item], mut x: f32, h: f32) -> Vec<(f32, f32, Hit)> {
+/// Icon of an executable as a bitmap of this render target (cached).
+unsafe fn win_icon(rt: &ID2D1RenderTarget, icons: &mut HashMap<String, Option<ID2D1Bitmap>>, path: &str) -> Option<ID2D1Bitmap> {
+    use windows::Win32::Graphics::Direct2D::Common::D2D1_ALPHA_MODE_PREMULTIPLIED;
+    use windows::Win32::Graphics::Direct2D::D2D1_BITMAP_PROPERTIES;
+    if let Some(b) = icons.get(path) {
+        return b.clone();
+    }
+    let bmp = crate::launcher::icon(path, WIN_ICON as u32).and_then(|ic| {
+        let props = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        rt.CreateBitmap(D2D_SIZE_U { width: ic.size, height: ic.size }, Some(ic.bgra.as_ptr() as *const _), ic.size * 4, &props).ok()
+    });
+    icons.insert(path.to_string(), bmp.clone());
+    bmp
+}
+
+/// Draw `items` from `x`; returns the clickable areas (pills, modules, window icons).
+unsafe fn draw_items(
+    rt: &ID2D1RenderTarget,
+    sh: &Shared,
+    items: &[Item],
+    mut x: f32,
+    h: f32,
+    icons: &mut HashMap<String, Option<ID2D1Bitmap>>,
+) -> Vec<(f32, f32, Hit)> {
     let c = &sh.cfg;
     let mut hits = Vec::new();
     // Module being drawn: (name, start x).
@@ -340,6 +398,20 @@ unsafe fn draw_items(rt: &ID2D1RenderTarget, sh: &Shared, items: &[Item], mut x:
     let brush = |rgb: u32, a: f32| rt.CreateSolidColorBrush(&color(rgb, a), None).ok();
     for it in items {
         match it {
+            Item::WinIcon(id, path) => {
+                let top = ((h - WIN_ICON) / 2.0).round();
+                let r = D2D_RECT_F { left: x.round(), top, right: x.round() + WIN_ICON, bottom: top + WIN_ICON };
+                match (!path.is_empty()).then(|| win_icon(rt, icons, path)).flatten() {
+                    Some(b) => rt.DrawBitmap(&b, Some(&r), 0.9, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None),
+                    None => {
+                        if let Some(br) = brush(c.dim, 0.8) {
+                            rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: 4.0, radiusY: 4.0 }, &br);
+                        }
+                    }
+                }
+                hits.push((x - WIN_ICON_GAP / 2.0, x + WIN_ICON + WIN_ICON_GAP / 2.0, Hit::Window(*id)));
+                x += WIN_ICON;
+            }
             Item::Mark(name) => {
                 close(&mut module, x - MODULE_GAP, &mut hits);
                 // "" = a module that is not clickable.
@@ -440,6 +512,8 @@ unsafe fn paint(h: HWND) {
                     presentOptions: D2D1_PRESENT_OPTIONS_NONE,
                 };
                 bar.target = sh.d2d.CreateHwndRenderTarget(&props, &hprops).ok();
+                // Bitmaps belong to the previous target.
+                bar.icons.clear();
             }
             let Some(target) = bar.target.clone() else { return };
             let rt: ID2D1RenderTarget = target.clone().into();
@@ -465,11 +539,12 @@ unsafe fn paint(h: HWND) {
             let left = build(&sh.cfg.modules_left);
             let center = build(&sh.cfg.modules_center);
             let right = build(&sh.cfg.modules_right);
-            let mut hits = draw_items(&rt, sh, &left, pad, hgt);
+            let icons = &mut bar.icons;
+            let mut hits = draw_items(&rt, sh, &left, pad, hgt, icons);
             let cw = items_width(sh, &center);
-            hits.extend(draw_items(&rt, sh, &center, ((wdt - cw) / 2.0).max(pad), hgt));
+            hits.extend(draw_items(&rt, sh, &center, ((wdt - cw) / 2.0).max(pad), hgt, icons));
             let rw = items_width(sh, &right);
-            hits.extend(draw_items(&rt, sh, &right, (wdt - pad - rw).max(pad), hgt));
+            hits.extend(draw_items(&rt, sh, &right, (wdt - pad - rw).max(pad), hgt, icons));
             bar.hits = hits;
             if rt.EndDraw(None, None).is_err() {
                 // Device lost: recreated at the next paint.
@@ -657,6 +732,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             match hit {
                 Some((monitor, Hit::Workspace(index), _)) if msg == WM_LBUTTONUP => push(BarEvent::Workspace { monitor, index }),
+                Some((_, Hit::Window(id), _)) if msg == WM_LBUTTONUP => push(BarEvent::Restore(id)),
+                Some((_, Hit::Window(id), _)) if msg == WM_MBUTTONUP => push(BarEvent::Close(id)),
                 Some((_, Hit::Module(_), span)) if msg == WM_LBUTTONUP && panel.is_some() => {
                     toggle_panel_under(h, panel.unwrap(), span)
                 }
@@ -962,7 +1039,15 @@ impl Bars {
                 BARS.with(|b| {
                     b.borrow_mut().insert(
                         h.0 as isize,
-                        Bar { monitor: i, rect: r, state: BarState::default(), target: None, hits: Vec::new(), hidden: false },
+                        Bar {
+                            monitor: i,
+                            rect: r,
+                            state: BarState::default(),
+                            target: None,
+                            hits: Vec::new(),
+                            hidden: false,
+                            icons: HashMap::new(),
+                        },
                     )
                 });
                 let got = set_appbar_pos(h, r);

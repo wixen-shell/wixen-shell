@@ -462,6 +462,7 @@ impl App {
             "floating": s.floating,
             "fullscreen": fullscreen,
             "minimized": s.minimized,
+            "pinned": s.pinned,
             "hidden": !self.wm.is_ws_visible(s.ws),
             "at": [r.x, r.y],
             "size": [r.w, r.h],
@@ -995,7 +996,7 @@ impl App {
         let mut ws_index = None;
         for e in &effects {
             match e {
-                RuleEffect::Float => floating = true,
+                RuleEffect::Float | RuleEffect::Pin => floating = true,
                 RuleEffect::Tile => floating = false,
                 RuleEffect::Monitor(m) if *m < self.mons.len() => target_mon = *m,
                 RuleEffect::Workspace { n, silent: s } => {
@@ -1033,6 +1034,9 @@ impl App {
             if let Some(mode) = fullscreen {
                 self.wm.on_focus(w.id());
                 self.wm.dispatch(&Action::Fullscreen(mode));
+            }
+            if effects.contains(&RuleEffect::Pin) {
+                self.wm.toggle_pin(w.id());
             }
         }
         added
@@ -1101,6 +1105,20 @@ impl App {
                 let (m, a) = match e {
                     bar::BarEvent::Workspace { monitor, index } => (monitor, Action::Workspace(WsTarget::Id(index))),
                     bar::BarEvent::Scroll { monitor, delta } => (monitor, Action::Workspace(WsTarget::Relative(delta))),
+                    bar::BarEvent::Restore(id) => {
+                        // Restoring makes Windows report the end of the minimize (and the
+                        // foreground), which brings it back into the layout.
+                        if self.wm.is_managed(id) {
+                            self.handle(Effects { focus: Some(id), ..Default::default() });
+                        } else {
+                            win::focus_window(Win::from_id(id));
+                        }
+                        continue;
+                    }
+                    bar::BarEvent::Close(id) => {
+                        win::close_window(Win::from_id(id));
+                        continue;
+                    }
                 };
                 if m < self.wm.monitors.len() {
                     self.wm.focused_monitor = m;
@@ -1877,6 +1895,14 @@ impl App {
     }
 
     fn bar_states(&self) -> Vec<bar::BarState> {
+        // Minimized windows hyprwin does not manage (minimized before it started): on the main
+        // monitor's bar, whatever its workspace.
+        let unmanaged: Vec<(u64, String)> = win::enum_windows()
+            .into_iter()
+            .filter(|w| !self.only_test && !self.wm.is_managed(w.id()) && w.is_minimized() && w.is_app_window())
+            .map(|w| (w.id(), w.exe_path()))
+            .collect();
+        let primary = self.mons.iter().position(|m| m.primary).unwrap_or(0);
         self.wm
             .monitors
             .iter()
@@ -1898,6 +1924,22 @@ impl App {
                     title,
                     focused: self.wm.focused_monitor == i,
                     fullscreen: ws.and_then(|w| w.fullscreen).is_some_and(|(_, mode)| mode == FullscreenMode::Full),
+                    primary: i == primary,
+                    minimized: {
+                        // The shown workspace's minimized windows, in a stable order.
+                        let mut v: Vec<(u64, String)> = self
+                            .wm
+                            .windows
+                            .iter()
+                            .filter(|(_, s)| s.minimized && s.ws == m.active_ws)
+                            .map(|(id, _)| (*id, Win::from_id(*id).exe_path()))
+                            .collect();
+                        v.sort_by_key(|x| x.0);
+                        if i == primary {
+                            v.extend(unmanaged.iter().cloned());
+                        }
+                        v
+                    },
                 }
             })
             .collect()

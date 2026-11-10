@@ -44,6 +44,8 @@ pub enum Action {
     Launcher(String),
     /// Show Windows' hidden taskbar for a moment (`hyprwin:hide_taskbar`), or hide it again.
     ToggleTaskbar,
+    /// Show the focused (floating) window on every workspace of its monitor, or stop.
+    Pin,
 }
 
 fn parse_ws(arg: &str) -> Result<WsTarget, String> {
@@ -116,6 +118,7 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         "cyclenext" => Action::CycleNext { prev: arg == "prev" },
         "launcher" => Action::Launcher(arg.to_string()),
         "toggletaskbar" => Action::ToggleTaskbar,
+        "pin" => Action::Pin,
         other => return Err(format!("unknown dispatcher '{other}'")),
     })
 }

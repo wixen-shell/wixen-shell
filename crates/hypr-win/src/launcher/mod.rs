@@ -45,6 +45,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::Vector2;
 
 pub use apps::refresh as refresh_apps;
+/// Icons of shell items (also for the bar's minimized windows).
+pub(crate) use apps::icon;
 use items::{Do, IconSrc, Item, WinInfo};
 
 /// What the app needs to open the launcher.
