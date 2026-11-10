@@ -202,8 +202,9 @@ unsafe fn dwm_set<T>(h: HWND, attr: i32, v: &T) {
     let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(attr), v as *const T as *const c_void, std::mem::size_of::<T>() as u32);
 }
 
-/// Acrylic backdrop, rounded corners, dark title colours, a subtle border.
-unsafe fn style_window(h: HWND, bar: &BarConfig, blur: bool) {
+/// Acrylic backdrop, rounded corners, dark title colours, a subtle border (also used by the
+/// bar's panels).
+pub(crate) unsafe fn style_window(h: HWND, bar: &BarConfig, blur: bool) {
     const DWMWA_USE_IMMERSIVE_DARK_MODE: i32 = 20;
     const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
     const DWMWA_BORDER_COLOR: i32 = 34;

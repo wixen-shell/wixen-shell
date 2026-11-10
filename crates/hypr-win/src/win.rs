@@ -148,7 +148,12 @@ impl Win {
 
     /// Heuristic: is this a normal application window a tiling WM should manage?
     pub fn is_manageable(self) -> bool {
-        if !self.is_visible() || self.is_minimized() || self.is_cloaked() || self.owner().is_some() {
+        !self.is_minimized() && self.is_app_window()
+    }
+
+    /// A normal application window, minimized or not (what a taskbar would list).
+    pub fn is_app_window(self) -> bool {
+        if !self.is_visible() || self.is_cloaked() || self.owner().is_some() {
             return false;
         }
         if self.pid() == unsafe { GetCurrentProcessId() } && !self.class().starts_with("HyprwinTest") {

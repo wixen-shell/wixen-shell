@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod audio;
 mod autostart;
 mod bar;
 mod capture;
@@ -13,7 +14,9 @@ mod input;
 mod ipc;
 mod launcher;
 mod monitor;
+mod net;
 mod notify;
+mod panel;
 mod proto;
 mod recovery;
 mod stats;

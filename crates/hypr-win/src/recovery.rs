@@ -189,6 +189,7 @@ pub fn restore_all() {
     crate::bar::remove_all_appbars();
     restore_tabs();
     crate::taskbar::restore_where_window_open();
+    crate::taskbar::restore_taskbars();
     restore_snap();
     restore_focus_tracking();
     restore_decorations();

@@ -168,7 +168,8 @@ fn window_items(ws: &[WinInfo]) -> Vec<Item> {
         .map(|w| {
             let exe = w.exe_path.rsplit('\\').next().unwrap_or("").to_string();
             let icon = if w.exe_path.is_empty() { IconSrc::Glyph(glyph::WINDOW) } else { IconSrc::Shell(w.exe_path.clone()) };
-            let sub = if w.minimized { format!("Fenêtre · {exe} · réduite") } else { format!("Fenêtre · {exe}") };
+            // (Windows minimized before hyprwin started already say so in their badge.)
+            let sub = if w.minimized && w.place != "Réduite" { format!("Fenêtre · {exe} · réduite") } else { format!("Fenêtre · {exe}") };
             let mut it = Item::new(format!("win:{}", exe.to_lowercase()), w.title.clone(), sub, icon, Do::Window(w.id));
             it.badge = w.place.clone();
             it

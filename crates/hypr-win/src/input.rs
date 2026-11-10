@@ -32,6 +32,8 @@ pub enum InputEvent {
     Hover(i32, i32),
     /// The title-bar X was clicked or Alt+F4 pressed on a managed window (animated close).
     CloseRequest(isize),
+    /// A volume key (up / down / mute) was pressed: the bar shows the new level.
+    VolumeKey,
 }
 
 type Sink = Box<dyn Fn(InputEvent) + Send + Sync>;
@@ -207,6 +209,10 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
 
     if down {
         cancel_win_tap();
+        // VK_VOLUME_MUTE / DOWN / UP: Windows handles them, the bar shows the new level.
+        if (0xAD..=0xAF).contains(&vk) {
+            emit(InputEvent::VolumeKey);
+        }
         let mods = current_mods();
         // Alt+F4 on a managed window: animated close instead of the app closing at once.
         const VK_F4: u32 = 0x73;

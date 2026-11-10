@@ -42,6 +42,8 @@ pub enum Action {
     CycleNext { prev: bool },
     /// Open (or close) the launcher, with this text already typed (`launcher`, `launcher =`...).
     Launcher(String),
+    /// Show Windows' hidden taskbar for a moment (`hyprwin:hide_taskbar`), or hide it again.
+    ToggleTaskbar,
 }
 
 fn parse_ws(arg: &str) -> Result<WsTarget, String> {
@@ -113,6 +115,7 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         }),
         "cyclenext" => Action::CycleNext { prev: arg == "prev" },
         "launcher" => Action::Launcher(arg.to_string()),
+        "toggletaskbar" => Action::ToggleTaskbar,
         other => return Err(format!("unknown dispatcher '{other}'")),
     })
 }

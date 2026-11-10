@@ -385,10 +385,30 @@ impl App {
             recovery::restore_tabs();
         }
         if !self.only_test {
-            if cfg.taskbar_where_window_open {
-                taskbar::enable_where_window_open();
+            if cfg.hide_taskbar {
+                // As little taskbar as possible: one, on the main monitor (taskbar_where_window_open
+                // does not apply), auto-hidden, and hidden outright.
+                taskbar::single_taskbar();
+                taskbar::hide_taskbars();
+                if taskbar::is_on_top() {
+                    let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
+                    notify::show(
+                        &[
+                            "hyprwin: la barre des tâches Windows est en haut, où Windows refuse le masquage automatique".into(),
+                            "(sa place reste réservée). Mettez-la en bas : Paramètres > Personnalisation > Barre des tâches.".into(),
+                        ],
+                        notify::Kind::Error,
+                        area,
+                        10,
+                    );
+                }
             } else {
-                taskbar::restore_where_window_open();
+                if cfg.taskbar_where_window_open {
+                    taskbar::enable_where_window_open();
+                } else {
+                    taskbar::restore_where_window_open();
+                }
+                taskbar::restore_taskbars();
             }
             if cfg.follow_mouse && cfg.disable_windows_focus_tracking {
                 recovery::disable_focus_tracking();
@@ -535,12 +555,22 @@ impl App {
         let m = self.wm.focused_monitor.min(self.mons.len().saturating_sub(1));
         let Some(mon) = self.mons.get(m) else { return };
         let several = self.mons.len() > 1;
-        // Most recently used first (z-order).
+        // Most recently used first (z-order). Also the windows minimized before hyprwin started,
+        // which it does not manage until they are restored: with the taskbar hidden, the
+        // launcher is the way back to them.
         let windows = win::enum_windows()
             .into_iter()
-            .filter(|w| self.wm.is_managed(w.id()))
             .filter_map(|w| {
-                let s = self.wm.windows.get(&w.id())?;
+                let Some(s) = self.wm.windows.get(&w.id()) else {
+                    let unmanaged_minimized = w.is_minimized() && w.is_app_window() && !self.only_test;
+                    return unmanaged_minimized.then(|| launcher::items::WinInfo {
+                        id: w.id(),
+                        title: w.title(),
+                        exe_path: w.exe_path(),
+                        place: "Réduite".into(),
+                        minimized: true,
+                    });
+                };
                 let (mi, idx, _) = self.wm.ws_position(s.ws)?;
                 let place = if several { format!("Écran {} · Espace {idx}", mi + 1) } else { format!("Espace {idx}") };
                 Some(launcher::items::WinInfo { id: w.id(), title: w.title(), exe_path: w.exe_path(), place, minimized: s.minimized })
@@ -1188,6 +1218,7 @@ impl App {
                     win::close_window(Win(h));
                 }
             }
+            Cmd::Input(InputEvent::VolumeKey) => bar::refresh_soon(),
             Cmd::Quit => self.exit = true,
             Cmd::Ipc(r) => {
                 let answer = self.ipc_answer(&r.text);
@@ -1225,6 +1256,10 @@ impl App {
             self.open_launcher(text);
             return;
         }
+        if a == Action::ToggleTaskbar {
+            taskbar::toggle_peek();
+            return;
+        }
         let mut fx = Effects::default();
         if let Some((x, y)) = at {
             fx.merge(self.wm.focus_monitor_at(x, y));
@@ -1253,6 +1288,16 @@ impl App {
     fn on_event_inner(&mut self, ev: u32, w: Win) {
         let id = w.id();
         let managed = self.wm.is_managed(id);
+        // hyprwin:hide_taskbar: Explorer shows its taskbar again now and then.
+        if self.cfg.hide_taskbar && !managed && !self.only_test {
+            if ev == EVENT_OBJECT_SHOW && taskbar::is_taskbar_class(&w.class()) {
+                taskbar::on_taskbar_shown(w.hwnd());
+                return;
+            }
+            if ev == EVENT_SYSTEM_FOREGROUND {
+                taskbar::on_foreground(&w.class());
+            }
+        }
         match ev {
             EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED => {
                 if !managed && self.should_manage(w) && self.manage(w, AddPlace::Focused) {

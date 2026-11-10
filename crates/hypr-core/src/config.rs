@@ -124,7 +124,8 @@ impl WindowRule {
 }
 
 /// Modules the top bar can show.
-pub const BAR_MODULES: [&str; 7] = ["workspaces", "title", "clock", "cpu", "ram", "disks", "date"];
+pub const BAR_MODULES: [&str; 10] =
+    ["workspaces", "title", "clock", "cpu", "ram", "disks", "date", "network", "volume", "notifications"];
 
 /// The top bar (`bar { ... }`). Colours are 0xRRGGBB.
 #[derive(Clone, Debug, PartialEq)]
@@ -163,7 +164,7 @@ impl Default for BarConfig {
             date_format: "ddd d MMM".into(),
             modules_left: s(&["workspaces", "title"]),
             modules_center: s(&["clock", "date"]),
-            modules_right: s(&["cpu", "ram", "disks"]),
+            modules_right: s(&["cpu", "ram", "disks", "network", "volume", "notifications"]),
         }
     }
 }
@@ -223,6 +224,8 @@ pub struct Config {
     /// `hyprwin:taskbar_where_window_open`: set Windows' "show taskbar apps on the taskbar where
     /// the window is open" while hyprwin runs (one taskbar per monitor).
     pub taskbar_where_window_open: bool,
+    /// `hyprwin:hide_taskbar`: hide Windows' taskbar while hyprwin runs (`toggletaskbar` shows it).
+    pub hide_taskbar: bool,
     /// Top bar (`bar { ... }`).
     pub bar: BarConfig,
     /// Launcher (`launcher { ... }`).
@@ -269,6 +272,7 @@ impl Default for Config {
             focus_on_activate: false,
             taskbar_per_workspace: true,
             taskbar_where_window_open: true,
+            hide_taskbar: false,
             bar: BarConfig::default(),
             launcher: LauncherConfig::default(),
             binds: Vec::new(),
@@ -606,6 +610,7 @@ impl Parser<'_> {
             "misc:focus_on_activate" => self.cfg.focus_on_activate = boolean!(),
             "hyprwin:taskbar_per_workspace" => self.cfg.taskbar_per_workspace = boolean!(),
             "hyprwin:taskbar_where_window_open" => self.cfg.taskbar_where_window_open = boolean!(),
+            "hyprwin:hide_taskbar" => self.cfg.hide_taskbar = boolean!(),
             "bar:enabled" => self.cfg.bar.enabled = boolean!(),
             "bar:height" => self.cfg.bar.height = int!().clamp(16, 120),
             "bar:font" => self.cfg.bar.font = v.trim().to_string(),

@@ -36,7 +36,13 @@ cargo build --release
   Default: [`config/hyprwin.conf`](config/hyprwin.conf).
 - Log: `%APPDATA%\hyprwin\hyprwin.log` (debug level, recreated at each start).
 - Top bar on each monitor (`bar { ... }` in the config): workspaces (click / scroll), focused window
-  title, clock, date, CPU, RAM and disk usage.
+  title, clock, date, CPU, RAM and disk usage, network (Ethernet / Wi-Fi / VPN), volume and
+  notifications. Network and volume open hyprwin panels under the icon (connection details;
+  volume slider, mute, output device); notifications opens Windows' notification centre.
+- `hyprwin:hide_taskbar = true`: Windows' taskbar is reduced to one (main monitor), auto-hidden
+  and hidden while hyprwin runs (`toggletaskbar`, Win+B, shows it for a moment). Keep it at the
+  bottom: at the top Windows refuses auto-hide. Windows minimized before hyprwin started are
+  listed in the launcher ("Réduite").
 - Launcher (`Win` alone or `Win+Space`, `launcher { ... }` in the config): installed applications (Start menu and
   Store), open windows (with their workspace), hyprwin commands, system actions, custom entries.
   Fuzzy search (`vsc` → Visual Studio Code), ranked by use. Prefixes: `=` calculator, `>` command

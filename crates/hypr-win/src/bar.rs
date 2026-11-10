@@ -61,13 +61,22 @@ const TIMER_TICK: usize = 1;
 const ABN_POSCHANGED: u32 = 1;
 const ABN_FULLSCREENAPP: u32 = 2;
 
+/// What a click on the bar lands on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hit {
+    /// N-th workspace pill (1-based).
+    Workspace(i32),
+    /// A module (`volume`, `network`...).
+    Module(&'static str),
+}
+
 struct Bar {
     monitor: usize,
     rect: Rect,
     state: BarState,
     target: Option<ID2D1HwndRenderTarget>,
-    /// Clickable workspace pills: (x0, x1, index).
-    hits: Vec<(f32, f32, i32)>,
+    /// Clickable areas: (x0, x1, what).
+    hits: Vec<(f32, f32, Hit)>,
     hidden: bool,
 }
 
@@ -78,6 +87,10 @@ struct Shared {
     d2d: ID2D1Factory,
     normal: IDWriteTextFormat,
     bold: IDWriteTextFormat,
+    /// Segoe Fluent Icons, for the system modules.
+    glyph: Option<IDWriteTextFormat>,
+    /// Master volume (level, muted), sampled with the other stats.
+    volume: Option<(f32, bool)>,
     dw: IDWriteFactory,
     /// Line top -> visual centre of the text, per format (see `center_offset`).
     normal_off: f32,
@@ -152,6 +165,21 @@ enum Item {
     /// Small usage meter (0..1).
     Meter(f64),
     Space(f32),
+    /// Icon glyph; `back` is drawn dimmed behind it (the empty bars of a Wi-Fi / volume icon).
+    Glyph { front: char, back: Option<char>, color: u32 },
+    /// Start of a clickable module (zero width).
+    Mark(&'static str),
+}
+
+/// Segoe Fluent Icons.
+mod glyph {
+    pub const WIFI: [char; 4] = ['\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
+    pub const ETHERNET: char = '\u{E839}';
+    pub const OFFLINE: char = '\u{F384}';
+    pub const VPN: char = '\u{E705}';
+    pub const VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
+    pub const MUTE: char = '\u{E74F}';
+    pub const BELL: char = '\u{EA8F}';
 }
 
 const PILL_GAP: f32 = 6.0;
@@ -192,6 +220,46 @@ fn module_items(name: &str, st: &BarState, sh: &Shared) -> Vec<Item> {
             Item::Space(6.0),
             Item::Meter(sh.stats.ram),
         ],
+        "volume" => {
+            let mut v = Vec::new();
+            match sh.volume {
+                Some((_, true)) => {
+                    v.push(Item::Glyph { front: glyph::MUTE, back: None, color: c.dim });
+                }
+                Some((level, false)) => {
+                    let i = if level <= 0.001 { 0 } else { ((level * 3.0).ceil() as usize).clamp(1, 3) };
+                    v.push(Item::Glyph { front: glyph::VOLUME[i], back: Some(glyph::VOLUME[3]), color: c.text });
+                    v.push(Item::Space(5.0));
+                    v.push(Item::Text(format!("{:.0}%", level * 100.0), false, c.text));
+                }
+                None => v.push(Item::Glyph { front: glyph::MUTE, back: None, color: c.dim }),
+            }
+            v
+        }
+        "network" => {
+            let mut v = Vec::new();
+            let st = crate::net::state().unwrap_or_default();
+            let color = if st.internet { c.text } else { c.warning };
+            match st.link {
+                crate::net::Link::None => v.push(Item::Glyph { front: glyph::OFFLINE, back: None, color: c.warning }),
+                crate::net::Link::Ethernet => v.push(Item::Glyph { front: glyph::ETHERNET, back: None, color }),
+                crate::net::Link::Wifi(q) => {
+                    let i = match q {
+                        0..=24 => 0,
+                        25..=49 => 1,
+                        50..=74 => 2,
+                        _ => 3,
+                    };
+                    v.push(Item::Glyph { front: glyph::WIFI[i], back: Some(glyph::WIFI[3]), color });
+                }
+            }
+            if st.vpn {
+                v.push(Item::Space(6.0));
+                v.push(Item::Glyph { front: glyph::VPN, back: None, color: c.accent });
+            }
+            v
+        }
+        "notifications" => vec![Item::Glyph { front: glyph::BELL, back: None, color: c.text }],
         "disks" => {
             let mut v = Vec::new();
             for (i, d) in sh.stats.disks.iter().enumerate() {
@@ -224,11 +292,29 @@ fn text_width(sh: &Shared, s: &str, bold: bool) -> f32 {
     }
 }
 
+/// Layout of one icon glyph (None without the icon font).
+fn glyph_layout(sh: &Shared, ch: char) -> Option<windows::Win32::Graphics::DirectWrite::IDWriteTextLayout> {
+    let fmt = sh.glyph.as_ref()?;
+    let t: Vec<u16> = ch.to_string().encode_utf16().collect();
+    unsafe { sh.dw.CreateTextLayout(&t, fmt, 200.0, 100.0).ok() }
+}
+
+fn glyph_metrics(sh: &Shared, ch: char) -> (f32, f32) {
+    let Some(l) = glyph_layout(sh, ch) else { return (0.0, 0.0) };
+    let mut m = DWRITE_TEXT_METRICS::default();
+    unsafe {
+        let _ = l.GetMetrics(&mut m);
+    }
+    (m.widthIncludingTrailingWhitespace, m.height)
+}
+
 fn items_width(sh: &Shared, items: &[Item]) -> f32 {
     items
         .iter()
         .map(|it| match it {
             Item::Text(s, b, _) => text_width(sh, s, *b),
+            Item::Glyph { front, back, .. } => glyph_metrics(sh, *front).0.max(back.map(|b| glyph_metrics(sh, b).0).unwrap_or(0.0)),
+            Item::Mark(_) => 0.0,
             Item::Pills(p) => {
                 p.iter().map(|(a, _)| if *a { PILL_ACTIVE } else { DOT }).sum::<f32>()
                     + PILL_GAP * (p.len().saturating_sub(1)) as f32
@@ -239,13 +325,39 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
         .sum()
 }
 
-/// Draw `items` from `x`; returns the clickable pills.
-unsafe fn draw_items(rt: &ID2D1RenderTarget, sh: &Shared, items: &[Item], mut x: f32, h: f32) -> Vec<(f32, f32, i32)> {
+/// Draw `items` from `x`; returns the clickable areas (pills, modules).
+unsafe fn draw_items(rt: &ID2D1RenderTarget, sh: &Shared, items: &[Item], mut x: f32, h: f32) -> Vec<(f32, f32, Hit)> {
     let c = &sh.cfg;
     let mut hits = Vec::new();
+    // Module being drawn: (name, start x).
+    let mut module: Option<(&'static str, f32)> = None;
+    let close = |module: &mut Option<(&'static str, f32)>, x: f32, hits: &mut Vec<(f32, f32, Hit)>| {
+        if let Some((name, x0)) = module.take() {
+            // A little slack around small icons.
+            hits.push((x0 - 6.0, x + 6.0, Hit::Module(name)));
+        }
+    };
     let brush = |rgb: u32, a: f32| rt.CreateSolidColorBrush(&color(rgb, a), None).ok();
     for it in items {
         match it {
+            Item::Mark(name) => {
+                close(&mut module, x - MODULE_GAP, &mut hits);
+                // "" = a module that is not clickable.
+                module = (!name.is_empty()).then_some((*name, x));
+            }
+            Item::Glyph { front, back, color: col } => {
+                let draw = |ch: char, a: f32| {
+                    let (Some(l), Some(br)) = (glyph_layout(sh, ch), brush(*col, a)) else { return 0.0 };
+                    let mut m = DWRITE_TEXT_METRICS::default();
+                    let _ = l.GetMetrics(&mut m);
+                    let top = ((h - m.height) / 2.0).round();
+                    rt.DrawTextLayout(windows_numerics::Vector2 { X: x, Y: top }, &l, &br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                    m.widthIncludingTrailingWhitespace
+                };
+                let wb = back.filter(|b| b != front).map(|b| draw(b, 0.3)).unwrap_or(0.0);
+                let wf = draw(*front, 1.0);
+                x += wf.max(wb);
+            }
             Item::Text(s, b, col) => {
                 let t: Vec<u16> = s.encode_utf16().collect();
                 let wdt = text_width(sh, s, *b);
@@ -276,7 +388,7 @@ unsafe fn draw_items(rt: &ID2D1RenderTarget, sh: &Shared, items: &[Item], mut x:
                         rt.FillRoundedRectangle(&rr, &br);
                     }
                     // Generous hit box around each pill.
-                    hits.push((x - PILL_GAP / 2.0, x + wdt + PILL_GAP / 2.0, i as i32 + 1));
+                    hits.push((x - PILL_GAP / 2.0, x + wdt + PILL_GAP / 2.0, Hit::Workspace(i as i32 + 1)));
                     x += wdt + PILL_GAP;
                 }
                 x -= if p.is_empty() { 0.0 } else { PILL_GAP };
@@ -301,6 +413,7 @@ unsafe fn draw_items(rt: &ID2D1RenderTarget, sh: &Shared, items: &[Item], mut x:
             Item::Space(s) => x += s,
         }
     }
+    close(&mut module, x, &mut hits);
     hits
 }
 
@@ -344,6 +457,7 @@ unsafe fn paint(h: HWND) {
                     if i > 0 && !v.is_empty() {
                         v.push(Item::Space(MODULE_GAP));
                     }
+                    v.push(Item::Mark(CLICKABLE.iter().find(|c| **c == m.as_str()).copied().unwrap_or("")));
                     v.extend(items);
                 }
                 v
@@ -362,6 +476,120 @@ unsafe fn paint(h: HWND) {
                 bar.target = None;
             }
         });
+    });
+}
+
+/// Modules that react to clicks.
+const CLICKABLE: [&str; 3] = ["volume", "network", "notifications"];
+const TIMER_SOON: usize = 2;
+
+fn hit_at(h: HWND, x: f32) -> Option<(usize, Hit)> {
+    hit_span(h, x).map(|(m, hit, _)| (m, hit))
+}
+
+/// The hit under `x`, with its span on the screen (x0, x1).
+fn hit_span(h: HWND, x: f32) -> Option<(usize, Hit, (i32, i32))> {
+    BARS.with(|b| {
+        b.borrow().get(&(h.0 as isize)).and_then(|bar| {
+            bar.hits
+                .iter()
+                .find(|(x0, x1, _)| x >= *x0 && x <= *x1)
+                .map(|(x0, x1, hit)| (bar.monitor, *hit, (bar.rect.x + *x0 as i32, bar.rect.x + *x1 as i32)))
+        })
+    })
+}
+
+/// Open (or close) a panel under the module at screen span `span` of bar `h`.
+fn toggle_panel_under(h: HWND, kind: crate::panel::Kind, span: (i32, i32)) {
+    let Some(rect) = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect)) else { return };
+    let Some(cfg) = SHARED.with(|s| s.borrow().as_ref().map(|sh| sh.cfg.clone())) else { return };
+    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(h) }.max(96);
+    crate::panel::toggle(kind, span.0, span.1, rect.bottom(), rect.x, rect.right(), &cfg, dpi);
+}
+
+fn uses_module(name: &str) -> bool {
+    SHARED.with(|s| {
+        s.borrow().as_ref().is_some_and(|sh| {
+            [&sh.cfg.modules_left, &sh.cfg.modules_center, &sh.cfg.modules_right].iter().any(|v| v.iter().any(|m| m == name))
+        })
+    })
+}
+
+/// Open a Windows settings / shell page (never elevated).
+fn open_uri(uri: &str) {
+    if let Err(e) = crate::autostart::launch(&format!("\"{uri}\"")) {
+        tracing::warn!("bar: cannot open {uri}: {e:#}");
+    }
+}
+
+/// Windows' own flyouts the modules open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    /// "Paramètres rapides" (network list, volume...).
+    QuickSettings,
+    /// Notification centre.
+    Notifications,
+}
+
+/// The Windows flyout in front, if any (it stays the foreground window: the bar never
+/// takes the activation).
+fn panel_open() -> Option<Panel> {
+    let fg = Win::from_hwnd(unsafe { GetForegroundWindow() });
+    match fg.class().as_str() {
+        "ControlCenterWindow" => Some(Panel::QuickSettings),
+        "Windows.UI.Core.CoreWindow" if fg.exe().eq_ignore_ascii_case("ShellExperienceHost.exe") => Some(Panel::Notifications),
+        _ => None,
+    }
+}
+
+/// Close the flyout in front (Escape, like the keyboard).
+fn close_panel() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_ESCAPE};
+    let key = |flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_ESCAPE, dwFlags: flags, ..Default::default() } },
+    };
+    unsafe {
+        SendInput(&[key(Default::default()), key(KEYEVENTF_KEYUP)], std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+/// Open a flyout, or close it when it is already open (a second click hides it).
+fn toggle_panel(panel: Panel, uri: &str) {
+    let open = panel_open();
+    if open.is_some() {
+        close_panel();
+    }
+    if open != Some(panel) {
+        open_uri(uri);
+    }
+}
+
+/// Clicks other than the left one on network / volume (which open hyprwin's panels):
+/// middle click mutes, right click opens the matching Windows settings.
+fn module_click(module: &str, msg: u32) {
+    let right = msg == WM_RBUTTONUP;
+    match module {
+        "volume" if msg == WM_MBUTTONUP => {
+            crate::audio::toggle_mute();
+            refresh_soon();
+        }
+        "volume" => open_uri("ms-settings:sound"),
+        "network" => open_uri("ms-settings:network-status"),
+        "notifications" if !right => toggle_panel(Panel::Notifications, "ms-actioncenter:"),
+        "notifications" => open_uri("ms-settings:notifications"),
+        _ => {}
+    }
+}
+
+/// Sample and repaint the bars in a moment (volume just changed, by us or the volume keys).
+pub fn refresh_soon() {
+    BARS.with(|b| {
+        for h in b.borrow().keys() {
+            unsafe {
+                SetTimer(Some(HWND(*h as *mut _)), TIMER_SOON, 60, None);
+            }
+        }
     });
 }
 
@@ -396,11 +624,18 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_TIMER => {
+            if wp.0 == TIMER_SOON {
+                let _ = KillTimer(Some(h), TIMER_SOON);
+            }
+            let wants_volume = uses_module("volume");
             SHARED.with(|s| {
                 if let Some(sh) = s.borrow_mut().as_mut() {
                     if sh.last_sample.is_none_or(|t| t.elapsed().as_millis() >= 1900) {
                         sh.stats.sample();
                         sh.last_sample = Some(Instant::now());
+                    }
+                    if wants_volume {
+                        sh.volume = crate::audio::state();
                     }
                 }
             });
@@ -408,22 +643,43 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-        WM_LBUTTONUP => {
+        WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
             let x = (lp.0 & 0xFFFF) as i16 as f32;
-            let hit = BARS.with(|b| {
-                b.borrow().get(&(h.0 as isize)).and_then(|bar| {
-                    bar.hits.iter().find(|(x0, x1, _)| x >= *x0 && x <= *x1).map(|(_, _, i)| (bar.monitor, *i))
-                })
-            });
-            if let Some((monitor, index)) = hit {
-                push(BarEvent::Workspace { monitor, index });
+            let hit = hit_span(h, x);
+            // A click elsewhere on the bar closes an open panel.
+            let panel = match hit {
+                Some((_, Hit::Module("network"), _)) => Some(crate::panel::Kind::Network),
+                Some((_, Hit::Module("volume"), _)) => Some(crate::panel::Kind::Volume),
+                _ => None,
+            };
+            if msg != WM_LBUTTONUP || panel.is_none() {
+                crate::panel::hide();
+            }
+            match hit {
+                Some((monitor, Hit::Workspace(index), _)) if msg == WM_LBUTTONUP => push(BarEvent::Workspace { monitor, index }),
+                Some((_, Hit::Module(_), span)) if msg == WM_LBUTTONUP && panel.is_some() => {
+                    toggle_panel_under(h, panel.unwrap(), span)
+                }
+                Some((_, Hit::Module(m), _)) => module_click(m, msg),
+                _ => {}
             }
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16;
-            if let Some(monitor) = bar_monitor(h) {
-                push(BarEvent::Scroll { monitor, delta: if delta < 0 { 1 } else { -1 } });
+            // Wheel coordinates are on the screen.
+            let mut pt = windows::Win32::Foundation::POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt);
+            match hit_at(h, pt.x as f32) {
+                Some((_, Hit::Module("volume"))) => {
+                    crate::audio::step(if delta > 0 { 0.02 } else { -0.02 });
+                    refresh_soon();
+                }
+                _ => {
+                    if let Some(monitor) = bar_monitor(h) {
+                        push(BarEvent::Scroll { monitor, delta: if delta < 0 { 1 } else { -1 } });
+                    }
+                }
             }
             LRESULT(0)
         }
@@ -577,12 +833,29 @@ fn make_shared(cfg: &BarConfig) -> Option<Shared> {
         let bold_off = center_offset(&dw, &bold, &family, DWRITE_FONT_WEIGHT_SEMI_BOLD, size);
         let mut stats = Stats::default();
         stats.sample();
+        // Icons a bit larger than the text, like the Windows taskbar.
+        let glyph = {
+            let fam = wide("Segoe Fluent Icons");
+            dw.CreateTextFormat(PCWSTR(fam.as_ptr()), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size * 0.95, w!(""))
+                .ok()
+                .inspect(|f| {
+                    let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+                    let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                })
+        };
+        let mods = [&cfg.modules_left, &cfg.modules_center, &cfg.modules_right];
+        if mods.iter().any(|v| v.iter().any(|m| m == "network")) {
+            crate::net::start();
+        }
+        let volume = if mods.iter().any(|v| v.iter().any(|m| m == "volume")) { crate::audio::state() } else { None };
         Some(Shared {
             cfg: cfg.clone(),
             stats,
             last_sample: Some(Instant::now()),
             normal,
             bold,
+            glyph,
+            volume,
             normal_off,
             bold_off,
             d2d,
@@ -611,6 +884,9 @@ impl Bars {
         let font_changed = SHARED.with(|s| {
             s.borrow().as_ref().is_none_or(|sh| sh.cfg.font != cfg.font || sh.cfg.font_size != cfg.font_size)
         });
+        if [&cfg.modules_left, &cfg.modules_center, &cfg.modules_right].iter().any(|v| v.iter().any(|m| m == "network")) {
+            crate::net::start();
+        }
         if !cfg.enabled {
             let had = !self.bars.is_empty();
             self.remove();
