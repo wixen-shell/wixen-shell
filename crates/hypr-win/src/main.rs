@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod autostart;
 mod bar;
 mod capture;
 mod compositor;
@@ -32,6 +33,9 @@ const USAGE: &str = "usage:
       --test N     spawn N synthetic windows and manage only those (your windows are left alone;
                    uses the built-in config unless --config is given)
       --script S   drive the WM: 'workspace 2; sleep 500; snap out.bmp; quit'
+
+  hyprwin autostart [on | admin | off | status]
+      start with Windows through a logon task ('admin': elevated, needs an elevated prompt)
 
   hyprwin proto [--spawn N] [--heavy] [--bench N] [--snap FILE.bmp] [--speed DS]
       M1 compositor prototype / benchmark";
@@ -73,7 +77,9 @@ fn init_logging() {
     let name = if std::env::args().any(|a| a == "--test" || a == "proto") { "hyprwin-test.log" } else { "hyprwin.log" };
     let path = conf::default_path().with_file_name(name);
     let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
-    let file = std::fs::File::create(&path).ok().map(|f| {
+    // A second hyprwin (which will stop) must not wipe the log of the one running.
+    let duplicate = name == "hyprwin.log" && autostart::instance_running();
+    let file = (!duplicate).then(|| std::fs::File::create(&path).ok()).flatten().map(|f| {
         tracing_subscriber::fmt::layer()
             .with_target(false)
             .with_ansi(false)
@@ -89,6 +95,10 @@ fn parse_f64(v: Option<&String>) -> Result<f64> {
 
 fn main() -> Result<()> {
     attach_parent_console();
+    if std::env::args().nth(1).as_deref() == Some("autostart") {
+        // Before the logging: the log of the running session must not be recreated.
+        return autostart::cli(std::env::args().nth(2).as_deref());
+    }
     init_logging();
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -140,7 +150,7 @@ fn main() -> Result<()> {
         return proto::run(o);
     }
 
-    let mut o = app::Opts { test: 0, heavy: false, keys: true, script: None, speed: None, config: None };
+    let mut o = app::Opts { test: 0, heavy: false, keys: true, script: None, speed: None, config: None, from_task: false };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -150,6 +160,7 @@ fn main() -> Result<()> {
             "--script" => o.script = it.next().cloned(),
             "--speed" => o.speed = Some(parse_f64(it.next())?),
             "--config" => o.config = it.next().map(Into::into),
+            autostart::FROM_TASK => o.from_task = true,
             other => bail!("unknown option {other}\n{USAGE}"),
         }
     }

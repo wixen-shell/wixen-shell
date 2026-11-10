@@ -1,7 +1,6 @@
 //! The window-manager daemon: OS events and binds in, animated placements out.
 
 use std::collections::{HashMap, HashSet};
-use std::os::windows::process::CommandExt;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
@@ -25,7 +24,7 @@ use crate::input::InputEvent;
 use crate::monitor::{self, Monitor};
 use crate::notify;
 use crate::win::{self, BorderColor, Win};
-use crate::{bar, capture, conf, dim, events, input, ipc, recovery, taskbar, testwin, tray};
+use crate::{autostart, bar, capture, conf, dim, events, input, ipc, recovery, taskbar, testwin, tray};
 
 pub struct Opts {
     /// Spawn N synthetic windows and manage only those.
@@ -37,6 +36,8 @@ pub struct Opts {
     pub speed: Option<f64>,
     /// Config file; default `%APPDATA%\hyprwin\hyprwin.conf` (built-in defaults in test mode).
     pub config: Option<PathBuf>,
+    /// Started by the logon task (never relaunched through it).
+    pub from_task: bool,
 }
 
 pub enum Cmd {
@@ -159,6 +160,10 @@ pub fn run(o: Opts) -> Result<()> {
             Some(h) => Some(h),
             None => {
                 warn!("hyprwin is already running");
+                if autostart::session_starting(180) {
+                    // A leftover startup entry while the session starts: nothing to tell.
+                    return Ok(());
+                }
                 unsafe {
                     MessageBoxW(None, windows::core::w!("hyprwin est déjà lancé (icône dans la zone de notification)."), windows::core::w!("hyprwin"), MB_OK | MB_ICONINFORMATION);
                 }
@@ -168,6 +173,28 @@ pub fn run(o: Opts) -> Result<()> {
     } else {
         None
     };
+    if o.test == 0 && !o.from_task && autostart::should_relaunch_elevated() {
+        // The logon task runs hyprwin as administrator: same rights when started by hand.
+        if let Some(h) = _instance {
+            unsafe {
+                let _ = windows::Win32::Foundation::CloseHandle(h);
+            }
+        }
+        if autostart::run_task() {
+            info!("started through the '{}' task (administrator)", autostart::TASK);
+            return Ok(());
+        }
+        warn!("could not start the '{}' task: running with normal rights", autostart::TASK);
+        return run(Opts { from_task: true, ..o });
+    }
+    info!("hyprwin {} rights", if autostart::is_elevated() { "running with administrator" } else { "running with normal" });
+    if o.test == 0 {
+        if o.from_task {
+            // The task replaces the former Run entry: make sure it cannot start a second hyprwin.
+            autostart::remove_run_key();
+        }
+        autostart::wait_for_shell(Duration::from_secs(60));
+    }
     recovery::install();
     let mons = monitor::enumerate();
     if mons.is_empty() {
@@ -1908,15 +1935,11 @@ fn popin_scale(spec: &AnimSpec) -> f64 {
     }
 }
 
+/// Run a command (never elevated, even when hyprwin is).
 fn exec(cmd: &str) {
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     info!("exec {cmd}");
-    let r = std::process::Command::new("cmd")
-        .raw_arg(format!("/C start \"\" {cmd}"))
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn();
-    if let Err(e) = r {
-        warn!("exec '{cmd}' failed: {e}");
+    if let Err(e) = autostart::launch(cmd) {
+        warn!("exec '{cmd}' failed: {e:#}");
     }
 }
 

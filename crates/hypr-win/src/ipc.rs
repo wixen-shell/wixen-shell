@@ -23,7 +23,13 @@ pub struct Request {
 
 pub fn start(name: &str, deliver: impl Fn(Request) + Send + 'static) {
     let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-    let _ = std::thread::Builder::new().name("hyprwin-ipc".into()).spawn(move || loop {
+    let _ = std::thread::Builder::new().name("hyprwin-ipc".into()).spawn(move || {
+        // This user only, reachable from a normal terminal when hyprwin runs elevated.
+        let security = crate::autostart::PipeSecurity::new();
+        if security.is_none() {
+            tracing::warn!("ipc: default pipe security (hyprctl may not reach an elevated hyprwin)");
+        }
+        loop {
         unsafe {
             let h = CreateNamedPipeW(
                 PCWSTR(wide.as_ptr()),
@@ -33,7 +39,7 @@ pub fn start(name: &str, deliver: impl Fn(Request) + Send + 'static) {
                 64 * 1024,
                 64 * 1024,
                 0,
-                None,
+                security.as_ref().map(|s| s.attrs()),
             );
             if h.is_invalid() {
                 tracing::warn!("ipc: cannot create the named pipe");
@@ -59,6 +65,7 @@ pub fn start(name: &str, deliver: impl Fn(Request) + Send + 'static) {
                 let _ = DisconnectNamedPipe(h);
             }
             let _ = CloseHandle(h);
+        }
         }
     });
 }

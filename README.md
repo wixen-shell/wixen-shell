@@ -8,13 +8,22 @@ resized only once per transition (no stutter, no relayout on every frame).
 ## Install
 
 ```powershell
-.\install.ps1                 # build, install to %LOCALAPPDATA%\Programs\hyprwin, start with Windows, launch
-.\install.ps1 -NoAutostart    # same, without starting with Windows
+.\install.ps1                 # build, install to %LOCALAPPDATA%\Programs\hyprwin, start with Windows (as administrator), launch
+.\install.ps1 -NoAdmin        # same, hyprwin with normal rights
+.\install.ps1 -NoAutostart    # same, without starting with Windows (normal rights)
 .\install.ps1 -Uninstall      # remove (the configuration is kept)
 ```
 
-Run `.\install.ps1` again after `git pull` / changes to update. No admin rights needed;
+Run `.\install.ps1` again (from a normal PowerShell) after `git pull` / changes to update;
 hyprctl is added to the user PATH and a Start menu shortcut is created.
+
+hyprwin starts at logon through the `hyprwin` scheduled task (right away, unlike the `Run` key
+that Explorer works through one program at a time). By default that task runs it as
+administrator — one UAC prompt during the install, none at logon — so it can also tile, move and
+receive keys over administrator windows (Windows refuses that to a normal process). What hyprwin
+launches (`exec`, binds, tray "open") still runs with normal rights, and `hyprctl` works from a
+normal terminal. Started by hand (shortcut, terminal), hyprwin restarts itself through that task.
+`hyprwin autostart [on | admin | off | status]` manages the task.
 
 ## Build & run (development)
 

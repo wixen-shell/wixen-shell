@@ -1,4 +1,4 @@
-//! Notification-area icon with a small menu, and "start with Windows" (HKCU Run key).
+//! Notification-area icon with a small menu, and "start with Windows" (a logon task).
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -7,16 +7,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::Result;
-use windows::core::{w, BOOL, PCWSTR};
+use windows::core::{w, BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateBitmap, CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Registry::{
-    RegCloseKey, RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
-    REG_SZ, RRF_RT_REG_SZ,
-};
 use windows::Win32::UI::Shell::{
     ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
@@ -72,7 +68,8 @@ unsafe fn show_menu(h: HWND) {
     item(ID_CONFIG, "Ouvrir la configuration", MF_ENABLED);
     item(ID_LOG, "Ouvrir le journal", MF_ENABLED);
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-    item(ID_AUTOSTART, "Démarrer avec Windows", if autostart_enabled() { MF_CHECKED } else { MF_UNCHECKED });
+    let label = if crate::autostart::is_elevated() { "Démarrer avec Windows (administrateur)" } else { "Démarrer avec Windows" };
+    item(ID_AUTOSTART, label, if autostart_enabled() { MF_CHECKED } else { MF_UNCHECKED });
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
     item(ID_QUIT, "Quitter hyprwin", MF_ENABLED);
     let mut pt = POINT::default();
@@ -185,6 +182,10 @@ impl Tray {
                 None,
             )
             .ok()?;
+            // Elevated, Windows (UIPI) drops messages from Explorer unless they are allowed.
+            for m in [WM_TRAY, TASKBAR_CREATED.load(Ordering::Relaxed), WM_COMMAND, WM_CONTEXTMENU] {
+                let _ = ChangeWindowMessageFilterEx(hwnd, m, MSGFLT_ALLOW, None);
+            }
             let mut nid = NOTIFYICONDATAW {
                 cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
                 hWnd: hwnd,
@@ -221,7 +222,20 @@ impl Drop for Tray {
 }
 
 /// Open a file with its associated application, Notepad if it has none (`.conf`, `.log`).
+/// Never elevated, even from an elevated hyprwin.
 pub fn open_file(path: &Path) {
+    if crate::autostart::is_elevated() {
+        let quoted = format!("\"{}\"", path.display());
+        let r = if has_association(path) {
+            crate::autostart::launch(&quoted)
+        } else {
+            crate::autostart::spawn_unelevated(&format!("notepad.exe {quoted}"), false)
+        };
+        if let Err(e) = r {
+            tracing::warn!("open {}: {e:#}", path.display());
+        }
+        return;
+    }
     let p = wide(&path.to_string_lossy());
     let r = unsafe { ShellExecuteW(None, w!("open"), PCWSTR(p.as_ptr()), None, None, SW_SHOWNORMAL) };
     if (r.0 as isize) <= 32 {
@@ -229,27 +243,35 @@ pub fn open_file(path: &Path) {
     }
 }
 
-const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const RUN_VALUE: PCWSTR = w!("hyprwin");
-
-pub fn autostart_enabled() -> bool {
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE, RRF_RT_REG_SZ, None, None, None).is_ok() }
+/// Does the file's extension have an "open" handler?
+fn has_association(path: &Path) -> bool {
+    use windows::Win32::UI::Shell::{AssocQueryStringW, ASSOCF_NONE, ASSOCSTR_EXECUTABLE};
+    let Some(ext) = path.extension() else { return false };
+    let ext = wide(&format!(".{}", ext.to_string_lossy()));
+    let mut buf = [0u16; 520];
+    let mut len = buf.len() as u32;
+    unsafe {
+        AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, PCWSTR(ext.as_ptr()), w!("open"), Some(PWSTR(buf.as_mut_ptr())), &mut len)
+            .is_ok()
+    }
 }
 
-/// Add/remove hyprwin in `HKCU\...\Run` (starts at logon, for this user only).
-pub fn set_autostart(on: bool) -> Result<()> {
-    unsafe {
-        let mut key = HKEY::default();
-        RegOpenKeyExW(HKEY_CURRENT_USER, RUN_KEY, Some(0), KEY_SET_VALUE, &mut key).ok()?;
-        let r = if on {
-            let exe = std::env::current_exe()?;
-            let value = wide(&format!("\"{}\"", exe.display()));
-            let bytes = std::slice::from_raw_parts(value.as_ptr() as *const u8, value.len() * 2);
-            RegSetValueExW(key, RUN_VALUE, Some(0), REG_SZ, Some(bytes)).ok()
-        } else {
-            RegDeleteValueW(key, RUN_VALUE).ok()
-        };
-        let _ = RegCloseKey(key);
-        Ok(r?)
+/// 0 = not checked yet, 1 = off, 2 = on (asking the Task Scheduler takes a moment).
+static AUTOSTART: AtomicU32 = AtomicU32::new(0);
+
+pub fn autostart_enabled() -> bool {
+    match AUTOSTART.load(Ordering::Relaxed) {
+        0 => {
+            let on = crate::autostart::enabled();
+            AUTOSTART.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+            on
+        }
+        v => v == 2,
     }
+}
+
+/// Create/delete the logon task, elevated if this hyprwin is.
+pub fn set_autostart(on: bool) -> Result<()> {
+    AUTOSTART.store(0, Ordering::Relaxed);
+    crate::autostart::set(on, crate::autostart::is_elevated())
 }

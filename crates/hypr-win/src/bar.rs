@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::Instant;
 
@@ -447,8 +448,38 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             LRESULT(0)
         }
+        _ if msg != 0 && msg == TASKBAR_CREATED.load(Ordering::Relaxed) => {
+            // Explorer (re)started: it forgot the appbars, register again to get the space back.
+            let r = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect));
+            if let Some(r) = r {
+                register_appbar(h);
+                set_appbar_pos(h, r);
+                tracing::info!("bar: space reserved again after an Explorer start");
+            }
+            LRESULT(0)
+        }
         _ => DefWindowProcW(h, msg, wp, lp),
     }
+}
+
+/// "TaskbarCreated": broadcast by Explorer when its taskbar is (re)created.
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+
+/// Make `h` an appbar (the shell reserves its space). Elevated, Windows (UIPI) would drop the
+/// shell's notifications to it unless they are allowed.
+unsafe fn register_appbar(h: HWND) {
+    for m in [WM_APPBAR, TASKBAR_CREATED.load(Ordering::Relaxed)] {
+        if m != 0 {
+            let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
+        }
+    }
+    let mut abd = APPBARDATA {
+        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+        hWnd: h,
+        uCallbackMessage: WM_APPBAR,
+        ..Default::default()
+    };
+    SHAppBarMessage(ABM_NEW, &mut abd);
 }
 
 fn set_hidden(h: HWND, hidden: bool) {
@@ -469,6 +500,7 @@ fn set_hidden(h: HWND, hidden: bool) {
 fn register_class() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| unsafe {
+        TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wndproc),
@@ -649,13 +681,7 @@ impl Bars {
                 ) else {
                     continue;
                 };
-                let mut abd = APPBARDATA {
-                    cbSize: std::mem::size_of::<APPBARDATA>() as u32,
-                    hWnd: h,
-                    uCallbackMessage: WM_APPBAR,
-                    ..Default::default()
-                };
-                SHAppBarMessage(ABM_NEW, &mut abd);
+                register_appbar(h);
                 APPBARS.lock().unwrap().push(h.0 as isize);
                 BARS.with(|b| {
                     b.borrow_mut().insert(
