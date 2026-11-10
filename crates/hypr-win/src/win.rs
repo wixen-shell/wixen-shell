@@ -57,6 +57,12 @@ impl Win {
 
     /// Executable file name, e.g. `Code.exe` (empty if access is denied).
     pub fn exe(self) -> String {
+        let path = self.exe_path();
+        path.rsplit('\\').next().unwrap_or_default().to_string()
+    }
+
+    /// Full path of the executable (empty if access is denied).
+    pub fn exe_path(self) -> String {
         unsafe {
             let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, self.pid()) else {
                 return String::new();
@@ -68,8 +74,7 @@ impl Win {
             if !ok {
                 return String::new();
             }
-            let path = String::from_utf16_lossy(&buf[..len as usize]);
-            path.rsplit('\\').next().unwrap_or_default().to_string()
+            String::from_utf16_lossy(&buf[..len as usize])
         }
     }
 
@@ -184,6 +189,7 @@ pub fn is_shell_class(class: &str) -> bool {
             | "HyprwinDim"
             | "HyprwinBar"
             | "HyprwinBlack"
+            | "HyprwinLauncher"
     )
 }
 

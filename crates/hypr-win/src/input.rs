@@ -85,6 +85,9 @@ const LLMHF_INJECTED: u32 = 1;
 
 thread_local! {
     static WIN_USED: Cell<bool> = const { Cell::new(false) };
+    /// A Win key is down and nothing else was pressed or clicked since: releasing it is a
+    /// "Win tap".
+    static WIN_ALONE: Cell<bool> = const { Cell::new(false) };
     /// Keys whose key-down we swallowed (their key-up must be swallowed too).
     static HELD: RefCell<HashSet<u32>> = RefCell::new(HashSet::new());
     /// Mouse button currently grabbed by a bindm.
@@ -153,7 +156,17 @@ fn send_mask_key() {
 }
 
 fn find_bind(vk: u32, mods: u8) -> Option<Bind> {
-    BINDS.lock().ok().and_then(|b| b.iter().find(|b| b.vk == vk && b.mods == mods).cloned())
+    BINDS.lock().ok().and_then(|b| b.iter().find(|b| !b.release && b.vk == vk && b.mods == mods).cloned())
+}
+
+/// `bindr = SUPER, SUPER_L, ...` matching the other modifiers held (Shift / Ctrl / Alt).
+fn find_win_tap(other_mods: u8) -> Option<Bind> {
+    BINDS.lock().ok().and_then(|b| b.iter().find(|b| b.is_win_tap() && (b.mods & !MOD_SUPER) == other_mods).cloned())
+}
+
+/// Something other than the Win key happened while it is held: not a tap any more.
+fn cancel_win_tap() {
+    WIN_ALONE.with(|a| a.set(false));
 }
 
 unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -169,13 +182,31 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
     let vk = kb.vkCode;
 
     if is_modifier(vk) {
-        if !down && (vk == VK_LWIN || vk == VK_RWIN) && WIN_USED.with(|w| w.replace(false)) {
-            send_mask_key();
+        if vk == VK_LWIN || vk == VK_RWIN {
+            if down {
+                // Auto-repeat sends more key-downs: only a real press starts a tap (asked to
+                // Windows, which is right even after a release missed on the secure desktop).
+                if !is_down(vk as i32) {
+                    WIN_ALONE.with(|a| a.set(true));
+                }
+            } else {
+                if WIN_ALONE.with(|a| a.replace(false)) {
+                    if let Some(b) = find_win_tap(current_mods() & !MOD_SUPER) {
+                        emit(InputEvent::Action(b.action, None));
+                        // The Start menu must not open as well.
+                        WIN_USED.with(|w| w.set(true));
+                    }
+                }
+                if WIN_USED.with(|w| w.replace(false)) {
+                    send_mask_key();
+                }
+            }
         }
         return CallNextHookEx(None, code, wp, lp);
     }
 
     if down {
+        cancel_win_tap();
         let mods = current_mods();
         // Alt+F4 on a managed window: animated close instead of the app closing at once.
         const VK_F4: u32 = 0x73;
@@ -234,7 +265,9 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
                 emit(InputEvent::Hover(x, y));
             }
         }
+        WM_MBUTTONDOWN | WM_XBUTTONDOWN => cancel_win_tap(),
         m @ (WM_LBUTTONDOWN | WM_RBUTTONDOWN) => {
+            cancel_win_tap();
             let button = if m == WM_LBUTTONDOWN { BTN_LEFT } else { BTN_RIGHT };
             let mods = current_mods();
             // Plain click on a managed window's title-bar X: animated close.
@@ -270,6 +303,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
             }
         }
         WM_MOUSEWHEEL => {
+            cancel_win_tap();
             let delta = (ms.mouseData >> 16) as u16 as i16;
             let vk = if delta < 0 { VK_WHEEL_DOWN } else { VK_WHEEL_UP };
             let mods = current_mods();

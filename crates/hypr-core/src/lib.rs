@@ -5,5 +5,6 @@ pub mod anim;
 pub mod config;
 pub mod geom;
 pub mod keys;
+pub mod launcher;
 pub mod layout;
 pub mod wm;

@@ -11,6 +11,7 @@ mod dim;
 mod events;
 mod input;
 mod ipc;
+mod launcher;
 mod monitor;
 mod notify;
 mod proto;

@@ -40,6 +40,8 @@ pub enum Action {
     ResizeActive(i32, i32),
     FocusMonitor(MonTarget),
     CycleNext { prev: bool },
+    /// Open (or close) the launcher, with this text already typed (`launcher`, `launcher =`...).
+    Launcher(String),
 }
 
 fn parse_ws(arg: &str) -> Result<WsTarget, String> {
@@ -110,6 +112,7 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
             MonTarget::Index(arg.parse().map_err(|_| format!("bad monitor '{arg}'"))?)
         }),
         "cyclenext" => Action::CycleNext { prev: arg == "prev" },
+        "launcher" => Action::Launcher(arg.to_string()),
         other => return Err(format!("unknown dispatcher '{other}'")),
     })
 }
@@ -127,6 +130,8 @@ mod tests {
         assert_eq!(parse("resizeactive", "-20 0"), Ok(Action::ResizeActive(-20, 0)));
         assert_eq!(parse("exec", "wt.exe -p PowerShell"), Ok(Action::Exec("wt.exe -p PowerShell".into())));
         assert_eq!(parse("fullscreen", ""), Ok(Action::Fullscreen(0)));
+        assert_eq!(parse("launcher", ""), Ok(Action::Launcher(String::new())));
+        assert_eq!(parse("launcher", "="), Ok(Action::Launcher("=".into())));
         assert!(parse("workspace", "0").is_err());
         assert!(parse("nope", "").is_err());
     }

@@ -15,6 +15,9 @@ pub const VK_WHEEL_UP: u32 = 0x1_0002;
 pub const BTN_LEFT: u32 = 272;
 pub const BTN_RIGHT: u32 = 273;
 
+pub const VK_LWIN: u32 = 0x5B;
+pub const VK_RWIN: u32 = 0x5C;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseAction {
     Move,
@@ -108,6 +111,9 @@ pub fn vk_from_name(name: &str) -> Option<u32> {
         "bracketright" => 0xDD,
         "backslash" => 0xDC,
         "apostrophe" => 0xDE,
+        // The Win keys themselves (`bindr = SUPER, SUPER_L, ...`: Win pressed alone).
+        "super_l" | "super" | "lwin" | "win" => VK_LWIN,
+        "super_r" | "rwin" => VK_RWIN,
         _ => return None,
     })
 }
@@ -119,12 +125,19 @@ pub struct Bind {
     pub action: Action,
     /// `binde`: repeat while held.
     pub repeat: bool,
+    /// `bindr`: on release. Only for the Win key, pressed and released alone.
+    pub release: bool,
 }
 
 impl Bind {
     pub fn new(mods: u8, key: &str, dispatcher: &str, arg: &str) -> Result<Self, String> {
         let vk = vk_from_name(key).ok_or_else(|| format!("unknown key '{key}'"))?;
-        Ok(Self { mods, vk, action: crate::actions::parse(dispatcher, arg)?, repeat: false })
+        Ok(Self { mods, vk, action: crate::actions::parse(dispatcher, arg)?, repeat: false, release: false })
+    }
+
+    /// A bind on the Win key itself (left and right Win count as the same key).
+    pub fn is_win_tap(&self) -> bool {
+        self.release && (self.vk == VK_LWIN || self.vk == VK_RWIN)
     }
 }
 
@@ -144,6 +157,7 @@ mod tests {
         assert_eq!(vk_from_name("F12"), Some(0x7B));
         assert_eq!(vk_from_name("nope"), None);
         assert_eq!(vk_from_name("mouse_down"), Some(VK_WHEEL_DOWN));
+        assert_eq!(vk_from_name("SUPER_L"), Some(VK_LWIN));
         assert_eq!(MouseBind::new(MOD_SUPER, "mouse:273", "resizewindow").unwrap().action, MouseAction::Resize);
         assert!(MouseBind::new(MOD_SUPER, "mouse:999", "movewindow").is_err());
     }

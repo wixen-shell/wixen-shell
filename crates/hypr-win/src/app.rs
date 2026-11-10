@@ -24,7 +24,7 @@ use crate::input::InputEvent;
 use crate::monitor::{self, Monitor};
 use crate::notify;
 use crate::win::{self, BorderColor, Win};
-use crate::{autostart, bar, capture, conf, dim, events, input, ipc, recovery, taskbar, testwin, tray};
+use crate::{autostart, bar, capture, conf, dim, events, input, ipc, launcher, recovery, taskbar, testwin, tray};
 
 pub struct Opts {
     /// Spawn N synthetic windows and manage only those.
@@ -529,6 +529,113 @@ impl App {
         }
     }
 
+    // ── Launcher ─────────────────────────────────────────────────────────────────────────────
+
+    fn open_launcher(&mut self, initial: String) {
+        let m = self.wm.focused_monitor.min(self.mons.len().saturating_sub(1));
+        let Some(mon) = self.mons.get(m) else { return };
+        let several = self.mons.len() > 1;
+        // Most recently used first (z-order).
+        let windows = win::enum_windows()
+            .into_iter()
+            .filter(|w| self.wm.is_managed(w.id()))
+            .filter_map(|w| {
+                let s = self.wm.windows.get(&w.id())?;
+                let (mi, idx, _) = self.wm.ws_position(s.ws)?;
+                let place = if several { format!("Écran {} · Espace {idx}", mi + 1) } else { format!("Espace {idx}") };
+                Some(launcher::items::WinInfo { id: w.id(), title: w.title(), exe_path: w.exe_path(), place, minimized: s.minimized })
+            })
+            .collect();
+        let workspaces = self.wm.monitors.get(m).map(|x| x.channel.len()).unwrap_or(1);
+        launcher::open(launcher::OpenCtx {
+            initial,
+            windows,
+            work: mon.work,
+            dpi: mon.dpi,
+            bar: self.cfg.bar.clone(),
+            cfg: self.cfg.launcher.clone(),
+            workspaces,
+        });
+    }
+
+    /// Carry out what was chosen in the launcher.
+    fn on_launch(&mut self, l: launcher::Launch) {
+        use launcher::items::{Do, Sys};
+        debug!("launcher: {l:?}");
+        let ws = l.ws.map(|c| match c {
+            launcher::WsChoice::Index(i) => WsTarget::Id(i),
+            launcher::WsChoice::New => WsTarget::Empty,
+        });
+        // A window is focused first, then sent to the chosen workspace; the launcher hides
+        // only once it is no longer the active window.
+        if let Do::Window(id) = l.act {
+            if self.wm.is_managed(id) {
+                self.handle(Effects { focus: Some(id), ..Default::default() });
+                if let Some(t) = ws {
+                    self.dispatch(Action::MoveToWorkspace(t), None);
+                }
+                self.warp_cursor_to(id);
+            } else {
+                win::focus_window(Win::from_id(id));
+            }
+            launcher::hide(false);
+            return;
+        }
+        // Anything launched opens on the chosen workspace: show it first.
+        if let Some(t) = ws {
+            self.dispatch(Action::Workspace(t), None);
+        }
+        let run = |cmd: &str| {
+            if let Err(e) = autostart::launch(cmd) {
+                warn!("launcher: '{cmd}' failed: {e:#}");
+            }
+        };
+        let quote = |s: &str| format!("\"{}\"", s.trim_matches('"'));
+        match l.act {
+            Do::App { id, target } => {
+                if l.reveal {
+                    if let Some(t) = &target {
+                        run(&format!("explorer.exe /select,{}", quote(t)));
+                        return;
+                    }
+                }
+                match (&target, l.admin) {
+                    (Some(t), true) => shell_runas(t, ""),
+                    _ => run(&quote(&format!("shell:AppsFolder\\{id}"))),
+                }
+            }
+            Do::Shell(cmd) => {
+                if l.admin {
+                    shell_runas("cmd.exe", &format!("/C start \"\" {cmd}"));
+                } else {
+                    run(&cmd);
+                }
+            }
+            Do::Open(target) => {
+                if l.reveal && std::path::Path::new(&target).exists() {
+                    run(&format!("explorer.exe /select,{}", quote(&target)));
+                } else {
+                    run(&quote(&target));
+                }
+            }
+            Do::Action(a) => self.dispatch(a, None),
+            Do::OpenConfig => tray::open_file(&self.config_path.clone().unwrap_or_else(conf::default_path)),
+            Do::OpenLog => tray::open_file(&self.config_path.clone().unwrap_or_else(conf::default_path).with_file_name("hyprwin.log")),
+            Do::System(s) => match s {
+                Sys::Lock => unsafe {
+                    let _ = windows::Win32::System::Shutdown::LockWorkStation();
+                },
+                Sys::Sleep => unsafe {
+                    let _ = windows::Win32::System::Power::SetSuspendState(false, false, false);
+                },
+                Sys::Restart => run("shutdown.exe /r /t 0"),
+                Sys::Shutdown => run("shutdown.exe /s /t 0"),
+                Sys::Logoff => run("shutdown.exe /l"),
+            },
+            Do::Window(_) | Do::Copy(_) | Do::Complete(_) => {}
+        }
+    }
+
     // ── Tray ─────────────────────────────────────────────────────────────────────────────────
 
     fn on_tray(&mut self, t: tray::TrayCmd) {
@@ -908,6 +1015,10 @@ impl App {
             }
         }
         info!("managing {} window(s)", self.wm.windows.len());
+        if !self.only_test {
+            // Index the applications now, so the launcher has them on first use.
+            launcher::refresh_apps(Duration::ZERO);
+        }
         match win::foreground().filter(|w| self.wm.is_managed(w.id())) {
             Some(fg) => {
                 self.wm.on_focus(fg.id());
@@ -952,6 +1063,9 @@ impl App {
             }
             for t in tray::drain() {
                 self.on_tray(t);
+            }
+            for l in launcher::drain() {
+                self.on_launch(l);
             }
             for e in bar::drain() {
                 let (m, a) = match e {
@@ -1107,13 +1221,24 @@ impl App {
 
     /// Run a dispatcher. Mouse-triggered binds act on the monitor under the cursor.
     fn dispatch(&mut self, a: Action, at: Option<(i32, i32)>) {
+        if let Action::Launcher(text) = a {
+            self.open_launcher(text);
+            return;
+        }
         let mut fx = Effects::default();
         if let Some((x, y)) = at {
             fx.merge(self.wm.focus_monitor_at(x, y));
         }
         fx.merge(self.wm.dispatch(&a));
         debug!("dispatch {a:?} -> {fx:?}");
+        let before = self.wm.focused;
         self.handle(fx);
+        // Keyboard binds (not the mouse wheel) that moved the focus bring the cursor along.
+        if at.is_none() && self.wm.focused != before {
+            if let Some(f) = self.wm.focused {
+                self.warp_cursor_to(f);
+            }
+        }
         debug!("{}", self.summary());
     }
 
@@ -1607,6 +1732,29 @@ impl App {
         }
     }
 
+    /// Hyprland's cursor warp (`cursor:no_warps = false`): focus moved by the keyboard to a window
+    /// the cursor is not over → put the cursor at its centre, so focus-follows-mouse does not
+    /// hand the focus straight back to the window under the cursor.
+    fn warp_cursor_to(&self, id: u64) {
+        if self.cfg.no_warps || self.only_test {
+            return;
+        }
+        // Where the layout puts it (it may still be sliding in).
+        let r = self.wm.last_rect(id).unwrap_or_else(|| Win::from_id(id).frame_rect());
+        if r.is_empty() {
+            return;
+        }
+        let (x, y) = win::cursor_pos();
+        if r.contains(x, y) {
+            return;
+        }
+        let (cx, cy) = r.center();
+        debug!("cursor warp to {:?} ({cx}, {cy})", Win::from_id(id));
+        unsafe {
+            let _ = SetCursorPos(cx, cy);
+        }
+    }
+
     fn focus_hovered(&mut self, t: Win) {
         if self.drag.is_some() || !self.may_steal_focus() {
             return;
@@ -1892,6 +2040,8 @@ fn is_shell_activator(class: &str) -> bool {
             | "Windows.UI.Core.CoreWindow"
             | "NotifyIconOverflowWindow"
             | "TopLevelWindowForOverflowXamlIsland"
+            // A window chosen in hyprwin's launcher.
+            | "HyprwinLauncher"
     )
 }
 
@@ -1932,6 +2082,28 @@ fn popin_scale(spec: &AnimSpec) -> f64 {
     match spec.style {
         AnimStyle::Popin(p) => p.clamp(0.05, 1.0),
         _ => 0.8,
+    }
+}
+
+/// Start a program as administrator (UAC prompt unless hyprwin is elevated).
+fn shell_runas(file: &str, params: &str) {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    let (f, p) = (
+        file.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>(),
+        params.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>(),
+    );
+    let r = unsafe {
+        ShellExecuteW(
+            None,
+            windows::core::w!("runas"),
+            windows::core::PCWSTR(f.as_ptr()),
+            windows::core::PCWSTR(p.as_ptr()),
+            None,
+            if file.eq_ignore_ascii_case("cmd.exe") { SW_HIDE } else { SW_SHOWNORMAL },
+        )
+    };
+    if (r.0 as isize) <= 32 {
+        warn!("launcher: cannot start '{file}' as administrator ({})", r.0 as isize);
     }
 }
 

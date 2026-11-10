@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 
 use crate::anim::{AnimSpec, AnimStyle, CubicBezier};
-use crate::keys::{parse_mods, Bind, MouseBind};
+use crate::keys::{parse_mods, Bind, MouseBind, VK_LWIN, VK_RWIN};
 use crate::layout::Gaps;
 
 /// The configuration shipped with hyprwin (written to disk on first run).
@@ -168,6 +168,23 @@ impl Default for BarConfig {
     }
 }
 
+/// The launcher (`launcher { ... }`); colours and font come from the bar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LauncherConfig {
+    /// Result rows shown at once.
+    pub max_results: usize,
+    /// `entry = Name, command`: custom entries.
+    pub entries: Vec<(String, String)>,
+    /// Translucent (acrylic) background.
+    pub blur: bool,
+}
+
+impl Default for LauncherConfig {
+    fn default() -> Self {
+        Self { max_results: 8, entries: Vec::new(), blur: true }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub gaps: Gaps,
@@ -192,6 +209,8 @@ pub struct Config {
     pub disable_windows_snap: bool,
     /// `input:follow_mouse = 1`: the window under the cursor gets the focus.
     pub follow_mouse: bool,
+    /// `cursor:no_warps`: do not move the cursor to a window focused with the keyboard.
+    pub no_warps: bool,
     /// `hyprwin:follow_mouse_delay` (ms) before focusing the hovered window.
     pub follow_mouse_delay_ms: u32,
     /// `hyprwin:disable_windows_focus_tracking`: turn off Windows' own (slow) "activate on hover".
@@ -206,6 +225,8 @@ pub struct Config {
     pub taskbar_where_window_open: bool,
     /// Top bar (`bar { ... }`).
     pub bar: BarConfig,
+    /// Launcher (`launcher { ... }`).
+    pub launcher: LauncherConfig,
     /// `hyprwin:animate_system_close`: animate closes through the title-bar X and Alt+F4 too.
     pub animate_system_close: bool,
     /// `hyprwin:drag_size`: size of a tiled window while dragged with the mouse bind.
@@ -240,6 +261,8 @@ impl Default for Config {
             // Hyprland's default.
             follow_mouse: true,
             follow_mouse_delay_ms: 0,
+            // Hyprland's default: warp.
+            no_warps: false,
             disable_windows_focus_tracking: true,
             drag_size: (Dim::Pct(40.0), Dim::Pct(40.0)),
             animate_system_close: true,
@@ -247,6 +270,7 @@ impl Default for Config {
             taskbar_per_workspace: true,
             taskbar_where_window_open: true,
             bar: BarConfig::default(),
+            launcher: LauncherConfig::default(),
             binds: Vec::new(),
             mouse_binds: Vec::new(),
             rules: Vec::new(),
@@ -575,6 +599,7 @@ impl Parser<'_> {
                     self.ignored(format!("follow_mouse = {n} is not supported (only 0 or 1), using 0"));
                 }
             },
+            "cursor:no_warps" => self.cfg.no_warps = boolean!(),
             "hyprwin:follow_mouse_delay" => self.cfg.follow_mouse_delay_ms = int!().clamp(0, 5000) as u32,
             "hyprwin:disable_windows_focus_tracking" => self.cfg.disable_windows_focus_tracking = boolean!(),
             "hyprwin:animate_system_close" => self.cfg.animate_system_close = boolean!(),
@@ -613,6 +638,14 @@ impl Parser<'_> {
                 },
                 None => self.error(format!("{key}: bad colour '{v}'")),
             },
+            "launcher:max_results" => self.cfg.launcher.max_results = int!().clamp(3, 20) as usize,
+            "launcher:blur" => self.cfg.launcher.blur = boolean!(),
+            "launcher:entry" => match v.split_once(',') {
+                Some((name, cmd)) if !name.trim().is_empty() && !cmd.trim().is_empty() => {
+                    self.cfg.launcher.entries.push((name.trim().to_string(), cmd.trim().to_string()))
+                }
+                _ => self.error(format!("{key}: expected 'Name, command', got '{v}'")),
+            },
             "hyprwin:drag_size" => {
                 let mut it = v.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty());
                 match (it.next().and_then(Dim::parse), it.next().and_then(Dim::parse)) {
@@ -638,7 +671,7 @@ impl Parser<'_> {
             "unbind" | "monitor" | "env" | "exec-shutdown" | "layerrule" | "workspace" | "permission" | "plugin"
             | "submap" => self.ignored(format!("'{key}' is not supported on Windows")),
             k if is_known_hyprland_option(k) => self.ignored(format!("option '{k}' is not supported on Windows")),
-            k if ["general:", "decoration:", "animations:", "dwindle:", "hyprwin:", "bar:"].iter().any(|s| k.starts_with(s)) => {
+            k if ["general:", "decoration:", "animations:", "dwindle:", "hyprwin:", "bar:", "launcher:"].iter().any(|s| k.starts_with(s)) => {
                 self.error(format!("unknown option '{k}'"))
             }
             k => {
@@ -670,7 +703,15 @@ impl Parser<'_> {
         match Bind::new(mods, p[1], p[2], p.get(3).copied().unwrap_or("")) {
             Ok(mut b) => {
                 b.repeat = flags.contains('e');
-                let other: String = flags.chars().filter(|c| *c != 'e').collect();
+                b.release = flags.contains('r');
+                if b.release && !b.is_win_tap() {
+                    b.release = false;
+                    self.ignored(format!("{keyword}: release binds only work on the Win key (SUPER_L), treated as a plain bind"));
+                }
+                if !b.release && (b.vk == VK_LWIN || b.vk == VK_RWIN) {
+                    return self.error(format!("{keyword}: a bind on the Win key itself must be 'bindr' (fires when Win is released alone)"));
+                }
+                let other: String = flags.chars().filter(|c| *c != 'e' && *c != 'r').collect();
                 if !other.is_empty() {
                     self.ignored(format!("bind flags '{other}' are not supported, treated as a plain bind"));
                 }
@@ -910,6 +951,21 @@ mod tests {
 
     fn p(text: &str) -> Parsed {
         parse(text, Path::new("test.conf"), &|_| Err(std::io::Error::other("no files")))
+    }
+
+    #[test]
+    fn win_tap_and_launcher() {
+        let r = p("bindr = SUPER, SUPER_L, launcher\nlauncher {\n entry = Hypr, code C:\\x\n max_results = 5\n}\n");
+        assert!(r.diags.is_empty(), "{:?}", r.diags.iter().map(|d| d.to_string()).collect::<Vec<_>>());
+        let b = &r.config.binds[0];
+        assert!(b.is_win_tap());
+        assert_eq!(b.action, Action::Launcher(String::new()));
+        assert_eq!(r.config.launcher.entries, vec![("Hypr".to_string(), "code C:\\x".to_string())]);
+        assert_eq!(r.config.launcher.max_results, 5);
+        assert!(!r.config.no_warps);
+        assert!(p("cursor {\n no_warps = true\n}\n").config.no_warps);
+        // On the Win key, only a release bind makes sense.
+        assert_eq!(p("bind = SUPER, SUPER_L, launcher").errors().count(), 1);
     }
 
     #[test]

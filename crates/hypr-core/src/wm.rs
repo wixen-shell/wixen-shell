@@ -722,6 +722,8 @@ impl Wm {
                 let next = if *prev { pos - 1 } else { pos + 1 };
                 fx.focus = Some(order[((next % n + n) % n) as usize]);
             }
+            // Handled by the platform layer (a window of its own).
+            Action::Launcher(_) => {}
         }
         fx
     }
