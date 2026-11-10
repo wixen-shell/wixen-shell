@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::Instant;
 
@@ -71,7 +71,7 @@ const ABN_POSCHANGED: u32 = 1;
 const ABN_FULLSCREENAPP: u32 = 2;
 
 /// What a click on the bar lands on.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Hit {
     /// N-th workspace pill (1-based).
     Workspace(i32),
@@ -79,6 +79,8 @@ enum Hit {
     Module(&'static str),
     /// A minimized window's icon.
     Window(u64),
+    /// A notification-area icon (systray key).
+    Tray(String),
 }
 
 struct Bar {
@@ -184,11 +186,14 @@ enum Item {
     Mark(&'static str),
     /// A minimized window: its application icon (executable path), clickable.
     WinIcon(u64, String),
+    /// A notification-area icon: (key, picture stamp, premultiplied BGRA pixels).
+    TrayIcon(String, u64, Vec<u8>),
 }
 
 /// Size of a minimized window's icon in the bar.
 const WIN_ICON: f32 = 18.0;
 const WIN_ICON_GAP: f32 = 8.0;
+const TRAY_GAP: f32 = 8.0;
 
 /// Segoe Fluent Icons.
 mod glyph {
@@ -199,7 +204,12 @@ mod glyph {
     pub const VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
     pub const MUTE: char = '\u{E74F}';
     pub const BELL: char = '\u{EA8F}';
+    pub const CHEVRON_LEFT: char = '\u{E76B}';
+    pub const CHEVRON_RIGHT: char = '\u{E76C}';
 }
+
+/// The `tray` accordion is unfolded.
+static TRAY_OPEN: AtomicBool = AtomicBool::new(false);
 
 const PILL_GAP: f32 = 6.0;
 const DOT: f32 = 8.0;
@@ -240,7 +250,25 @@ fn module_items(name: &str, st: &BarState, sh: &Shared) -> Vec<Item> {
             Item::Meter(sh.stats.ram),
         ],
         // System modules: on the main monitor only.
-        "volume" | "network" | "notifications" if !st.primary => vec![],
+        "volume" | "network" | "notifications" | "tray" if !st.primary => vec![],
+        "tray" => {
+            // Accordion: a chevron that unfolds the icons to its left.
+            let icons = crate::systray::icons();
+            if icons.is_empty() {
+                return vec![];
+            }
+            let open = TRAY_OPEN.load(Ordering::Relaxed);
+            let mut v = Vec::new();
+            if open {
+                for icon in icons {
+                    let key = icon.key();
+                    v.push(Item::TrayIcon(key, icon.stamp, icon.pixels.unwrap_or_default()));
+                    v.push(Item::Space(TRAY_GAP));
+                }
+            }
+            v.push(Item::Glyph { front: if open { glyph::CHEVRON_RIGHT } else { glyph::CHEVRON_LEFT }, back: None, color: c.dim });
+            v
+        }
         "minimized" => {
             let mut v = Vec::new();
             for (i, (id, path)) in st.minimized.iter().enumerate() {
@@ -347,6 +375,7 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
             Item::Glyph { front, back, .. } => glyph_metrics(sh, *front).0.max(back.map(|b| glyph_metrics(sh, b).0).unwrap_or(0.0)),
             Item::Mark(_) => 0.0,
             Item::WinIcon(..) => WIN_ICON,
+            Item::TrayIcon(..) => crate::systray::ICON as f32,
             Item::Pills(p) => {
                 p.iter().map(|(a, _)| if *a { PILL_ACTIVE } else { DOT }).sum::<f32>()
                     + PILL_GAP * (p.len().saturating_sub(1)) as f32
@@ -411,6 +440,36 @@ unsafe fn draw_items(
                 }
                 hits.push((x - WIN_ICON_GAP / 2.0, x + WIN_ICON + WIN_ICON_GAP / 2.0, Hit::Window(*id)));
                 x += WIN_ICON;
+            }
+            Item::TrayIcon(key, stamp, px) => {
+                use windows::Win32::Graphics::Direct2D::Common::D2D1_ALPHA_MODE_PREMULTIPLIED;
+                use windows::Win32::Graphics::Direct2D::D2D1_BITMAP_PROPERTIES;
+                let s = crate::systray::ICON;
+                let cache = format!("tray:{key}:{stamp}");
+                let bmp = match icons.get(&cache) {
+                    Some(b) => b.clone(),
+                    None => {
+                        let props = D2D1_BITMAP_PROPERTIES {
+                            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                            dpiX: 96.0,
+                            dpiY: 96.0,
+                        };
+                        let b = (px.len() == (s * s * 4) as usize)
+                            .then(|| rt.CreateBitmap(D2D_SIZE_U { width: s, height: s }, Some(px.as_ptr() as *const _), s * 4, &props).ok())
+                            .flatten();
+                        // Old pictures of this icon are not needed any more.
+                        icons.retain(|k, _| !k.starts_with(&format!("tray:{key}:")));
+                        icons.insert(cache, b.clone());
+                        b
+                    }
+                };
+                let top = ((h - s as f32) / 2.0).round();
+                let r = D2D_RECT_F { left: x.round(), top, right: x.round() + s as f32, bottom: top + s as f32 };
+                if let Some(b) = bmp {
+                    rt.DrawBitmap(&b, Some(&r), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+                }
+                hits.push((x - TRAY_GAP / 2.0, x + s as f32 + TRAY_GAP / 2.0, Hit::Tray(key.clone())));
+                x += s as f32;
             }
             Item::Mark(name) => {
                 close(&mut module, x - MODULE_GAP, &mut hits);
@@ -555,7 +614,7 @@ unsafe fn paint(h: HWND) {
 }
 
 /// Modules that react to clicks.
-const CLICKABLE: [&str; 3] = ["volume", "network", "notifications"];
+const CLICKABLE: [&str; 4] = ["volume", "network", "notifications", "tray"];
 const TIMER_SOON: usize = 2;
 
 fn hit_at(h: HWND, x: f32) -> Option<(usize, Hit)> {
@@ -569,7 +628,7 @@ fn hit_span(h: HWND, x: f32) -> Option<(usize, Hit, (i32, i32))> {
             bar.hits
                 .iter()
                 .find(|(x0, x1, _)| x >= *x0 && x <= *x1)
-                .map(|(x0, x1, hit)| (bar.monitor, *hit, (bar.rect.x + *x0 as i32, bar.rect.x + *x1 as i32)))
+                .map(|(x0, x1, hit)| (bar.monitor, hit.clone(), (bar.rect.x + *x0 as i32, bar.rect.x + *x1 as i32)))
         })
     })
 }
@@ -652,6 +711,11 @@ fn module_click(module: &str, msg: u32) {
         "volume" => open_uri("ms-settings:sound"),
         "network" => open_uri("ms-settings:network-status"),
         "notifications" if !right => toggle_panel(Panel::Notifications, "ms-actioncenter:"),
+        // The chevron of the tray accordion (icons have their own hits).
+        "tray" => {
+            TRAY_OPEN.fetch_xor(true, Ordering::Relaxed);
+            refresh_soon();
+        }
         "notifications" => open_uri("ms-settings:notifications"),
         _ => {}
     }
@@ -703,6 +767,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 let _ = KillTimer(Some(h), TIMER_SOON);
             }
             let wants_volume = uses_module("volume");
+            if uses_module("tray") {
+                crate::systray::keep_in_front();
+            }
             SHARED.with(|s| {
                 if let Some(sh) = s.borrow_mut().as_mut() {
                     if sh.last_sample.is_none_or(|t| t.elapsed().as_millis() >= 1900) {
@@ -722,7 +789,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let x = (lp.0 & 0xFFFF) as i16 as f32;
             let hit = hit_span(h, x);
             // A click elsewhere on the bar closes an open panel.
-            let panel = match hit {
+            let panel = match &hit {
                 Some((_, Hit::Module("network"), _)) => Some(crate::panel::Kind::Network),
                 Some((_, Hit::Module("volume"), _)) => Some(crate::panel::Kind::Volume),
                 _ => None,
@@ -738,6 +805,15 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     toggle_panel_under(h, panel.unwrap(), span)
                 }
                 Some((_, Hit::Module(m), _)) => module_click(m, msg),
+                Some((_, Hit::Tray(key), span)) => {
+                    let button = match msg {
+                        WM_LBUTTONUP => crate::systray::Button::Left,
+                        WM_RBUTTONUP => crate::systray::Button::Right,
+                        _ => crate::systray::Button::Middle,
+                    };
+                    let bottom = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect.bottom())).unwrap_or(0);
+                    crate::systray::click(&key, button, (span.0 + span.1) / 2, bottom);
+                }
                 _ => {}
             }
             LRESULT(0)
@@ -961,8 +1037,15 @@ impl Bars {
         let font_changed = SHARED.with(|s| {
             s.borrow().as_ref().is_none_or(|sh| sh.cfg.font != cfg.font || sh.cfg.font_size != cfg.font_size)
         });
-        if [&cfg.modules_left, &cfg.modules_center, &cfg.modules_right].iter().any(|v| v.iter().any(|m| m == "network")) {
+        let mods = [&cfg.modules_left, &cfg.modules_center, &cfg.modules_right];
+        if mods.iter().any(|v| v.iter().any(|m| m == "network")) {
             crate::net::start();
+        }
+        // Capture the notification-area icons only while the module is shown.
+        if cfg.enabled && mods.iter().any(|v| v.iter().any(|m| m == "tray")) {
+            crate::systray::start();
+        } else {
+            crate::systray::stop();
         }
         if !cfg.enabled {
             let had = !self.bars.is_empty();

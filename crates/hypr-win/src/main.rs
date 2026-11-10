@@ -20,6 +20,7 @@ mod panel;
 mod proto;
 mod recovery;
 mod stats;
+mod systray;
 mod taskbar;
 mod testwin;
 mod tray;

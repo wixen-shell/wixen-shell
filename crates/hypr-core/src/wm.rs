@@ -420,14 +420,21 @@ impl Wm {
         if st.minimized == minimized {
             return Effects::default();
         }
+        let mut fx = Effects { relayout: true, ..Default::default() };
         if minimized {
             self.detach(w);
             self.windows.get_mut(&w).unwrap().minimized = true;
+            // A minimized window cannot keep the focus (focusing it would restore it): the next
+            // window of its workspace takes it, or nothing.
+            if self.focused == Some(w) {
+                self.focused = self.mru_on(st.ws, false, Some(w));
+                fx.focus = self.focused;
+            }
         } else {
             self.windows.get_mut(&w).unwrap().minimized = false;
             self.attach(w);
         }
-        Effects { relayout: true, ..Default::default() }
+        fx
     }
 
     /// The OS reports `w` became the foreground window.
@@ -1068,6 +1075,29 @@ mod tests {
         d(&mut wm, "focusmonitor", "0");
         d(&mut wm, "workspace", "1");
         assert_eq!(wm.windows[&2].ws, here);
+    }
+
+    #[test]
+    fn minimizing_the_focused_window_moves_the_focus() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(2, true, Rect::new(10, 10, 300, 200), AddPlace::Focused);
+        wm.on_focus(1);
+        wm.on_focus(2);
+        // Pinned, alone on a new workspace.
+        d(&mut wm, "pin", "");
+        d(&mut wm, "workspace", "2");
+        assert_eq!(wm.focused, Some(2));
+        let fx = wm.set_minimized(2, true);
+        // Nothing else on this workspace: no focus (window 1 is on the hidden workspace).
+        assert_eq!(wm.focused, None);
+        assert_eq!(fx.focus, None);
+        // Back on workspace 1 with both: minimizing 2 focuses 1.
+        wm.set_minimized(2, false);
+        d(&mut wm, "workspace", "1");
+        wm.on_focus(2);
+        let fx = wm.set_minimized(2, true);
+        assert_eq!(fx.focus, Some(1));
     }
 
     #[test]

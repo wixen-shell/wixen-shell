@@ -110,6 +110,8 @@ struct App {
     slides: Vec<(usize, i32)>,
     /// Hovered window waiting for `follow_mouse_delay` before getting the focus.
     hover_pending: Option<(Win, Instant)>,
+    /// Monitor whose last shown window just went away (see `remove_managed`).
+    emptied: Option<(usize, Instant)>,
     hover_timer: usize,
     /// Last foreground window (any window), to recognise Windows' fallback activations.
     last_fg: Option<Win>,
@@ -261,6 +263,7 @@ pub fn run(o: Opts) -> Result<()> {
         drag: None,
         slides: Vec::new(),
         hover_pending: None,
+        emptied: None,
         hover_timer: 0,
         last_fg: None,
         opening: HashSet::new(),
@@ -553,6 +556,14 @@ impl App {
     // ── Launcher ─────────────────────────────────────────────────────────────────────────────
 
     fn open_launcher(&mut self, initial: String) {
+        // On the monitor under the mouse (follow_mouse), which becomes the focused one: what is
+        // launched opens there, Tab lists its workspaces.
+        if self.cfg.follow_mouse {
+            let (x, y) = win::cursor_pos();
+            if let Some(m) = self.wm.monitors.iter().position(|m| m.full.contains(x, y)) {
+                self.wm.focused_monitor = m;
+            }
+        }
         let m = self.wm.focused_monitor.min(self.mons.len().saturating_sub(1));
         let Some(mon) = self.mons.get(m) else { return };
         let several = self.mons.len() > 1;
@@ -768,7 +779,7 @@ impl App {
     }
 
     fn border_color_for(&self, active: bool) -> BorderColor {
-        if self.cfg.border_size == 0 {
+        if !self.cfg.border {
             return BorderColor::Hidden;
         }
         match if active { self.cfg.active_border } else { self.cfg.inactive_border } {
@@ -1334,7 +1345,7 @@ impl App {
                 self.anim.live_from = None;
                 }
                 if managed {
-                    let fx = self.wm.remove_window(id);
+                    let fx = self.remove_managed(id);
                     self.parked.remove(&w);
                     recovery::unpark(w);
                     recovery::tab_shown(w);
@@ -1346,15 +1357,17 @@ impl App {
                 // Terminal, Explorer...): they still exist and stay on their workspace.
                 let minimized = w.is_minimized() || self.wm.windows.get(&id).is_some_and(|s| s.minimized);
                 if managed && !minimized && (!self.parked.contains_key(&w) && !w.is_visible() || w.is_cloaked()) {
-                    let fx = self.wm.remove_window(id);
+                    let fx = self.remove_managed(id);
                     self.handle(fx);
                 }
             }
             EVENT_SYSTEM_MINIMIZESTART if managed => {
+                debug!("minimize {:?} '{}'", w, w.title());
                 let fx = self.wm.set_minimized(id, true);
                 self.handle(fx);
             }
             EVENT_SYSTEM_MINIMIZEEND if managed => {
+                debug!("restore {:?} '{}'", w, w.title());
                 let fx = self.wm.set_minimized(id, false);
                 self.handle(fx);
             }
@@ -1383,10 +1396,25 @@ impl App {
                 // A window sent to another workspace by a `silent` rule activates itself on open.
                 let was_silent = self.silent_new.remove(&w);
                 let user_choice = !was_silent && (from_shell || self.cfg.focus_on_activate);
-                if managed && hidden_ws && !user_choice {
+                // The last window of a monitor just closed: Windows activates one on another
+                // monitor. With the mouse still on the emptied monitor, the focus stays there.
+                let emptied = self.emptied.take().filter(|(_, t)| t.elapsed() < Duration::from_millis(1500));
+                let elsewhere = emptied.filter(|(m, _)| {
+                    let (x, y) = win::cursor_pos();
+                    managed
+                        && !user_choice
+                        && self.win_monitor(w).is_some_and(|wm_| wm_ != *m)
+                        && self.wm.monitors.get(*m).is_some_and(|mon| mon.full.contains(x, y))
+                });
+                if let Some((m, _)) = elsewhere {
+                    debug!("ignoring activation of {:?} on another monitor: monitor {m} was just emptied", w);
+                    self.wm.focused_monitor = m;
+                    win::focus_desktop();
+                } else if managed && hidden_ws && !user_choice {
                     // Stay on this workspace (even if it is empty) and give focus back to what is shown.
                     debug!("ignoring activation of hidden {:?} (not from the taskbar / Alt+Tab)", w);
-                    match self.wm.focused.filter(|f| self.wm.windows.get(f).is_some_and(|s| self.wm.is_ws_visible(s.ws))) {
+                    // (Never a minimized window: focusing it would restore it.)
+                    match self.wm.focused.filter(|f| self.wm.windows.get(f).is_some_and(|s| !s.minimized && self.wm.is_ws_visible(s.ws))) {
                         Some(f) => win::focus_window(Win::from_id(f)),
                         None => win::focus_desktop(),
                     }
@@ -1818,6 +1846,23 @@ impl App {
         }
     }
 
+    /// Forget a managed window (closed / hidden). When it was the last one shown on its monitor,
+    /// remember that monitor for a moment: Windows then activates some window elsewhere, and
+    /// the focus must stay on the (now empty) monitor under the mouse.
+    fn remove_managed(&mut self, id: u64) -> Effects {
+        let before = self.wm.windows.get(&id).map(|s| s.ws).filter(|ws| self.wm.is_ws_visible(*ws));
+        let fx = self.wm.remove_window(id);
+        if let Some(ws) = before {
+            let empty = !self.wm.windows.values().any(|s| s.ws == ws && !s.minimized);
+            if let Some(m) = self.wm.workspaces.get(&ws).map(|x| x.monitor) {
+                if empty {
+                    self.emptied = Some((m, Instant::now()));
+                }
+            }
+        }
+        fx
+    }
+
     fn focus_hovered(&mut self, t: Win) {
         if self.drag.is_some() || !self.may_steal_focus() {
             return;
@@ -1840,7 +1885,7 @@ impl App {
                 // the neighbours fill the space at the same time.
                 let shown = self.anim.displayed(w).unwrap_or_else(|| w.window_rect());
                 let to = shown.scale_center(popin_scale(&self.cfg.close_anim));
-                let more = self.wm.remove_window(c);
+                let more = self.remove_managed(c);
                 if fx.focus.is_none() {
                     fx.focus = more.focus;
                 }
@@ -2127,9 +2172,10 @@ fn is_shell_activator(class: &str) -> bool {
             | "Windows.UI.Core.CoreWindow"
             | "NotifyIconOverflowWindow"
             | "TopLevelWindowForOverflowXamlIsland"
-            // A window chosen in hyprwin's launcher.
-            | "HyprwinLauncher"
     )
+    // Not hyprwin's launcher: when it hides, Windows activates the last used window, possibly on
+    // another workspace, which must not pull the user there (a window picked in the launcher is
+    // focused by hyprwin itself, its workspace shown first).
 }
 
 /// Named mutex owned for the whole session; None if another hyprwin already owns it.

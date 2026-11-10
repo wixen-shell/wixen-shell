@@ -209,7 +209,7 @@ unsafe fn bitmap_pixels(hbm: HBITMAP, size: u32) -> Option<Icon> {
 }
 
 /// Area-average resample of premultiplied BGRA to `s` × `s` (smooth edges when shrinking).
-fn downscale(px: &[u8], w: usize, h: usize, s: usize) -> Vec<u8> {
+pub(crate) fn downscale(px: &[u8], w: usize, h: usize, s: usize) -> Vec<u8> {
     let mut out = vec![0u8; s * s * 4];
     for y in 0..s {
         // Source rows / columns covered by this destination pixel (at least one).

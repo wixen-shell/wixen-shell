@@ -126,8 +126,9 @@ impl WindowRule {
 }
 
 /// Modules the top bar can show.
-pub const BAR_MODULES: [&str; 11] =
-    ["workspaces", "minimized", "title", "clock", "cpu", "ram", "disks", "date", "network", "volume", "notifications"];
+pub const BAR_MODULES: [&str; 12] = [
+    "workspaces", "minimized", "title", "clock", "cpu", "ram", "disks", "date", "tray", "network", "volume", "notifications",
+];
 
 /// The top bar (`bar { ... }`). Colours are 0xRRGGBB.
 #[derive(Clone, Debug, PartialEq)]
@@ -191,7 +192,9 @@ impl Default for LauncherConfig {
 #[derive(Clone, Debug)]
 pub struct Config {
     pub gaps: Gaps,
-    pub border_size: i32,
+    /// `general:border`: show Windows 11's window border in the `col.*_border` colours (its
+    /// thickness is fixed at 1 px by Windows).
+    pub border: bool,
     /// 0xRRGGBB.
     pub active_border: Option<u32>,
     pub inactive_border: Option<u32>,
@@ -248,7 +251,7 @@ impl Default for Config {
         let a = AnimSpec::default();
         Self {
             gaps: Gaps::default(),
-            border_size: 1,
+            border: true,
             active_border: None,
             inactive_border: None,
             corners: None,
@@ -562,7 +565,17 @@ impl Parser<'_> {
         match key {
             "general:gaps_in" => self.cfg.gaps.inner = int!().max(0),
             "general:gaps_out" => self.cfg.gaps.outer = int!().max(0),
-            "general:border_size" => self.cfg.border_size = int!().max(0),
+            "general:border" => self.cfg.border = boolean!(),
+            // Hyprland's option (configs brought over): Windows cannot change the thickness.
+            "general:border_size" => {
+                let n = int!();
+                self.cfg.border = n > 0;
+                if n > 1 {
+                    self.ignored(format!(
+                        "border_size = {n}: Windows draws a 1 px border, use 'border = true / false' instead"
+                    ));
+                }
+            }
             "general:col.active_border" | "general:col.inactive_border" => match parse_color(v) {
                 Some(c) if key.ends_with("active_border") && !key.ends_with("inactive_border") => {
                     self.cfg.active_border = Some(c)
@@ -971,6 +984,12 @@ mod tests {
         assert_eq!(r.config.launcher.entries, vec![("Hypr".to_string(), "code C:\\x".to_string())]);
         assert_eq!(r.config.launcher.max_results, 5);
         assert!(!r.config.no_warps);
+        assert!(r.config.border);
+        assert!(!p("general:border = false").config.border);
+        // Hyprland's border_size still works: 0 hides, more than 1 is reported.
+        assert!(!p("general:border_size = 0").config.border);
+        let thick = p("general:border_size = 3");
+        assert!(thick.config.border && thick.errors().count() == 0 && !thick.diags.is_empty());
         assert!(p("cursor {\n no_warps = true\n}\n").config.no_warps);
         // On the Win key, only a release bind makes sense.
         assert_eq!(p("bind = SUPER, SUPER_L, launcher").errors().count(), 1);

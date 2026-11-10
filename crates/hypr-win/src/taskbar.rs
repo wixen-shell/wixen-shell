@@ -10,7 +10,7 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, SendMessageTimeoutW, ShowWindow, HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW,
+    FindWindowExW, SendMessageTimeoutW, ShowWindow, HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW,
     SW_SHOWNA, WM_SETTINGCHANGE,
 };
 
@@ -134,8 +134,10 @@ pub fn is_taskbar_class(class: &str) -> bool {
     matches!(class, "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
 }
 
-/// Every taskbar window (main + one per secondary monitor).
+/// Every taskbar window of Explorer (main + one per secondary monitor; not hyprwin's own
+/// `Shell_TrayWnd`, see `systray`).
 fn taskbars() -> Vec<HWND> {
+    let me = unsafe { windows::Win32::System::Threading::GetCurrentProcessId() };
     let mut v = Vec::new();
     for class in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
         let mut after: Option<HWND> = None;
@@ -143,7 +145,11 @@ fn taskbars() -> Vec<HWND> {
             if h.is_invalid() {
                 break;
             }
-            v.push(h);
+            let mut pid = 0u32;
+            unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(h, Some(&mut pid)) };
+            if pid != me {
+                v.push(h);
+            }
             after = Some(h);
         }
     }
@@ -151,7 +157,7 @@ fn taskbars() -> Vec<HWND> {
 }
 
 fn main_taskbar() -> Option<HWND> {
-    unsafe { FindWindowW(w!("Shell_TrayWnd"), None).ok().filter(|h| !h.is_invalid()) }
+    crate::systray::real_taskbar()
 }
 
 fn appbar_state() -> Option<u32> {

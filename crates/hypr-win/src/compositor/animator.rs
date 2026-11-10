@@ -41,9 +41,10 @@ fn lerp_alpha(a: u8, b: u8, e: f64) -> u8 {
     (a as f64 + (b as f64 - a as f64) * e).round().clamp(0.0, 255.0) as u8
 }
 
-/// After a close animation, how long the overlay may wait for the window to really go away
-/// (an app asking "save changes?" simply reappears).
-const CLOSE_HOLD: Duration = Duration::from_millis(400);
+/// After a close animation, how long the overlay may wait for the window to really go away. Some
+/// apps take a while (Files, WinUI: ~0.5 s); one asking "save changes?" shows a modal dialog,
+/// which ends the wait at once (its window is disabled) and the window simply reappears.
+const CLOSE_HOLD: Duration = Duration::from_millis(2000);
 
 pub struct Animator {
     overlays: Vec<ThumbOverlay>,
@@ -302,7 +303,12 @@ impl Animator {
             self.hold_until = Some(Instant::now() + CLOSE_HOLD);
         }
         if let Some(t) = self.hold_until {
-            if Instant::now() < t && self.hold.iter().any(|w| w.exists() && w.is_visible()) {
+            let waiting = self.hold.iter().any(|w| w.exists() && w.is_visible());
+            // A modal dialog ("save changes?") disables its owner: show the window now.
+            let dialog = self.hold.iter().any(|w| {
+                w.exists() && !unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(w.hwnd()) }.as_bool()
+            });
+            if Instant::now() < t && waiting && !dialog {
                 return;
             }
         }
