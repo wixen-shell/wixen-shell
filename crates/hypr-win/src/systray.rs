@@ -7,9 +7,14 @@
 //! application to register its icons again (the "TaskbarCreated" broadcast Explorer sends after
 //! a restart). Clicks on an icon are sent to its application like the taskbar does.
 //!
+//! The same window names a "taskband" (property `TaskbandHWND`), where ITaskbarList sends its
+//! calls: hyprwin keeps the badges (overlay icons) for the minimized windows' icons and forwards
+//! everything to Explorer's taskband.
+//!
 //! Main thread only.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
 
@@ -57,10 +62,27 @@ pub const ICON: u32 = 16;
 
 struct State {
     hwnd: HWND,
+    /// Our taskband (receives the ITaskbarList calls of the applications).
+    band: Option<HWND>,
     icons: Vec<TrayIcon>,
     stamp: u64,
     broadcast_at: Option<Instant>,
+    /// Badges applications put on their taskbar button (ITaskbarList3::SetOverlayIcon), by window.
+    overlays: HashMap<isize, Overlay>,
 }
+
+/// A taskbar button badge (Teams' unread count, Outlook's envelope...).
+#[derive(Clone, Debug)]
+pub struct Overlay {
+    /// Premultiplied BGRA, `BADGE` × `BADGE`.
+    pub pixels: Vec<u8>,
+    pub stamp: u64,
+    /// Accessible description ("3 new messages").
+    pub desc: String,
+}
+
+/// Size the badges are rasterised at.
+pub const BADGE: u32 = 12;
 
 thread_local! {
     static ST: RefCell<Option<State>> = const { RefCell::new(None) };
@@ -137,7 +159,22 @@ pub fn start() {
         for m in [WM_COPYDATA, taskbar_created()] {
             let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
         }
-        ST.with(|s| *s.borrow_mut() = Some(State { hwnd: h, icons: Vec::new(), stamp: 0, broadcast_at: None }));
+        // ITaskbarList (badges, progress, fullscreen marks) looks for the window named by this
+        // property on the first `Shell_TrayWnd`: without it, those calls would fail.
+        let band = make_band(hinst.into());
+        if let Some(b) = band {
+            let _ = SetPropW(h, w!("TaskbandHWND"), Some(windows::Win32::Foundation::HANDLE(b.0)));
+        }
+        ST.with(|s| {
+            *s.borrow_mut() = Some(State {
+                hwnd: h,
+                band,
+                icons: Vec::new(),
+                stamp: 0,
+                broadcast_at: None,
+                overlays: HashMap::new(),
+            })
+        });
         keep_in_front();
         broadcast();
         tracing::info!("systray: capturing notification-area icons");
@@ -146,10 +183,14 @@ pub fn start() {
 
 /// Stop capturing: the applications keep talking to Explorer.
 pub fn stop() {
-    let h = ST.with(|s| s.borrow_mut().take().map(|st| st.hwnd));
-    if let Some(h) = h {
+    let h = ST.with(|s| s.borrow_mut().take().map(|st| (st.hwnd, st.band)));
+    if let Some((h, band)) = h {
         unsafe {
+            let _ = RemovePropW(h, w!("TaskbandHWND"));
             let _ = DestroyWindow(h);
+            if let Some(b) = band {
+                let _ = DestroyWindow(b);
+            }
         }
         tracing::info!("systray: stopped");
     }
@@ -174,7 +215,28 @@ pub fn keep_in_front() {
         }
     }
     // Icons of applications that died without removing them.
-    with(|st| st.icons.retain(|i| unsafe { IsWindow(Some(HWND(i.hwnd as *mut c_void))).as_bool() }));
+    with(|st| {
+        st.icons.retain(|i| unsafe { IsWindow(Some(HWND(i.hwnd as *mut c_void))).as_bool() });
+        st.overlays.retain(|h, _| unsafe { IsWindow(Some(HWND(*h as *mut c_void))).as_bool() });
+    });
+}
+
+/// The badge of window `hwnd`, or else of another window of its application (Teams puts it on
+/// its main window, the minimized one may be a conversation).
+pub fn overlay(hwnd: isize) -> Option<Overlay> {
+    with(|st| {
+        if let Some(o) = st.overlays.get(&hwnd) {
+            return Some(o.clone());
+        }
+        let pid = |h: isize| {
+            let mut p = 0u32;
+            unsafe { GetWindowThreadProcessId(HWND(h as *mut c_void), Some(&mut p)) };
+            p
+        };
+        let me = pid(hwnd);
+        (me != 0).then(|| st.overlays.iter().find(|(h, _)| pid(**h) == me).map(|(_, o)| o.clone())).flatten()
+    })
+    .flatten()
 }
 
 /// The icons to show (not hidden), in registration order.
@@ -465,6 +527,82 @@ unsafe fn forward_appbar(real: HWND, wp: WPARAM, cds: &COPYDATASTRUCT) -> Option
     Some(LRESULT(res as isize))
 }
 
+// ── Taskband (ITaskbarList) ──────────────────────────────────────────────────────────────────
+
+unsafe fn make_band(hinst: windows::Win32::Foundation::HINSTANCE) -> Option<HWND> {
+    let wc = WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        lpfnWndProc: Some(band_proc),
+        hInstance: hinst,
+        lpszClassName: w!("HyprwinTaskband"),
+        ..Default::default()
+    };
+    RegisterClassExW(&wc);
+    let h = CreateWindowExW(WS_EX_TOOLWINDOW, w!("HyprwinTaskband"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(hinst), None).ok()?;
+    for m in WM_USER..WM_USER + 0x100 {
+        let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
+    }
+    let _ = ChangeWindowMessageFilterEx(h, WM_COPYDATA, MSGFLT_ALLOW, None);
+    Some(h)
+}
+
+/// Explorer's taskband window (where ITaskbarList calls really go).
+fn real_band() -> Option<HWND> {
+    let real = real_taskbar()?;
+    let p = unsafe { GetPropW(real, w!("TaskbandHWND")) };
+    (!p.is_invalid()).then(|| HWND(p.0))
+}
+
+/// ITaskbarList3::SetOverlayIcon: (window, HICON or 0 to remove).
+const TB_OVERLAY_ICON: u32 = WM_USER + 79;
+/// Its description: (window, global atom of the text).
+const TB_OVERLAY_DESC: u32 = WM_USER + 85;
+
+unsafe extern "system" fn band_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg >= WM_USER || msg == WM_COPYDATA {
+        tracing::trace!("taskband: msg=0x{msg:x} wp=0x{:x} lp=0x{:x}", wp.0, lp.0);
+        let win = wp.0 as isize;
+        match msg {
+            TB_OVERLAY_ICON => {
+                // The icon belongs to the application, which may destroy it: copy it now.
+                let px = (lp.0 != 0).then(|| icon_pixels(HICON(lp.0 as *mut c_void), BADGE)).flatten();
+                with(|st| match px {
+                    Some(pixels) => {
+                        st.stamp += 1;
+                        let desc = st.overlays.get(&win).map(|o| o.desc.clone()).unwrap_or_default();
+                        st.overlays.insert(win, Overlay { pixels, stamp: st.stamp, desc });
+                    }
+                    None => {
+                        st.overlays.remove(&win);
+                    }
+                });
+                tracing::debug!("taskband: badge {} on {win:x}", if lp.0 != 0 { "set" } else { "removed" });
+                crate::bar::refresh_soon();
+            }
+            TB_OVERLAY_DESC => {
+                let mut buf = [0u16; 256];
+                let n = windows::Win32::System::DataExchange::GlobalGetAtomNameW(lp.0 as u16, &mut buf) as usize;
+                let desc = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
+                tracing::debug!("taskband: badge on {win:x}: {desc:?}");
+                with(|st| {
+                    if let Some(o) = st.overlays.get_mut(&win) {
+                        o.desc = desc;
+                    }
+                });
+            }
+            _ => {}
+        }
+        // Explorer's taskbar keeps getting everything (if hyprwin goes, nothing is lost).
+        if let Some(real) = real_band() {
+            let mut res = 0usize;
+            let _ = SendMessageTimeoutW(real, msg, wp, lp, SMTO_ABORTIFHUNG | SMTO_NORMAL, 3000, Some(&mut res));
+            return LRESULT(res as isize);
+        }
+        return LRESULT(0);
+    }
+    DefWindowProcW(h, msg, wp, lp)
+}
+
 // ── Icon pixels ──────────────────────────────────────────────────────────────────────────────
 
 unsafe fn read_bitmap(dc: windows::Win32::Graphics::Gdi::HDC, hbm: HBITMAP) -> Option<(usize, usize, Vec<u8>)> {
@@ -550,7 +688,8 @@ mod tests {
         assert_eq!((p.hwnd, p.uid, p.callback), (0x1234, 7, 0x8001));
         assert_eq!(p.tip, "Bonjour");
         assert!(p.guid.is_none());
-        let mut st = State { hwnd: HWND::default(), icons: Vec::new(), stamp: 0, broadcast_at: None };
+        let mut st =
+            State { hwnd: HWND::default(), band: None, icons: Vec::new(), stamp: 0, broadcast_at: None, overlays: HashMap::new() };
         apply(&mut st, m, p);
         assert_eq!(st.icons.len(), 1);
         assert_eq!(st.icons[0].tip, "Bonjour");

@@ -39,6 +39,8 @@ cargo build --release
   title, clock, date, CPU, RAM and disk usage, network (Ethernet / Wi-Fi / VPN), volume and
   notifications. Network and volume open hyprwin panels under the icon (connection details;
   volume slider, mute, output device); notifications opens Windows' notification centre.
+  Minimized windows show as icons, with the badge their application puts on its taskbar button
+  (Teams' unread count...). Pills and the tray accordion are animated (`bar:animate`).
 - `hyprwin:hide_taskbar = true`: Windows' taskbar is reduced to one (main monitor), auto-hidden
   and hidden while hyprwin runs (`toggletaskbar`, Win+B, shows it for a moment). Keep it at the
   bottom: at the top Windows refuses auto-hide. Windows minimized before hyprwin started are

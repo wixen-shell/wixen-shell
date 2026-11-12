@@ -93,6 +93,57 @@ struct Bar {
     hidden: bool,
     /// Window icons for this bar's render target (by executable path).
     icons: HashMap<String, Option<ID2D1Bitmap>>,
+    /// Width of each workspace pill (it grows / shrinks when the workspace is shown / left).
+    pills: Vec<Tween>,
+    /// How unfolded the tray accordion is (0..1).
+    tray: Tween,
+}
+
+/// Length of the bar's animations.
+const ANIM_MS: f32 = 220.0;
+
+/// A value easing towards its target (cubic ease-out).
+#[derive(Clone, Copy, Debug)]
+struct Tween {
+    from: f32,
+    to: f32,
+    start: Instant,
+}
+
+impl Tween {
+    fn fixed(v: f32) -> Self {
+        Self { from: v, to: v, start: Instant::now() }
+    }
+
+    fn progress(&self, ms: f32) -> f32 {
+        if ms <= 0.0 {
+            return 1.0;
+        }
+        (self.start.elapsed().as_secs_f32() * 1000.0 / ms).clamp(0.0, 1.0)
+    }
+
+    fn value(&self, ms: f32) -> f32 {
+        let t = self.progress(ms);
+        let e = 1.0 - (1.0 - t).powi(3);
+        self.from + (self.to - self.from) * e
+    }
+
+    fn done(&self, ms: f32) -> bool {
+        self.progress(ms) >= 1.0 || self.from == self.to
+    }
+
+    /// New target; starts from where the value is now.
+    fn set(&mut self, to: f32, ms: f32) {
+        if to != self.to {
+            *self = Self { from: self.value(ms), to, start: Instant::now() };
+        }
+    }
+}
+
+/// The animated values a paint uses.
+struct Anim {
+    pills: Vec<f32>,
+    tray: f32,
 }
 
 struct Shared {
@@ -175,8 +226,10 @@ fn format_now(time: bool, picture: &str) -> String {
 /// Something drawn by a module, laid out left to right.
 enum Item {
     Text(String, bool, u32),
-    /// Workspace pills (shown, has windows).
-    Pills(Vec<(bool, bool)>),
+    /// Workspace pills (current width, has windows): `PILL_ACTIVE` wide when shown, `DOT` else.
+    Pills(Vec<(f32, bool)>),
+    /// Items unfolded by this fraction (0..1), sliding out from their right edge.
+    Reveal(f32, Vec<Item>),
     /// Small usage meter (0..1).
     Meter(f64),
     Space(f32),
@@ -184,8 +237,8 @@ enum Item {
     Glyph { front: char, back: Option<char>, color: u32 },
     /// Start of a clickable module (zero width).
     Mark(&'static str),
-    /// A minimized window: its application icon (executable path), clickable.
-    WinIcon(u64, String),
+    /// A minimized window: its application icon (executable path), its badge, clickable.
+    WinIcon(u64, String, Option<crate::systray::Overlay>),
     /// A notification-area icon: (key, picture stamp, premultiplied BGRA pixels).
     TrayIcon(String, u64, Vec<u8>),
 }
@@ -218,11 +271,24 @@ const METER_W: f32 = 34.0;
 const METER_H: f32 = 6.0;
 const MODULE_GAP: f32 = 18.0;
 
-fn module_items(name: &str, st: &BarState, sh: &Shared) -> Vec<Item> {
+/// Space after a pill: a pill appearing (narrower than a dot) brings its gap in with it.
+fn pill_gap(w: f32) -> f32 {
+    PILL_GAP * (w / DOT).clamp(0.0, 1.0)
+}
+
+fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item> {
     let c = &sh.cfg;
     let usage = |frac: f64| if frac > 0.85 { c.warning } else { c.text };
     match name {
-        "workspaces" => vec![Item::Pills(st.workspaces.clone())],
+        "workspaces" => vec![Item::Pills(
+            st.workspaces
+                .iter()
+                .enumerate()
+                .map(|(i, (active, occupied))| {
+                    (anim.pills.get(i).copied().unwrap_or(if *active { PILL_ACTIVE } else { DOT }), *occupied)
+                })
+                .collect(),
+        )],
         "title" => {
             if st.title.is_empty() {
                 return vec![];
@@ -259,12 +325,14 @@ fn module_items(name: &str, st: &BarState, sh: &Shared) -> Vec<Item> {
             }
             let open = TRAY_OPEN.load(Ordering::Relaxed);
             let mut v = Vec::new();
-            if open {
+            if anim.tray > 0.001 {
+                let mut inner = Vec::new();
                 for icon in icons {
                     let key = icon.key();
-                    v.push(Item::TrayIcon(key, icon.stamp, icon.pixels.unwrap_or_default()));
-                    v.push(Item::Space(TRAY_GAP));
+                    inner.push(Item::TrayIcon(key, icon.stamp, icon.pixels.unwrap_or_default()));
+                    inner.push(Item::Space(TRAY_GAP));
                 }
+                v.push(Item::Reveal(anim.tray, inner));
             }
             v.push(Item::Glyph { front: if open { glyph::CHEVRON_RIGHT } else { glyph::CHEVRON_LEFT }, back: None, color: c.dim });
             v
@@ -275,7 +343,7 @@ fn module_items(name: &str, st: &BarState, sh: &Shared) -> Vec<Item> {
                 if i > 0 {
                     v.push(Item::Space(WIN_ICON_GAP));
                 }
-                v.push(Item::WinIcon(*id, path.clone()));
+                v.push(Item::WinIcon(*id, path.clone(), crate::systray::overlay(*id as isize)));
             }
             v
         }
@@ -377,9 +445,10 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
             Item::WinIcon(..) => WIN_ICON,
             Item::TrayIcon(..) => crate::systray::ICON as f32,
             Item::Pills(p) => {
-                p.iter().map(|(a, _)| if *a { PILL_ACTIVE } else { DOT }).sum::<f32>()
-                    + PILL_GAP * (p.len().saturating_sub(1)) as f32
+                let n = p.len();
+                p.iter().enumerate().map(|(i, (w, _))| w + if i + 1 < n { pill_gap(*w) } else { 0.0 }).sum::<f32>()
             }
+            Item::Reveal(f, inner) => items_width(sh, inner) * f,
             Item::Meter(_) => METER_W,
             Item::Space(s) => *s,
         })
@@ -405,7 +474,37 @@ unsafe fn win_icon(rt: &ID2D1RenderTarget, icons: &mut HashMap<String, Option<ID
     bmp
 }
 
+/// A premultiplied BGRA `size` × `size` picture as a bitmap of this render target, cached under
+/// `prefix` + `stamp` (older pictures with the same prefix are dropped).
+unsafe fn cached_bitmap(
+    rt: &ID2D1RenderTarget,
+    icons: &mut HashMap<String, Option<ID2D1Bitmap>>,
+    prefix: &str,
+    stamp: u64,
+    size: u32,
+    px: &[u8],
+) -> Option<ID2D1Bitmap> {
+    use windows::Win32::Graphics::Direct2D::Common::D2D1_ALPHA_MODE_PREMULTIPLIED;
+    use windows::Win32::Graphics::Direct2D::D2D1_BITMAP_PROPERTIES;
+    let key = format!("{prefix}{stamp}");
+    if let Some(b) = icons.get(&key) {
+        return b.clone();
+    }
+    let props = D2D1_BITMAP_PROPERTIES {
+        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+        dpiX: 96.0,
+        dpiY: 96.0,
+    };
+    let b = (px.len() == (size * size * 4) as usize)
+        .then(|| rt.CreateBitmap(D2D_SIZE_U { width: size, height: size }, Some(px.as_ptr() as *const _), size * 4, &props).ok())
+        .flatten();
+    icons.retain(|k, _| !k.starts_with(prefix));
+    icons.insert(key, b.clone());
+    b
+}
+
 /// Draw `items` from `x`; returns the clickable areas (pills, modules, window icons).
+/// `alpha`: opacity of the pictures (accordion fading in).
 unsafe fn draw_items(
     rt: &ID2D1RenderTarget,
     sh: &Shared,
@@ -413,6 +512,7 @@ unsafe fn draw_items(
     mut x: f32,
     h: f32,
     icons: &mut HashMap<String, Option<ID2D1Bitmap>>,
+    alpha: f32,
 ) -> Vec<(f32, f32, Hit)> {
     let c = &sh.cfg;
     let mut hits = Vec::new();
@@ -427,46 +527,62 @@ unsafe fn draw_items(
     let brush = |rgb: u32, a: f32| rt.CreateSolidColorBrush(&color(rgb, a), None).ok();
     for it in items {
         match it {
-            Item::WinIcon(id, path) => {
+            Item::WinIcon(id, path, badge) => {
                 let top = ((h - WIN_ICON) / 2.0).round();
                 let r = D2D_RECT_F { left: x.round(), top, right: x.round() + WIN_ICON, bottom: top + WIN_ICON };
                 match (!path.is_empty()).then(|| win_icon(rt, icons, path)).flatten() {
-                    Some(b) => rt.DrawBitmap(&b, Some(&r), 0.9, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None),
+                    Some(b) => rt.DrawBitmap(&b, Some(&r), 0.9 * alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None),
                     None => {
-                        if let Some(br) = brush(c.dim, 0.8) {
+                        if let Some(br) = brush(c.dim, 0.8 * alpha) {
                             rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: 4.0, radiusY: 4.0 }, &br);
                         }
+                    }
+                }
+                // The application's badge (unread count...), on the bottom-right corner, cut out
+                // of the icon by a ring of the bar's colour, like the taskbar.
+                if let Some(o) = badge {
+                    let s = crate::systray::BADGE;
+                    if let Some(b) = cached_bitmap(rt, icons, &format!("badge:{id}:"), o.stamp, s, &o.pixels) {
+                        let s = s as f32;
+                        let (bx, by) = (r.right - s + 4.0, r.bottom - s + 4.0);
+                        if let Some(br) = brush(c.background, 1.0) {
+                            let e = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
+                                point: windows_numerics::Vector2 { X: bx + s / 2.0, Y: by + s / 2.0 },
+                                radiusX: s / 2.0 + 1.5,
+                                radiusY: s / 2.0 + 1.5,
+                            };
+                            rt.FillEllipse(&e, &br);
+                        }
+                        let br = D2D_RECT_F { left: bx, top: by, right: bx + s, bottom: by + s };
+                        rt.DrawBitmap(&b, Some(&br), alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
                     }
                 }
                 hits.push((x - WIN_ICON_GAP / 2.0, x + WIN_ICON + WIN_ICON_GAP / 2.0, Hit::Window(*id)));
                 x += WIN_ICON;
             }
-            Item::TrayIcon(key, stamp, px) => {
-                use windows::Win32::Graphics::Direct2D::Common::D2D1_ALPHA_MODE_PREMULTIPLIED;
-                use windows::Win32::Graphics::Direct2D::D2D1_BITMAP_PROPERTIES;
-                let s = crate::systray::ICON;
-                let cache = format!("tray:{key}:{stamp}");
-                let bmp = match icons.get(&cache) {
-                    Some(b) => b.clone(),
-                    None => {
-                        let props = D2D1_BITMAP_PROPERTIES {
-                            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
-                            dpiX: 96.0,
-                            dpiY: 96.0,
-                        };
-                        let b = (px.len() == (s * s * 4) as usize)
-                            .then(|| rt.CreateBitmap(D2D_SIZE_U { width: s, height: s }, Some(px.as_ptr() as *const _), s * 4, &props).ok())
-                            .flatten();
-                        // Old pictures of this icon are not needed any more.
-                        icons.retain(|k, _| !k.starts_with(&format!("tray:{key}:")));
-                        icons.insert(cache, b.clone());
-                        b
+            Item::Reveal(frac, inner) => {
+                let full = items_width(sh, inner);
+                let shown = full * frac;
+                if shown >= 0.5 {
+                    use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED;
+                    rt.PushAxisAlignedClip(&D2D_RECT_F { left: x, top: 0.0, right: x + shown, bottom: h }, D2D1_ANTIALIAS_MODE_ALIASED);
+                    // Anchored on the right (the chevron): the icons slide out from under it.
+                    let sub = draw_items(rt, sh, inner, x + shown - full, h, icons, alpha * frac);
+                    rt.PopAxisAlignedClip();
+                    // Clickable once unfolded.
+                    if *frac >= 0.999 {
+                        hits.extend(sub);
                     }
-                };
+                }
+                x += shown;
+            }
+            Item::TrayIcon(key, stamp, px) => {
+                let s = crate::systray::ICON;
+                let bmp = cached_bitmap(rt, icons, &format!("tray:{key}:"), *stamp, s, px);
                 let top = ((h - s as f32) / 2.0).round();
                 let r = D2D_RECT_F { left: x.round(), top, right: x.round() + s as f32, bottom: top + s as f32 };
                 if let Some(b) = bmp {
-                    rt.DrawBitmap(&b, Some(&r), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+                    rt.DrawBitmap(&b, Some(&r), alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
                 }
                 hits.push((x - TRAY_GAP / 2.0, x + s as f32 + TRAY_GAP / 2.0, Hit::Tray(key.clone())));
                 x += s as f32;
@@ -500,29 +616,36 @@ unsafe fn draw_items(
                 x += wdt;
             }
             Item::Pills(p) => {
-                for (i, (active, occupied)) in p.iter().enumerate() {
-                    let wdt = if *active { PILL_ACTIVE } else { DOT };
-                    let (rgb, a) = if *active {
-                        (c.accent, 1.0)
-                    } else if *occupied {
-                        (c.text, 0.85)
-                    } else {
-                        (c.dim, 0.7)
+                let n = p.len();
+                for (i, (wdt, occupied)) in p.iter().enumerate() {
+                    let wdt = *wdt;
+                    // Colour follows the width: dot colour → accent as the pill grows.
+                    let t = ((wdt - DOT) / (PILL_ACTIVE - DOT)).clamp(0.0, 1.0);
+                    let (rgb, a) = if *occupied { (c.text, 0.85) } else { (c.dim, 0.7) };
+                    let (from, to) = (color(rgb, a), color(c.accent, 1.0));
+                    let mix = D2D1_COLOR_F {
+                        r: from.r + (to.r - from.r) * t,
+                        g: from.g + (to.g - from.g) * t,
+                        b: from.b + (to.b - from.b) * t,
+                        a: from.a + (to.a - from.a) * t,
                     };
-                    if let Some(br) = brush(rgb, a) {
-                        let y = (h - DOT) / 2.0;
-                        let rr = D2D1_ROUNDED_RECT {
-                            rect: D2D_RECT_F { left: x, top: y, right: x + wdt, bottom: y + DOT },
-                            radiusX: DOT / 2.0,
-                            radiusY: DOT / 2.0,
-                        };
-                        rt.FillRoundedRectangle(&rr, &br);
+                    if wdt > 0.3 {
+                        if let Ok(br) = rt.CreateSolidColorBrush(&mix, None) {
+                            // A pill appearing grows from a point: also shrink its height.
+                            let ph = DOT * (wdt / DOT).min(1.0);
+                            let y = (h - ph) / 2.0;
+                            let rr = D2D1_ROUNDED_RECT {
+                                rect: D2D_RECT_F { left: x, top: y, right: x + wdt, bottom: y + ph },
+                                radiusX: ph / 2.0,
+                                radiusY: ph / 2.0,
+                            };
+                            rt.FillRoundedRectangle(&rr, &br);
+                        }
                     }
                     // Generous hit box around each pill.
                     hits.push((x - PILL_GAP / 2.0, x + wdt + PILL_GAP / 2.0, Hit::Workspace(i as i32 + 1)));
-                    x += wdt + PILL_GAP;
+                    x += wdt + if i + 1 < n { pill_gap(wdt) } else { 0.0 };
                 }
-                x -= if p.is_empty() { 0.0 } else { PILL_GAP };
             }
             Item::Meter(f) => {
                 let y = (h - METER_H) / 2.0;
@@ -580,10 +703,32 @@ unsafe fn paint(h: HWND) {
             rt.BeginDraw();
             rt.Clear(Some(&color(sh.cfg.background, 1.0)));
             let pad = 12.0;
+            // Animations: pills grow / shrink to their new width, the accordion unfolds.
+            let ms = if sh.cfg.animate { ANIM_MS } else { 0.0 };
+            let targets: Vec<f32> = bar.state.workspaces.iter().map(|(a, _)| if *a { PILL_ACTIVE } else { DOT }).collect();
+            if bar.pills.is_empty() {
+                bar.pills = targets.iter().map(|t| Tween::fixed(*t)).collect();
+            } else {
+                bar.pills.truncate(targets.len());
+                // New workspaces appear from nothing.
+                while bar.pills.len() < targets.len() {
+                    bar.pills.push(Tween::fixed(0.0));
+                }
+                for (tw, t) in bar.pills.iter_mut().zip(&targets) {
+                    tw.set(*t, ms);
+                }
+            }
+            bar.tray.set(if TRAY_OPEN.load(Ordering::Relaxed) { 1.0 } else { 0.0 }, ms);
+            let anim = Anim { pills: bar.pills.iter().map(|t| t.value(ms)).collect(), tray: bar.tray.value(ms) };
+            if bar.pills.iter().any(|t| !t.done(ms)) || !bar.tray.done(ms) {
+                SetTimer(Some(h), TIMER_ANIM, 15, None);
+            } else {
+                let _ = KillTimer(Some(h), TIMER_ANIM);
+            }
             let build = |mods: &[String]| -> Vec<Item> {
                 let mut v = Vec::new();
                 for (i, m) in mods.iter().enumerate() {
-                    let items = module_items(m, &bar.state, sh);
+                    let items = module_items(m, &bar.state, sh, &anim);
                     if items.is_empty() {
                         continue;
                     }
@@ -599,11 +744,11 @@ unsafe fn paint(h: HWND) {
             let center = build(&sh.cfg.modules_center);
             let right = build(&sh.cfg.modules_right);
             let icons = &mut bar.icons;
-            let mut hits = draw_items(&rt, sh, &left, pad, hgt, icons);
+            let mut hits = draw_items(&rt, sh, &left, pad, hgt, icons, 1.0);
             let cw = items_width(sh, &center);
-            hits.extend(draw_items(&rt, sh, &center, ((wdt - cw) / 2.0).max(pad), hgt, icons));
+            hits.extend(draw_items(&rt, sh, &center, ((wdt - cw) / 2.0).max(pad), hgt, icons, 1.0));
             let rw = items_width(sh, &right);
-            hits.extend(draw_items(&rt, sh, &right, (wdt - pad - rw).max(pad), hgt, icons));
+            hits.extend(draw_items(&rt, sh, &right, (wdt - pad - rw).max(pad), hgt, icons, 1.0));
             bar.hits = hits;
             if rt.EndDraw(None, None).is_err() {
                 // Device lost: recreated at the next paint.
@@ -616,6 +761,8 @@ unsafe fn paint(h: HWND) {
 /// Modules that react to clicks.
 const CLICKABLE: [&str; 4] = ["volume", "network", "notifications", "tray"];
 const TIMER_SOON: usize = 2;
+/// Animation frames (~60 per second) while a pill or the accordion moves.
+const TIMER_ANIM: usize = 3;
 
 fn hit_at(h: HWND, x: f32) -> Option<(usize, Hit)> {
     hit_span(h, x).map(|(m, hit, _)| (m, hit))
@@ -763,11 +910,16 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_TIMER => {
+            if wp.0 == TIMER_ANIM {
+                // Animation frame: just redraw (paint stops the timer when done).
+                let _ = InvalidateRect(Some(h), None, false);
+                return LRESULT(0);
+            }
             if wp.0 == TIMER_SOON {
                 let _ = KillTimer(Some(h), TIMER_SOON);
             }
             let wants_volume = uses_module("volume");
-            if uses_module("tray") {
+            if uses_module("tray") || uses_module("minimized") {
                 crate::systray::keep_in_front();
             }
             SHARED.with(|s| {
@@ -1042,7 +1194,8 @@ impl Bars {
             crate::net::start();
         }
         // Capture the notification-area icons only while the module is shown.
-        if cfg.enabled && mods.iter().any(|v| v.iter().any(|m| m == "tray")) {
+        // (also for the badges of the minimized windows' icons, which come the same way)
+        if cfg.enabled && mods.iter().any(|v| v.iter().any(|m| m == "tray" || m == "minimized")) {
             crate::systray::start();
         } else {
             crate::systray::stop();
@@ -1130,6 +1283,8 @@ impl Bars {
                             hits: Vec::new(),
                             hidden: false,
                             icons: HashMap::new(),
+                            pills: Vec::new(),
+                            tray: Tween::fixed(if TRAY_OPEN.load(Ordering::Relaxed) { 1.0 } else { 0.0 }),
                         },
                     )
                 });

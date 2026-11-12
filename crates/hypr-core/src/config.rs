@@ -148,6 +148,8 @@ pub struct BarConfig {
     pub modules_left: Vec<String>,
     pub modules_center: Vec<String>,
     pub modules_right: Vec<String>,
+    /// Animate the workspace pills and the tray accordion (`bar:animate`, off with `animations:enabled = no`).
+    pub animate: bool,
 }
 
 impl Default for BarConfig {
@@ -168,6 +170,7 @@ impl Default for BarConfig {
             modules_left: s(&["workspaces", "title"]),
             modules_center: s(&["clock", "date"]),
             modules_right: s(&["minimized", "cpu", "ram", "disks", "network", "volume", "notifications"]),
+            animate: true,
         }
     }
 }
@@ -627,6 +630,7 @@ impl Parser<'_> {
             "hyprwin:taskbar_where_window_open" => self.cfg.taskbar_where_window_open = boolean!(),
             "hyprwin:hide_taskbar" => self.cfg.hide_taskbar = boolean!(),
             "bar:enabled" => self.cfg.bar.enabled = boolean!(),
+            "bar:animate" => self.cfg.bar.animate = boolean!(),
             "bar:height" => self.cfg.bar.height = int!().clamp(16, 120),
             "bar:font" => self.cfg.bar.font = v.trim().to_string(),
             "bar:font_size" => match v.trim().parse::<f32>() {
@@ -936,6 +940,7 @@ impl Parser<'_> {
         if !self.sections.is_empty() {
             self.error(format!("missing '}}' to close '{}'", self.sections.join(":")));
         }
+        self.cfg.bar.animate &= self.animations_enabled;
         self.cfg.move_anim = self.anim_spec("windowsMove");
         self.cfg.open_anim = self.anim_spec("windowsIn");
         self.cfg.close_anim = self.anim_spec("windowsOut");
