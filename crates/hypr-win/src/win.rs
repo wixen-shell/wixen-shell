@@ -179,24 +179,38 @@ impl Win {
     /// `is_app_window`, for a window still cloaked (WinUI apps such as Windows Terminal exist,
     /// and even take the foreground, cloaked before showing).
     pub fn is_app_window_once_shown(self) -> bool {
-        if !self.is_visible() || self.owner().is_some() {
-            return false;
+        self.not_app_window_because().is_none()
+    }
+
+    /// Why `is_app_window_once_shown` is false (for the log), None if it is true.
+    pub fn not_app_window_because(self) -> Option<&'static str> {
+        if !self.is_visible() {
+            return Some("not visible");
+        }
+        if self.owner().is_some() {
+            return Some("owned");
         }
         if self.pid() == unsafe { GetCurrentProcessId() } && !self.class().starts_with("HyprwinTest") {
-            return false;
+            return Some("hyprwin's own");
         }
         let ex = self.ex_style();
         if ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) {
-            return false;
+            return Some("tool window");
         }
         let st = self.style();
-        if st.contains(WS_CHILD) || !(st.contains(WS_CAPTION) || st.contains(WS_THICKFRAME)) {
-            return false;
+        if st.contains(WS_CHILD) {
+            return Some("child window");
+        }
+        if !(st.contains(WS_CAPTION) || st.contains(WS_THICKFRAME)) {
+            return Some("no title bar or border");
         }
         if self.title().is_empty() {
-            return false;
+            return Some("no title");
         }
-        !is_shell_class(&self.class())
+        if is_shell_class(&self.class()) {
+            return Some("shell window");
+        }
+        None
     }
 
     /// Visible on screen at all (used to draw static windows in the compositor).

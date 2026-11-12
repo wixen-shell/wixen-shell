@@ -163,7 +163,15 @@ struct App {
     all_mons: Vec<Monitor>,
     /// Classic Windows mode (`toggleclassic`): hyprwin manages nothing until switched back.
     classic: bool,
+    /// Windows that showed or took the foreground without being manageable yet, and until when
+    /// to look at them again (see `check_candidates`).
+    candidates: HashMap<Win, Instant>,
+    candidates_timer: usize,
 }
+
+/// How long a window refused when it showed up is looked at again: some become normal
+/// application windows only a moment later (Visual Studio 2026's main window), with no event.
+const CANDIDATE_WAIT: Duration = Duration::from_secs(10);
 
 
 fn waker(tid: u32) -> impl Fn() + Send + Sync + Clone {
@@ -312,6 +320,8 @@ pub fn run(o: Opts) -> Result<()> {
         sim_monitors: false,
         all_mons: Vec::new(),
         classic: false,
+        candidates: HashMap::new(),
+        candidates_timer: 0,
     };
     app.all_mons = app.mons.clone();
     app.load_config(true);
@@ -410,6 +420,80 @@ impl App {
         let y = (dest.y + r.y - from.work.y).clamp(dest.y, (dest.bottom() - r.h).max(dest.y));
         debug!("preplace cloaked {:?} '{}' on monitor {target}", w, w.title());
         win::move_windows(&[(w, x, y)]);
+    }
+
+    /// `w` showed up (shown, uncloaked, activated) but is not manageable: look at it again for a
+    /// moment, in case it becomes a normal window without telling (see `check_candidates`).
+    fn consider_later(&mut self, w: Win) {
+        if self.candidates.contains_key(&w)
+            || self.overlays.contains(&w)
+            || self.closing.contains(&w)
+            || self.wm.is_managed(w.id())
+            || !w.exists()
+            || self.only_test != (w.class() == TEST_CLASS)
+            || (w.pid() == unsafe { windows::Win32::System::Threading::GetCurrentProcessId() } && !self.only_test)
+        {
+            return;
+        }
+        // Menus, tooltips, popups and child windows never become application windows.
+        let ex = w.ex_style();
+        if ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || w.style().contains(WS_CHILD) {
+            return;
+        }
+        // (Input method windows: hidden, of every application.)
+        if matches!(w.class().as_str(), "IME" | "MSCTFIME UI") {
+            return;
+        }
+        let why = if w.is_minimized() {
+            "minimized"
+        } else if w.is_cloaked() {
+            "cloaked"
+        } else {
+            w.not_app_window_because().unwrap_or("not a dialog")
+        };
+        debug!("not managed yet {:?} '{}' [{}]: {why}; looking again for {}s", w, w.title(), w.class(), CANDIDATE_WAIT.as_secs());
+        self.candidates.insert(w, Instant::now() + CANDIDATE_WAIT);
+        unsafe {
+            if self.candidates_timer == 0 {
+                self.candidates_timer = SetTimer(None, 0, 200, None);
+            }
+        }
+    }
+
+    /// Windows refused when they showed up that have become manageable since: manage them now,
+    /// as if they had just opened.
+    fn check_candidates(&mut self) {
+        if self.candidates.is_empty() {
+            if self.candidates_timer != 0 {
+                unsafe {
+                    let _ = KillTimer(None, self.candidates_timer);
+                }
+                self.candidates_timer = 0;
+            }
+            return;
+        }
+        let now = Instant::now();
+        let fg = win::foreground();
+        let ready: Vec<Win> = self
+            .candidates
+            .keys()
+            .copied()
+            .filter(|w| w.exists() && !self.wm.is_managed(w.id()) && self.should_manage(*w))
+            .collect();
+        let wm = &self.wm;
+        self.candidates.retain(|w, until| *until > now && w.exists() && !wm.is_managed(w.id()) && !ready.contains(w));
+        for w in ready {
+            if self.manage(w, AddPlace::Focused) {
+                debug!("managed late {:?} '{}'", w, w.title());
+                self.preplaced.remove(&w);
+                self.opening.insert(w);
+                let mut fx = Effects { relayout: true, ..Default::default() };
+                if fg == Some(w) && !self.silent_new.contains(&w) {
+                    fx.merge(self.wm.on_focus(w.id()));
+                }
+                self.handle(fx);
+            }
+        }
     }
 
     fn should_manage(&self, w: Win) -> bool {
@@ -600,6 +684,7 @@ impl App {
         self.hover_pending = None;
         self.emptied = None;
         self.slides.clear();
+        self.candidates.clear();
         self.refresh_dims();
         let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
         notify::show(&["hyprwin en pause : Windows classique".into()], notify::Kind::Info, area, 2);
@@ -1493,6 +1578,7 @@ impl App {
             }
             self.check_min_sizes();
             self.check_closing();
+            self.check_candidates();
             self.check_pending_tabs();
             self.check_raises();
         }
@@ -1739,10 +1825,13 @@ impl App {
                         fx.merge(self.wm.on_focus(id));
                     }
                     self.handle(fx);
+                } else if !managed {
+                    self.consider_later(w);
                 }
             }
             EVENT_OBJECT_DESTROY => {
                 self.preplaced.remove(&w);
+                self.candidates.remove(&w);
                 if self.drag.is_some_and(|d| d.win == w) {
                     self.drop_preview.hide();
                     self.drag = None;
@@ -1838,6 +1927,7 @@ impl App {
                     self.handle(fx);
                 } else {
                     self.preplace_cloaked(w);
+                    self.consider_later(w);
                 }
             }
             EVENT_SYSTEM_MOVESIZESTART if managed && self.drag.is_none() => {
