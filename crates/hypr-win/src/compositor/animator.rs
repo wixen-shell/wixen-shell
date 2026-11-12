@@ -29,12 +29,29 @@ impl Move {
     }
 }
 
+/// One animated window. Each has its own clock and curve: a change elsewhere (another window
+/// opening, a second keypress) does not restart or re-time the windows already on their way.
 #[derive(Clone, Copy)]
 struct Item {
     from: Rect,
     to: Rect,
     af: u8,
     at: u8,
+    start: Instant,
+    spec: AnimSpec,
+}
+
+impl Item {
+    /// (eased progress, finished) at time `t`.
+    fn progress(&self, t: Instant) -> (f64, bool) {
+        self.spec.progress(t.saturating_duration_since(self.start).as_secs_f64() * 1000.0)
+    }
+
+    /// Rect and opacity at time `t`.
+    fn at(&self, t: Instant) -> (Rect, u8) {
+        let e = self.progress(t).0;
+        (Rect::lerp(&self.from, &self.to, e), lerp_alpha(self.af, self.at, e))
+    }
 }
 
 fn lerp_alpha(a: u8, b: u8, e: f64) -> u8 {
@@ -68,8 +85,10 @@ pub struct Animator {
     manual: bool,
     /// When manual mode ended: keep showing a moment so the apps repaint at their final size.
     manual_release: Option<Instant>,
-    start: Instant,
     active: bool,
+    /// Frame pacing of the current animation (logged at its end): last sample time, steps in ms.
+    last_frame: Option<Instant>,
+    steps: Vec<f32>,
 }
 
 impl Animator {
@@ -88,8 +107,9 @@ impl Animator {
             veil_alpha: 0,
             manual: false,
             manual_release: None,
-            start: Instant::now(),
             active: false,
+            last_frame: None,
+            steps: Vec::new(),
         };
         a.set_areas(areas)?;
         Ok(a)
@@ -150,37 +170,39 @@ impl Animator {
         }
     }
 
-    fn progress(&self) -> (f64, bool) {
-        self.spec.progress(self.start.elapsed().as_secs_f64() * 1000.0)
-    }
-
     /// Where `w` is currently drawn if it is being animated.
     pub fn displayed(&self, w: Win) -> Option<Rect> {
         if !self.active {
             return None;
         }
-        let it = self.items.get(&w)?;
-        Some(Rect::lerp(&it.from, &it.to, self.progress().0))
+        Some(self.items.get(&w)?.at(Instant::now()).0)
     }
 
     pub fn start(&mut self, moves: Vec<Move>, hidden: &HashSet<Win>, commit: impl FnOnce()) -> Result<()> {
+        let now = Instant::now();
         let mut items = HashMap::new();
         if self.active {
-            let e = self.progress().0;
             for (w, it) in &self.items {
                 if !hidden.contains(w) {
-                    let a = lerp_alpha(it.af, it.at, e);
-                    items.insert(*w, Item { from: Rect::lerp(&it.from, &it.to, e), to: it.to, af: a, at: it.at });
+                    items.insert(*w, *it);
                 }
             }
         }
+        // Windows whose animation (re)starts with this call: their clock starts after `commit`.
+        let mut fresh = Vec::new();
         for m in moves {
+            let cur = items.get(&m.win).copied();
+            // Already heading there: it keeps its own pace.
+            if cur.is_some_and(|it| it.to == m.to && it.at == m.alpha.1) {
+                continue;
+            }
             // Retargeting keeps the current opacity unless the move says otherwise.
-            let af = match items.get(&m.win) {
-                Some(it) if m.alpha.0 == 255 => it.af,
+            let af = match cur {
+                Some(it) if m.alpha.0 == 255 => it.at(now).1,
                 _ => m.alpha.0,
             };
-            items.insert(m.win, Item { from: m.from, to: m.to, af, at: m.alpha.1 });
+            items.insert(m.win, Item { from: m.from, to: m.to, af, at: m.alpha.1, start: now, spec: self.spec });
+            fresh.push(m.win);
         }
         self.items = items;
 
@@ -200,9 +222,10 @@ impl Animator {
                 .iter()
                 .filter(|w| !hidden.contains(w) || self.items.contains_key(w))
                 .filter_map(|w| match self.items.get(w) {
+                    // Drawn where it is now (a window still on its way is not sent back to its start).
                     Some(it) => (it.from.intersects(&area) || it.to.intersects(&area)).then(|| {
                         moving = true;
-                        (*w, it.from)
+                        (*w, it.at(now).0)
                     }),
                     None => {
                         let r = w.window_rect();
@@ -217,7 +240,7 @@ impl Animator {
                 let alphas: Vec<(u8, u8)> = scene
                     .iter()
                     .map(|(w, _)| {
-                        let a = self.items.get(w).map(|it| it.af).unwrap_or(255);
+                        let a = self.items.get(w).map(|it| it.at(now).1).unwrap_or(255);
                         (a, (a as u32 * self.veil_alpha as u32 / 255) as u8)
                     })
                     .collect();
@@ -235,7 +258,12 @@ impl Animator {
             wait_vblank();
         }
         commit();
-        self.start = Instant::now();
+        let t = Instant::now();
+        for w in &fresh {
+            if let Some(it) = self.items.get_mut(w) {
+                it.start = t;
+            }
+        }
         self.active = any;
         if !any {
             self.items.clear();
@@ -251,7 +279,13 @@ impl Animator {
         if !self.active {
             return;
         }
-        let (e, done) = self.progress();
+        // Positions for the moment this frame reaches the screen, not for "now": the loop may run
+        // early or late within a refresh, the screen does not.
+        let t = super::next_present();
+        if let Some(prev) = self.last_frame.replace(t) {
+            self.steps.push(t.saturating_duration_since(prev).as_secs_f32() * 1000.0);
+        }
+        let done = self.items.values().all(|it| it.progress(t).1);
         for i in 0..self.overlays.len() {
             if !self.overlays[i].is_visible() {
                 continue;
@@ -262,7 +296,7 @@ impl Animator {
                     let real = w.window_rect();
                     let rect = match self.live_from {
                         Some((from, t0)) => {
-                            let (le, ldone) = self.spec.progress(t0.elapsed().as_secs_f64() * 1000.0);
+                            let (le, ldone) = self.spec.progress(t.saturating_duration_since(t0).as_secs_f64() * 1000.0);
                             if ldone {
                                 real
                             } else {
@@ -274,7 +308,7 @@ impl Animator {
                     (rect, 255)
                 } else {
                     match self.items.get(&w) {
-                        Some(it) => (Rect::lerp(&it.from, &it.to, e), lerp_alpha(it.af, it.at, e)),
+                        Some(it) => it.at(t),
                         None => (r, 255),
                     }
                 };
@@ -327,6 +361,20 @@ impl Animator {
     }
 
     pub fn finish_now(&mut self) {
+        self.last_frame = None;
+        if !self.steps.is_empty() {
+            let mut s = std::mem::take(&mut self.steps);
+            s.sort_by(f32::total_cmp);
+            let mean = s.iter().sum::<f32>() / s.len() as f32;
+            let min = s[0];
+            // Frames that took more than one refresh (≈ the shortest step).
+            let missed = s.iter().filter(|x| **x > min * 1.5).count();
+            tracing::debug!(
+                "anim: {} frames, step mean {mean:.2} ms, min {min:.2}, max {:.2}, {missed} late",
+                s.len() + 1,
+                s[s.len() - 1]
+            );
+        }
         for ov in &mut self.overlays {
             ov.hide();
             ov.end();
