@@ -133,6 +133,8 @@ struct App {
     min_timer: usize,
     /// Cloaked windows already moved to the monitor they will open on (see `preplace_cloaked`).
     preplaced: HashSet<Win>,
+    /// Where the tiled window being moved with the mouse would land.
+    drop_preview: crate::preview::DropPreview,
     /// Live resize: frame each window was last sent, and its real frame at the previous commit
     /// (a window staying larger than asked twice in a row refuses that size).
     live_sent: HashMap<Win, Rect>,
@@ -286,6 +288,7 @@ pub fn run(o: Opts) -> Result<()> {
         min_checks: Vec::new(),
         min_timer: 0,
         preplaced: HashSet::new(),
+        drop_preview: Default::default(),
         live_sent: HashMap::new(),
         live_seen: HashMap::new(),
         bars: bar::Bars::default(),
@@ -954,6 +957,18 @@ impl App {
         }
     }
 
+    /// The tiled window held with the mouse (and its drop preview, right below it) stays in
+    /// front of the other windows: those of a workspace shown meanwhile come back with their
+    /// old place in the z-order, or get activated.
+    fn raise_held(&mut self) {
+        let Some(d) = self.drag.filter(|d| d.mode == DragMode::Move) else { return };
+        if self.is_floating(d.win) || !self.wm.is_lifted(d.win.id()) {
+            return;
+        }
+        self.drop_preview.to_top();
+        win::raise_window(d.win);
+    }
+
     fn check_raises(&mut self) {
         if self.raise_at.is_empty() {
             return;
@@ -963,6 +978,7 @@ impl App {
         self.raise_at.retain(|t| *t > now);
         if due {
             self.raise_floating();
+            self.raise_held();
         }
         if self.raise_at.is_empty() && self.raise_timer != 0 {
             unsafe {
@@ -1498,6 +1514,7 @@ impl App {
             EVENT_OBJECT_DESTROY => {
                 self.preplaced.remove(&w);
                 if self.drag.is_some_and(|d| d.win == w) {
+                    self.drop_preview.hide();
                     self.drag = None;
                     self.anim.live = None;
                 self.anim.live_from = None;
@@ -1633,6 +1650,21 @@ impl App {
         self.wm.windows.get(&w.id()).is_some_and(|s| s.floating)
     }
 
+    /// Show where the tiled window being moved would land if released at (x, y) now.
+    fn update_drop_preview(&mut self, (x, y): (i32, i32)) {
+        let Some(d) = self.drag.filter(|d| d.mode == DragMode::Move) else {
+            self.drop_preview.hide();
+            return;
+        };
+        match self.wm.drop_preview(d.win.id(), x, y) {
+            Some(r) => {
+                let rgb = self.cfg.active_border.unwrap_or(self.cfg.bar.accent);
+                self.drop_preview.show(r, d.win, rgb);
+            }
+            None => self.drop_preview.hide(),
+        }
+    }
+
     /// The dragged window moved or changed size (window's own title bar / border drag).
     fn on_drag_motion(&mut self, w: Win) {
         let Some(mut d) = self.drag else { return };
@@ -1653,9 +1685,13 @@ impl App {
                     let fx = self.wm.begin_move(id);
                     debug!("drag: lift {:?}", w);
                     self.handle(fx);
+                    self.update_drop_preview(win::cursor_pos());
                     return;
                 }
             }
+        }
+        if d.mode == DragMode::Move && !floating {
+            self.update_drop_preview(win::cursor_pos());
         }
         if d.mode == DragMode::Resize && !floating && cur != d.last {
             // Live: dividers follow the border, neighbours resize immediately (no animation).
@@ -1751,6 +1787,7 @@ impl App {
 
     /// End of a move/resize through the window's own title bar / border.
     fn on_drag_end(&mut self, w: Win, (x, y): (i32, i32)) {
+        self.drop_preview.hide();
         self.anim.manual_end();
         let id = w.id();
         let d = match self.drag {
@@ -1859,6 +1896,11 @@ impl App {
                     self.wm.set_float_rect(id, nf);
                 }
                 d.last = nf;
+                if !floating {
+                    self.drag = Some(d);
+                    self.update_drop_preview((x, y));
+                    return;
+                }
             }
             DragMode::Resize => {
                 let s = d.start;
@@ -1898,6 +1940,7 @@ impl App {
     fn on_mouse_up(&mut self, (x, y): (i32, i32)) {
         let Some(d) = self.drag.filter(|d| d.by_bind) else { return };
         self.drag = None;
+        self.drop_preview.hide();
         self.anim.manual_end();
         self.anim.live = None;
                 self.anim.live_from = None;
@@ -2358,6 +2401,11 @@ impl App {
             }
         }
         self.raise_floating();
+        if self.drag.is_some() {
+            // Again a moment later: activations of the windows shown finish asynchronously.
+            self.raise_held();
+            self.schedule_raise();
+        }
         self.refresh_dims();
     }
 }

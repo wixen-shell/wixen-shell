@@ -221,7 +221,12 @@ impl Animator {
         let z: Vec<Win> = enum_windows()
             .into_iter()
             .rev()
-            .filter(|w| !excluded.contains(w) && w.is_drawable() && !is_shell_class(&w.class()))
+            .filter(|w| {
+                !excluded.contains(w) && w.is_drawable() && {
+                    let class = w.class();
+                    !is_shell_class(&class) && !crate::preview::is_preview(&class)
+                }
+            })
             .collect();
         let hidden_rects: Vec<Rect> = hidden.iter().map(|w| w.window_rect()).collect();
         // Where the moving windows really are now: a window leaving a monitor (one just opened

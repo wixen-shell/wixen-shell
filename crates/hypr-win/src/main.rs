@@ -17,6 +17,7 @@ mod monitor;
 mod net;
 mod notify;
 mod panel;
+mod preview;
 mod proto;
 mod recovery;
 mod stats;

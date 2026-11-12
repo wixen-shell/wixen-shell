@@ -513,6 +513,16 @@ impl Wm {
             self.move_window_to_ws(w, ws);
             self.gc_ws(from);
         }
+        // The window being moved with the mouse goes along (it is held under the cursor; it is
+        // in no layout until dropped, which then happens on the workspace now shown).
+        if let Some((l, _, _)) = &self.lift {
+            let l = *l;
+            if let Some(s) = self.windows.get_mut(&l) {
+                if s.ws == old {
+                    s.ws = ws;
+                }
+            }
+        }
         self.gc_ws(old);
         true
     }
@@ -600,7 +610,9 @@ impl Wm {
         }
         self.focused_monitor = self.workspaces[&id].monitor;
         self.activate(id, &mut fx.slides);
-        self.focused = self.mru_on(id, false, None);
+        // The window held with the mouse came along: it keeps the focus.
+        let held = self.lift.as_ref().map(|l| l.0).filter(|l| self.windows.get(l).is_some_and(|s| s.ws == id));
+        self.focused = held.or_else(|| self.mru_on(id, false, None));
         fx.focus = self.focused;
         fx.relayout = true;
     }
@@ -886,6 +898,20 @@ impl Wm {
                 self.drop_tiled(w, x, y)
             }
         }
+    }
+
+    /// Where lifted window `w` would land if dropped with the cursor at (x, y) now: its frame
+    /// rect after the drop (simulated on a copy), for the drop preview.
+    pub fn drop_preview(&self, w: WinId, x: i32, y: i32) -> Option<Rect> {
+        if !self.is_lifted(w) {
+            return None;
+        }
+        let mut sim = self.clone();
+        sim.end_move(w, x, y, false);
+        sim.placements().into_iter().find_map(|(id, p)| match p {
+            Placement::Visible(r) if id == w => Some(r),
+            _ => None,
+        })
     }
 
     /// A tiled window was dragged with the mouse and dropped with the cursor at (x, y):
@@ -1398,8 +1424,13 @@ mod tests {
         // Lift 1 and drop it on the right part of the screen (over 3, bottom half): goes right of 3.
         wm.begin_move(1);
         wm.placements();
+        // The preview tells where it will land, without changing anything.
+        let preview = wm.drop_preview(1, 1900, 1000);
+        assert!(wm.is_lifted(1));
+        assert_eq!(wm.drop_preview(2, 1900, 1000), None);
         wm.end_move(1, 1900, 1000, false);
         let p = wm.placements();
+        assert_eq!(preview, vis(&p, 1));
         assert_eq!(vis(&p, 1).unwrap().right(), 1920);
         assert!(vis(&p, 1).unwrap().y > 0);
         // Lift the only window of a monitor and drop it in the void: it comes back.
@@ -1414,6 +1445,38 @@ mod tests {
         wm.begin_move(9);
         wm.remove_window(9);
         assert!(!wm.is_lifted(9));
+    }
+
+    #[test]
+    fn a_held_window_follows_a_workspace_switch() {
+        let mut wm = two_monitors();
+        for w in 1..=2 {
+            wm.add_window(w, false, Rect::new(10, 10, 10, 10), AddPlace::ByRect);
+            wm.on_focus(w);
+            wm.placements();
+        }
+        let first = wm.current_ws();
+        wm.begin_move(1);
+        wm.placements();
+        // Workspace 2 (empty): window 1 comes along, keeps the focus, is never hidden.
+        let fx = d(&mut wm, "workspace", "2");
+        assert_ne!(wm.current_ws(), first);
+        assert_eq!(wm.windows[&1].ws, wm.current_ws());
+        assert_eq!(fx.focus, Some(1));
+        assert!(!wm.placements().iter().any(|(w, p)| *w == 1 && *p == Placement::Hidden));
+        // Window 2 stayed behind.
+        assert_eq!(wm.windows[&2].ws, first);
+        // Dropped there: it is tiled on the workspace shown.
+        wm.end_move(1, 500, 500, false);
+        let p = wm.placements();
+        assert!(vis(&p, 1).is_some());
+        assert!(wm.workspaces[&wm.current_ws()].tree.contains(1));
+        // Cancelled after a switch (Esc): dropped where it is rather than lost.
+        wm.begin_move(1);
+        wm.placements();
+        d(&mut wm, "workspace", "1");
+        wm.end_move(1, 0, 0, true);
+        assert!(vis(&wm.placements(), 1).is_some());
     }
 
     #[test]
