@@ -131,6 +131,8 @@ struct App {
     /// seen, when to confirm). Still that size then, it is their minimum (see `check_min_sizes`).
     min_checks: Vec<(Win, Rect, Instant)>,
     min_timer: usize,
+    /// Cloaked windows already moved to the monitor they will open on (see `preplace_cloaked`).
+    preplaced: HashSet<Win>,
     /// Live resize: frame each window was last sent, and its real frame at the previous commit
     /// (a window staying larger than asked twice in a row refuses that size).
     live_sent: HashMap<Win, Rect>,
@@ -283,6 +285,7 @@ pub fn run(o: Opts) -> Result<()> {
         pending_tabs: Vec::new(),
         min_checks: Vec::new(),
         min_timer: 0,
+        preplaced: HashSet::new(),
         live_sent: HashMap::new(),
         live_seen: HashMap::new(),
         bars: bar::Bars::default(),
@@ -343,6 +346,59 @@ impl App {
             wins.join(" "),
             self.parked.len()
         )
+    }
+
+    /// A window still cloaked that will be managed once shown (Windows Terminal...): Windows put
+    /// it on some monitor (often the main one) and hyprwin will open it on the current one. Move
+    /// it there now, while nobody sees it, so it does not appear on the wrong monitor for a frame
+    /// before the open animation covers it.
+    fn preplace_cloaked(&mut self, w: Win) {
+        if !w.is_cloaked()
+            || self.preplaced.contains(&w)
+            || self.overlays.contains(&w)
+            || w.is_minimized()
+            || !w.is_app_window_once_shown()
+            || self.only_test != (w.class() == TEST_CLASS)
+        {
+            return;
+        }
+        self.preplaced.insert(w);
+        // The monitor `manage` will pick: a `monitor` rule, else the one under the mouse
+        // (follow_mouse) or the focused one.
+        let exe = w.exe();
+        let class = exe.strip_suffix(".exe").or_else(|| exe.strip_suffix(".EXE")).unwrap_or(&exe).to_string();
+        let (title, wclass) = (w.title(), w.class());
+        let floating = !w.style().contains(WS_THICKFRAME);
+        let rule_mon = self
+            .cfg
+            .rules_for(&WinInfo { class: &class, title: &title, wclass: &wclass, floating })
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                RuleEffect::Monitor(m) if *m < self.mons.len() => Some(*m),
+                _ => None,
+            });
+        let target = rule_mon.unwrap_or_else(|| {
+            if self.cfg.follow_mouse {
+                let (cx, cy) = win::cursor_pos();
+                self.wm.monitors.iter().position(|m| m.full.contains(cx, cy)).unwrap_or(self.wm.focused_monitor)
+            } else {
+                self.wm.focused_monitor
+            }
+        });
+        let r = w.window_rect();
+        let (Some(dest), Some(from)) = (self.wm.monitors.get(target).map(|m| m.work), self.wm.monitors.get(self.wm.monitor_at(r)))
+        else {
+            return;
+        };
+        if from.work == dest {
+            return;
+        }
+        // Same place relative to the monitor, kept inside it.
+        let x = (dest.x + r.x - from.work.x).clamp(dest.x, (dest.right() - r.w).max(dest.x));
+        let y = (dest.y + r.y - from.work.y).clamp(dest.y, (dest.bottom() - r.h).max(dest.y));
+        debug!("preplace cloaked {:?} '{}' on monitor {target}", w, w.title());
+        win::move_windows(&[(w, x, y)]);
     }
 
     fn should_manage(&self, w: Win) -> bool {
@@ -1426,7 +1482,11 @@ impl App {
         }
         match ev {
             EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED => {
+                if !managed && ev == EVENT_OBJECT_SHOW {
+                    self.preplace_cloaked(w);
+                }
                 if !managed && self.should_manage(w) && self.manage(w, AddPlace::Focused) {
+                    self.preplaced.remove(&w);
                     self.opening.insert(w);
                     let mut fx = Effects { relayout: true, ..Default::default() };
                     if !self.silent_new.contains(&w) {
@@ -1436,6 +1496,7 @@ impl App {
                 }
             }
             EVENT_OBJECT_DESTROY => {
+                self.preplaced.remove(&w);
                 if self.drag.is_some_and(|d| d.win == w) {
                     self.drag = None;
                     self.anim.live = None;
@@ -1523,10 +1584,13 @@ impl App {
                     self.raise_floating();
                     self.schedule_raise();
                 } else if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
+                    self.preplaced.remove(&w);
                     self.opening.insert(w);
                     let mut fx = self.wm.on_focus(id);
                     fx.relayout = true;
                     self.handle(fx);
+                } else {
+                    self.preplace_cloaked(w);
                 }
             }
             EVENT_SYSTEM_MOVESIZESTART if managed && self.drag.is_none() => {

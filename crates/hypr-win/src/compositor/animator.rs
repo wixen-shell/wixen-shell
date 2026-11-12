@@ -224,6 +224,10 @@ impl Animator {
             .filter(|w| !excluded.contains(w) && w.is_drawable() && !is_shell_class(&w.class()))
             .collect();
         let hidden_rects: Vec<Rect> = hidden.iter().map(|w| w.window_rect()).collect();
+        // Where the moving windows really are now: a window leaving a monitor (one just opened
+        // where Windows put it, on another monitor) must be hidden there too until it has moved.
+        let real_rects: Vec<Rect> =
+            fresh.iter().filter(|w| !hidden.contains(w)).map(|w| w.window_rect()).filter(|r| !r.is_empty()).collect();
         let t_scan = now.elapsed();
         let mut any = false;
         // An overlay that was hidden must be on screen before the real windows move under it;
@@ -248,8 +252,10 @@ impl Animator {
                     }
                 })
                 .collect();
-            let affected =
-                self.overlays[i].is_visible() || moving || hidden_rects.iter().any(|r| r.intersects(&area));
+            let affected = self.overlays[i].is_visible()
+                || moving
+                || hidden_rects.iter().any(|r| r.intersects(&area))
+                || real_rects.iter().any(|r| r.intersects(&area));
             if affected {
                 let veils: Vec<Option<Win>> = scene.iter().map(|(w, _)| self.veils.get(w).copied()).collect();
                 let alphas: Vec<(u8, u8)> = scene

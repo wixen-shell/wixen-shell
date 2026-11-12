@@ -52,11 +52,26 @@ fn test_min_w(h: HWND) -> Option<(i32, bool)> {
     (unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) } == idx?).then(|| px.parse().ok().map(|px| (px, silent))).flatten()
 }
 
+const TIMER_UNCLOAK: usize = 7;
+
+unsafe fn set_cloak(h: HWND, on: bool) {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
+    let v = windows::core::BOOL(on as i32);
+    let _ = DwmSetWindowAttribute(h, DWMWA_CLOAK, &v as *const _ as *const std::ffi::c_void, 4);
+}
+
 const COLORS: [u32; 6] = [0x00A0_5A33, 0x0036_7D4C, 0x0080_3D7A, 0x002D_6FA6, 0x006E_6E2A, 0x0040_40A0];
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => LRESULT(1),
+        WM_TIMER if wp.0 == TIMER_UNCLOAK => {
+            let _ = KillTimer(Some(h), TIMER_UNCLOAK);
+            let r = crate::win::Win::from_hwnd(h).frame_rect();
+            tracing::info!("test window uncloaked at {r:?}");
+            set_cloak(h, false);
+            LRESULT(0)
+        }
         // HYPRWIN_TEST_MINW=px[@index][!]: that test window (default 0) refuses to be narrower,
         // telling it through WM_GETMINMAXINFO (Teams, Settings...), or with '!' only by
         // correcting the size it is given (Firefox).
@@ -146,11 +161,14 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
             // Topmost so test snapshots are not hidden behind the user's own windows
             // (HYPRWIN_TEST_PLAIN: ordinary windows, for z-order tests).
             let ex = if std::env::var_os("HYPRWIN_TEST_PLAIN").is_some() { WINDOW_EX_STYLE::default() } else { WS_EX_TOPMOST };
+            // HYPRWIN_TEST_CLOAK: windows opened later show cloaked and uncloak 80 ms after, like
+            // WinUI apps (Windows Terminal).
+            let cloak = i > 0 && std::env::var_os("HYPRWIN_TEST_CLOAK").is_some();
             if let Ok(h) = CreateWindowExW(
                 ex,
                 w!("HyprwinTestWin"),
                 windows::core::PCWSTR(title.as_ptr()),
-                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                if cloak { WS_OVERLAPPEDWINDOW } else { WS_OVERLAPPEDWINDOW | WS_VISIBLE },
                 area.x + 100 + off,
                 area.y + 100 + off,
                 640,
@@ -161,6 +179,11 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
                 None,
             ) {
                 SetWindowLongPtrW(h, GWLP_USERDATA, i as isize);
+                if cloak {
+                    set_cloak(h, true);
+                    let _ = ShowWindow(h, SW_SHOW);
+                    SetTimer(Some(h), TIMER_UNCLOAK, 80, None);
+                }
                 return Some(h.0 as isize);
             }
             None

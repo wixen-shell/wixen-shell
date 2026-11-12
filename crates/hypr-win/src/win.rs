@@ -173,7 +173,13 @@ impl Win {
 
     /// A normal application window, minimized or not (what a taskbar would list).
     pub fn is_app_window(self) -> bool {
-        if !self.is_visible() || self.is_cloaked() || self.owner().is_some() {
+        !self.is_cloaked() && self.is_app_window_once_shown()
+    }
+
+    /// `is_app_window`, for a window still cloaked (WinUI apps such as Windows Terminal exist,
+    /// and even take the foreground, cloaked before showing).
+    pub fn is_app_window_once_shown(self) -> bool {
+        if !self.is_visible() || self.owner().is_some() {
             return false;
         }
         if self.pid() == unsafe { GetCurrentProcessId() } && !self.class().starts_with("HyprwinTest") {

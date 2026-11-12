@@ -231,6 +231,10 @@ impl ThumbOverlay {
                 self.area.h,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
+            // Windows composes a newly shown window only once it has painted: paint now, not
+            // at the next turn of the message loop (two frames later, during which the windows
+            // under it, such as a window just opened, would show).
+            let _ = windows::Win32::Graphics::Gdi::UpdateWindow(self.hwnd);
         }
     }
 
