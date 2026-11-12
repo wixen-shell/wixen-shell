@@ -167,6 +167,8 @@ struct App {
     /// to look at them again (see `check_candidates`).
     candidates: HashMap<Win, Instant>,
     candidates_timer: usize,
+    /// `raise_floating` was asked during an animation: done when it is over.
+    raise_pending: bool,
 }
 
 /// How long a window refused when it showed up is looked at again: some become normal
@@ -322,6 +324,7 @@ pub fn run(o: Opts) -> Result<()> {
         classic: false,
         candidates: HashMap::new(),
         candidates_timer: 0,
+        raise_pending: false,
     };
     app.all_mons = app.mons.clone();
     app.load_config(true);
@@ -685,6 +688,7 @@ impl App {
         self.emptied = None;
         self.slides.clear();
         self.candidates.clear();
+        self.raise_pending = false;
         self.refresh_dims();
         let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
         notify::show(&["hyprwin en pause : Windows classique".into()], notify::Kind::Info, area, 2);
@@ -1220,6 +1224,9 @@ impl App {
     }
 
     fn check_raises(&mut self) {
+        if self.raise_pending && !self.anim.active() {
+            self.raise_floating();
+        }
         if self.raise_at.is_empty() {
             return;
         }
@@ -1243,6 +1250,15 @@ impl App {
     /// while it floats on a shown workspace with no fullscreen window; that is undone when it is
     /// tiled / hidden / unmanaged and on exit. Windows already topmost by the user are left alone.
     fn raise_floating(&mut self) {
+        if self.anim.active() {
+            // Not during an animation: SetWindowPos is asynchronous, so a window made topmost now
+            // lands above the overlay (raised again meanwhile), shown at its final place while its
+            // animation plays below it (a window just made floating). Once it is over: the overlay
+            // covers the windows until then anyway.
+            self.raise_pending = true;
+            return;
+        }
+        self.raise_pending = false;
         let focused = self.wm.focused;
         let mut want: Vec<u64> = Vec::new();
         let mut fullscreen = Vec::new();
@@ -1285,10 +1301,6 @@ impl App {
         self.float_order = want;
         for fw in fullscreen {
             win::raise_window(Win::from_id(fw));
-        }
-        // Our animation overlay must stay above them.
-        if self.anim.active() {
-            self.anim.raise();
         }
     }
 
