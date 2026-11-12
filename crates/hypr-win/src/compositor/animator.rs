@@ -39,6 +39,8 @@ struct Item {
     at: u8,
     start: Instant,
     spec: AnimSpec,
+    /// The real window is moved to `to` (not parked, not closing): wait for it before revealing.
+    settle: bool,
 }
 
 impl Item {
@@ -89,7 +91,12 @@ pub struct Animator {
     /// Frame pacing of the current animation (logged at its end): last sample time, steps in ms.
     last_frame: Option<Instant>,
     steps: Vec<f32>,
+    /// Animation over: until when to wait for the real windows to reach their slot.
+    settle_until: Option<Instant>,
 }
+
+/// How long the images may wait at the end for the real windows to take their size.
+const SETTLE_MAX: Duration = Duration::from_millis(150);
 
 impl Animator {
     pub fn new(areas: &[Rect], spec: AnimSpec) -> Result<Self> {
@@ -110,6 +117,7 @@ impl Animator {
             active: false,
             last_frame: None,
             steps: Vec::new(),
+            settle_until: None,
         };
         a.set_areas(areas)?;
         Ok(a)
@@ -201,10 +209,12 @@ impl Animator {
                 Some(it) if m.alpha.0 == 255 => it.at(now).1,
                 _ => m.alpha.0,
             };
-            items.insert(m.win, Item { from: m.from, to: m.to, af, at: m.alpha.1, start: now, spec: self.spec });
+            let settle = !hidden.contains(&m.win) && m.alpha.1 > 0 && !self.close_at_end.contains(&m.win);
+            items.insert(m.win, Item { from: m.from, to: m.to, af, at: m.alpha.1, start: now, spec: self.spec, settle });
             fresh.push(m.win);
         }
         self.items = items;
+        self.settle_until = None;
 
         let excluded: HashSet<Win> = self.overlay_wins().into_iter().collect();
         let z: Vec<Win> = enum_windows()
@@ -346,6 +356,21 @@ impl Animator {
                 return;
             }
         }
+        // The real windows replace the images only once they have their slot (an application
+        // resizing late would otherwise show its old size for a frame or two).
+        let until = *self.settle_until.get_or_insert_with(|| Instant::now() + SETTLE_MAX);
+        let near = |a: Rect, b: Rect| (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1 && (a.w - b.w).abs() <= 1 && (a.h - b.h).abs() <= 1;
+        let unsettled = self
+            .items
+            .iter()
+            .any(|(w, it)| it.settle && self.live != Some(*w) && w.exists() && !near(w.window_rect(), it.to));
+        if unsettled && Instant::now() < until {
+            return;
+        }
+        let waited = SETTLE_MAX.saturating_sub(until.saturating_duration_since(Instant::now()));
+        if unsettled || waited > Duration::from_millis(20) {
+            tracing::debug!("anim: windows settled after {} ms{}", waited.as_millis(), if unsettled { " (gave up)" } else { "" });
+        }
         // One extra composition so late repaints land before we reveal the real windows.
         wait_vblank();
         self.finish_now();
@@ -362,6 +387,7 @@ impl Animator {
 
     pub fn finish_now(&mut self) {
         self.last_frame = None;
+        self.settle_until = None;
         if !self.steps.is_empty() {
             let mut s = std::mem::take(&mut self.steps);
             s.sort_by(f32::total_cmp);

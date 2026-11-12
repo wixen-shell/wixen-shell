@@ -127,6 +127,14 @@ struct App {
     dimmer: dim::Dimmer,
     /// Taskbar buttons to give back once their window is back on its monitor.
     pending_tabs: Vec<(Win, Instant)>,
+    /// Tiled windows that stayed larger than their slot after an animation: (window, frame
+    /// seen, when to confirm). Still that size then, it is their minimum (see `check_min_sizes`).
+    min_checks: Vec<(Win, Rect, Instant)>,
+    min_timer: usize,
+    /// Live resize: frame each window was last sent, and its real frame at the previous commit
+    /// (a window staying larger than asked twice in a row refuses that size).
+    live_sent: HashMap<Win, Rect>,
+    live_seen: HashMap<Win, Rect>,
     /// Top bars (one per monitor).
     bars: bar::Bars,
     bars_allowed: bool,
@@ -273,6 +281,10 @@ pub fn run(o: Opts) -> Result<()> {
         border_fades: Vec::new(),
         dimmer: dim::Dimmer::default(),
         pending_tabs: Vec::new(),
+        min_checks: Vec::new(),
+        min_timer: 0,
+        live_sent: HashMap::new(),
+        live_seen: HashMap::new(),
         bars: bar::Bars::default(),
         bars_allowed: o.test == 0 || std::env::var_os("HYPRWIN_TEST_BAR").is_some(),
         last_bar_refresh: Instant::now(),
@@ -1049,6 +1061,11 @@ impl App {
         let added = self.wm.add_window(w.id(), floating, rect, place);
         if added {
             debug!("manage {:?} '{}' [{}] class={class} floating={floating} rules={effects:?}", w, title, wclass);
+            // Its minimum size if it tells: the layout never gives it less.
+            if let Some((mw, mh)) = win::min_frame_size(w) {
+                self.wm.note_min_size(w.id(), mw, mh);
+                debug!("min size {:?} '{}': {mw}x{mh} (asked)", w, title);
+            }
             self.decorate(w, false);
             if silent {
                 self.silent_new.insert(w);
@@ -1181,12 +1198,81 @@ impl App {
             self.tick_border_fades();
             if self.anim.active() {
                 self.anim.frame();
+                if !self.anim.active() {
+                    self.on_anim_end();
+                }
             } else if !self.border_fades.is_empty() {
                 compositor::wait_vblank();
             }
+            self.check_min_sizes();
             self.check_closing();
             self.check_pending_tabs();
             self.check_raises();
+        }
+    }
+
+    /// Animation over: note the tiled windows that are larger than their slot (an application
+    /// refusing to be that small: Teams, Outlook, Settings...). Confirmed a moment later (a slow
+    /// application may still be resizing), they become their minimum and the layout adapts.
+    fn on_anim_end(&mut self) {
+        const SLACK: i32 = 2;
+        let confirm = Instant::now() + Duration::from_millis(300);
+        let fullscreen: HashSet<u64> = self.wm.workspaces.values().filter_map(|ws| ws.fullscreen.map(|f| f.0)).collect();
+        let ids: Vec<u64> = self.wm.windows.iter().filter(|(_, s)| !s.floating && !s.minimized).map(|(id, _)| *id).collect();
+        for id in ids {
+            let w = Win::from_id(id);
+            let Some(t) = self.wm.last_rect(id) else { continue };
+            if fullscreen.contains(&id) || self.drag.is_some_and(|d| d.win == w) || !w.exists() {
+                continue;
+            }
+            let f = w.frame_rect();
+            if f.w > t.w + SLACK || f.h > t.h + SLACK {
+                self.min_checks.retain(|c| c.0 != w);
+                self.min_checks.push((w, f, confirm));
+            }
+        }
+        unsafe {
+            if !self.min_checks.is_empty() && self.min_timer == 0 {
+                // Wake the loop for the confirmation.
+                self.min_timer = SetTimer(None, 0, 100, None);
+            }
+        }
+    }
+
+    fn check_min_sizes(&mut self) {
+        if self.min_checks.is_empty() {
+            return;
+        }
+        const SLACK: i32 = 2;
+        let now = Instant::now();
+        let due: Vec<(Win, Rect, Instant)> = self.min_checks.iter().filter(|c| c.2 <= now).copied().collect();
+        self.min_checks.retain(|c| c.2 > now);
+        let mut changed = false;
+        for (w, seen, _) in due {
+            let id = w.id();
+            // Not while anything moves; a hung application has not refused anything.
+            if self.anim.active() || self.drag.is_some() || !w.exists() || unsafe { IsHungAppWindow(w.hwnd()) }.as_bool() {
+                continue;
+            }
+            let (Some(t), f) = (self.wm.last_rect(id), w.frame_rect()) else { continue };
+            if f != seen {
+                continue;
+            }
+            let mw = if f.w > t.w + SLACK { f.w } else { 0 };
+            let mh = if f.h > t.h + SLACK { f.h } else { 0 };
+            if (mw > 0 || mh > 0) && self.wm.note_min_size(id, mw, mh) {
+                debug!("min size {:?} '{}': {mw}x{mh} (slot {}x{})", w, w.title(), t.w, t.h);
+                changed = true;
+            }
+        }
+        if self.min_checks.is_empty() && self.min_timer != 0 {
+            unsafe {
+                let _ = KillTimer(None, self.min_timer);
+            }
+            self.min_timer = 0;
+        }
+        if changed {
+            self.apply(true);
         }
     }
 
@@ -1524,6 +1610,15 @@ impl App {
     /// real windows follow asynchronously, at most every 60 ms, and get their final rect on release.
     fn live_layout(&mut self) {
         let drag_win = self.drag.map(|d| d.win);
+        let new_session = !self.anim.is_manual();
+        if new_session {
+            self.live_sent.clear();
+            self.live_seen.clear();
+        }
+        let commit_due = self.last_live_commit.elapsed() >= Duration::from_millis(60);
+        if commit_due {
+            self.learn_live_refusals();
+        }
         let targets: Vec<(Win, Rect)> = self
             .wm
             .placements()
@@ -1533,9 +1628,10 @@ impl App {
                 Placement::Hidden => None,
             })
             .filter(|(w, _)| w.exists())
-            .map(|(w, f)| (w, w.window_rect_for(f)))
             .collect();
-        if !self.anim.is_manual() {
+        let frames: HashMap<Win, Rect> = targets.iter().copied().collect();
+        let targets: Vec<(Win, Rect)> = targets.into_iter().map(|(w, f)| (w, w.window_rect_for(f))).collect();
+        if new_session {
             // Only the monitor being resized gets the overlay.
             let mon = drag_win.and_then(|w| self.win_monitor(w));
             let wins: Vec<Win> =
@@ -1548,10 +1644,44 @@ impl App {
         // The OS-dragged window is drawn live by the animator: don't override its rect.
         let shown: Vec<(Win, Rect)> = targets.iter().filter(|(w, _)| Some(*w) != self.anim.live).copied().collect();
         self.anim.manual_set(&shown);
-        if self.last_live_commit.elapsed() >= Duration::from_millis(60) {
+        if commit_due {
             self.last_live_commit = Instant::now();
+            for (w, _) in &shown {
+                if let Some(f) = frames.get(w) {
+                    self.live_sent.insert(*w, *f);
+                }
+            }
             let real: Vec<(Win, Rect)> = shown.into_iter().filter(|(w, r)| w.window_rect() != *r).collect();
             win::set_window_rects(&real, true);
+        }
+    }
+
+    /// Live resize: a window larger than the frame it was sent refuses that size when it did
+    /// take the new position (it handled the request), or kept the same size since the previous
+    /// commit (a slow application would have changed meanwhile). Its minimum is learnt now, so
+    /// the layout stops squeezing it instead of letting it spill over the next monitor until the
+    /// button is released.
+    fn learn_live_refusals(&mut self) {
+        const SLACK: i32 = 2;
+        let sent: Vec<(Win, Rect)> = self.live_sent.iter().map(|(w, r)| (*w, *r)).collect();
+        for (w, t) in sent {
+            if !w.exists() || unsafe { IsHungAppWindow(w.hwnd()) }.as_bool() {
+                continue;
+            }
+            let f = w.frame_rect();
+            let prev = self.live_seen.insert(w, f);
+            if f.w <= t.w + SLACK && f.h <= t.h + SLACK {
+                continue;
+            }
+            let handled = (f.x, f.y) == (t.x, t.y) && prev.is_some_and(|p| (p.x, p.y) != (f.x, f.y));
+            let stuck = prev.is_some_and(|p| (p.w, p.h) == (f.w, f.h));
+            if handled || stuck {
+                let mw = if f.w > t.w + SLACK { f.w } else { 0 };
+                let mh = if f.h > t.h + SLACK { f.h } else { 0 };
+                if self.wm.note_min_size(w.id(), mw, mh) {
+                    debug!("min size {:?} '{}': {mw}x{mh} (refused {}x{} while resizing)", w, w.title(), t.w, t.h);
+                }
+            }
         }
     }
 
@@ -2304,6 +2434,14 @@ fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'stati
                     info!("z-order (top first): {}", order.join(" > "));
                 }
                 "fg" => info!("foreground: {:?}", win::foreground().map(|w| (w.class(), w.title()))),
+                // Real frames of the test windows (what the screen shows outside the overlay).
+                "rects" => {
+                    let r: Vec<String> = (0..16)
+                        .filter_map(|i| find_test_window(i).map(|w| (i, w.frame_rect())))
+                        .map(|(i, f)| format!("t{i}=[{}..{} x {}]", f.x, f.right(), f.w))
+                        .collect();
+                    info!("rects {}: {}", rest.trim(), r.join(" "));
+                }
                 "activate" if a.len() == 1 => {
                     info!("script: {item}");
                     if let Some(w) = find_test_window(a[0] as usize) {

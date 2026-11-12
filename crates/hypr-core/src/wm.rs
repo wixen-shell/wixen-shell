@@ -111,6 +111,9 @@ pub struct Wm {
     history: Vec<WinId>,
     prev_ws: Option<WsId>,
     last_rects: HashMap<WinId, Rect>,
+    /// Smallest frame (w, h) each window accepted to be, learnt when it refused a smaller one:
+    /// the layout gives it at least that much and takes the room from its neighbours.
+    min_sizes: HashMap<WinId, (i32, i32)>,
     /// Tiled window currently lifted out of its layout by a mouse move: (window, ws, tree before).
     lift: Option<(WinId, WsId, Dwindle)>,
     next_ws: WsId,
@@ -148,6 +151,7 @@ impl Wm {
             history: Vec::new(),
             prev_ws: None,
             last_rects: HashMap::new(),
+            min_sizes: HashMap::new(),
             lift: None,
             next_ws: 1,
         };
@@ -310,6 +314,19 @@ impl Wm {
         self.last_rects.get(&w).copied()
     }
 
+    /// `w` refused to be smaller than (w, h) (its real frame stayed larger than asked).
+    /// Returns true if that is new: the layout must be recomputed.
+    pub fn note_min_size(&mut self, w: WinId, mw: i32, mh: i32) -> bool {
+        if !self.windows.contains_key(&w) {
+            return false;
+        }
+        let cur = self.min_sizes.entry(w).or_insert((0, 0));
+        let new = (cur.0.max(mw), cur.1.max(mh));
+        let changed = new != *cur;
+        *cur = new;
+        changed
+    }
+
     /// Most recently focused window on `ws`, optionally tiled only.
     fn mru_on(&self, ws: WsId, tiled_only: bool, except: Option<WinId>) -> Option<WinId> {
         self.history
@@ -406,6 +423,7 @@ impl Wm {
         self.windows.remove(&w);
         self.history.retain(|x| *x != w);
         self.last_rects.remove(&w);
+        self.min_sizes.remove(&w);
         if self.focused == Some(w) {
             self.focused = self.mru_on(st.ws, false, None);
             fx.focus = self.focused;
@@ -794,7 +812,9 @@ impl Wm {
             let (work, full, active) = (self.monitors[m].work, self.monitors[m].full, self.monitors[m].active_ws);
             let gaps = self.gaps;
             let Some(ws) = self.workspaces.get_mut(&active) else { continue };
-            let mut vis: Vec<(WinId, Rect)> = ws.tree.layout(work, gaps);
+            let mins = &self.min_sizes;
+            let mut vis: Vec<(WinId, Rect)> =
+                ws.tree.layout_min(work, gaps, &|w| mins.get(&w).copied().unwrap_or((0, 0)));
             vis.extend(ws.floating.iter().map(|f| (*f, self.windows[f].float_rect)));
             if let Some((fw, mode)) = ws.fullscreen {
                 let r = match mode {

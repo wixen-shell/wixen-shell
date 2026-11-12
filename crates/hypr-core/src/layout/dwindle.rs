@@ -41,6 +41,22 @@ pub struct Dwindle {
 
 pub const MIN_RATIO: f64 = 0.05;
 
+/// Smallest side of a split of `total`, whatever the windows' minimums (never squeezed to nothing).
+fn floor(total: i32) -> i32 {
+    (total as f64 * MIN_RATIO) as i32
+}
+
+/// Size of the first side of a split of `total`: `want`, moved as little as possible so that
+/// both sides get their minimum; when both cannot, the room is shared in proportion to them.
+fn fit(want: i32, min_a: i32, min_b: i32, total: i32) -> i32 {
+    let (min_a, min_b) = (min_a.max(floor(total)), min_b.max(floor(total)));
+    if min_a + min_b <= total {
+        want.clamp(min_a, total - min_b)
+    } else {
+        (total as i64 * min_a as i64 / (min_a + min_b) as i64) as i32
+    }
+}
+
 impl Dwindle {
     pub fn new() -> Self {
         Self { split_width_multiplier: 1.0, ..Default::default() }
@@ -261,10 +277,16 @@ impl Dwindle {
 
     /// Compute window rects (visible frame, gaps applied) and cache node boxes.
     pub fn layout(&mut self, area: Rect, gaps: Gaps) -> Vec<(WinId, Rect)> {
+        self.layout_min(area, gaps, &|_| (0, 0))
+    }
+
+    /// `layout`, giving each window at least `min(w)` (frame width, height; 0 = no minimum)
+    /// when its split allows it: the room is taken from the other side of each split.
+    pub fn layout_min(&mut self, area: Rect, gaps: Gaps, min: &dyn Fn(WinId) -> (i32, i32)) -> Vec<(WinId, Rect)> {
         let outer = area.shrink(gaps.outer);
         let mut out = Vec::new();
         if let Some(r) = self.root {
-            self.layout_node(r, outer, &mut out);
+            self.layout_node(r, outer, gaps.inner, min, &mut out);
         }
         for (_, r) in out.iter_mut() {
             let inset = Insets {
@@ -278,31 +300,74 @@ impl Dwindle {
         out
     }
 
-    fn layout_node(&mut self, i: usize, bbox: Rect, out: &mut Vec<(WinId, Rect)>) {
+    fn layout_node(&mut self, i: usize, bbox: Rect, gap: i32, min: &dyn Fn(WinId) -> (i32, i32), out: &mut Vec<(WinId, Rect)>) {
         let auto_h = self.auto_orientation(bbox);
         let preserve = self.preserve_split;
-        let n = self.node_mut(i);
-        n.bbox = bbox;
-        match &mut n.kind {
-            Kind::Leaf(w) => out.push((*w, bbox)),
-            Kind::Split { a, b, horizontal, ratio, auto } => {
-                if *auto {
-                    *horizontal = auto_h;
-                    // With preserve_split the first real box decides, then it is pinned.
-                    if preserve && !bbox.is_empty() {
-                        *auto = false;
-                    }
-                }
-                let (a, b, h, r) = (*a, *b, *horizontal, *ratio);
-                let (ra, rb) = if h {
-                    let wa = (bbox.w as f64 * r).round() as i32;
-                    (Rect::new(bbox.x, bbox.y, wa, bbox.h), Rect::new(bbox.x + wa, bbox.y, bbox.w - wa, bbox.h))
+        self.node_mut(i).bbox = bbox;
+        let (a, b, cur_h, r, auto) = match self.node(i).kind {
+            Kind::Leaf(w) => {
+                out.push((w, bbox));
+                return;
+            }
+            Kind::Split { a, b, horizontal, ratio, auto } => (a, b, horizontal, ratio, auto),
+        };
+        let (ma, mb) = (self.min_size(a, gap, min), self.min_size(b, gap, min));
+        let fits = |h: bool| {
+            let (x, y, t) = if h { (ma.0, mb.0, bbox.w) } else { (ma.1, mb.1, bbox.h) };
+            let fl = floor(t);
+            x.max(fl) + y.max(fl) <= t
+        };
+        let mut h = cur_h;
+        if auto {
+            h = auto_h;
+            // The other orientation when only it leaves both sides their minimum.
+            if !fits(h) && fits(!h) {
+                h = !h;
+            }
+        }
+        if let Kind::Split { horizontal, auto, .. } = &mut self.node_mut(i).kind {
+            *horizontal = h;
+            // With preserve_split the first real box decides, then it is pinned.
+            if *auto && preserve && !bbox.is_empty() {
+                *auto = false;
+            }
+        }
+        let (total, mins) = if h { (bbox.w, (ma.0, mb.0)) } else { (bbox.h, (ma.1, mb.1)) };
+        let want = (total as f64 * r).round() as i32;
+        let size_a = fit(want, mins.0, mins.1, total);
+        if size_a != want && total > 0 {
+            // A minimum moved the divider: keep the ratio where it is shown, so that resizing
+            // back acts at once (no invisible slack to take up first).
+            if let Kind::Split { ratio, .. } = &mut self.node_mut(i).kind {
+                *ratio = (size_a as f64 / total as f64).clamp(MIN_RATIO, 1.0 - MIN_RATIO);
+            }
+        }
+        let (ra, rb) = if h {
+            (Rect::new(bbox.x, bbox.y, size_a, bbox.h), Rect::new(bbox.x + size_a, bbox.y, bbox.w - size_a, bbox.h))
+        } else {
+            (Rect::new(bbox.x, bbox.y, bbox.w, size_a), Rect::new(bbox.x, bbox.y + size_a, bbox.w, bbox.h - size_a))
+        };
+        self.layout_node(a, ra, gap, min, out);
+        self.layout_node(b, rb, gap, min, out);
+    }
+
+    /// Smallest box (w, h) the subtree at `i` needs for its windows' minimums (gaps included).
+    fn min_size(&self, i: usize, gap: i32, min: &dyn Fn(WinId) -> (i32, i32)) -> (i32, i32) {
+        match self.node(i).kind {
+            Kind::Leaf(w) => {
+                let (mw, mh) = min(w);
+                // A box loses up to a gap on each side to the inner gaps.
+                let pad = |v: i32| if v > 0 { v + 2 * gap } else { 0 };
+                (pad(mw), pad(mh))
+            }
+            Kind::Split { a, b, horizontal, .. } => {
+                let (aw, ah) = self.min_size(a, gap, min);
+                let (bw, bh) = self.min_size(b, gap, min);
+                if horizontal {
+                    (aw + bw, ah.max(bh))
                 } else {
-                    let ha = (bbox.h as f64 * r).round() as i32;
-                    (Rect::new(bbox.x, bbox.y, bbox.w, ha), Rect::new(bbox.x, bbox.y + ha, bbox.w, bbox.h - ha))
-                };
-                self.layout_node(a, ra, out);
-                self.layout_node(b, rb, out);
+                    (aw.max(bw), ah + bh)
+                }
             }
         }
     }
@@ -406,6 +471,56 @@ mod tests {
         // An edge on the monitor border has no divider: no-op.
         d.resize_edge(1, Direction::Down, 50);
         assert_eq!(d.layout(AREA, NOGAPS), l);
+    }
+
+    #[test]
+    fn minimum_sizes_take_room_from_the_neighbour() {
+        let mut d = Dwindle::new();
+        for (w, t) in [(1, None), (2, Some(1)), (3, Some(2))] {
+            d.insert(w, t);
+            d.layout(AREA, NOGAPS);
+        }
+        // 2 (top right) needs 1200 px: the left/right divider moves, 3 below follows.
+        let min = |w| if w == 2 { (1200, 0) } else { (0, 0) };
+        let l = d.layout_min(AREA, NOGAPS, &min);
+        assert_eq!(rect_of(&l, 1).w, 720);
+        assert_eq!(rect_of(&l, 2).w, 1200);
+        assert_eq!(rect_of(&l, 3).w, 1200);
+        // Inner gaps do not eat into the minimum.
+        let l = d.layout_min(AREA, Gaps { inner: 5, outer: 0 }, &min);
+        assert!(rect_of(&l, 2).w >= 1200);
+        // Both too wide to sit side by side: an automatic split stacks them instead.
+        let both = |w| if w == 1 || w == 2 { (1500, 0) } else { (0, 0) };
+        let l = d.layout_min(AREA, NOGAPS, &both);
+        assert!(rect_of(&l, 1).w >= 1500 && rect_of(&l, 2).w >= 1500, "{l:?}");
+        // A pinned split cannot turn: the room is shared in proportion.
+        let mut p = Dwindle::new();
+        p.insert(1, None);
+        p.insert_beside(2, 1, Direction::Right);
+        let l = p.layout_min(AREA, NOGAPS, &both);
+        assert_eq!(rect_of(&l, 1).w, 960);
+        // No minimum: unchanged.
+        assert_eq!(d.layout_min(AREA, NOGAPS, &|_| (0, 0)), d.layout(AREA, NOGAPS));
+    }
+
+    #[test]
+    fn resizing_back_from_a_minimum_acts_at_once() {
+        let mut d = Dwindle::new();
+        d.insert(1, None);
+        d.insert(2, Some(1));
+        let min = |w| if w == 2 { (800, 0) } else { (0, 0) };
+        d.layout_min(AREA, NOGAPS, &min);
+        // 1 pushes far beyond what 2 allows (2 stays 800 wide)...
+        for _ in 0..10 {
+            d.resize_edge(1, Direction::Right, 100);
+            let l = d.layout_min(AREA, NOGAPS, &min);
+            assert!(rect_of(&l, 2).w >= 800);
+        }
+        assert_eq!(rect_of(&d.layout_min(AREA, NOGAPS, &min), 2).w, 800);
+        // ...then the first step back moves the divider.
+        d.resize_edge(1, Direction::Right, -50);
+        let l = d.layout_min(AREA, NOGAPS, &min);
+        assert_eq!(rect_of(&l, 2).w, 850);
     }
 
     #[test]

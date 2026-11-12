@@ -43,11 +43,38 @@ pub fn spawn_one() {
     }
 }
 
+/// HYPRWIN_TEST_MINW for test window `h`: (minimum width, enforced silently).
+fn test_min_w(h: HWND) -> Option<(i32, bool)> {
+    let v = std::env::var("HYPRWIN_TEST_MINW").ok()?;
+    let silent = v.ends_with('!');
+    let v = v.trim_end_matches('!');
+    let (px, idx) = v.split_once('@').map(|(p, i)| (p, i.parse().ok())).unwrap_or((v, Some(0isize)));
+    (unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) } == idx?).then(|| px.parse().ok().map(|px| (px, silent))).flatten()
+}
+
 const COLORS: [u32; 6] = [0x00A0_5A33, 0x0036_7D4C, 0x0080_3D7A, 0x002D_6FA6, 0x006E_6E2A, 0x0040_40A0];
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => LRESULT(1),
+        // HYPRWIN_TEST_MINW=px[@index][!]: that test window (default 0) refuses to be narrower,
+        // telling it through WM_GETMINMAXINFO (Teams, Settings...), or with '!' only by
+        // correcting the size it is given (Firefox).
+        WM_GETMINMAXINFO => {
+            if let Some((v, false)) = test_min_w(h) {
+                (*(lp.0 as *mut MINMAXINFO)).ptMinTrackSize.x = v;
+            }
+            LRESULT(0)
+        }
+        WM_WINDOWPOSCHANGING => {
+            if let Some((v, true)) = test_min_w(h) {
+                let p = &mut *(lp.0 as *mut WINDOWPOS);
+                if p.flags.0 & SWP_NOSIZE.0 == 0 && p.cx < v {
+                    p.cx = v;
+                }
+            }
+            LRESULT(0)
+        }
         WM_SIZE => {
             if HEAVY.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(15));

@@ -336,6 +336,32 @@ pub fn hit_test(w: Win, x: i32, y: i32) -> i64 {
     }
 }
 
+/// Smallest visible frame (w, h) the application allows (WM_GETMINMAXINFO, which Windows marshals
+/// across processes), if it says. Many do (Teams, Settings, WinUI, Electron); some enforce their
+/// minimum another way and answer nothing (Firefox): those are learnt when they refuse a size.
+pub fn min_frame_size(w: Win) -> Option<(i32, i32)> {
+    let mut mmi = MINMAXINFO::default();
+    let mut res = 0usize;
+    let ok = unsafe {
+        SendMessageTimeoutW(
+            w.hwnd(),
+            WM_GETMINMAXINFO,
+            WPARAM(0),
+            LPARAM(&mut mmi as *mut _ as isize),
+            SMTO_ABORTIFHUNG,
+            50,
+            Some(&mut res),
+        )
+    };
+    let (x, y) = (mmi.ptMinTrackSize.x, mmi.ptMinTrackSize.y);
+    // Below that it is no real constraint (or the system's own defaults).
+    if ok.0 == 0 || (x < 200 && y < 150) {
+        return None;
+    }
+    let b = w.invisible_borders();
+    Some(((x - b.l - b.r).max(0), (y - b.t - b.b).max(0)))
+}
+
 /// Make `w` always-on-top (or not), without activating it.
 pub fn set_topmost(w: Win, on: bool) {
     let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
