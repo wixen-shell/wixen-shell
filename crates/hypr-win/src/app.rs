@@ -2434,6 +2434,13 @@ fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'stati
                     info!("z-order (top first): {}", order.join(" > "));
                 }
                 "fg" => info!("foreground: {:?}", win::foreground().map(|w| (w.class(), w.title()))),
+                // Window a click at (x, y) would reach.
+                "hit" if a.len() == 2 => {
+                    let p = windows::Win32::Foundation::POINT { x: a[0], y: a[1] };
+                    let w = Win::from_hwnd(unsafe { WindowFromPoint(p) });
+                    let top = Win::from_hwnd(unsafe { GetAncestor(w.hwnd(), GA_ROOT) });
+                    info!("hit ({}, {}): {} '{}'", a[0], a[1], top.class(), top.title());
+                }
                 // Real frames of the test windows (what the screen shows outside the overlay).
                 "rects" => {
                     let r: Vec<String> = (0..16)

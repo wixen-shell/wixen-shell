@@ -3,6 +3,8 @@
 //! The overlay is an opaque, topmost, non-activating popup covering a monitor's work area.
 //! While visible it shows the wallpaper plus every window of that area as thumbnails,
 //! so the real windows can be moved/resized underneath without the user seeing the relayout.
+//! It lets the mouse through (layered + transparent): the real windows are already at their
+//! final place, so a click during an animation reaches the window that ends up there.
 
 use std::sync::Once;
 
@@ -26,7 +28,7 @@ const CLASS: windows::core::PCWSTR = w!("HyprwinOverlay");
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-        WM_NCHITTEST => LRESULT(HTCLIENT as isize),
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
         _ => DefWindowProcW(h, msg, wp, lp),
     }
 }
@@ -84,7 +86,7 @@ impl ThumbOverlay {
         register_class();
         let hwnd = unsafe {
             CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
                 CLASS,
                 w!("hyprwin overlay"),
                 WS_POPUP,
@@ -99,6 +101,10 @@ impl ThumbOverlay {
             )
         }
         .context("CreateWindowExW(overlay)")?;
+        // Layered (needed for the click-through) but fully opaque.
+        unsafe {
+            let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
+        }
         Ok(Self { hwnd, area, bg: None, thumbs: Vec::new(), wins: Vec::new(), visible: false })
     }
 
