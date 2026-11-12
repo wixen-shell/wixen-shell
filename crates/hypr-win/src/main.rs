@@ -21,10 +21,12 @@ mod panel;
 mod preview;
 mod proto;
 mod recovery;
+mod session;
 mod stats;
 mod systray;
 mod taskbar;
 mod testwin;
+mod theme;
 mod tray;
 mod win;
 

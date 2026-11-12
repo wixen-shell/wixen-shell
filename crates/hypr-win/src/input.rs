@@ -55,6 +55,18 @@ static MANAGED: Mutex<Option<HashSet<isize>>> = Mutex::new(None);
 /// Window whose close button is under the cursor, with the point where that was checked.
 static CLOSE_HOT: Mutex<Option<(isize, i32, i32, std::time::Instant)>> = Mutex::new(None);
 
+/// Classic Windows mode (`toggleclassic`): every key and button goes to Windows, except the
+/// binds that switch back.
+static CLASSIC: AtomicBool = AtomicBool::new(false);
+
+pub fn set_classic(on: bool) {
+    CLASSIC.store(on, Ordering::Relaxed);
+}
+
+fn classic() -> bool {
+    CLASSIC.load(Ordering::Relaxed)
+}
+
 pub fn set_close_intercept(on: bool) {
     CLOSE_INTERCEPT.store(on, Ordering::Relaxed);
 }
@@ -158,12 +170,24 @@ fn send_mask_key() {
 }
 
 fn find_bind(vk: u32, mods: u8) -> Option<Bind> {
-    BINDS.lock().ok().and_then(|b| b.iter().find(|b| !b.release && b.vk == vk && b.mods == mods).cloned())
+    let classic = classic();
+    BINDS.lock().ok().and_then(|b| {
+        b.iter()
+            .find(|b| !b.release && b.vk == vk && b.mods == mods && (!classic || b.action == Action::ToggleClassic))
+            .cloned()
+    })
 }
 
 /// `bindr = SUPER, SUPER_L, ...` matching the other modifiers held (Shift / Ctrl / Alt).
 fn find_win_tap(other_mods: u8) -> Option<Bind> {
-    BINDS.lock().ok().and_then(|b| b.iter().find(|b| b.is_win_tap() && (b.mods & !MOD_SUPER) == other_mods).cloned())
+    let classic = classic();
+    BINDS.lock().ok().and_then(|b| {
+        b.iter()
+            .find(|b| {
+                b.is_win_tap() && (b.mods & !MOD_SUPER) == other_mods && (!classic || b.action == Action::ToggleClassic)
+            })
+            .cloned()
+    })
 }
 
 /// Something other than the Win key happened while it is held: not a tap any more.
@@ -216,7 +240,7 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
         let mods = current_mods();
         // Alt+F4 on a managed window: animated close instead of the app closing at once.
         const VK_F4: u32 = 0x73;
-        if vk == VK_F4 && mods == MOD_ALT && CLOSE_INTERCEPT.load(Ordering::Relaxed) {
+        if vk == VK_F4 && mods == MOD_ALT && CLOSE_INTERCEPT.load(Ordering::Relaxed) && !classic() {
             let fg = GetForegroundWindow().0 as isize;
             if is_managed(fg) {
                 if HELD.with(|h| h.borrow_mut().insert(vk)) {
@@ -259,6 +283,14 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
         return CallNextHookEx(None, code, wp, lp);
     }
     let (x, y) = (ms.pt.x, ms.pt.y);
+    // Classic Windows: the mouse is Windows' alone (a grab started before still ends here).
+    // (The wheel still goes through `find_bind`, which only keeps the binds switching back.)
+    if classic() && GRAB.with(|g| g.get()).is_none() && !SWALLOW_LUP.with(|s| s.get()) && wp.0 as u32 != WM_MOUSEWHEEL {
+        if matches!(wp.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
+            cancel_win_tap();
+        }
+        return CallNextHookEx(None, code, wp, lp);
+    }
     match wp.0 as u32 {
         WM_MOUSEMOVE => {
             // (A bindm-grabbed button was swallowed, so Windows does not see it as down: the grab

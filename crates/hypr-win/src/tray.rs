@@ -24,6 +24,7 @@ pub enum TrayCmd {
     OpenConfig,
     OpenLog,
     ToggleAutostart,
+    ToggleClassic,
     Quit,
 }
 
@@ -33,8 +34,15 @@ const ID_CONFIG: usize = 2;
 const ID_LOG: usize = 3;
 const ID_AUTOSTART: usize = 4;
 const ID_QUIT: usize = 5;
+const ID_CLASSIC: usize = 6;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+/// Classic Windows mode on (the menu item is checked).
+static CLASSIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_classic(on: bool) {
+    CLASSIC.store(on, Ordering::Relaxed);
+}
 
 thread_local! {
     static QUEUE: RefCell<VecDeque<TrayCmd>> = const { RefCell::new(VecDeque::new()) };
@@ -68,6 +76,7 @@ unsafe fn show_menu(h: HWND) {
     item(ID_CONFIG, "Ouvrir la configuration", MF_ENABLED);
     item(ID_LOG, "Ouvrir le journal", MF_ENABLED);
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+    item(ID_CLASSIC, "Windows classique (hyprwin en pause)", if CLASSIC.load(Ordering::Relaxed) { MF_CHECKED } else { MF_UNCHECKED });
     let label = if crate::autostart::is_elevated() { "Démarrer avec Windows (administrateur)" } else { "Démarrer avec Windows" };
     item(ID_AUTOSTART, label, if autostart_enabled() { MF_CHECKED } else { MF_UNCHECKED });
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
@@ -85,6 +94,7 @@ unsafe fn show_menu(h: HWND) {
         ID_LOG => push(TrayCmd::OpenLog),
         ID_AUTOSTART => push(TrayCmd::ToggleAutostart),
         ID_QUIT => push(TrayCmd::Quit),
+        ID_CLASSIC => push(TrayCmd::ToggleClassic),
         _ => {}
     }
 }

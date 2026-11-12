@@ -811,7 +811,7 @@ impl Wm {
                 fx.relayout = true;
                 fx.focus = Some(w);
             }
-            Action::Launcher(_) | Action::ToggleTaskbar => {}
+            Action::Launcher(_) | Action::ToggleTaskbar | Action::ToggleClassic => {}
         }
         fx
     }

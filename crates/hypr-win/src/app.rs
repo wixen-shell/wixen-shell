@@ -24,7 +24,7 @@ use crate::input::InputEvent;
 use crate::monitor::{self, Monitor};
 use crate::notify;
 use crate::win::{self, BorderColor, Win};
-use crate::{autostart, bar, capture, conf, dim, events, input, ipc, launcher, recovery, taskbar, testwin, tray};
+use crate::{autostart, bar, capture, conf, dim, events, input, ipc, launcher, recovery, session, taskbar, testwin, tray};
 
 pub struct Opts {
     /// Spawn N synthetic windows and manage only those.
@@ -91,6 +91,9 @@ struct App {
     config_path: Option<PathBuf>,
     loaded: Option<conf::Loaded>,
     last_config_check: Instant,
+    /// Windows colours the current ones come from (see `check_theme`).
+    theme: crate::theme::Source,
+    last_session_save: Instant,
     speed_override: Option<f64>,
     keys: bool,
     /// Windows placed on another workspace by a `workspace N silent` rule: their first
@@ -158,6 +161,8 @@ struct App {
     /// Test only: monitors are simulated, do not poll the real ones.
     sim_monitors: bool,
     all_mons: Vec<Monitor>,
+    /// Classic Windows mode (`toggleclassic`): hyprwin manages nothing until switched back.
+    classic: bool,
 }
 
 
@@ -263,6 +268,8 @@ pub fn run(o: Opts) -> Result<()> {
         config_path,
         loaded: None,
         last_config_check: Instant::now(),
+        theme: Default::default(),
+        last_session_save: Instant::now(),
         speed_override: o.speed,
         keys: o.keys,
         silent_new: HashSet::new(),
@@ -304,6 +311,7 @@ pub fn run(o: Opts) -> Result<()> {
         pending_mons: None,
         sim_monitors: false,
         all_mons: Vec::new(),
+        classic: false,
     };
     app.all_mons = app.mons.clone();
     app.load_config(true);
@@ -426,8 +434,13 @@ impl App {
         let where_ = self.config_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "built-in".into());
         info!("config loaded from {where_}: {} error(s), {ignored} ignored option(s)", errors.len());
         let banner_area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
-        // The banner looks like the bar (font, colours) of the config just read.
-        notify::set_style(&loaded.parsed.config.bar);
+        // Colours follow Windows (accent colour, light / dark mode).
+        let theme = crate::theme::read();
+        self.theme = theme;
+        let mut cfg = loaded.parsed.config.clone();
+        crate::theme::apply(&mut cfg, &theme);
+        // The banner looks like the bar (font, colours).
+        notify::set_style(&cfg.bar);
         if !errors.is_empty() {
             let mut lines: Vec<String> = vec![format!("hyprwin: {} erreur(s) de configuration", errors.len())];
             lines.extend(errors.iter().take(6).cloned());
@@ -443,7 +456,6 @@ impl App {
             notify::show(&[msg], notify::Kind::Info, banner_area, 3);
         }
 
-        let mut cfg = loaded.parsed.config.clone();
         if let Some(s) = self.speed_override {
             for a in [&mut cfg.move_anim, &mut cfg.open_anim, &mut cfg.close_anim, &mut cfg.ws_anim] {
                 a.duration_ms = s * 100.0;
@@ -460,49 +472,14 @@ impl App {
         if !cfg.taskbar_per_workspace {
             recovery::restore_tabs();
         }
-        if !self.only_test {
-            if cfg.hide_taskbar {
-                // As little taskbar as possible: one, on the main monitor (taskbar_where_window_open
-                // does not apply), auto-hidden, and hidden outright.
-                taskbar::single_taskbar();
-                taskbar::hide_taskbars();
-                if taskbar::is_on_top() {
-                    let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
-                    notify::show(
-                        &[
-                            "hyprwin: la barre des tâches Windows est en haut, où Windows refuse le masquage automatique".into(),
-                            "(sa place reste réservée). Mettez-la en bas : Paramètres > Personnalisation > Barre des tâches.".into(),
-                        ],
-                        notify::Kind::Error,
-                        area,
-                        10,
-                    );
-                }
-            } else {
-                if cfg.taskbar_where_window_open {
-                    taskbar::enable_where_window_open();
-                } else {
-                    taskbar::restore_where_window_open();
-                }
-                taskbar::restore_taskbars();
-            }
-            if cfg.follow_mouse && cfg.disable_windows_focus_tracking {
-                recovery::disable_focus_tracking();
-            } else {
-                recovery::restore_focus_tracking();
-            }
-            if cfg.disable_windows_snap {
-                recovery::disable_snap();
-            } else {
-                recovery::restore_snap();
-            }
-            if first {
-                // Taskbar settings left changed by a hyprwin that was killed.
-                crate::effects::recover();
-            }
-            if first || cfg.windows_effects != self.cfg.windows_effects {
-                crate::effects::apply(cfg.windows_effects);
-            }
+        if first && !self.only_test {
+            // Taskbar settings left changed by a hyprwin that was killed.
+            crate::effects::recover();
+        }
+        // (Classic Windows mode: Windows keeps its own settings until hyprwin takes over again.)
+        if !self.classic {
+            let effects = first || cfg.windows_effects != self.cfg.windows_effects;
+            self.apply_system(&cfg, effects);
         }
         if first {
             cfg.exec_once.iter().for_each(|c| exec(c));
@@ -510,6 +487,9 @@ impl App {
         cfg.exec.iter().for_each(|c| exec(c));
         self.cfg = cfg;
         self.loaded = Some(loaded);
+        if self.classic {
+            return;
+        }
         if self.bars_allowed && self.bars.configure(&self.cfg.bar, &self.mons) {
             // The bars reserve screen space: work areas changed.
             self.apply_monitors(monitor::enumerate());
@@ -522,6 +502,148 @@ impl App {
             self.border_focus = self.wm.focused.map(Win::from_id);
             self.apply(true);
         }
+    }
+
+    /// The Windows settings hyprwin changes while it runs (taskbar, Snap, focus tracking,
+    /// effects), from `cfg`. `effects`: apply `windows_effects` too.
+    fn apply_system(&self, cfg: &Config, effects: bool) {
+        if self.only_test {
+            return;
+        }
+        if cfg.hide_taskbar {
+            // As little taskbar as possible: one, on the main monitor (taskbar_where_window_open
+            // does not apply), auto-hidden, and hidden outright.
+            taskbar::single_taskbar();
+            taskbar::hide_taskbars();
+            if taskbar::is_on_top() {
+                let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
+                notify::show(
+                    &[
+                        "hyprwin: la barre des tâches Windows est en haut, où Windows refuse le masquage automatique".into(),
+                        "(sa place reste réservée). Mettez-la en bas : Paramètres > Personnalisation > Barre des tâches.".into(),
+                    ],
+                    notify::Kind::Error,
+                    area,
+                    10,
+                );
+            }
+        } else {
+            if cfg.taskbar_where_window_open {
+                taskbar::enable_where_window_open();
+            } else {
+                taskbar::restore_where_window_open();
+            }
+            taskbar::restore_taskbars();
+        }
+        if cfg.follow_mouse && cfg.disable_windows_focus_tracking {
+            recovery::disable_focus_tracking();
+        } else {
+            recovery::restore_focus_tracking();
+        }
+        if cfg.disable_windows_snap {
+            recovery::disable_snap();
+        } else {
+            recovery::restore_snap();
+        }
+        if effects {
+            crate::effects::apply(cfg.windows_effects);
+        }
+    }
+
+    // ── Classic Windows mode ─────────────────────────────────────────────────────────────────
+
+    fn toggle_classic(&mut self) {
+        if self.classic {
+            self.leave_classic();
+        } else {
+            self.enter_classic();
+        }
+    }
+
+    /// Let go of everything, as on exit, but keep running: windows on hidden workspaces come
+    /// back where they were, bars go, Windows gets its taskbar and settings back. Where each
+    /// window was is saved (session) for `leave_classic`.
+    fn enter_classic(&mut self) {
+        info!("classic Windows mode: hyprwin lets go of {} window(s)", self.wm.windows.len());
+        if !self.only_test {
+            session::save(&self.wm);
+        }
+        self.anim.finish_now();
+        self.drag = None;
+        self.drop_preview.hide();
+        launcher::hide(false);
+        self.bars.remove();
+        recovery::restore_all();
+        self.classic = true;
+        input::set_classic(true);
+        input::set_managed(HashSet::new());
+        input::set_close_hot(None);
+        tray::set_classic(true);
+        // A fresh state: nothing managed, nothing pending.
+        self.reset_wm(self.mons.clone());
+        self.parked.clear();
+        self.topmost.clear();
+        self.float_order.clear();
+        self.border_focus = None;
+        self.border_colors.clear();
+        self.border_fades.clear();
+        self.opening.clear();
+        self.closing.clear();
+        self.extra_moves.clear();
+        self.silent_new.clear();
+        self.preplaced.clear();
+        self.pending_tabs.clear();
+        self.min_checks.clear();
+        self.raise_at.clear();
+        self.live_sent.clear();
+        self.live_seen.clear();
+        self.hover_pending = None;
+        self.emptied = None;
+        self.slides.clear();
+        self.refresh_dims();
+        let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
+        notify::show(&["hyprwin en pause : Windows classique".into()], notify::Kind::Info, area, 2);
+    }
+
+    /// Take everything back, as on start: settings, bars, then every window, on the workspace
+    /// it was on before the switch (session).
+    fn leave_classic(&mut self) {
+        info!("classic Windows mode off: hyprwin takes over again");
+        self.classic = false;
+        input::set_classic(false);
+        tray::set_classic(false);
+        self.reset_wm(monitor::enumerate());
+        let cfg = self.cfg.clone();
+        self.apply_system(&cfg, true);
+        self.check_theme();
+        if self.bars_allowed && self.bars.configure(&self.cfg.bar, &self.mons) {
+            // The bars reserve screen space: work areas changed.
+            self.apply_monitors(monitor::enumerate());
+        }
+        self.last_session_save = Instant::now();
+        self.startup();
+        let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
+        notify::show(&["hyprwin actif".into()], notify::Kind::Info, area, 2);
+    }
+
+    /// An empty window manager for these monitors (the config's layout options kept).
+    fn reset_wm(&mut self, mons: Vec<Monitor>) {
+        if mons.is_empty() {
+            return;
+        }
+        let keyed: Vec<(String, Rect, Rect)> = mons.iter().map(|m| (m.key.clone(), m.work, m.rect)).collect();
+        self.wm = Wm::new_keyed(&keyed, Default::default());
+        self.wm.gaps = self.cfg.gaps;
+        self.wm.set_layout_options(self.cfg.preserve_split, self.cfg.split_width_multiplier);
+        if mons.iter().map(|m| m.work).ne(self.mons.iter().map(|m| m.work)) {
+            if let Err(e) = self.anim.set_areas(&mons.iter().map(|m| m.work).collect::<Vec<_>>()) {
+                warn!("overlays: {e:#}");
+            }
+            self.overlays = self.anim.overlay_wins().into_iter().collect();
+        }
+        self.park_x = mons.iter().map(|m| m.rect.right()).max().unwrap_or(0) + 200;
+        self.mons = mons;
+        self.pending_mons = None;
     }
 
     // ── hyprctl ──────────────────────────────────────────────────────────────────────────────
@@ -777,6 +899,7 @@ impl App {
                     Err(e) => warn!("autostart: {e:#}"),
                 }
             }
+            tray::TrayCmd::ToggleClassic => self.toggle_classic(),
             tray::TrayCmd::Quit => self.exit = true,
         }
     }
@@ -784,7 +907,7 @@ impl App {
     /// Poll the monitor configuration; apply it once it has been stable for a moment
     /// (spacedesk / docks fluctuate while connecting).
     fn check_monitors(&mut self) {
-        if self.sim_monitors || self.last_mon_check.elapsed() < Duration::from_millis(700) {
+        if self.classic || self.sim_monitors || self.last_mon_check.elapsed() < Duration::from_millis(700) {
             return;
         }
         self.last_mon_check = Instant::now();
@@ -855,6 +978,39 @@ impl App {
             std::thread::sleep(Duration::from_millis(60));
             info!("config changed, reloading");
             self.load_config(false);
+            return;
+        }
+        if self.classic {
+            // (The session saved on entering classic mode is the one to keep.)
+            return;
+        }
+        self.check_theme();
+        // In case hyprwin is killed: where the windows are, every few seconds.
+        if !self.only_test && self.last_session_save.elapsed() >= Duration::from_secs(10) {
+            self.last_session_save = Instant::now();
+            session::save(&self.wm);
+        }
+    }
+
+    /// Windows' accent colour or light / dark mode changed: recolour the bars, banner, borders.
+    fn check_theme(&mut self) {
+        let theme = crate::theme::read();
+        if theme == self.theme {
+            return;
+        }
+        info!("Windows colours changed: {theme:?}");
+        self.theme = theme;
+        crate::theme::apply(&mut self.cfg, &theme);
+        notify::set_style(&self.cfg.bar);
+        if self.bars_allowed && self.cfg.bar.enabled && self.bars.configure(&self.cfg.bar, &self.mons) {
+            self.apply_monitors(monitor::enumerate());
+        }
+        // Border colours (no fade: everything changes at once).
+        self.border_fades.clear();
+        self.border_colors.clear();
+        let ids: Vec<u64> = self.wm.windows.keys().copied().collect();
+        for id in ids {
+            self.decorate(Win::from_id(id), Some(id) == self.wm.focused);
         }
     }
 
@@ -1163,26 +1319,76 @@ impl App {
     }
 
     fn startup(&mut self) {
-        for w in win::enum_windows().into_iter().rev() {
-            if self.should_manage(w) {
-                self.manage(w, AddPlace::ByRect);
+        // Where the windows were when hyprwin last stopped (test runs start from scratch).
+        let saved = if self.only_test { session::Session::default() } else { session::load() };
+        let keys: Vec<String> = self.wm.monitors.iter().map(|m| m.key.clone()).collect();
+        let mon_of = |key: &str| keys.iter().position(|k| k == key);
+        let mut wins: Vec<(Win, Option<(usize, i32, usize)>)> = win::enum_windows()
+            .into_iter()
+            .rev()
+            .filter(|w| self.should_manage(*w))
+            .map(|w| {
+                let place = saved
+                    .windows
+                    .get(&w.id())
+                    .filter(|e| e.pid == w.pid())
+                    .and_then(|e| Some((mon_of(&e.monitor)?, e.ws, e.order)));
+                (w, place)
+            })
+            .collect();
+        // By monitor, workspace and rank (workspaces are created in order), the others after.
+        wins.sort_by_key(|(_, p)| p.map(|(m, ws, o)| (0, m, ws, o)).unwrap_or((1, 0, 0, 0)));
+        let mut restored = 0;
+        for (w, place) in wins {
+            let at = match place {
+                Some((monitor, ws, _)) => {
+                    restored += 1;
+                    AddPlace::Channel { monitor, index: Some(ws) }
+                }
+                None => AddPlace::ByRect,
+            };
+            self.manage(w, at);
+        }
+        info!("managing {} window(s), {restored} back on their workspace", self.wm.windows.len());
+        // Each monitor shows the workspace it showed.
+        for (key, n) in &saved.active {
+            let Some(m) = mon_of(key) else { continue };
+            if let Some(ws) = self.wm.monitors[m].channel.get((*n).max(1) as usize - 1).copied() {
+                self.wm.monitors[m].active_ws = ws;
             }
         }
-        info!("managing {} window(s)", self.wm.windows.len());
         if !self.only_test {
             // Index the applications now, so the launcher has them on first use.
             launcher::refresh_apps(Duration::ZERO);
         }
-        match win::foreground().filter(|w| self.wm.is_managed(w.id())) {
+        // The window in front keeps the focus, unless it is on a workspace no longer shown: the
+        // workspaces restored above win (focusing it would switch back to its workspace).
+        let fg = win::foreground().filter(|w| {
+            self.wm.windows.get(&w.id()).is_some_and(|s| saved.active.is_empty() || self.wm.is_ws_visible(s.ws))
+        });
+        match fg {
             Some(fg) => {
                 self.wm.on_focus(fg.id());
             }
-            None => self.wm.focused_monitor = self.mons.iter().position(|m| m.primary).unwrap_or(0),
+            None => {
+                self.wm.focused_monitor = self.mons.iter().position(|m| m.primary).unwrap_or(0);
+                // Something to type into on the main monitor's workspace, if anything is there.
+                let ws = self.wm.monitors[self.wm.focused_monitor].active_ws;
+                let first = self.wm.workspaces.get(&ws).and_then(|w| w.tree.windows().first().copied());
+                if let Some(id) = first {
+                    self.wm.on_focus(id);
+                    win::focus_window(Win::from_id(id));
+                }
+            }
         }
         self.apply(true);
     }
 
     fn shutdown(&mut self) {
+        // (In classic Windows mode the session was saved on entering it.)
+        if !self.only_test && !self.classic {
+            session::save(&self.wm);
+        }
         self.anim.finish_now();
         self.bars.remove();
         bar::release_graphics();
@@ -1459,6 +1665,18 @@ impl App {
 
     /// Run a dispatcher. Mouse-triggered binds act on the monitor under the cursor.
     fn dispatch(&mut self, a: Action, at: Option<(i32, i32)>) {
+        if a == Action::ToggleClassic {
+            self.toggle_classic();
+            return;
+        }
+        if self.classic {
+            // Classic Windows: hyprwin acts on nothing but leaving it (and exiting).
+            if a == Action::Exit {
+                self.exit = true;
+            }
+            debug!("classic Windows mode: {a:?} ignored");
+            return;
+        }
         if let Action::Launcher(text) = a {
             self.open_launcher(text);
             return;
@@ -1485,6 +1703,9 @@ impl App {
     }
 
     fn on_event(&mut self, ev: u32, w: Win) {
+        if self.classic {
+            return;
+        }
         let before = self.wm.monitors.iter().map(|m| m.active_ws).collect::<Vec<_>>();
         self.on_event_inner(ev, w);
         if before != self.wm.monitors.iter().map(|m| m.active_ws).collect::<Vec<_>>() {

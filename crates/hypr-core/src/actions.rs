@@ -46,6 +46,9 @@ pub enum Action {
     ToggleTaskbar,
     /// Show the focused (floating) window on every workspace of its monitor, or stop.
     Pin,
+    /// Switch between hyprwin and plain Windows (`toggleclassic`): hyprwin lets go of every
+    /// window, the bars and its Windows settings, and takes them back the next time.
+    ToggleClassic,
 }
 
 fn parse_ws(arg: &str) -> Result<WsTarget, String> {
@@ -119,6 +122,7 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         "launcher" => Action::Launcher(arg.to_string()),
         "toggletaskbar" => Action::ToggleTaskbar,
         "pin" => Action::Pin,
+        "toggleclassic" => Action::ToggleClassic,
         other => return Err(format!("unknown dispatcher '{other}'")),
     })
 }
@@ -138,6 +142,7 @@ mod tests {
         assert_eq!(parse("fullscreen", ""), Ok(Action::Fullscreen(0)));
         assert_eq!(parse("launcher", ""), Ok(Action::Launcher(String::new())));
         assert_eq!(parse("launcher", "="), Ok(Action::Launcher("=".into())));
+        assert_eq!(parse("toggleclassic", ""), Ok(Action::ToggleClassic));
         assert!(parse("workspace", "0").is_err());
         assert!(parse("nope", "").is_err());
     }

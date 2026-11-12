@@ -595,13 +595,10 @@ impl Parser<'_> {
                     ));
                 }
             }
-            "general:col.active_border" | "general:col.inactive_border" => match parse_color(v) {
-                Some(c) if key.ends_with("active_border") && !key.ends_with("inactive_border") => {
-                    self.cfg.active_border = Some(c)
-                }
-                Some(c) => self.cfg.inactive_border = Some(c),
-                None => self.error(format!("{key}: bad colour '{v}'")),
-            },
+            // Colours follow Windows (accent colour, light / dark mode).
+            "general:col.active_border" | "general:col.inactive_border" => {
+                self.ignored(format!("{key}: colours follow Windows (accent colour, light / dark mode)"))
+            }
             "general:layout" => {
                 if v.trim() != "dwindle" {
                     self.ignored(format!("layout '{}' not available yet, using dwindle", v.trim()));
@@ -673,17 +670,9 @@ impl Parser<'_> {
                     _ => self.cfg.bar.modules_right = mods,
                 }
             }
-            k if k.starts_with("bar:col.") => match parse_color(v) {
-                Some(c) => match k {
-                    "bar:col.background" => self.cfg.bar.background = c,
-                    "bar:col.text" => self.cfg.bar.text = c,
-                    "bar:col.dim" => self.cfg.bar.dim = c,
-                    "bar:col.accent" => self.cfg.bar.accent = c,
-                    "bar:col.warning" => self.cfg.bar.warning = c,
-                    _ => self.error(format!("unknown option '{k}'")),
-                },
-                None => self.error(format!("{key}: bad colour '{v}'")),
-            },
+            "bar:col.background" | "bar:col.text" | "bar:col.dim" | "bar:col.accent" | "bar:col.warning" => {
+                self.ignored(format!("{key}: colours follow Windows (accent colour, light / dark mode)"))
+            }
             "launcher:max_results" => self.cfg.launcher.max_results = int!().clamp(3, 20) as usize,
             "launcher:blur" => self.cfg.launcher.blur = boolean!(),
             "launcher:entry" => match v.split_once(',') {
@@ -1032,7 +1021,11 @@ mod tests {
         assert_eq!(r.config.ws_style, WsAnimStyle::SlideVert);
         assert_eq!(r.config.gaps, Gaps { inner: 5, outer: 20 });
         assert!((r.config.move_anim.duration_ms - 479.0).abs() < 1e-6);
-        assert_eq!(r.config.active_border, Some(0x33ccff));
+        // Colours follow Windows: the default config has none, an old one is only noted.
+        assert_eq!(r.config.active_border, None);
+        let old = p("general {\n col.active_border = rgba(33ccffee)\n}\nbar {\n col.accent = rgb(33ccff)\n}\n");
+        assert_eq!(old.errors().count(), 0);
+        assert_eq!(old.diags.len(), 2);
         assert_eq!(r.config.corners, Some(Corners::Round));
         assert!(r.config.follow_mouse);
         assert_eq!(r.config.drag_size, (Dim::Pct(40.0), Dim::Pct(40.0)));
