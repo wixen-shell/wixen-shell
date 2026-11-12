@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_IGNORE, D2D1_CO
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget,
     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_IMMEDIATELY,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
@@ -691,7 +691,7 @@ unsafe fn paint(h: HWND) {
                 let hprops = D2D1_HWND_RENDER_TARGET_PROPERTIES {
                     hwnd: h,
                     pixelSize: D2D_SIZE_U { width: bar.rect.w as u32, height: bar.rect.h as u32 },
-                    presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+                    presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
                 };
                 bar.target = sh.d2d.CreateHwndRenderTarget(&props, &hprops).ok();
                 // Bitmaps belong to the previous target.
@@ -904,7 +904,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             BeginPaint(h, &mut ps);
+            let t0 = Instant::now();
             paint(h);
+            let dt = t0.elapsed();
+            if dt > std::time::Duration::from_millis(4) {
+                tracing::debug!("bar: slow paint {:.1} ms", dt.as_secs_f32() * 1000.0);
+            }
             let _ = EndPaint(h, &ps);
             LRESULT(0)
         }

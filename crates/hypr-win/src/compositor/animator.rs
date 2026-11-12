@@ -188,6 +188,7 @@ impl Animator {
 
     pub fn start(&mut self, moves: Vec<Move>, hidden: &HashSet<Win>, commit: impl FnOnce()) -> Result<()> {
         let now = Instant::now();
+        let n_moves = moves.len();
         let mut items = HashMap::new();
         if self.active {
             for (w, it) in &self.items {
@@ -223,7 +224,11 @@ impl Animator {
             .filter(|w| !excluded.contains(w) && w.is_drawable() && !is_shell_class(&w.class()))
             .collect();
         let hidden_rects: Vec<Rect> = hidden.iter().map(|w| w.window_rect()).collect();
+        let t_scan = now.elapsed();
         let mut any = false;
+        // An overlay that was hidden must be on screen before the real windows move under it;
+        // one already showing hides them already: no need to wait for a composition.
+        let mut newly_shown = false;
         for i in 0..self.overlays.len() {
             let area = self.overlays[i].area();
             let mut moving = false;
@@ -259,15 +264,27 @@ impl Animator {
                 for (j, (_, r)) in scene.iter().enumerate() {
                     ov.set(j, *r, alphas[j].0, alphas[j].1);
                 }
+                newly_shown |= !ov.is_visible();
                 ov.show();
                 any = true;
             }
             self.scenes[i] = scene;
         }
-        if any {
+        let t_prep = now.elapsed();
+        if newly_shown {
             wait_vblank();
         }
         commit();
+        let total = now.elapsed();
+        if total > Duration::from_millis(8) {
+            tracing::debug!(
+                "anim start: {n_moves} moves, scan {:.1} ms, overlays {:.1} ms, wait {}, total {:.1} ms",
+                t_scan.as_secs_f32() * 1000.0,
+                (t_prep - t_scan).as_secs_f32() * 1000.0,
+                if newly_shown { "yes" } else { "no" },
+                total.as_secs_f32() * 1000.0
+            );
+        }
         let t = Instant::now();
         for w in &fresh {
             if let Some(it) = self.items.get_mut(w) {
