@@ -45,6 +45,10 @@ cargo build --release
   and hidden while hyprwin runs (`toggletaskbar`, Win+B, shows it for a moment). Keep it at the
   bottom: at the top Windows refuses auto-hide. Windows minimized before hyprwin started are
   listed in the launcher ("Réduite").
+- `hyprwin:windows_effects = keep | hyprwin | minimal` (default `hyprwin`): Windows visual
+  effects turned off while hyprwin runs, put back when it stops (even after a crash).
+  `hyprwin`: minimize / maximize animation, taskbar animations and Peek. `minimal`: also the
+  menus, tooltips, lists and controls animations and the window shadows.
 - Launcher (`Win` alone or `Win+Space`, `launcher { ... }` in the config): installed applications (Start menu and
   Store), open windows (with their workspace), hyprwin commands, system actions, custom entries.
   Fuzzy search (`vsc` → Visual Studio Code), ranked by use. Prefixes: `=` calculator, `>` command

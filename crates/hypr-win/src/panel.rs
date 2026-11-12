@@ -588,7 +588,9 @@ fn paint() {
         if let Some(t) = st.target.clone() {
             let ok = unsafe { draw(st, &t.into(), &g) };
             if !ok {
+                // Device lost (sleep, driver update): recreated and drawn again right away.
                 st.target = None;
+                let _ = unsafe { InvalidateRect(Some(st.hwnd), None, false) };
             }
         }
         st.gfx = Some(g);

@@ -43,6 +43,19 @@ pub enum WsAnimStyle {
     None,
 }
 
+/// `hyprwin:windows_effects`: Windows visual effects hyprwin turns off while it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowsEffects {
+    /// Leave them all as they are.
+    Keep,
+    /// Off: what hyprwin does itself (minimize / maximize animation) and what concerns the
+    /// taskbar it hides (taskbar animations, Peek).
+    Hyprwin,
+    /// Also the animations inside applications (menus, tooltips, lists, controls) and the
+    /// shadows under windows. Font smoothing stays.
+    Minimal,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Corners {
     Square,
@@ -216,6 +229,8 @@ pub struct Config {
     pub preserve_split: bool,
     pub split_width_multiplier: f64,
     pub disable_windows_snap: bool,
+    /// `hyprwin:windows_effects = keep | hyprwin | minimal`.
+    pub windows_effects: WindowsEffects,
     /// `input:follow_mouse = 1`: the window under the cursor gets the focus.
     pub follow_mouse: bool,
     /// `cursor:no_warps`: do not move the cursor to a window focused with the keyboard.
@@ -269,6 +284,7 @@ impl Default for Config {
             preserve_split: true,
             split_width_multiplier: 1.0,
             disable_windows_snap: true,
+            windows_effects: WindowsEffects::Hyprwin,
             // Hyprland's default.
             follow_mouse: true,
             follow_mouse_delay_ms: 0,
@@ -613,6 +629,12 @@ impl Parser<'_> {
                 _ => self.error(format!("{key}: expected a positive number, got '{v}'")),
             },
             "hyprwin:disable_windows_snap" => self.cfg.disable_windows_snap = boolean!(),
+            "hyprwin:windows_effects" => match v.trim() {
+                "keep" => self.cfg.windows_effects = WindowsEffects::Keep,
+                "hyprwin" => self.cfg.windows_effects = WindowsEffects::Hyprwin,
+                "minimal" => self.cfg.windows_effects = WindowsEffects::Minimal,
+                other => self.error(format!("{key}: expected keep, hyprwin or minimal, got '{other}'")),
+            },
             "input:follow_mouse" => match int!() {
                 0 => self.cfg.follow_mouse = false,
                 1 => self.cfg.follow_mouse = true,

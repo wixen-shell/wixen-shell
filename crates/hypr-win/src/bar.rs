@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::Instant;
@@ -97,6 +98,8 @@ struct Bar {
     pills: Vec<Tween>,
     /// How unfolded the tray accordion is (0..1).
     tray: Tween,
+    /// Fingerprint of what is on screen (None: draw at the next paint).
+    drawn: Option<u64>,
 }
 
 /// Length of the bar's animations.
@@ -511,6 +514,33 @@ unsafe fn cached_bitmap(
     b
 }
 
+/// Feed what `items` show into `hs` (pictures by their stamp, not their pixels).
+fn hash_items(hs: &mut std::collections::hash_map::DefaultHasher, items: &[Item]) {
+    for it in items {
+        match it {
+            Item::Text(s, b, c) => (0u8, s, b, c).hash(hs),
+            Item::Num { text, widest, color } => (1u8, text, widest, color).hash(hs),
+            Item::Pills(p) => {
+                2u8.hash(hs);
+                for (w, o) in p {
+                    (w.to_bits(), o).hash(hs);
+                }
+            }
+            Item::Reveal(f, inner) => {
+                (3u8, f.to_bits()).hash(hs);
+                hash_items(hs, inner);
+                4u8.hash(hs);
+            }
+            Item::Meter(f) => (5u8, f.to_bits()).hash(hs),
+            Item::Space(s) => (6u8, s.to_bits()).hash(hs),
+            Item::Glyph { front, back, color } => (7u8, front, back, color).hash(hs),
+            Item::Mark(m) => (8u8, m).hash(hs),
+            Item::WinIcon(id, path, badge) => (9u8, id, path, badge.as_ref().map(|o| o.stamp)).hash(hs),
+            Item::TrayIcon(key, stamp, _) => (10u8, key, stamp).hash(hs),
+        }
+    }
+}
+
 /// Draw `s` with its left edge at `x`, centred on the bar's height; returns its width.
 unsafe fn draw_text(rt: &ID2D1RenderTarget, sh: &Shared, s: &str, bold: bool, col: u32, x: f32, h: f32) -> f32 {
     let t: Vec<u16> = s.encode_utf16().collect();
@@ -714,14 +744,13 @@ unsafe fn paint(h: HWND) {
                     presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
                 };
                 bar.target = sh.d2d.CreateHwndRenderTarget(&props, &hprops).ok();
-                // Bitmaps belong to the previous target.
+                // Bitmaps belong to the previous target; nothing drawn on this one yet.
                 bar.icons.clear();
+                bar.drawn = None;
             }
             let Some(target) = bar.target.clone() else { return };
             let rt: ID2D1RenderTarget = target.clone().into();
             let (wdt, hgt) = (bar.rect.w as f32, bar.rect.h as f32);
-            rt.BeginDraw();
-            rt.Clear(Some(&color(sh.cfg.background, 1.0)));
             let pad = 12.0;
             // Animations: pills grow / shrink to their new width, the accordion unfolds.
             let ms = if sh.cfg.animate { ANIM_MS } else { 0.0 };
@@ -763,6 +792,23 @@ unsafe fn paint(h: HWND) {
             let left = build(&sh.cfg.modules_left);
             let center = build(&sh.cfg.modules_center);
             let right = build(&sh.cfg.modules_right);
+            // Same content as on screen (most ticks: the clock shows minutes, the stats change
+            // every other second): nothing to draw, the window keeps its picture.
+            let sig = {
+                let mut hs = std::collections::hash_map::DefaultHasher::new();
+                (bar.rect.w, bar.rect.h).hash(&mut hs);
+                for part in [&left, &center, &right] {
+                    hash_items(&mut hs, part);
+                    0xFFu8.hash(&mut hs);
+                }
+                hs.finish()
+            };
+            if bar.drawn == Some(sig) {
+                return;
+            }
+            bar.drawn = Some(sig);
+            rt.BeginDraw();
+            rt.Clear(Some(&color(sh.cfg.background, 1.0)));
             let icons = &mut bar.icons;
             let mut hits = draw_items(&rt, sh, &left, pad, hgt, icons, 1.0);
             let cw = items_width(sh, &center);
@@ -771,8 +817,11 @@ unsafe fn paint(h: HWND) {
             hits.extend(draw_items(&rt, sh, &right, (wdt - pad - rw).max(pad), hgt, icons, 1.0));
             bar.hits = hits;
             if rt.EndDraw(None, None).is_err() {
-                // Device lost: recreated at the next paint.
+                // Device lost (sleep, driver update): recreated and drawn again right away,
+                // not at the next tick (the bar would stay blank until then).
                 bar.target = None;
+                bar.drawn = None;
+                let _ = InvalidateRect(Some(h), None, false);
             }
         });
     });
@@ -929,6 +978,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let dt = t0.elapsed();
             if dt > std::time::Duration::from_millis(4) {
                 tracing::debug!("bar: slow paint {:.1} ms", dt.as_secs_f32() * 1000.0);
+            }
+            if std::env::var_os("HYPRWIN_BAR_TRACE").is_some() {
+                let drew = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.drawn));
+                tracing::debug!("bar paint {:.2} ms, fingerprint {:?}", dt.as_secs_f32() * 1000.0, drew.flatten());
             }
             let _ = EndPaint(h, &ps);
             LRESULT(0)
@@ -1310,6 +1363,7 @@ impl Bars {
                             icons: HashMap::new(),
                             pills: Vec::new(),
                             tray: Tween::fixed(if TRAY_OPEN.load(Ordering::Relaxed) { 1.0 } else { 0.0 }),
+                            drawn: None,
                         },
                     )
                 });
@@ -1320,6 +1374,9 @@ impl Bars {
                     }
                 });
                 let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                // First paint now (Direct2D device, fonts, icons: 100-200 ms), at startup, rather
+                // than during the first animation.
+                let _ = windows::Win32::Graphics::Gdi::UpdateWindow(h);
                 SetTimer(Some(h), TIMER_TICK, 1000, None);
                 self.bars.push((m.key.clone(), m.rect, h.0 as isize));
             }
@@ -1348,7 +1405,14 @@ impl Bars {
         }
     }
 
+    /// Draw every bar again (config changed: colours or fonts, which the content fingerprint
+    /// does not see).
     fn repaint(&self) {
+        BARS.with(|b| {
+            for x in b.borrow_mut().values_mut() {
+                x.drawn = None;
+            }
+        });
         for (_, _, h) in &self.bars {
             unsafe {
                 let _ = InvalidateRect(Some(HWND(*h as *mut _)), None, false);

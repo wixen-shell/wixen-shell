@@ -9,6 +9,7 @@ mod capture;
 mod compositor;
 mod conf;
 mod dim;
+mod effects;
 mod events;
 mod input;
 mod ipc;

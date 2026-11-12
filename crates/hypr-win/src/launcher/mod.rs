@@ -962,8 +962,10 @@ fn paint() {
         let ok = unsafe { draw(st, &rt, &g) };
         st.gfx = Some(g);
         if !ok {
+            // Device lost (sleep, driver update): recreated and drawn again right away.
             st.target = None;
             st.bitmaps.clear();
+            let _ = unsafe { InvalidateRect(Some(st.hwnd), None, false) };
         }
     });
 }

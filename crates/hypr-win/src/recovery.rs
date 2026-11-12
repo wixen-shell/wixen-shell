@@ -192,6 +192,7 @@ pub fn restore_all() {
     crate::taskbar::restore_taskbars();
     restore_snap();
     restore_focus_tracking();
+    crate::effects::restore();
     restore_decorations();
     let items: Vec<(Win, Rect)> = match PARKED.lock() {
         Ok(mut g) => g.take().map(|m| m.into_iter().collect()).unwrap_or_default(),

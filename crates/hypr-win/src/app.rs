@@ -426,6 +426,8 @@ impl App {
         let where_ = self.config_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "built-in".into());
         info!("config loaded from {where_}: {} error(s), {ignored} ignored option(s)", errors.len());
         let banner_area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
+        // The banner looks like the bar (font, colours) of the config just read.
+        notify::set_style(&loaded.parsed.config.bar);
         if !errors.is_empty() {
             let mut lines: Vec<String> = vec![format!("hyprwin: {} erreur(s) de configuration", errors.len())];
             lines.extend(errors.iter().take(6).cloned());
@@ -493,6 +495,13 @@ impl App {
                 recovery::disable_snap();
             } else {
                 recovery::restore_snap();
+            }
+            if first {
+                // Taskbar settings left changed by a hyprwin that was killed.
+                crate::effects::recover();
+            }
+            if first || cfg.windows_effects != self.cfg.windows_effects {
+                crate::effects::apply(cfg.windows_effects);
             }
         }
         if first {
