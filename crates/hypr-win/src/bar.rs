@@ -226,6 +226,9 @@ fn format_now(time: bool, picture: &str) -> String {
 /// Something drawn by a module, laid out left to right.
 enum Item {
     Text(String, bool, u32),
+    /// A changing number: right-aligned in the width of `widest` (its longest value), so that
+    /// "9%" becoming "12%" does not shift the modules around it.
+    Num { text: String, widest: String, color: u32 },
     /// Workspace pills (current width, has windows): `PILL_ACTIVE` wide when shown, `DOT` else.
     Pills(Vec<(f32, bool)>),
     /// Items unfolded by this fraction (0..1), sliding out from their right edge.
@@ -304,14 +307,18 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
         "cpu" => vec![
             Item::Text("CPU".into(), false, c.dim),
             Item::Space(6.0),
-            Item::Text(format!("{:>3.0}%", sh.stats.cpu * 100.0), false, usage(sh.stats.cpu)),
+            Item::Num { text: format!("{:.0}%", sh.stats.cpu * 100.0), widest: "100%".into(), color: usage(sh.stats.cpu) },
             Item::Space(6.0),
             Item::Meter(sh.stats.cpu),
         ],
         "ram" => vec![
             Item::Text("RAM".into(), false, c.dim),
             Item::Space(6.0),
-            Item::Text(format!("{:.1}/{:.0} Go", sh.stats.ram_used_gb, sh.stats.ram_total_gb), false, usage(sh.stats.ram)),
+            Item::Num {
+                text: format!("{:.1}/{:.0} Go", sh.stats.ram_used_gb, sh.stats.ram_total_gb),
+                widest: format!("{:.1}/{:.0} Go", sh.stats.ram_total_gb, sh.stats.ram_total_gb),
+                color: usage(sh.stats.ram),
+            },
             Item::Space(6.0),
             Item::Meter(sh.stats.ram),
         ],
@@ -357,7 +364,7 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
                     let i = if level <= 0.001 { 0 } else { ((level * 3.0).ceil() as usize).clamp(1, 3) };
                     v.push(Item::Glyph { front: glyph::VOLUME[i], back: Some(glyph::VOLUME[3]), color: c.text });
                     v.push(Item::Space(5.0));
-                    v.push(Item::Text(format!("{:.0}%", level * 100.0), false, c.text));
+                    v.push(Item::Num { text: format!("{:.0}%", level * 100.0), widest: "100%".into(), color: c.text });
                 }
                 None => v.push(Item::Glyph { front: glyph::MUTE, back: None, color: c.dim }),
             }
@@ -395,7 +402,7 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
                 }
                 v.push(Item::Text(d.name.clone(), false, c.dim));
                 v.push(Item::Space(6.0));
-                v.push(Item::Text(format!("{:.0}%", d.used * 100.0), false, usage(d.used)));
+                v.push(Item::Num { text: format!("{:.0}%", d.used * 100.0), widest: "100%".into(), color: usage(d.used) });
                 v.push(Item::Space(6.0));
                 v.push(Item::Meter(d.used));
             }
@@ -440,6 +447,7 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
         .iter()
         .map(|it| match it {
             Item::Text(s, b, _) => text_width(sh, s, *b),
+            Item::Num { text, widest, .. } => text_width(sh, text, false).max(text_width(sh, widest, false)),
             Item::Glyph { front, back, .. } => glyph_metrics(sh, *front).0.max(back.map(|b| glyph_metrics(sh, b).0).unwrap_or(0.0)),
             Item::Mark(_) => 0.0,
             Item::WinIcon(..) => WIN_ICON,
@@ -501,6 +509,18 @@ unsafe fn cached_bitmap(
     icons.retain(|k, _| !k.starts_with(prefix));
     icons.insert(key, b.clone());
     b
+}
+
+/// Draw `s` with its left edge at `x`, centred on the bar's height; returns its width.
+unsafe fn draw_text(rt: &ID2D1RenderTarget, sh: &Shared, s: &str, bold: bool, col: u32, x: f32, h: f32) -> f32 {
+    let t: Vec<u16> = s.encode_utf16().collect();
+    let wdt = text_width(sh, s, bold);
+    if let Ok(br) = rt.CreateSolidColorBrush(&color(col, 1.0), None) {
+        let top = (h / 2.0 - if bold { sh.bold_off } else { sh.normal_off }).round();
+        let r = D2D_RECT_F { left: x, top, right: x + wdt + 1.0, bottom: top + h };
+        rt.DrawText(&t, if bold { &sh.bold } else { &sh.normal }, &r, &br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    }
+    wdt
 }
 
 /// Draw `items` from `x`; returns the clickable areas (pills, modules, window icons).
@@ -606,14 +626,14 @@ unsafe fn draw_items(
                 x += wf.max(wb);
             }
             Item::Text(s, b, col) => {
-                let t: Vec<u16> = s.encode_utf16().collect();
-                let wdt = text_width(sh, s, *b);
-                if let Some(br) = brush(*col, 1.0) {
-                    let top = (h / 2.0 - if *b { sh.bold_off } else { sh.normal_off }).round();
-                    let r = D2D_RECT_F { left: x, top, right: x + wdt + 1.0, bottom: top + h };
-                    rt.DrawText(&t, if *b { &sh.bold } else { &sh.normal }, &r, &br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
-                }
-                x += wdt;
+                x += draw_text(rt, sh, s, *b, *col, x, h);
+            }
+            Item::Num { text, widest, color } => {
+                let wdt = text_width(sh, text, false);
+                let full = wdt.max(text_width(sh, widest, false));
+                // Right-aligned, on a whole pixel (no blur as the value changes).
+                draw_text(rt, sh, text, false, *color, (x + full - wdt).round(), h);
+                x += full;
             }
             Item::Pills(p) => {
                 let n = p.len();
