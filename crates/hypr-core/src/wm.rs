@@ -901,13 +901,18 @@ impl Wm {
     }
 
     /// Where lifted window `w` would land if dropped with the cursor at (x, y) now: its frame
-    /// rect after the drop (simulated on a copy), for the drop preview.
+    /// rect after the drop (simulated on a copy), for the drop preview. None when there is
+    /// nothing to show: it would be alone on its workspace (it simply takes all of it).
     pub fn drop_preview(&self, w: WinId, x: i32, y: i32) -> Option<Rect> {
         if !self.is_lifted(w) {
             return None;
         }
         let mut sim = self.clone();
         sim.end_move(w, x, y, false);
+        let ws = sim.windows.get(&w)?.ws;
+        if sim.workspaces.get(&ws).is_none_or(|x| x.tree.len() <= 1) {
+            return None;
+        }
         sim.placements().into_iter().find_map(|(id, p)| match p {
             Placement::Visible(r) if id == w => Some(r),
             _ => None,
@@ -1438,6 +1443,9 @@ mod tests {
         wm.placements();
         wm.begin_move(9);
         wm.placements();
+        // Alone where it would land: no preview (on its own monitor, or the other, emptier one).
+        assert_eq!(wm.drop_preview(9, 3000, 500), None);
+        assert!(wm.drop_preview(9, 500, 500).is_some());
         wm.end_move(9, 3000, 500, false);
         let p = wm.placements();
         assert_eq!(vis(&p, 9), Some(Rect::new(1920, 0, 1920, 1080)));

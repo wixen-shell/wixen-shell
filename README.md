@@ -76,6 +76,7 @@ cargo build --release
 |---|---|
 | `Win+Q` / `Win+E` | terminal / Explorer |
 | `Win` alone / `Win+Space` | launcher (`bindr = SUPER, SUPER_L, ...`: Win released alone, no Start menu) |
+| `Win+Tab` | launcher on the open windows (`launcher, @`) |
 | `Win+C` / `Alt+F4` | close (animated) |
 | `Win+M` | quit hyprwin |
 | `Win+arrows` / `Win+Shift+arrows` / `Win+Ctrl+arrows` | focus / move / resize |
