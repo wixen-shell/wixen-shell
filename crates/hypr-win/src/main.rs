@@ -17,6 +17,7 @@ mod launcher;
 mod monitor;
 mod net;
 mod notify;
+mod overview;
 mod panel;
 mod preview;
 mod proto;

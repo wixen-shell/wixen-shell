@@ -129,6 +129,7 @@ fn commands() -> Vec<Item> {
         a("killactive", "Fermer la fenêtre active", Action::KillActive),
         a("workspace empty", "Nouvel espace de travail", Action::Workspace(WsTarget::Empty)),
         a("workspace previous", "Espace de travail précédent", Action::Workspace(WsTarget::Previous)),
+        a("overview", "Vue d'ensemble des espaces de travail", Action::Overview),
         a("toggleclassic", "Windows classique (hyprwin en pause)", Action::ToggleClassic),
         quit,
     ]

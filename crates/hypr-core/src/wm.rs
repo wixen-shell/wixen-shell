@@ -828,7 +828,7 @@ impl Wm {
                 fx.focus = Some(w);
             }
             // Done by the platform layer (Windows reports the minimize back as an event).
-            Action::Launcher(_) | Action::ToggleTaskbar | Action::ToggleClassic | Action::Minimize => {}
+            Action::Launcher(_) | Action::ToggleTaskbar | Action::ToggleClassic | Action::Minimize | Action::Overview => {}
         }
         fx
     }
@@ -865,6 +865,58 @@ impl Wm {
             }
         }
         out
+    }
+
+    /// Where the windows of `ws` are, or would be if it were shown (visible frames, bottom to
+    /// top: tiled, floating, then the fullscreen one), without changing anything (overview).
+    pub fn ws_layout(&self, ws: WsId) -> Vec<(WinId, Rect)> {
+        let Some(wsr) = self.workspaces.get(&ws) else { return Vec::new() };
+        let Some(m) = self.monitors.get(wsr.monitor) else { return Vec::new() };
+        let mins = &self.min_sizes;
+        let mut tree = wsr.tree.clone();
+        let mut v = tree.layout_min(m.work, self.gaps, &|w| mins.get(&w).copied().unwrap_or((0, 0)));
+        v.extend(
+            wsr.floating
+                .iter()
+                .filter(|f| self.windows.get(f).is_some_and(|s| !s.minimized))
+                .map(|f| (*f, self.windows[f].float_rect)),
+        );
+        if let Some((fw, mode)) = wsr.fullscreen {
+            if let Some(i) = v.iter().position(|(w, _)| *w == fw) {
+                let (w, _) = v.remove(i);
+                let r = match mode {
+                    FullscreenMode::Full => m.full,
+                    FullscreenMode::Maximize => m.work.shrink(self.gaps.outer),
+                };
+                v.push((w, r));
+            }
+        }
+        v
+    }
+
+    /// Move `w` to workspace `to` of its monitor, or to a new one at the end of `monitor`'s
+    /// channel (None), without showing it (overview drag & drop). The focus stays on the shown
+    /// workspace. Returns the target workspace; None if `w` cannot move (unknown, pinned).
+    pub fn send_to_ws(&mut self, w: WinId, to: Option<WsId>, monitor: usize) -> Option<WsId> {
+        let st = self.windows.get(&w)?;
+        if st.pinned || st.minimized {
+            return None;
+        }
+        let old = st.ws;
+        let id = match to {
+            Some(id) if self.workspaces.contains_key(&id) => id,
+            Some(_) => return None,
+            None => self.create_ws(monitor.min(self.monitors.len().saturating_sub(1))),
+        };
+        if id == old {
+            return Some(id);
+        }
+        self.move_window_to_ws(w, id);
+        if self.focused == Some(w) && !self.is_ws_visible(id) {
+            self.focused = self.mru_on(old, false, Some(w));
+        }
+        self.gc_ws(old);
+        Some(id)
     }
 
     /// Tiled window under a point on a visible workspace (drag & drop swap).
@@ -1092,6 +1144,49 @@ mod tests {
         assert_eq!(vis(&p, 1), Some(Rect::new(0, 0, 1920, 1080)));
         assert_eq!(vis(&p, 2), Some(Rect::new(1920, 0, 1920, 1080)));
         assert_eq!(wm.windows[&2].ws, 2);
+    }
+
+    #[test]
+    fn ws_layout_of_a_hidden_workspace_matches_its_placements() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(2, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(3, true, Rect::new(10, 10, 300, 200), AddPlace::Focused);
+        let shown = wm.placements();
+        let before: Vec<(WinId, Rect)> = [1, 2, 3].iter().map(|w| (*w, vis(&shown, *w).unwrap())).collect();
+        d(&mut wm, "workspace", "2");
+        // Hidden now: same rects, floating window last (on top).
+        let l = wm.ws_layout(1);
+        assert_eq!(l.len(), 3);
+        assert_eq!(l[2].0, 3);
+        for (w, r) in before {
+            assert_eq!(l.iter().find(|x| x.0 == w).map(|x| x.1), Some(r));
+        }
+        // Nothing changed by asking.
+        assert_ne!(wm.current_ws(), 1);
+        assert!(vis(&wm.placements(), 1).is_none());
+    }
+
+    #[test]
+    fn send_to_ws_moves_without_showing() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(2, false, Rect::default(), AddPlace::Focused);
+        wm.on_focus(2);
+        wm.placements();
+        // To a new workspace: the focus goes to the other window, the shown workspace stays.
+        let new = wm.send_to_ws(2, None, 0).unwrap();
+        assert_eq!(wm.windows[&2].ws, new);
+        assert_eq!(wm.current_ws(), 1);
+        assert_eq!(wm.focused, Some(1));
+        assert_eq!(wm.monitors[0].channel, vec![1, new]);
+        assert!(vis(&wm.placements(), 2).is_none());
+        // Back: its emptied workspace is collected.
+        assert_eq!(wm.send_to_ws(2, Some(1), 0), Some(1));
+        assert!(!wm.workspaces.contains_key(&new));
+        assert_eq!(wm.monitors[0].channel, vec![1]);
+        assert_eq!(wm.send_to_ws(2, Some(99), 0), None);
+        assert_eq!(wm.send_to_ws(42, Some(1), 0), None);
     }
 
     #[test]

@@ -56,6 +56,10 @@ cargo build --release
   / `ddg` / `maps` + space search the web. Enter opens, Ctrl+Enter as administrator, Shift+Enter
   on a new workspace, Tab picks the workspace, Alt+Enter shows the file, Ctrl+C copies.
   `hyprctl dispatch launcher [text]` opens it with text already typed.
+- Overview (`overview` dispatcher, Win+O): every workspace of the monitor under the mouse as live
+  miniatures, zooming out of the shown one. Click a workspace to show it (or a window to focus
+  it), drag a window onto another workspace (or "Nouvel espace") to move it there, middle click
+  or Delete closes the hovered window; arrows / Tab + Enter, 1-9, Escape.
 - Tray icon: reload / open config / open log / start with Windows / quit.
 - Quitting (or a crash) puts every window back and restores the Windows settings hyprwin changed
   (Snap, focus tracking, border colours, transitions).
@@ -77,6 +81,7 @@ cargo build --release
 | `Win+Q` / `Win+E` | terminal / Explorer |
 | `Win` alone / `Win+Space` | launcher (`bindr = SUPER, SUPER_L, ...`: Win released alone, no Start menu) |
 | `Win+Tab` | launcher on the open windows (`launcher, @`) |
+| `Win+O` | overview of the workspaces |
 | `Win+C` / `Alt+F4` | close (animated) |
 | `Win+M` | quit hyprwin |
 | `Win+arrows` / `Win+Shift+arrows` / `Win+Ctrl+arrows` | focus / move / resize |

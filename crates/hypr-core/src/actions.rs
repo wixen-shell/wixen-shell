@@ -51,6 +51,8 @@ pub enum Action {
     /// Switch between hyprwin and plain Windows (`toggleclassic`): hyprwin lets go of every
     /// window, the bars and its Windows settings, and takes them back the next time.
     ToggleClassic,
+    /// Open (or close) the workspace overview of the monitor under the mouse.
+    Overview,
 }
 
 impl Action {
@@ -146,6 +148,7 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         "pin" => Action::Pin,
         "minimize" => Action::Minimize,
         "toggleclassic" => Action::ToggleClassic,
+        "overview" => Action::Overview,
         other => return Err(format!("unknown dispatcher '{other}'")),
     })
 }
@@ -166,6 +169,7 @@ mod tests {
         assert_eq!(parse("launcher", ""), Ok(Action::Launcher(String::new())));
         assert_eq!(parse("launcher", "="), Ok(Action::Launcher("=".into())));
         assert_eq!(parse("toggleclassic", ""), Ok(Action::ToggleClassic));
+        assert_eq!(parse("overview", ""), Ok(Action::Overview));
         assert!(parse("workspace", "0").is_err());
         assert!(parse("nope", "").is_err());
     }

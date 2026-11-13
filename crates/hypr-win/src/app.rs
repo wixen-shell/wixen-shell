@@ -24,7 +24,7 @@ use crate::input::InputEvent;
 use crate::monitor::{self, Monitor};
 use crate::notify;
 use crate::win::{self, BorderColor, Win};
-use crate::{autostart, bar, capture, conf, dim, events, input, ipc, launcher, recovery, session, taskbar, testwin, tray};
+use crate::{autostart, bar, capture, conf, dim, events, input, ipc, launcher, overview, recovery, session, taskbar, testwin, tray};
 
 pub struct Opts {
     /// Spawn N synthetic windows and manage only those.
@@ -336,6 +336,7 @@ pub fn run(o: Opts) -> Result<()> {
     // No tray icon for test runs.
     let _tray = if o.test == 0 || std::env::var_os("HYPRWIN_TEST_TRAY").is_some() { tray::Tray::create() } else { None };
     app.startup();
+    app.prewarm_overview();
     app.run_loop(&rx);
     app.shutdown();
     Ok(())
@@ -659,6 +660,7 @@ impl App {
         self.drag = None;
         self.drop_preview.hide();
         launcher::hide(false);
+        overview::hide_now();
         self.bars.remove();
         recovery::restore_all();
         self.classic = true;
@@ -969,6 +971,120 @@ impl App {
         }
     }
 
+    // ── Overview ─────────────────────────────────────────────────────────────────────────────
+
+    /// The workspaces of monitor `m` as the overview shows them.
+    fn overview_model(&self, m: usize) -> Option<overview::Model> {
+        let mon = self.mons.get(m)?;
+        let ms = self.wm.monitors.get(m)?;
+        // The overview covers the work area: the bar and the taskbar stay on screen. A fullscreen
+        // window (over the bar) is shown within it.
+        let area = mon.work;
+        let workspaces = ms
+            .channel
+            .iter()
+            .map(|ws| overview::WsModel {
+                id: *ws,
+                windows: self
+                    .wm
+                    .ws_layout(*ws)
+                    .into_iter()
+                    .filter(|(w, _)| Win::from_id(*w).exists())
+                    .map(|(w, r)| {
+                        let inside = r.intersection(&area);
+                        (w, if inside.is_empty() { r } else { inside })
+                    })
+                    .collect(),
+                empty: !self.wm.windows.values().any(|s| s.ws == *ws),
+            })
+            .collect();
+        Some(overview::Model {
+            monitor: m,
+            area,
+            dpi: mon.dpi,
+            active: ms.channel.iter().position(|x| *x == ms.active_ws).unwrap_or(0),
+            workspaces,
+        })
+    }
+
+    fn overview_style(&self) -> overview::Style {
+        overview::Style { bar: self.cfg.bar.clone(), blur: self.cfg.launcher.blur, spec: self.cfg.ws_anim }
+    }
+
+    /// Set the overview up ahead of its first use (on the main monitor).
+    fn prewarm_overview(&self) {
+        let primary = self.mons.iter().position(|m| m.primary).unwrap_or(0);
+        if let Some(model) = self.overview_model(primary) {
+            overview::prewarm(model, self.overview_style());
+        }
+    }
+
+    fn open_overview(&mut self) {
+        if overview::is_open() {
+            overview::dismiss();
+            return;
+        }
+        // On the monitor under the mouse, like the launcher.
+        if self.cfg.follow_mouse {
+            let (x, y) = win::cursor_pos();
+            if let Some(m) = self.wm.monitors.iter().position(|m| m.full.contains(x, y)) {
+                self.wm.focused_monitor = m;
+            }
+        }
+        launcher::hide(false);
+        // Whatever is still animating lands now: the overview starts from the real screen.
+        self.anim.finish_now();
+        let Some(model) = self.overview_model(self.wm.focused_monitor) else { return };
+        overview::open(model, self.overview_style());
+    }
+
+    /// Window to focus once the overview is gone: the focused one, or the desktop.
+    fn overview_focus_after(&self) {
+        let shown = self.wm.focused.filter(|f| self.wm.windows.get(f).is_some_and(|s| self.wm.is_ws_visible(s.ws)));
+        let w = match shown {
+            Some(f) => Win::from_id(f),
+            None => Win::from_hwnd(unsafe { GetShellWindow() }),
+        };
+        overview::focus_on_close(w);
+    }
+
+    /// Carry out what was done in the overview. The OS focus moves only when it hides (it keeps
+    /// the keyboard, and its backdrop, until then); the workspace changes now, under it.
+    fn on_overview(&mut self, e: overview::Event) {
+        debug!("overview: {e:?}");
+        match e {
+            overview::Event::Workspace { monitor, index } => {
+                if monitor < self.wm.monitors.len() {
+                    self.wm.focused_monitor = monitor;
+                }
+                let mut fx = self.wm.dispatch(&Action::Workspace(WsTarget::Id(index as i32)));
+                fx.focus = None;
+                self.handle(fx);
+                self.overview_focus_after();
+                if let Some(f) = self.wm.focused {
+                    self.warp_cursor_to(f);
+                }
+            }
+            overview::Event::Focus(id) => {
+                if !self.wm.is_managed(id) {
+                    return;
+                }
+                let fx = self.wm.on_focus(id);
+                self.handle(Effects { focus: None, ..fx });
+                overview::focus_on_close(Win::from_id(id));
+                self.warp_cursor_to(id);
+            }
+            overview::Event::Send { win, ws, monitor } => {
+                if self.wm.send_to_ws(win, ws, monitor).is_some() {
+                    self.handle(Effects { relayout: true, ..Default::default() });
+                }
+            }
+            overview::Event::Close(id) => win::close_window(Win::from_id(id)),
+            overview::Event::Dismissed => self.overview_focus_after(),
+        }
+        overview::raise();
+    }
+
     // ── Tray ─────────────────────────────────────────────────────────────────────────────────
 
     fn on_tray(&mut self, t: tray::TrayCmd) {
@@ -1022,6 +1138,7 @@ impl App {
         if mons.is_empty() {
             return;
         }
+        overview::hide_now();
         for m in &mons {
             info!("monitor {} work={:?} dpi={}{} [{}]", m.device, m.work, m.dpi, if m.primary { " (primary)" } else { "" }, m.key);
         }
@@ -1302,6 +1419,7 @@ impl App {
         for fw in fullscreen {
             win::raise_window(Win::from_id(fw));
         }
+        overview::raise();
     }
 
     /// Repaint borders when the focused window changed.
@@ -1498,7 +1616,7 @@ impl App {
         let mut msg = MSG::default();
         loop {
             unsafe {
-                if self.anim.active() || !self.border_fades.is_empty() {
+                if self.anim.active() || !self.border_fades.is_empty() || overview::animating() {
                     while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                         if msg.message == WM_QUIT {
                             self.exit = true;
@@ -1523,6 +1641,9 @@ impl App {
             }
             for l in launcher::drain() {
                 self.on_launch(l);
+            }
+            for e in overview::drain() {
+                self.on_overview(e);
             }
             for e in bar::drain() {
                 let (m, a) = match e {
@@ -1580,12 +1701,20 @@ impl App {
                 break;
             }
             self.tick_border_fades();
+            // The overview follows the workspaces (windows opened, closed, moved meanwhile).
+            if let Some(m) = overview::monitor() {
+                match self.overview_model(m) {
+                    Some(model) => overview::update(model),
+                    None => overview::hide_now(),
+                }
+            }
+            let overview_moving = overview::frame();
             if self.anim.active() {
                 self.anim.frame();
                 if !self.anim.active() {
                     self.on_anim_end();
                 }
-            } else if !self.border_fades.is_empty() {
+            } else if !self.border_fades.is_empty() || overview_moving {
                 compositor::wait_vblank();
             }
             self.check_min_sizes();
@@ -1777,7 +1906,12 @@ impl App {
             return;
         }
         if let Action::Launcher(text) = a {
+            overview::hide_now();
             self.open_launcher(text);
+            return;
+        }
+        if a == Action::Overview {
+            self.open_overview();
             return;
         }
         if a == Action::ToggleTaskbar {
@@ -2544,6 +2678,7 @@ impl App {
         }
         self.update_bars();
         self.raise_floating();
+        overview::raise();
     }
 
     fn bar_states(&self) -> Vec<bar::BarState> {
@@ -2621,6 +2756,8 @@ impl App {
 
     /// Bring the real windows (and the overlay animation) in line with the WM state.
     fn apply(&mut self, animate: bool) {
+        // Under the overview the real windows just go to their place: it shows them meanwhile.
+        let animate = animate && !overview::is_open();
         let slides = std::mem::take(&mut self.slides);
         let slide_of = |mon: Option<usize>| -> Option<i32> {
             let m = mon?;
