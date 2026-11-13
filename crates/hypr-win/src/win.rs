@@ -413,6 +413,13 @@ pub fn close_window(w: Win) {
     }
 }
 
+/// Like the title bar's minimize button (posted: a hung app cannot block us).
+pub fn minimize_window(w: Win) {
+    unsafe {
+        let _ = PostMessageW(Some(w.hwnd()), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
+    }
+}
+
 pub fn foreground() -> Option<Win> {
     let h = unsafe { GetForegroundWindow() };
     (!h.is_invalid()).then(|| Win::from_hwnd(h))

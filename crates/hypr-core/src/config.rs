@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 
 use crate::anim::{AnimSpec, AnimStyle, CubicBezier};
-use crate::keys::{parse_mods, Bind, MouseBind, VK_LWIN, VK_RWIN};
+use crate::keys::{parse_mods, Bind, ClickBind, MouseBind, VK_LWIN, VK_RWIN};
 use crate::layout::Gaps;
 
 /// The configuration shipped with hyprwin (written to disk on first run).
@@ -259,6 +259,11 @@ pub struct Config {
     pub drag_size: (Dim, Dim),
     pub binds: Vec<Bind>,
     pub mouse_binds: Vec<MouseBind>,
+    /// `bindc`: Win + click (no drag) binds.
+    pub click_binds: Vec<ClickBind>,
+    /// `binds:drag_threshold`: pixels the cursor must move before a button held for a `bindm`
+    /// starts dragging; below that, releasing it is a click (`bindc`).
+    pub drag_threshold: i32,
     pub rules: Vec<WindowRule>,
     pub exec_once: Vec<String>,
     pub exec: Vec<String>,
@@ -301,6 +306,9 @@ impl Default for Config {
             launcher: LauncherConfig::default(),
             binds: Vec::new(),
             mouse_binds: Vec::new(),
+            click_binds: Vec::new(),
+            // (Hyprland's default is 0, which leaves no room for a click with a hand-held mouse.)
+            drag_threshold: 5,
             rules: Vec::new(),
             exec_once: Vec::new(),
             exec: Vec::new(),
@@ -702,6 +710,21 @@ impl Parser<'_> {
                     Err(e) => self.error(e),
                 }
             }
+            "bindc" => {
+                let p: Vec<&str> = v.splitn(4, ',').map(str::trim).collect();
+                if p.len() < 3 {
+                    return self.error("bindc expects 'MODS, mouse:272, dispatcher[, args]'");
+                }
+                match parse_mods(p[0]).and_then(|m| ClickBind::new(m, p[1], p[2], p.get(3).copied().unwrap_or(""))) {
+                    Ok(b) => {
+                        // A later bind on the same button replaces the earlier one.
+                        self.cfg.click_binds.retain(|x| !(x.mods == b.mods && x.button == b.button));
+                        self.cfg.click_binds.push(b);
+                    }
+                    Err(e) => self.error(e),
+                }
+            }
+            "binds:drag_threshold" => self.cfg.drag_threshold = int!().clamp(0, 100) as i32,
             k if k.starts_with("bind") && !k.contains(':') => self.bind(k, v),
             "unbind" | "monitor" | "env" | "exec-shutdown" | "layerrule" | "workspace" | "permission" | "plugin"
             | "submap" => self.ignored(format!("'{key}' is not supported on Windows")),
@@ -1040,7 +1063,8 @@ mod tests {
     fn vars_sections_and_binds() {
         let r = p("$mod = SUPER\n$t = wt.exe -p \"PS\"\ngeneral {\n  gaps_in = 3 # comment\n}\ngeneral:gaps_out = 7\n\
                    bind = $mod SHIFT, 2, movetoworkspace, 2\nbind = $mod, Q, exec, $t, extra\nbinde = $mod, L, resizeactive, 10 0\n\
-                   bindm = $mod, mouse:273, resizewindow\n");
+                   bindm = $mod, mouse:273, resizewindow\nbindc = $mod, mouse:273, minimize\nbindc = $mod, mouse:272, pin\n\
+                   binds {\n drag_threshold = 8\n}\n");
         assert_eq!(r.diags.len(), 0, "{:?}", r.diags.iter().map(|d| d.to_string()).collect::<Vec<_>>());
         let c = r.config;
         assert_eq!(c.gaps, Gaps { inner: 3, outer: 7 });
@@ -1049,6 +1073,10 @@ mod tests {
         assert_eq!(c.binds[1].action, Action::Exec("wt.exe -p \"PS\", extra".into()));
         assert!(c.binds[2].repeat);
         assert_eq!(c.mouse_binds[0].action, MouseAction::Resize);
+        assert_eq!(c.click_binds.len(), 2);
+        assert_eq!((c.click_binds[0].button, &c.click_binds[0].action), (273, &Action::Minimize));
+        assert_eq!(c.click_binds[1].action, Action::Pin);
+        assert_eq!(c.drag_threshold, 8);
     }
 
     #[test]

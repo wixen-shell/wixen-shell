@@ -552,7 +552,7 @@ impl App {
         self.wm.set_layout_options(cfg.preserve_split, cfg.split_width_multiplier);
         self.anim.spec = cfg.move_anim;
         if self.keys {
-            input::set_binds(cfg.binds.clone(), cfg.mouse_binds.clone());
+            input::set_binds(cfg.binds.clone(), cfg.mouse_binds.clone(), cfg.click_binds.clone(), cfg.drag_threshold);
             input::set_follow(cfg.follow_mouse);
             input::set_close_intercept(cfg.animate_system_close);
         }
@@ -1719,6 +1719,7 @@ impl App {
             Cmd::Input(InputEvent::MouseDown(act, x, y)) => self.on_mouse_down(act, x, y),
             Cmd::Input(InputEvent::MouseMove(x, y)) => self.on_mouse_move((x, y)),
             Cmd::Input(InputEvent::MouseUp(x, y)) => self.on_mouse_up((x, y)),
+            Cmd::Input(InputEvent::Click(a, x, y)) => self.on_click(a, x, y),
             Cmd::Input(InputEvent::Hover(x, y)) => self.on_hover((x, y)),
             Cmd::Input(InputEvent::CloseRequest(h)) => {
                 let id = Win(h).id();
@@ -1781,6 +1782,13 @@ impl App {
         }
         if a == Action::ToggleTaskbar {
             taskbar::toggle_peek();
+            return;
+        }
+        if a == Action::Minimize {
+            // Windows reports it back (EVENT_SYSTEM_MINIMIZESTART), which updates the layout.
+            if let Some(f) = self.wm.focused {
+                win::minimize_window(Win::from_id(f));
+            }
             return;
         }
         let mut fx = Effects::default();
@@ -2288,6 +2296,25 @@ impl App {
         debug!("bindm end {:?} mode={:?} at ({x},{y})", w, d.mode);
         fx.relayout = true;
         self.handle(fx);
+    }
+
+    /// `bindc` click at (x, y): the window under the cursor gets the focus, then the dispatcher
+    /// runs. One acting on a window does nothing when there is none under the cursor.
+    fn on_click(&mut self, a: Action, x: i32, y: i32) {
+        // (Classic Windows mode: the hook leaves the mouse to Windows, no click comes here.)
+        let target = self.hover_target(x, y);
+        debug!("bindc {a:?} at ({x},{y}) on {target:?}");
+        match target {
+            Some(w) if self.wm.focused != Some(w.id()) => {
+                win::focus_window(w);
+                let fx = self.wm.on_focus(w.id());
+                self.handle(fx);
+            }
+            Some(_) => {}
+            None if a.acts_on_window() => return,
+            None => {}
+        }
+        self.dispatch(a, Some((x, y)));
     }
 
     /// Topmost window under the cursor if it is a managed window on a shown workspace.
@@ -2933,6 +2960,15 @@ fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'stati
                     send(Cmd::Input(InputEvent::MouseDown(act, a[0], a[1])));
                 }
                 "mousemove" if a.len() == 2 => send(Cmd::Input(InputEvent::MouseMove(a[0], a[1]))),
+                // bindc simulation: `click X Y dispatcher [arg]`.
+                "click" if words.len() >= 3 => {
+                    info!("script: {item}");
+                    let (x, y) = (words[0].parse().unwrap_or(0), words[1].parse().unwrap_or(0));
+                    match hypr_core::actions::parse(words[2], &words[3..].join(" ")) {
+                        Ok(act) => send(Cmd::Input(InputEvent::Click(act, x, y))),
+                        Err(e) => warn!("script: bad '{item}': {e}"),
+                    }
+                }
                 "hover" if a.len() == 2 => {
                     info!("script: {item}");
                     send(Cmd::Input(InputEvent::Hover(a[0], a[1])));

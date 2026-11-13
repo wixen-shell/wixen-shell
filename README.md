@@ -84,6 +84,7 @@ cargo build --release
 | `Win+1..0` / `Win+Shift+1..0` | N-th workspace of the monitor / move the window there |
 | `Win+wheel`, `Win+PgUp/PgDn` | previous / next workspace of the monitor |
 | `Win+left drag` / `Win+right drag` | move / resize |
+| `Win+left click` / `Win+right click` | pin / minimize the window under the cursor (`bindc`; a drag starts past `binds:drag_threshold`, 5 px) |
 | `Win+Shift+R` | reload the config |
 
 ## Development

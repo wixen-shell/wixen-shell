@@ -4,13 +4,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use anyhow::{anyhow, Result};
 use hypr_core::actions::Action;
 use hypr_core::keys::{
-    Bind, MouseAction, MouseBind, BTN_LEFT, BTN_RIGHT, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER, VK_WHEEL_DOWN,
+    Bind, ClickBind, MouseAction, MouseBind, BTN_LEFT, BTN_RIGHT, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER, VK_WHEEL_DOWN,
     VK_WHEEL_UP,
 };
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
@@ -28,6 +28,8 @@ pub enum InputEvent {
     MouseDown(MouseAction, i32, i32),
     MouseMove(i32, i32),
     MouseUp(i32, i32),
+    /// A `bindc` click (button pressed and released without dragging) at the press point.
+    Click(Action, i32, i32),
     /// Cursor moved with no button held (focus follows mouse, close-button tracking).
     Hover(i32, i32),
     /// The title-bar X was clicked or Alt+F4 pressed on a managed window (animated close).
@@ -40,6 +42,9 @@ type Sink = Box<dyn Fn(InputEvent) + Send + Sync>;
 
 static BINDS: Mutex<Vec<Bind>> = Mutex::new(Vec::new());
 static MOUSE_BINDS: Mutex<Vec<MouseBind>> = Mutex::new(Vec::new());
+static CLICK_BINDS: Mutex<Vec<ClickBind>> = Mutex::new(Vec::new());
+/// `binds:drag_threshold` (pixels).
+static DRAG_THRESHOLD: AtomicI32 = AtomicI32::new(5);
 static SINK: OnceLock<Sink> = OnceLock::new();
 /// Emit Hover events (input:follow_mouse).
 static FOLLOW: AtomicBool = AtomicBool::new(false);
@@ -104,15 +109,57 @@ thread_local! {
     static WIN_ALONE: Cell<bool> = const { Cell::new(false) };
     /// Keys whose key-down we swallowed (their key-up must be swallowed too).
     static HELD: RefCell<HashSet<u32>> = RefCell::new(HashSet::new());
-    /// Mouse button currently grabbed by a bindm.
+    /// Mouse button currently grabbed by a bindm / bindc.
     static GRAB: Cell<Option<u32>> = const { Cell::new(None) };
+    /// The grabbed button has a bindc and has not moved past the drag threshold yet.
+    static PENDING: RefCell<Option<PendingPress>> = const { RefCell::new(None) };
+    /// The grab is a drag the app was told about (MouseDown sent): moves and the release follow.
+    static DRAG_LIVE: Cell<bool> = const { Cell::new(false) };
     /// We swallowed a left-button down on a close button: swallow its up too.
     static SWALLOW_LUP: Cell<bool> = const { Cell::new(false) };
 }
 
-pub fn set_binds(b: Vec<Bind>, m: Vec<MouseBind>) {
+/// A press on a button with a bindc: a click if released before moving past the threshold,
+/// else the start of the bindm drag on that button (if any).
+struct PendingPress {
+    x: i32,
+    y: i32,
+    drag: Option<MouseAction>,
+    click: Action,
+}
+
+pub fn set_binds(b: Vec<Bind>, m: Vec<MouseBind>, c: Vec<ClickBind>, drag_threshold: i32) {
     *BINDS.lock().unwrap() = b;
     *MOUSE_BINDS.lock().unwrap() = m;
+    *CLICK_BINDS.lock().unwrap() = c;
+    DRAG_THRESHOLD.store(drag_threshold, Ordering::Relaxed);
+}
+
+/// Grabbed button moved to (x, y): past the threshold, a pending click becomes a drag.
+fn grab_moved(x: i32, y: i32) {
+    let t = DRAG_THRESHOLD.load(Ordering::Relaxed);
+    let started = PENDING.with(|p| {
+        let mut p = p.borrow_mut();
+        let far = p.as_ref().is_some_and(|pd| {
+            let (dx, dy) = ((x - pd.x) as i64, (y - pd.y) as i64);
+            dx * dx + dy * dy > (t as i64) * (t as i64)
+        });
+        if far {
+            p.take()
+        } else {
+            None
+        }
+    });
+    if let Some(pd) = started {
+        // No bindm on this button: the click is cancelled and the grab does nothing more.
+        if let Some(a) = pd.drag {
+            DRAG_LIVE.with(|l| l.set(true));
+            emit(InputEvent::MouseDown(a, pd.x, pd.y));
+        }
+    }
+    if DRAG_LIVE.with(|l| l.get()) {
+        emit(InputEvent::MouseMove(x, y));
+    }
 }
 
 fn emit(e: InputEvent) {
@@ -296,7 +343,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
             // (A bindm-grabbed button was swallowed, so Windows does not see it as down: the grab
             // keeps its own bookkeeping.)
             if GRAB.with(|g| g.get()).is_some() {
-                emit(InputEvent::MouseMove(x, y));
+                grab_moved(x, y);
             } else if !any_button_down()
                 && (FOLLOW.load(Ordering::Relaxed) || CLOSE_INTERCEPT.load(Ordering::Relaxed))
             {
@@ -317,14 +364,26 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
                 }
             }
             if mods != 0 && GRAB.with(|g| g.get()).is_none() {
-                let found = MOUSE_BINDS
+                let drag = MOUSE_BINDS
                     .lock()
                     .ok()
-                    .and_then(|b| b.iter().find(|b| b.button == button && b.mods == mods).copied());
-                if let Some(b) = found {
+                    .and_then(|b| b.iter().find(|b| b.button == button && b.mods == mods).map(|b| b.action));
+                let click = CLICK_BINDS
+                    .lock()
+                    .ok()
+                    .and_then(|b| b.iter().find(|b| b.button == button && b.mods == mods).map(|b| b.action.clone()));
+                if drag.is_some() || click.is_some() {
                     GRAB.with(|g| g.set(Some(button)));
                     mark_win_used(mods);
-                    emit(InputEvent::MouseDown(b.action, x, y));
+                    match click {
+                        // Click or drag: decided by how far the cursor goes before the release.
+                        Some(click) => PENDING.with(|p| *p.borrow_mut() = Some(PendingPress { x, y, drag, click })),
+                        // Only a drag on this button: it starts at once (no threshold to wait for).
+                        None => {
+                            DRAG_LIVE.with(|l| l.set(true));
+                            emit(InputEvent::MouseDown(drag.unwrap(), x, y));
+                        }
+                    }
                     return LRESULT(1);
                 }
             }
@@ -336,7 +395,11 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
             }
             if GRAB.with(|g| g.get()) == Some(button) {
                 GRAB.with(|g| g.set(None));
-                emit(InputEvent::MouseUp(x, y));
+                if let Some(pd) = PENDING.with(|p| p.borrow_mut().take()) {
+                    emit(InputEvent::Click(pd.click, pd.x, pd.y));
+                } else if DRAG_LIVE.with(|l| l.replace(false)) {
+                    emit(InputEvent::MouseUp(x, y));
+                }
                 return LRESULT(1);
             }
         }

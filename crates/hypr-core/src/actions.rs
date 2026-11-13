@@ -46,9 +46,31 @@ pub enum Action {
     ToggleTaskbar,
     /// Show the focused (floating) window on every workspace of its monitor, or stop.
     Pin,
+    /// Minimize the focused window (hyprwin; Hyprland has no minimize).
+    Minimize,
     /// Switch between hyprwin and plain Windows (`toggleclassic`): hyprwin lets go of every
     /// window, the bars and its Windows settings, and takes them back the next time.
     ToggleClassic,
+}
+
+impl Action {
+    /// Acts on the focused window (a click bind needs a window under the cursor for it).
+    pub fn acts_on_window(&self) -> bool {
+        matches!(
+            self,
+            Action::KillActive
+                | Action::MoveToWorkspace(_)
+                | Action::MoveToWorkspaceSilent(_)
+                | Action::MoveWindow(_)
+                | Action::SwapWindow(_)
+                | Action::ToggleFloating
+                | Action::Fullscreen(_)
+                | Action::ToggleSplit
+                | Action::ResizeActive(..)
+                | Action::Pin
+                | Action::Minimize
+        )
+    }
 }
 
 fn parse_ws(arg: &str) -> Result<WsTarget, String> {
@@ -122,6 +144,7 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         "launcher" => Action::Launcher(arg.to_string()),
         "toggletaskbar" => Action::ToggleTaskbar,
         "pin" => Action::Pin,
+        "minimize" => Action::Minimize,
         "toggleclassic" => Action::ToggleClassic,
         other => return Err(format!("unknown dispatcher '{other}'")),
     })

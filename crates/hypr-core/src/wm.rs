@@ -47,6 +47,8 @@ pub struct WindowState {
     /// `pin`: a floating window shown on every workspace of its monitor (it follows the
     /// monitor's active workspace).
     pub pinned: bool,
+    /// It was tiled and pinning floated it: unpinning tiles it again.
+    pub pin_floated: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -408,7 +410,7 @@ impl Wm {
                 }
             }
         };
-        self.windows.insert(w, WindowState { ws, floating, float_rect: rect, minimized: false, pinned: false });
+        self.windows.insert(w, WindowState { ws, floating, float_rect: rect, minimized: false, pinned: false, pin_floated: false });
         self.attach(w);
         true
     }
@@ -531,6 +533,18 @@ impl Wm {
     /// or stop. Returns whether it is pinned now.
     pub fn toggle_pin(&mut self, w: WinId) -> Option<bool> {
         let st = self.windows.get(&w)?.clone();
+        if st.pinned {
+            // Unpin: back to the tiling if pinning took it out of it.
+            if st.pin_floated {
+                self.detach(w);
+                self.windows.get_mut(&w).unwrap().floating = false;
+                self.attach(w);
+            }
+            let s = self.windows.get_mut(&w).unwrap();
+            s.pinned = false;
+            s.pin_floated = false;
+            return Some(false);
+        }
         if !st.floating {
             let last = self.last_rects.get(&w).copied();
             self.detach(w);
@@ -542,8 +556,9 @@ impl Wm {
             self.attach(w);
         }
         let s = self.windows.get_mut(&w).unwrap();
-        s.pinned = !st.pinned;
-        let pinned = s.pinned;
+        s.pinned = true;
+        s.pin_floated = !st.floating;
+        let pinned = true;
         // Not on the shown workspace (moved silently...): bring it there.
         let shown = self.workspaces.get(&st.ws).map(|x| self.monitors[x.monitor].active_ws);
         if pinned {
@@ -743,6 +758,7 @@ impl Wm {
                 st.floating = !st.floating;
                 // Only a floating window can be pinned.
                 st.pinned &= st.floating;
+                st.pin_floated = false;
                 if st.floating {
                     if let Some(r) = last {
                         st.float_rect = r.scale_center(0.85);
@@ -811,7 +827,8 @@ impl Wm {
                 fx.relayout = true;
                 fx.focus = Some(w);
             }
-            Action::Launcher(_) | Action::ToggleTaskbar | Action::ToggleClassic => {}
+            // Done by the platform layer (Windows reports the minimize back as an event).
+            Action::Launcher(_) | Action::ToggleTaskbar | Action::ToggleClassic | Action::Minimize => {}
         }
         fx
     }
@@ -1092,6 +1109,28 @@ mod tests {
         d(&mut wm, "workspace", "1");
         assert!(!wm.workspaces.contains_key(&3));
         assert_eq!(wm.focused, Some(1));
+    }
+
+    #[test]
+    fn unpinning_puts_the_window_back_as_it_was() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(2, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(3, true, Rect::new(0, 0, 300, 200), AddPlace::Focused);
+        wm.placements();
+        // Tiled: pinning floats it, unpinning tiles it again.
+        wm.on_focus(2);
+        d(&mut wm, "pin", "");
+        assert!(wm.windows[&2].floating && wm.windows[&2].pinned);
+        d(&mut wm, "workspace", "2");
+        d(&mut wm, "pin", "");
+        assert!(!wm.windows[&2].floating && !wm.windows[&2].pinned);
+        // Floating already: it stays floating.
+        d(&mut wm, "workspace", "1");
+        wm.on_focus(3);
+        d(&mut wm, "pin", "");
+        d(&mut wm, "pin", "");
+        assert!(wm.windows[&3].floating && !wm.windows[&3].pinned);
     }
 
     #[test]

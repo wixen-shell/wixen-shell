@@ -31,21 +31,40 @@ pub struct MouseBind {
     pub action: MouseAction,
 }
 
+/// `mouse:272` / `mouse:273` (left / right button).
+fn parse_button(key: &str) -> Result<u32, String> {
+    key.trim()
+        .strip_prefix("mouse:")
+        .and_then(|b| b.parse().ok())
+        .filter(|b| *b == BTN_LEFT || *b == BTN_RIGHT)
+        .ok_or_else(|| format!("unsupported mouse button '{key}' (use mouse:272 or mouse:273)"))
+}
+
 impl MouseBind {
     /// `key` like `mouse:272`, `dispatcher` `movewindow` / `resizewindow`.
     pub fn new(mods: u8, key: &str, dispatcher: &str) -> Result<Self, String> {
-        let button = key
-            .trim()
-            .strip_prefix("mouse:")
-            .and_then(|b| b.parse().ok())
-            .filter(|b| *b == BTN_LEFT || *b == BTN_RIGHT)
-            .ok_or_else(|| format!("unsupported mouse button '{key}' (use mouse:272 or mouse:273)"))?;
+        let button = parse_button(key)?;
         let action = match dispatcher.trim() {
             "movewindow" => MouseAction::Move,
             "resizewindow" => MouseAction::Resize,
             other => return Err(format!("bindm dispatcher must be movewindow or resizewindow, got '{other}'")),
         };
         Ok(Self { mods, button, action })
+    }
+}
+
+/// `bindc = MODS, mouse:272, dispatcher[, arg]`: a click (pressed and released without moving
+/// more than `binds:drag_threshold`) runs the dispatcher on the window under the cursor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClickBind {
+    pub mods: u8,
+    pub button: u32,
+    pub action: Action,
+}
+
+impl ClickBind {
+    pub fn new(mods: u8, key: &str, dispatcher: &str, arg: &str) -> Result<Self, String> {
+        Ok(Self { mods, button: parse_button(key)?, action: crate::actions::parse(dispatcher, arg)? })
     }
 }
 
@@ -160,5 +179,8 @@ mod tests {
         assert_eq!(vk_from_name("SUPER_L"), Some(VK_LWIN));
         assert_eq!(MouseBind::new(MOD_SUPER, "mouse:273", "resizewindow").unwrap().action, MouseAction::Resize);
         assert!(MouseBind::new(MOD_SUPER, "mouse:999", "movewindow").is_err());
+        let c = ClickBind::new(MOD_SUPER, "mouse:273", "minimize", "").unwrap();
+        assert_eq!((c.button, c.action), (BTN_RIGHT, Action::Minimize));
+        assert!(ClickBind::new(MOD_SUPER, "mouse:272", "nope", "").is_err());
     }
 }
