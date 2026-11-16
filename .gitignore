@@ -1,3 +1,4 @@
 /target
 *.bmp
 *.png
+!/assets/*.png

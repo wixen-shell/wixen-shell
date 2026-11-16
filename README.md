@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/wixen-logo.png" alt="Wixen-Shell logo" width="160">
+</p>
+
 # Wixen-Shell
 
 A Hyprland-style tiling window manager for Windows 11, in Rust.

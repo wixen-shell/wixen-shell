@@ -1,0 +1,4 @@
+// Windows resources of wixen-shell.exe (compiled by build.rs).
+
+// Icon 1: the application icon (Explorer, taskbar, Start menu shortcut) and the tray icon.
+1 ICON "../../assets/wixen.ico"

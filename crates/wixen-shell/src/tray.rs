@@ -2,17 +2,14 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::ffi::c_void;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::Result;
-use windows::core::{w, BOOL, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    CreateBitmap, CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-};
+use windows::core::{w, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
     ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
@@ -150,52 +147,26 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     DefWindowProcW(h, msg, wp, lp)
 }
 
-/// A 32x32 icon drawn at runtime: three tiles of a dwindle layout.
-fn make_icon() -> Option<HICON> {
-    const S: i32 = 32;
+/// The application icon (resource 1, see `wixen-shell.rc`) at the size of a tray icon for the
+/// screen scaling. Owned by the caller (`DestroyIcon`).
+fn tray_icon(hinst: HINSTANCE) -> Option<HICON> {
+    const APP_ICON: u16 = 1;
     unsafe {
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: S,
-                biHeight: -S,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits: *mut c_void = std::ptr::null_mut();
-        let color = CreateDIBSection(None, &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
-        let px = std::slice::from_raw_parts_mut(bits as *mut u32, (S * S) as usize);
-        // (x0, y0, x1, y1, ARGB)
-        let tiles = [
-            (2, 3, 14, 29, 0xFF33_CCFFu32),
-            (17, 3, 29, 14, 0xFF8A_5CF6),
-            (17, 17, 29, 29, 0xFF2A_9FD6),
-        ];
-        for y in 0..S {
-            for x in 0..S {
-                px[(y * S + x) as usize] = tiles
-                    .iter()
-                    .find(|(x0, y0, x1, y1, _)| x >= *x0 && x <= *x1 && y >= *y0 && y <= *y1)
-                    .map(|t| t.4)
-                    .unwrap_or(0);
-            }
-        }
-        let mask = CreateBitmap(S, S, 1, 1, None);
-        let ii = ICONINFO {
-            fIcon: BOOL(1),
-            xHotspot: 0,
-            yHotspot: 0,
-            hbmMask: mask,
-            hbmColor: color,
-        };
-        let icon = CreateIconIndirect(&ii).ok();
-        let _ = DeleteObject(color.into());
-        let _ = DeleteObject(mask.into());
-        icon
+        let dpi = GetDpiForSystem();
+        let (w, h) = (
+            GetSystemMetricsForDpi(SM_CXSMICON, dpi),
+            GetSystemMetricsForDpi(SM_CYSMICON, dpi),
+        );
+        let icon = LoadImageW(
+            Some(hinst),
+            PCWSTR(APP_ICON as usize as *const u16),
+            IMAGE_ICON,
+            w,
+            h,
+            LR_DEFAULTCOLOR,
+        )
+        .ok()?;
+        Some(HICON(icon.0))
     }
 }
 
@@ -246,7 +217,7 @@ impl Tray {
                 uID: 1,
                 uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
                 uCallbackMessage: WM_TRAY,
-                hIcon: make_icon().unwrap_or_else(|| LoadIconW(None, IDI_APPLICATION).unwrap_or_default()),
+                hIcon: tray_icon(hinst.into()).unwrap_or_else(|| LoadIconW(None, IDI_APPLICATION).unwrap_or_default()),
                 ..Default::default()
             };
             let tip = wide("Wixen-Shell");
