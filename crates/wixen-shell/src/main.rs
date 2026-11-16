@@ -11,6 +11,7 @@ mod conf;
 mod dim;
 mod effects;
 mod events;
+mod gfx;
 mod i18n;
 mod input;
 mod ipc;
@@ -31,6 +32,7 @@ mod testwin;
 mod theme;
 mod tray;
 mod win;
+mod win32;
 
 use anyhow::{bail, Result};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};

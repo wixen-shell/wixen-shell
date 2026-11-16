@@ -30,16 +30,14 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
 
+use crate::win32::wide;
+
 /// Task name (root folder of the Task Scheduler).
 pub const TASK: &str = "Wixen-Shell";
 /// Argument the task passes: this instance was started by the task (never relaunch through it).
 pub const FROM_TASK: &str = "--from-task";
 
 const NO_WINDOW: u32 = 0x0800_0000;
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 /// Is this process running elevated (administrator)?
 pub fn is_elevated() -> bool {

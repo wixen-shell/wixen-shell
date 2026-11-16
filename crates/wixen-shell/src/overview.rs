@@ -14,44 +14,35 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::c_void;
-use std::sync::Once;
 use std::time::Instant;
 
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
+    D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, ID2D1SolidColorBrush,
-    D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_IMMEDIATELY, D2D1_RENDER_TARGET_PROPERTIES,
-    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
+    ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, D2D1_BITMAP_PROPERTIES, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_METRICS, DWRITE_TRIMMING,
-    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
 };
 use windows::Win32::Graphics::Dwm::{
-    DwmExtendFrameIntoClientArea, DwmRegisterThumbnail, DwmSetWindowAttribute, DwmUnregisterThumbnail,
-    DwmUpdateThumbnailProperties, DWMWINDOWATTRIBUTE, DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY,
-    DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
+    DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties, DWM_THUMBNAIL_PROPERTIES,
+    DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, UpdateWindow, PAINTSTRUCT};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows_numerics::Vector2;
 use wixen_core::anim::AnimSpec;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
 
+use crate::gfx::{self, Canvas};
 use crate::i18n::tr;
 use crate::win::{to_rect, Win};
+use crate::win32;
 
 // ── What the app gives and gets ──────────────────────────────────────────────────────────────
 
@@ -1462,127 +1453,38 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 // ── Windows ──────────────────────────────────────────────────────────────────────────────────
 
 fn create_window() -> Option<HWND> {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| unsafe {
-        let wc = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(wndproc),
-            hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
-            lpszClassName: CLASS,
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            ..Default::default()
-        };
-        RegisterClassExW(&wc);
-    });
-    let h = unsafe {
-        CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            CLASS,
-            w!("Wixen-Shell overview"),
-            WS_POPUP,
-            0,
-            0,
-            10,
-            10,
-            None,
-            None,
-            GetModuleHandleW(None).ok().map(|h| h.into()),
-            None,
-        )
-        .ok()?
-    };
+    win32::register_class(CLASS, Some(wndproc));
+    let h = win32::create_tool_popup(CLASS, w!("Wixen-Shell overview"))?;
     // Shown and hidden at once: no Windows fade.
     crate::win::set_transitions_disabled(Win::from_hwnd(h), true);
     Some(h)
 }
 
-unsafe fn dwm_set<T>(h: HWND, attr: i32, v: &T) {
-    let _ = DwmSetWindowAttribute(
-        h,
-        DWMWINDOWATTRIBUTE(attr),
-        v as *const T as *const c_void,
-        std::mem::size_of::<T>() as u32,
-    );
-}
-
 /// Dark, square, borderless; acrylic behind (or a plain backdrop).
-unsafe fn style_window(h: HWND, blur: bool) {
-    const DWMWA_USE_IMMERSIVE_DARK_MODE: i32 = 20;
-    const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
-    const DWMWA_BORDER_COLOR: i32 = 34;
-    const DWMWA_SYSTEMBACKDROP_TYPE: i32 = 38;
+fn style_window(h: HWND, blur: bool) {
     const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
-    dwm_set(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &1u32);
-    dwm_set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &1u32);
-    dwm_set(h, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE);
-    dwm_set(h, DWMWA_SYSTEMBACKDROP_TYPE, &(if blur { 3u32 } else { 1u32 }));
-    let m = if blur {
-        MARGINS {
-            cxLeftWidth: -1,
-            cxRightWidth: -1,
-            cyTopHeight: -1,
-            cyBottomHeight: -1,
-        }
-    } else {
-        MARGINS::default()
-    };
-    let _ = DwmExtendFrameIntoClientArea(h, &m);
+    win32::dwm_set(h, win32::DWMWA_USE_IMMERSIVE_DARK_MODE, &1u32);
+    // 1 = square corners.
+    win32::dwm_set(h, win32::DWMWA_WINDOW_CORNER_PREFERENCE, &1u32);
+    win32::dwm_set(h, win32::DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE);
+    win32::set_backdrop(h, blur);
 }
 
 // ── Drawing ──────────────────────────────────────────────────────────────────────────────────
 
-fn color(rgb: u32, a: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F {
-        r: ((rgb >> 16) & 0xFF) as f32 / 255.0,
-        g: ((rgb >> 8) & 0xFF) as f32 / 255.0,
-        b: (rgb & 0xFF) as f32 / 255.0,
-        a,
-    }
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
 fn make_gfx(font: &str, scale: f32) -> Option<Gfx> {
-    unsafe {
-        let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
-        let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
-        let fmt = |family: &str, weight: DWRITE_FONT_WEIGHT, size: f32| -> Option<IDWriteTextFormat> {
-            let fam = wide(family);
-            let f = dw
-                .CreateTextFormat(
-                    PCWSTR(fam.as_ptr()),
-                    None,
-                    weight,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    size * scale,
-                    w!(""),
-                )
-                .ok()?;
-            let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-            let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-            if let Ok(sign) = dw.CreateEllipsisTrimmingSign(&f) {
-                let t = DWRITE_TRIMMING {
-                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                    delimiter: 0,
-                    delimiterCount: 0,
-                };
-                let _ = f.SetTrimming(&t, &sign);
-            }
-            Some(f)
-        };
-        Some(Gfx {
-            scale,
-            font: font.to_string(),
-            label: fmt(font, DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.5)?,
-            sub: fmt(font, DWRITE_FONT_WEIGHT_NORMAL, 12.5)?,
-            glyph: fmt("Segoe Fluent Icons", DWRITE_FONT_WEIGHT_NORMAL, 30.0)?,
-            d2d,
-            dw,
-        })
-    }
+    let (d2d, dw) = gfx::factories()?;
+    let format =
+        |family: &str, weight: DWRITE_FONT_WEIGHT, size: f32| gfx::text_format(&dw, family, weight, size * scale, true);
+    Some(Gfx {
+        scale,
+        font: font.to_string(),
+        label: format(font, DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.5)?,
+        sub: format(font, DWRITE_FONT_WEIGHT_NORMAL, 12.5)?,
+        glyph: format(gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, 30.0)?,
+        d2d,
+        dw,
+    })
 }
 
 fn ensure_target(st: &mut State) -> Option<ID2D1HwndRenderTarget> {
@@ -1596,117 +1498,18 @@ fn ensure_target(st: &mut State) -> Option<ID2D1HwndRenderTarget> {
         st.target = None;
     }
     let g = st.gfx.as_ref()?;
-    let size = D2D_SIZE_U {
-        width: st.size.0.max(1) as u32,
-        height: st.size.1.max(1) as u32,
-    };
-    if st.target.is_none() {
-        let props = D2D1_RENDER_TARGET_PROPERTIES {
-            r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
-            pixelFormat: D2D1_PIXEL_FORMAT {
-                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-            },
-            dpiX: 96.0,
-            dpiY: 96.0,
-            ..Default::default()
-        };
-        let hprops = D2D1_HWND_RENDER_TARGET_PROPERTIES {
-            hwnd: st.hwnd,
-            pixelSize: size,
-            presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
-        };
-        st.target = unsafe { g.d2d.CreateHwndRenderTarget(&props, &hprops).ok() };
-        // The desktop bitmap belonged to the old target: captured again.
-        if st.desk.as_ref().is_some_and(|d| d.pixels.is_none()) {
-            st.desk = None;
-            st.desk_stale = true;
+    match &st.target {
+        None => {
+            st.target = gfx::hwnd_target(&g.d2d, st.hwnd, st.size, true);
+            // The desktop bitmap belonged to the old target: captured again.
+            if st.desk.as_ref().is_some_and(|d| d.pixels.is_none()) {
+                st.desk = None;
+                st.desk_stale = true;
+            }
         }
-    } else if let Some(t) = &st.target {
-        let cur = unsafe { t.GetPixelSize() };
-        if cur.width != size.width || cur.height != size.height {
-            let _ = unsafe { t.Resize(&size) };
-        }
+        Some(target) => gfx::fit_target(target, st.size),
     }
     st.target.clone()
-}
-
-struct Painter<'a> {
-    rt: ID2D1RenderTarget,
-    g: &'a Gfx,
-}
-
-impl Painter<'_> {
-    fn brush(&self, rgb: u32, a: f32) -> Option<ID2D1SolidColorBrush> {
-        unsafe { self.rt.CreateSolidColorBrush(&color(rgb, a), None).ok() }
-    }
-
-    fn fill(&self, r: D2D_RECT_F, radius: f32, rgb: u32, a: f32) {
-        if a <= 0.0 {
-            return;
-        }
-        if let Some(b) = self.brush(rgb, a) {
-            unsafe {
-                self.rt.FillRoundedRectangle(
-                    &D2D1_ROUNDED_RECT {
-                        rect: r,
-                        radiusX: radius,
-                        radiusY: radius,
-                    },
-                    &b,
-                )
-            };
-        }
-    }
-
-    fn stroke(&self, r: D2D_RECT_F, radius: f32, width: f32, rgb: u32, a: f32) {
-        if a <= 0.0 {
-            return;
-        }
-        if let Some(b) = self.brush(rgb, a) {
-            unsafe {
-                self.rt.DrawRoundedRectangle(
-                    &D2D1_ROUNDED_RECT {
-                        rect: r,
-                        radiusX: radius,
-                        radiusY: radius,
-                    },
-                    &b,
-                    width,
-                    None,
-                )
-            };
-        }
-    }
-
-    fn layout(&self, s: &str, fmt: &IDWriteTextFormat, max_w: f32) -> Option<(IDWriteTextLayout, DWRITE_TEXT_METRICS)> {
-        let t: Vec<u16> = s.encode_utf16().collect();
-        let l = unsafe { self.g.dw.CreateTextLayout(&t, fmt, max_w.max(1.0), 1000.0).ok()? };
-        let mut m = DWRITE_TEXT_METRICS::default();
-        unsafe {
-            let _ = l.GetMetrics(&mut m);
-        }
-        Some((l, m))
-    }
-
-    fn text(&self, l: &IDWriteTextLayout, x: f32, y: f32, rgb: u32, a: f32) {
-        if a <= 0.0 {
-            return;
-        }
-        if let Some(b) = self.brush(rgb, a) {
-            unsafe {
-                self.rt.DrawTextLayout(
-                    Vector2 {
-                        X: x.round(),
-                        Y: y.round(),
-                    },
-                    l,
-                    &b,
-                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                )
-            };
-        }
-    }
 }
 
 fn rf(r: Rect, full: Rect) -> D2D_RECT_F {
@@ -1746,7 +1549,7 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
     let s = g.scale;
     let c = &st.style.bar;
     let full = st.model.area;
-    let p = Painter { rt: rt.clone(), g };
+    let p = Canvas::new(rt.clone(), &g.dw);
     let (w, h) = (full.w as f32, full.h as f32);
     let cards = shown_cards(st, t);
     // Labels and hints fade in with the zoom out, and out with the zoom in.
@@ -1820,10 +1623,12 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
             p.fill(rr, radius, c.text, 0.05 * a);
             p.stroke(grow(rr, -0.5 * s), radius, 1.5 * s, c.text, 0.22 * a);
             if let Some((l, m)) = p.layout("\u{E710}", &g.glyph, r.w as f32) {
-                p.text(
+                p.draw_text(
                     &l,
-                    rr.left + (rr.right - rr.left - m.width) / 2.0,
-                    rr.top + (rr.bottom - rr.top - m.height) / 2.0,
+                    (
+                        (rr.left + (rr.right - rr.left - m.width) / 2.0).round(),
+                        (rr.top + (rr.bottom - rr.top - m.height) / 2.0).round(),
+                    ),
                     c.dim,
                     la,
                 );
@@ -1896,10 +1701,10 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
         let mut x = rr.left + ((rr.right - rr.left) - tw) / 2.0;
         if let Some((l, m)) = &tl {
             let col = if card.ws == active { c.accent } else { c.text };
-            p.text(l, x, ly, col, la);
+            p.draw_text(l, (x.round(), ly.round()), col, la);
             x += m.width;
             if let Some((sl, sm)) = &sl {
-                p.text(sl, x, ly + (m.height - sm.height) / 2.0, c.dim, la);
+                p.draw_text(sl, (x.round(), (ly + (m.height - sm.height) / 2.0).round()), c.dim, la);
             }
         }
     }
@@ -1907,7 +1712,12 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
     // Hints at the bottom.
     let hint = tr().overview_help;
     if let Some((l, m)) = p.layout(hint, &g.sub, w - 40.0 * s) {
-        p.text(&l, (w - m.width) / 2.0, h - 26.0 * s - m.height, c.dim, ui);
+        p.draw_text(
+            &l,
+            (((w - m.width) / 2.0).round(), (h - 26.0 * s - m.height).round()),
+            c.dim,
+            ui,
+        );
     }
     rt.EndDraw(None, None).is_ok()
 }

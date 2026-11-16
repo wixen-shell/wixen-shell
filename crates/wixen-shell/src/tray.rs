@@ -15,6 +15,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use crate::win32::wide;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayCmd {
     Reload,
@@ -62,10 +64,6 @@ fn push(c: TrayCmd) {
             LPARAM(0),
         );
     }
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 unsafe fn show_menu(h: HWND) {

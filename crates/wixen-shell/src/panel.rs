@@ -6,37 +6,25 @@
 //! anywhere else (the panel loses the activation) or Escape.
 
 use std::cell::RefCell;
-use std::sync::Once;
 use std::time::Instant;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
-};
-use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-    D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES,
-    D2D1_PRESENT_OPTIONS_IMMEDIATELY, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
-    D2D1_ROUNDED_RECT,
-};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::Direct2D::{ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget};
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_METRICS, DWRITE_TRIMMING,
-    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
 };
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows_numerics::Vector2;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
 
+use crate::gfx::{self, Canvas};
 use crate::i18n::tr;
 use crate::net::Link;
+use crate::win32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -155,19 +143,6 @@ pub fn open_kind() -> Option<Kind> {
     with(|s| s.kind).flatten()
 }
 
-fn color(rgb: u32, a: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F {
-        r: ((rgb >> 16) & 0xFF) as f32 / 255.0,
-        g: ((rgb >> 8) & 0xFF) as f32 / 255.0,
-        b: (rgb & 0xFF) as f32 / 255.0,
-        a,
-    }
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
 fn build(kind: Kind) -> Vec<Row> {
     let t = tr();
     match kind {
@@ -281,21 +256,6 @@ fn panel_size(rows: &[Row], scale: f32) -> (i32, i32) {
     ((WIDTH * scale).round() as i32, (h * scale).round() as i32)
 }
 
-fn register_class() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| unsafe {
-        let wc = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(wndproc),
-            hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
-            lpszClassName: CLASS,
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            ..Default::default()
-        };
-        RegisterClassExW(&wc);
-    });
-}
-
 /// Open `kind` under the icon spanning screen x `icon_span.0..icon_span.1` of the bar at screen
 /// rect `bar_rect`; close it if it is already open.
 pub fn toggle(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig, dpi: u32) {
@@ -305,23 +265,8 @@ pub fn toggle(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig
         return;
     }
     if with(|_| ()).is_none() {
-        register_class();
-        let Ok(h) = (unsafe {
-            CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-                CLASS,
-                w!("Wixen-Shell panel"),
-                WS_POPUP,
-                0,
-                0,
-                10,
-                10,
-                None,
-                None,
-                GetModuleHandleW(None).ok().map(|h| h.into()),
-                None,
-            )
-        }) else {
+        win32::register_class(CLASS, Some(wndproc));
+        let Some(h) = win32::create_tool_popup(CLASS, w!("Wixen-Shell panel")) else {
             return;
         };
         ST.with(|s| {
@@ -341,7 +286,7 @@ pub fn toggle(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig
                 opened: Instant::now(),
             })
         });
-        unsafe { crate::launcher::style_window(h, bar, true) };
+        crate::launcher::style_window(h, bar, true);
     }
     if kind == Kind::Network {
         crate::net::refresh_now();
@@ -350,7 +295,7 @@ pub fn toggle(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig
     let Some((h, x, y, w, hgt)) = with(|st| {
         if st.bar != *bar {
             st.bar = bar.clone();
-            unsafe { crate::launcher::style_window(st.hwnd, bar, true) };
+            crate::launcher::style_window(st.hwnd, bar, true);
         }
         let scale = dpi as f32 / 96.0;
         if st.scale != scale {
@@ -556,145 +501,55 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 // ── Drawing ──────────────────────────────────────────────────────────────────────────────────
 
 fn make_gfx(font: &str, scale: f32) -> Option<Gfx> {
-    unsafe {
-        let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
-        let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
-        let fmt = |family: &str, weight: DWRITE_FONT_WEIGHT, size: f32| -> Option<IDWriteTextFormat> {
-            let fam = wide(family);
-            let f = dw
-                .CreateTextFormat(
-                    PCWSTR(fam.as_ptr()),
-                    None,
-                    weight,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    size * scale,
-                    w!(""),
-                )
-                .ok()?;
-            let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-            let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-            if let Ok(sign) = dw.CreateEllipsisTrimmingSign(&f) {
-                let t = DWRITE_TRIMMING {
-                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                    delimiter: 0,
-                    delimiterCount: 0,
-                };
-                let _ = f.SetTrimming(&t, &sign);
-            }
-            Some(f)
-        };
-        Some(Gfx {
-            scale,
-            header: fmt(font, DWRITE_FONT_WEIGHT_SEMI_BOLD, 14.0)?,
-            text: fmt(font, DWRITE_FONT_WEIGHT_NORMAL, 13.5)?,
-            small: fmt(font, DWRITE_FONT_WEIGHT_NORMAL, 12.0)?,
-            glyph: fmt("Segoe Fluent Icons", DWRITE_FONT_WEIGHT_NORMAL, 16.0)?,
-            d2d,
-            dw,
-        })
-    }
+    let (d2d, dw) = gfx::factories()?;
+    let format =
+        |family: &str, weight: DWRITE_FONT_WEIGHT, size: f32| gfx::text_format(&dw, family, weight, size * scale, true);
+    Some(Gfx {
+        scale,
+        header: format(font, DWRITE_FONT_WEIGHT_SEMI_BOLD, 14.0)?,
+        text: format(font, DWRITE_FONT_WEIGHT_NORMAL, 13.5)?,
+        small: format(font, DWRITE_FONT_WEIGHT_NORMAL, 12.0)?,
+        glyph: format(gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, 16.0)?,
+        d2d,
+        dw,
+    })
 }
 
+/// The shared canvas, plus what the panel draws often: icon glyphs and right-aligned text.
 struct Painter<'a> {
-    rt: ID2D1RenderTarget,
-    g: &'a Gfx,
+    canvas: Canvas<'a>,
+    glyph_format: &'a IDWriteTextFormat,
+}
+
+impl<'a> std::ops::Deref for Painter<'a> {
+    type Target = Canvas<'a>;
+    fn deref(&self) -> &Canvas<'a> {
+        &self.canvas
+    }
 }
 
 impl Painter<'_> {
-    fn fill(&self, r: D2D_RECT_F, radius: f32, rgb: u32, a: f32) {
-        unsafe {
-            if let Ok(b) = self.rt.CreateSolidColorBrush(&color(rgb, a), None) {
-                if radius > 0.0 {
-                    self.rt.FillRoundedRectangle(
-                        &D2D1_ROUNDED_RECT {
-                            rect: r,
-                            radiusX: radius,
-                            radiusY: radius,
-                        },
-                        &b,
-                    );
-                } else {
-                    self.rt.FillRectangle(&r, &b);
-                }
-            }
-        }
-    }
-
-    fn circle(&self, cx: f32, cy: f32, radius: f32, rgb: u32, a: f32) {
-        unsafe {
-            if let Ok(b) = self.rt.CreateSolidColorBrush(&color(rgb, a), None) {
-                self.rt.FillEllipse(
-                    &D2D1_ELLIPSE {
-                        point: Vector2 { X: cx, Y: cy },
-                        radiusX: radius,
-                        radiusY: radius,
-                    },
-                    &b,
-                );
-            }
-        }
-    }
-
-    fn layout(&self, s: &str, fmt: &IDWriteTextFormat, max_w: f32) -> Option<(IDWriteTextLayout, DWRITE_TEXT_METRICS)> {
-        let t: Vec<u16> = s.encode_utf16().collect();
-        let l = unsafe { self.g.dw.CreateTextLayout(&t, fmt, max_w.max(1.0), 1000.0).ok()? };
-        let mut m = DWRITE_TEXT_METRICS::default();
-        unsafe {
-            let _ = l.GetMetrics(&mut m);
-        }
-        Some((l, m))
-    }
-
-    /// Text vertically centred on `cy`, from `x`; returns its width.
-    // TODO: take one colour value (rgb + alpha) once the painters share a drawing module.
-    #[allow(clippy::too_many_arguments)]
-    fn text(&self, s: &str, fmt: &IDWriteTextFormat, x: f32, cy: f32, max_w: f32, rgb: u32, a: f32) -> f32 {
-        let Some((l, m)) = self.layout(s, fmt, max_w) else {
+    /// Text right-aligned on `right`, vertically centred on `cy`; returns its width.
+    fn text_right(&self, text: &str, format: &IDWriteTextFormat, right: f32, cy: f32, rgb: u32, alpha: f32) -> f32 {
+        let Some((_, metrics)) = self.layout(text, format, 1000.0) else {
             return 0.0;
         };
-        unsafe {
-            if let Ok(b) = self.rt.CreateSolidColorBrush(&color(rgb, a), None) {
-                self.rt.DrawTextLayout(
-                    Vector2 {
-                        X: x,
-                        Y: (cy - m.height / 2.0).round(),
-                    },
-                    &l,
-                    &b,
-                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                );
-            }
-        }
-        m.widthIncludingTrailingWhitespace
-    }
-
-    /// Text right-aligned on `right`.
-    fn text_right(&self, s: &str, fmt: &IDWriteTextFormat, right: f32, cy: f32, rgb: u32, a: f32) -> f32 {
-        let Some((_, m)) = self.layout(s, fmt, 1000.0) else {
-            return 0.0;
-        };
-        self.text(s, fmt, right - m.widthIncludingTrailingWhitespace, cy, 1000.0, rgb, a)
+        let width = metrics.widthIncludingTrailingWhitespace;
+        self.text_centered(text, format, (right - width, cy), 1000.0, rgb, alpha)
     }
 
     /// Icon glyph centred in a `size` box at (x, cy); `back` dimmed behind it.
     fn glyph(&self, front: char, back: Option<char>, x: f32, cy: f32, size: f32, rgb: u32) {
-        for (ch, a) in back
+        let layers = back
             .filter(|b| *b != front)
             .map(|b| (b, 0.3))
             .into_iter()
-            .chain(std::iter::once((front, 1.0)))
-        {
-            if let Some((_, m)) = self.layout(&ch.to_string(), &self.g.glyph, size) {
-                self.text(
-                    &ch.to_string(),
-                    &self.g.glyph,
-                    (x + (size - m.width) / 2.0).round(),
-                    cy,
-                    size,
-                    rgb,
-                    a,
-                );
+            .chain(std::iter::once((front, 1.0)));
+        for (ch, alpha) in layers {
+            let ch = ch.to_string();
+            if let Some((_, metrics)) = self.layout(&ch, self.glyph_format, size) {
+                let left = (x + (size - metrics.width) / 2.0).round();
+                self.text_centered(&ch, self.glyph_format, (left, cy), size, rgb, alpha);
             }
         }
     }
@@ -710,32 +565,9 @@ fn paint() {
             st.target = None;
         }
         let Some(g) = st.gfx.take() else { return };
-        let size = D2D_SIZE_U {
-            width: st.size.0.max(1) as u32,
-            height: st.size.1.max(1) as u32,
-        };
-        if st.target.is_none() {
-            let props = D2D1_RENDER_TARGET_PROPERTIES {
-                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                },
-                dpiX: 96.0,
-                dpiY: 96.0,
-                ..Default::default()
-            };
-            let hp = D2D1_HWND_RENDER_TARGET_PROPERTIES {
-                hwnd: st.hwnd,
-                pixelSize: size,
-                presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
-            };
-            st.target = unsafe { g.d2d.CreateHwndRenderTarget(&props, &hp).ok() };
-        } else if let Some(t) = &st.target {
-            let cur = unsafe { t.GetPixelSize() };
-            if cur.width != size.width || cur.height != size.height {
-                let _ = unsafe { t.Resize(&size) };
-            }
+        match &st.target {
+            None => st.target = gfx::hwnd_target(&g.d2d, st.hwnd, st.size, true),
+            Some(target) => gfx::fit_target(target, st.size),
         }
         if let Some(t) = st.target.clone() {
             let ok = unsafe { draw(st, &t.into(), &g) };
@@ -752,7 +584,10 @@ fn paint() {
 unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
     let s = g.scale;
     let c = st.bar.clone();
-    let p = Painter { rt: rt.clone(), g };
+    let p = Painter {
+        canvas: Canvas::new(rt.clone(), &g.dw),
+        glyph_format: &g.glyph,
+    };
     let (w, h) = (st.size.0 as f32, st.size.1 as f32);
     rt.BeginDraw();
     rt.Clear(Some(&D2D1_COLOR_F {
@@ -787,7 +622,7 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
         let x = pad + 10.0 * s;
         match row {
             Row::Header(t) => {
-                p.text(t, &g.header, x, cy, w - 2.0 * x, c.text, 1.0);
+                p.text_centered(t, &g.header, (x, cy), w - 2.0 * x, c.text, 1.0);
             }
             Row::Info {
                 glyph,
@@ -820,12 +655,11 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
                     p.text_right(right, &g.small, w - x, cy, c.dim, 1.0) + 10.0 * s
                 };
                 let avail = w - x - tx - rw;
-                p.text(title, &g.text, tx, cy - 9.0 * s, avail, c.text, 1.0);
-                p.text(
+                p.text_centered(title, &g.text, (tx, cy - 9.0 * s), avail, c.text, 1.0);
+                p.text_centered(
                     sub,
                     &g.small,
-                    tx,
-                    cy + 10.0 * s,
+                    (tx, cy + 10.0 * s),
                     avail,
                     if *warn { c.warning } else { c.dim },
                     1.0,
@@ -892,10 +726,9 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
                     fill_col,
                     1.0,
                 );
-                p.circle(fx, cy, 9.0 * s, c.background, 1.0);
-                p.circle(
-                    fx,
-                    cy,
+                p.fill_circle((fx, cy), 9.0 * s, c.background, 1.0);
+                p.fill_circle(
+                    (fx, cy),
                     if st.dragging || st.hover == Some(Hit::Slider) {
                         6.0 * s
                     } else {
@@ -915,7 +748,7 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
                 ));
             }
             Row::Label(t) => {
-                p.text(t, &g.small, x, cy + 2.0 * s, w - 2.0 * x, c.dim, 1.0);
+                p.text_centered(t, &g.small, (x, cy + 2.0 * s), w - 2.0 * x, c.dim, 1.0);
             }
             Row::Device { id, name, selected } => {
                 let r = inner(y, rh);
@@ -928,11 +761,10 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
                 } else {
                     p.glyph(glyph::SPEAKER, None, x, cy, 24.0 * s, c.dim);
                 }
-                p.text(
+                p.text_centered(
                     name,
                     &g.text,
-                    x + 34.0 * s,
-                    cy,
+                    (x + 34.0 * s, cy),
                     w - x - 34.0 * s - x,
                     c.text,
                     if *selected { 1.0 } else { 0.85 },
@@ -946,11 +778,10 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
                     p.fill(r, 6.0 * s, c.text, 0.07);
                 }
                 p.glyph(*gl, None, x, cy, 24.0 * s, c.text);
-                p.text(
+                p.text_centered(
                     label,
                     &g.text,
-                    x + 34.0 * s,
-                    cy,
+                    (x + 34.0 * s, cy),
                     w - x - 34.0 * s - 40.0 * s,
                     c.text,
                     1.0,

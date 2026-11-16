@@ -1,0 +1,291 @@
+//! Direct2D / DirectWrite helpers shared by the surfaces Wixen-Shell draws: the bar, its panels,
+//! the launcher and the overview.
+//!
+//! Colours are `0xRRGGBB` plus an opacity (0 to 1). Sizes are in physical pixels: the process
+//! is per-monitor DPI aware and every render target is created at 96 DPI.
+
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
+};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES,
+    D2D1_PRESENT_OPTIONS_IMMEDIATELY, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
+    D2D1_ROUNDED_RECT,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+    DWRITE_TEXT_METRICS, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows_numerics::Vector2;
+
+use crate::win32::wide;
+
+/// The icon font of Windows 11 (glyphs of the bar, panels, launcher and overview).
+pub const ICON_FONT: &str = "Segoe Fluent Icons";
+
+/// `0xRRGGBB` with opacity `alpha` as a Direct2D colour.
+pub fn color(rgb: u32, alpha: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: ((rgb >> 16) & 0xFF) as f32 / 255.0,
+        g: ((rgb >> 8) & 0xFF) as f32 / 255.0,
+        b: (rgb & 0xFF) as f32 / 255.0,
+        a: alpha,
+    }
+}
+
+/// The Direct2D and DirectWrite factories a surface draws with.
+pub fn factories() -> Option<(ID2D1Factory, IDWriteFactory)> {
+    // SAFETY: factory creation takes no pointers.
+    unsafe {
+        let d2d = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
+        let dw = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+        Some((d2d, dw))
+    }
+}
+
+/// A single-line text format of `size` pixels, top-aligned. `ellipsis`: text cut at the layout
+/// width ends with "…".
+pub fn text_format(
+    dw: &IDWriteFactory,
+    family: &str,
+    weight: DWRITE_FONT_WEIGHT,
+    size: f32,
+    ellipsis: bool,
+) -> Option<IDWriteTextFormat> {
+    let family = wide(family);
+    // SAFETY: `family` is a null-terminated string alive for the call.
+    unsafe {
+        let format = dw
+            .CreateTextFormat(
+                PCWSTR(family.as_ptr()),
+                None,
+                weight,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size,
+                w!(""),
+            )
+            .ok()?;
+        let _ = format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        let _ = format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        if ellipsis {
+            if let Ok(sign) = dw.CreateEllipsisTrimmingSign(&format) {
+                let trimming = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    delimiter: 0,
+                    delimiterCount: 0,
+                };
+                let _ = format.SetTrimming(&trimming, &sign);
+            }
+        }
+        Some(format)
+    }
+}
+
+/// A render target drawing on window `hwnd`, of `size` pixels. `transparent`: premultiplied
+/// alpha (rounded, translucent windows); otherwise the window is fully painted.
+pub fn hwnd_target(
+    d2d: &ID2D1Factory,
+    hwnd: HWND,
+    size: (i32, i32),
+    transparent: bool,
+) -> Option<ID2D1HwndRenderTarget> {
+    let props = D2D1_RENDER_TARGET_PROPERTIES {
+        r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: if transparent {
+                D2D1_ALPHA_MODE_PREMULTIPLIED
+            } else {
+                D2D1_ALPHA_MODE_IGNORE
+            },
+        },
+        // Physical pixels (the process is per-monitor DPI aware).
+        dpiX: 96.0,
+        dpiY: 96.0,
+        ..Default::default()
+    };
+    let window = D2D1_HWND_RENDER_TARGET_PROPERTIES {
+        hwnd,
+        pixelSize: pixel_size(size),
+        presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
+    };
+    // SAFETY: both property structures are fully initialised and outlive the call.
+    unsafe { d2d.CreateHwndRenderTarget(&props, &window).ok() }
+}
+
+/// Resize `target` to `size` pixels if it is not that size already.
+pub fn fit_target(target: &ID2D1HwndRenderTarget, size: (i32, i32)) {
+    let size = pixel_size(size);
+    // SAFETY: plain COM calls on a live render target.
+    unsafe {
+        let current = target.GetPixelSize();
+        if current.width != size.width || current.height != size.height {
+            let _ = target.Resize(&size);
+        }
+    }
+}
+
+fn pixel_size((w, h): (i32, i32)) -> D2D_SIZE_U {
+    D2D_SIZE_U {
+        width: w.max(1) as u32,
+        height: h.max(1) as u32,
+    }
+}
+
+/// `text` laid out with `format` in a box `max_width` wide.
+pub fn layout(
+    dw: &IDWriteFactory,
+    text: &str,
+    format: &IDWriteTextFormat,
+    max_width: f32,
+) -> Option<IDWriteTextLayout> {
+    let text: Vec<u16> = text.encode_utf16().collect();
+    // SAFETY: `text` is alive for the call (the layout copies it).
+    unsafe { dw.CreateTextLayout(&text, format, max_width.max(1.0), 1000.0).ok() }
+}
+
+/// Size of a laid-out text.
+pub fn metrics(layout: &IDWriteTextLayout) -> DWRITE_TEXT_METRICS {
+    let mut metrics = DWRITE_TEXT_METRICS::default();
+    // SAFETY: writes into `metrics` only.
+    unsafe {
+        let _ = layout.GetMetrics(&mut metrics);
+    }
+    metrics
+}
+
+/// Draws on a render target between `BeginDraw` and `EndDraw` (which the caller makes).
+pub struct Canvas<'a> {
+    pub rt: ID2D1RenderTarget,
+    dw: &'a IDWriteFactory,
+    /// Multiplies every opacity (a surface fading in).
+    opacity: f32,
+}
+
+impl<'a> Canvas<'a> {
+    pub fn new(rt: ID2D1RenderTarget, dw: &'a IDWriteFactory) -> Self {
+        Canvas { rt, dw, opacity: 1.0 }
+    }
+
+    /// Everything drawn at `opacity` times its own opacity.
+    pub fn with_opacity(self, opacity: f32) -> Self {
+        Canvas { opacity, ..self }
+    }
+
+    pub fn opacity(&self) -> f32 {
+        self.opacity
+    }
+
+    pub fn brush(&self, rgb: u32, alpha: f32) -> Option<ID2D1SolidColorBrush> {
+        // SAFETY: plain COM call; the colour is copied.
+        unsafe {
+            self.rt
+                .CreateSolidColorBrush(&color(rgb, alpha * self.opacity), None)
+                .ok()
+        }
+    }
+
+    /// Fill `rect`, with rounded corners of `radius` if it is not 0.
+    pub fn fill(&self, rect: D2D_RECT_F, radius: f32, rgb: u32, alpha: f32) {
+        if alpha <= 0.0 {
+            return;
+        }
+        let Some(brush) = self.brush(rgb, alpha) else { return };
+        // SAFETY: plain drawing calls with values that outlive them.
+        unsafe {
+            if radius > 0.0 {
+                let rounded = D2D1_ROUNDED_RECT {
+                    rect,
+                    radiusX: radius,
+                    radiusY: radius,
+                };
+                self.rt.FillRoundedRectangle(&rounded, &brush);
+            } else {
+                self.rt.FillRectangle(&rect, &brush);
+            }
+        }
+    }
+
+    /// Outline `rect` (rounded corners of `radius`) with a line `width` pixels wide.
+    pub fn stroke(&self, rect: D2D_RECT_F, radius: f32, width: f32, rgb: u32, alpha: f32) {
+        if alpha <= 0.0 {
+            return;
+        }
+        let Some(brush) = self.brush(rgb, alpha) else { return };
+        let rounded = D2D1_ROUNDED_RECT {
+            rect,
+            radiusX: radius,
+            radiusY: radius,
+        };
+        // SAFETY: plain drawing call with values that outlive it.
+        unsafe { self.rt.DrawRoundedRectangle(&rounded, &brush, width, None) };
+    }
+
+    /// Fill the circle of `radius` around `center`.
+    pub fn fill_circle(&self, center: (f32, f32), radius: f32, rgb: u32, alpha: f32) {
+        if alpha <= 0.0 {
+            return;
+        }
+        let Some(brush) = self.brush(rgb, alpha) else { return };
+        let ellipse = D2D1_ELLIPSE {
+            point: Vector2 {
+                X: center.0,
+                Y: center.1,
+            },
+            radiusX: radius,
+            radiusY: radius,
+        };
+        // SAFETY: plain drawing call with values that outlive it.
+        unsafe { self.rt.FillEllipse(&ellipse, &brush) };
+    }
+
+    /// `text` laid out with `format` in a box `max_width` wide, and its size.
+    pub fn layout(
+        &self,
+        text: &str,
+        format: &IDWriteTextFormat,
+        max_width: f32,
+    ) -> Option<(IDWriteTextLayout, DWRITE_TEXT_METRICS)> {
+        let layout = layout(self.dw, text, format, max_width)?;
+        let metrics = metrics(&layout);
+        Some((layout, metrics))
+    }
+
+    /// Draw a laid-out text with its top-left corner at `at`.
+    pub fn draw_text(&self, layout: &IDWriteTextLayout, at: (f32, f32), rgb: u32, alpha: f32) {
+        if alpha <= 0.0 {
+            return;
+        }
+        let Some(brush) = self.brush(rgb, alpha) else { return };
+        let origin = Vector2 { X: at.0, Y: at.1 };
+        // SAFETY: plain drawing call with values that outlive it.
+        unsafe {
+            self.rt
+                .DrawTextLayout(origin, layout, &brush, D2D1_DRAW_TEXT_OPTIONS_CLIP)
+        };
+    }
+
+    /// `text` from `at.0`, vertically centred on `at.1` (on a whole pixel, so that it stays
+    /// sharp), at most `max_width` wide (cut beyond); returns its width.
+    pub fn text_centered(
+        &self,
+        text: &str,
+        format: &IDWriteTextFormat,
+        at: (f32, f32),
+        max_width: f32,
+        rgb: u32,
+        alpha: f32,
+    ) -> f32 {
+        let Some((layout, metrics)) = self.layout(text, format, max_width) else {
+            return 0.0;
+        };
+        self.draw_text(&layout, (at.0, (at.1 - metrics.height / 2.0).round()), rgb, alpha);
+        metrics.widthIncludingTrailingWhitespace
+    }
+}

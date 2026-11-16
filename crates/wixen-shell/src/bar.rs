@@ -7,26 +7,23 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Mutex, Once};
+use std::sync::Mutex;
 use std::time::Instant;
 
+use crate::gfx::{self, color};
+use crate::win32::{self, wide};
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_FORMAT_FLAGS};
-use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
-};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U};
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget,
-    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_IMMEDIATELY, D2D1_RENDER_TARGET_PROPERTIES,
-    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
+    ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_LINE_METRICS, DWRITE_MEASURING_MODE_NATURAL,
-    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP,
+    IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    DWRITE_LINE_METRICS, DWRITE_MEASURING_MODE_NATURAL, DWRITE_TEXT_METRICS,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
@@ -217,19 +214,6 @@ pub fn remove_all_appbars() {
             SHAppBarMessage(ABM_REMOVE, &mut abd);
         }
     }
-}
-
-fn color(rgb: u32, a: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F {
-        r: ((rgb >> 16) & 0xFF) as f32 / 255.0,
-        g: ((rgb >> 8) & 0xFF) as f32 / 255.0,
-        b: (rgb & 0xFF) as f32 / 255.0,
-        a,
-    }
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 fn format_now(time: bool, picture: &str) -> String {
@@ -955,26 +939,8 @@ unsafe fn paint(h: HWND) {
             let mut b = b.borrow_mut();
             let Some(bar) = b.get_mut(&hk) else { return };
             if bar.target.is_none() {
-                let props = D2D1_RENDER_TARGET_PROPERTIES {
-                    r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
-                    pixelFormat: D2D1_PIXEL_FORMAT {
-                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        alphaMode: D2D1_ALPHA_MODE_IGNORE,
-                    },
-                    // Physical pixels (the process is per-monitor DPI aware).
-                    dpiX: 96.0,
-                    dpiY: 96.0,
-                    ..Default::default()
-                };
-                let hprops = D2D1_HWND_RENDER_TARGET_PROPERTIES {
-                    hwnd: h,
-                    pixelSize: D2D_SIZE_U {
-                        width: bar.rect.w as u32,
-                        height: bar.rect.h as u32,
-                    },
-                    presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
-                };
-                bar.target = sh.d2d.CreateHwndRenderTarget(&props, &hprops).ok();
+                // Opaque: the bar paints every pixel.
+                bar.target = gfx::hwnd_target(&sh.d2d, h, (bar.rect.w, bar.rect.h), false);
                 // Bitmaps belong to the previous target; nothing drawn on this one yet.
                 bar.icons.clear();
                 bar.drawn = None;
@@ -1435,19 +1401,10 @@ fn set_hidden(h: HWND, hidden: bool) {
 }
 
 fn register_class() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| unsafe {
-        TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
-        let wc = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(wndproc),
-            hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
-            lpszClassName: w!("WixenBar"),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            ..Default::default()
-        };
-        RegisterClassExW(&wc);
-    });
+    // SAFETY: registers a static message name.
+    let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    TASKBAR_CREATED.store(taskbar_created, Ordering::Relaxed);
+    win32::register_class(w!("WixenBar"), Some(wndproc));
 }
 
 /// Distance from the top of a text line to the middle of its capitals/digits, so that text is
@@ -1499,27 +1456,11 @@ unsafe fn center_offset(
 
 fn make_shared(cfg: &BarConfig) -> Option<Shared> {
     unsafe {
-        let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
-        let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+        let (d2d, dw) = gfx::factories()?;
         let family = wide(&cfg.font);
-        let fmt = |weight| -> Option<IDWriteTextFormat> {
-            let f = dw
-                .CreateTextFormat(
-                    PCWSTR(family.as_ptr()),
-                    None,
-                    weight,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    cfg.font_size * 96.0 / 72.0,
-                    w!(""),
-                )
-                .ok()?;
-            // Top-aligned: we position the line ourselves (see `center_offset`).
-            let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-            let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-            Some(f)
-        };
+        // Points to pixels. Top-aligned: we position the line ourselves (see `center_offset`).
         let size = cfg.font_size * 96.0 / 72.0;
+        let fmt = |weight| gfx::text_format(&dw, &cfg.font, weight, size, false);
         let normal = fmt(DWRITE_FONT_WEIGHT_NORMAL)?;
         let bold = fmt(DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
         let normal_off = center_offset(&dw, &normal, &family, DWRITE_FONT_WEIGHT_NORMAL, size);
@@ -1527,23 +1468,7 @@ fn make_shared(cfg: &BarConfig) -> Option<Shared> {
         let mut stats = Stats::default();
         stats.sample();
         // Icons a bit larger than the text, like the Windows taskbar.
-        let glyph = {
-            let fam = wide("Segoe Fluent Icons");
-            dw.CreateTextFormat(
-                PCWSTR(fam.as_ptr()),
-                None,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                size * 0.95,
-                w!(""),
-            )
-            .ok()
-            .inspect(|f| {
-                let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-                let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-            })
-        };
+        let glyph = gfx::text_format(&dw, gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, size * 0.95, false);
         let mods = [&cfg.modules_left, &cfg.modules_center, &cfg.modules_right];
         if mods.iter().any(|v| v.iter().any(|m| m == "network")) {
             crate::net::start();
@@ -1640,12 +1565,7 @@ impl Bars {
                     if let Some(x) = b.borrow_mut().get_mut(h) {
                         x.rect = Rect::new(got.x, got.y, got.w.max(1), got.h.max(1));
                         if let Some(t) = &x.target {
-                            let _ = unsafe {
-                                t.Resize(&D2D_SIZE_U {
-                                    width: x.rect.w as u32,
-                                    height: x.rect.h as u32,
-                                })
-                            };
+                            gfx::fit_target(t, (x.rect.w, x.rect.h));
                         }
                     }
                 });
