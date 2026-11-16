@@ -116,7 +116,20 @@ pub enum Matcher {
     Floating(bool),
 }
 
-#[derive(Clone, Debug)]
+/// Two regexes are equal when their patterns are.
+impl PartialEq for Matcher {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Matcher::Class(a), Matcher::Class(b))
+            | (Matcher::Title(a), Matcher::Title(b))
+            | (Matcher::WClass(a), Matcher::WClass(b)) => a.as_str() == b.as_str(),
+            (Matcher::Floating(a), Matcher::Floating(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct WindowRule {
     pub effect: RuleEffect,
     pub matchers: Vec<Matcher>,
@@ -341,6 +354,16 @@ impl Config {
             .iter()
             .filter(|r| r.matches(w))
             .map(|r| r.effect.clone())
+            .collect()
+    }
+
+    /// Rules that `previous` does not have (added or changed since): a reload applies them to
+    /// the windows already open.
+    pub fn rules_added_since(&self, previous: &Config) -> Vec<WindowRule> {
+        self.rules
+            .iter()
+            .filter(|r| !previous.rules.contains(r))
+            .cloned()
             .collect()
     }
 }
@@ -1333,6 +1356,21 @@ mod tests {
         };
         assert_eq!(r.config.rules_for(&a), vec![RuleEffect::Move(Dim::Px(10), Dim::Px(20))]);
         assert_eq!(Dim::Pct(50.0).resolve(1000), 500);
+    }
+
+    #[test]
+    fn rules_added_since_a_reload() {
+        let before = p("windowrulev2 = float, class:^notepad$\nwindowrulev2 = pin, class:^ms-teams$\n");
+        let after = p(
+            "windowrulev2 = float, class:^notepad$\nwindowrulev2 = pin, class:^(ms-teams|mstsc)$\n\
+                       windowrulev2 = center, class:^notepad$\n",
+        );
+        let added = after.config.rules_added_since(&before.config);
+        // The unchanged rule is not applied again; the changed and the new one are.
+        assert_eq!(added.len(), 2);
+        assert_eq!(added[0].effect, RuleEffect::Pin);
+        assert_eq!(added[1].effect, RuleEffect::Center);
+        assert!(before.config.rules_added_since(&before.config).is_empty());
     }
 
     #[test]

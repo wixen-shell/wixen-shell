@@ -476,10 +476,29 @@ impl Wm {
     }
 
     pub fn remove_window(&mut self, w: WinId) -> Effects {
-        let mut fx = Effects::default();
-        let Some(st) = self.windows.get(&w).cloned() else {
-            return fx;
+        let Some((ws, fx)) = self.forget_window(w) else {
+            return Effects::default();
         };
+        self.gc_ws(ws);
+        fx
+    }
+
+    /// Take `w` out of the layout to add it again (its window rules changed). Unlike
+    /// `remove_window`, its workspace is kept even when `w` was alone on it: call
+    /// `drop_ws_if_empty` once `w` is placed again. Returns that workspace.
+    pub fn take_out(&mut self, w: WinId) -> Option<WsId> {
+        self.forget_window(w).map(|(ws, _)| ws)
+    }
+
+    /// Remove workspace `ws` if it is empty and not shown.
+    pub fn drop_ws_if_empty(&mut self, ws: WsId) {
+        self.gc_ws(ws);
+    }
+
+    /// Forget `w` everywhere; returns its workspace and what to do (new focus, relayout).
+    fn forget_window(&mut self, w: WinId) -> Option<(WsId, Effects)> {
+        let mut fx = Effects::default();
+        let st = self.windows.get(&w).cloned()?;
         if self.lift.as_ref().is_some_and(|(l, _, _)| *l == w) {
             self.lift = None;
         }
@@ -492,9 +511,8 @@ impl Wm {
             self.focused = self.mru_on(st.ws, false, None);
             fx.focus = self.focused;
         }
-        self.gc_ws(st.ws);
         fx.relayout = true;
-        fx
+        Some((st.ws, fx))
     }
 
     pub fn set_minimized(&mut self, w: WinId, minimized: bool) -> Effects {
@@ -1326,6 +1344,27 @@ mod tests {
         assert_eq!(wm.monitors[0].channel, vec![1]);
         assert_eq!(wm.send_to_ws(2, Some(99), 0), None);
         assert_eq!(wm.send_to_ws(42, Some(1), 0), None);
+    }
+
+    #[test]
+    fn take_out_keeps_the_workspace_of_a_lone_window() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(2, false, Rect::default(), AddPlace::Focused);
+        let hidden = wm.send_to_ws(2, None, 0).unwrap();
+        assert_eq!(wm.monitors[0].channel, vec![1, hidden]);
+        // Alone on a hidden workspace: taken out and added back at the same place.
+        assert_eq!(wm.take_out(2), Some(hidden));
+        assert!(wm.workspaces.contains_key(&hidden));
+        assert!(wm.add_window(2, false, Rect::default(), AddPlace::Ws(hidden)));
+        wm.drop_ws_if_empty(hidden);
+        assert_eq!(wm.windows[&2].ws, hidden);
+        assert_eq!(wm.monitors[0].channel, vec![1, hidden]);
+        // Placed elsewhere instead: the emptied workspace goes.
+        assert_eq!(wm.take_out(2), Some(hidden));
+        assert!(wm.add_window(2, false, Rect::default(), AddPlace::Ws(1)));
+        wm.drop_ws_if_empty(hidden);
+        assert_eq!(wm.monitors[0].channel, vec![1]);
     }
 
     #[test]

@@ -14,7 +14,7 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::actions::{self, Action, WsTarget};
 use wixen_core::anim::{AnimSpec, AnimStyle};
-use wixen_core::config::{Config, Corners, RuleEffect, Severity, WinInfo, WsAnimStyle};
+use wixen_core::config::{Config, Corners, RuleEffect, Severity, WinInfo, WindowRule, WsAnimStyle};
 use wixen_core::geom::Rect;
 use wixen_core::keys::MouseAction;
 use wixen_core::wm::{AddPlace, Effects, FullscreenMode, Placement, Wm};
@@ -83,6 +83,40 @@ struct Drag {
 }
 
 const TEST_CLASS: &str = "WixenTestWin";
+
+/// What window rules look at in a window.
+struct RuleSubject {
+    /// Executable name without ".exe".
+    class: String,
+    title: String,
+    /// Win32 window class.
+    wclass: String,
+}
+
+impl RuleSubject {
+    fn of(w: Win) -> Self {
+        let exe = w.exe();
+        let class = exe
+            .strip_suffix(".exe")
+            .or_else(|| exe.strip_suffix(".EXE"))
+            .unwrap_or(&exe)
+            .to_string();
+        RuleSubject {
+            class,
+            title: w.title(),
+            wclass: w.class(),
+        }
+    }
+
+    fn info(&self, floating: bool) -> WinInfo<'_> {
+        WinInfo {
+            class: &self.class,
+            title: &self.title,
+            wclass: &self.wclass,
+            floating,
+        }
+    }
+}
 const MIN_W: i32 = 120;
 const MIN_H: i32 = 80;
 
@@ -440,22 +474,10 @@ impl App {
         self.preplaced.insert(w);
         // The monitor `manage` will pick: a `monitor` rule, else the one under the mouse
         // (follow_mouse) or the focused one.
-        let exe = w.exe();
-        let class = exe
-            .strip_suffix(".exe")
-            .or_else(|| exe.strip_suffix(".EXE"))
-            .unwrap_or(&exe)
-            .to_string();
-        let (title, wclass) = (w.title(), w.class());
         let floating = !w.style().contains(WS_THICKFRAME);
         let rule_mon = self
             .cfg
-            .rules_for(&WinInfo {
-                class: &class,
-                title: &title,
-                wclass: &wclass,
-                floating,
-            })
+            .rules_for(&RuleSubject::of(w).info(floating))
             .iter()
             .rev()
             .find_map(|e| match e {
@@ -671,6 +693,11 @@ impl App {
             cfg.exec_once.iter().for_each(|c| exec(c));
         }
         cfg.exec.iter().for_each(|c| exec(c));
+        let added_rules = if first {
+            Vec::new()
+        } else {
+            cfg.rules_added_since(&self.cfg)
+        };
         self.cfg = cfg;
         self.loaded = Some(loaded);
         if self.classic {
@@ -681,12 +708,51 @@ impl App {
             self.apply_monitors(monitor::enumerate());
         }
         if !first {
+            self.apply_added_rules(&added_rules);
             let ids: Vec<u64> = self.wm.windows.keys().copied().collect();
             for id in ids {
                 self.decorate(Win::from_id(id), Some(id) == self.wm.focused);
             }
             self.border_focus = self.wm.focused.map(Win::from_id);
             self.apply(true);
+        }
+    }
+
+    /// Window rules added or changed by a reload also apply to the windows already open: each
+    /// window they match is placed again as if it had just opened (with all its rules), on its
+    /// workspace unless a rule moves it. Unchanged rules leave the open windows alone.
+    fn apply_added_rules(&mut self, rules: &[WindowRule]) {
+        if rules.is_empty() {
+            return;
+        }
+        let dragged = self.drag.map(|d| d.win);
+        let matched: Vec<Win> = self
+            .wm
+            .windows
+            .iter()
+            .filter(|(_, st)| !st.minimized)
+            .map(|(id, st)| (Win::from_id(*id), st.floating))
+            .filter(|(w, floating)| {
+                let subject = RuleSubject::of(*w);
+                Some(*w) != dragged && rules.iter().any(|r| r.matches(&subject.info(*floating)))
+            })
+            .map(|(w, _)| w)
+            .collect();
+        let focused = self.wm.focused;
+        for w in matched {
+            let Some(ws) = self.wm.take_out(w.id()) else {
+                continue;
+            };
+            self.manage(w, AddPlace::Ws(ws));
+            self.wm.drop_ws_if_empty(ws);
+            info!("reloaded rules applied to {:?} '{}'", w, w.title());
+        }
+        // Taking a window out moved the focus: give it back if that window is still shown.
+        if let Some(id) = focused {
+            let shown = self.wm.windows.get(&id).is_some_and(|st| self.wm.is_ws_visible(st.ws));
+            if shown {
+                self.wm.on_focus(id);
+            }
         }
     }
 
@@ -1657,19 +1723,9 @@ impl App {
         }
         // Fixed-size windows (dialogs, some utilities) cannot be tiled sensibly.
         let mut floating = !w.style().contains(WS_THICKFRAME);
-        let exe = w.exe();
-        let class = exe
-            .strip_suffix(".exe")
-            .or_else(|| exe.strip_suffix(".EXE"))
-            .unwrap_or(&exe)
-            .to_string();
-        let (title, wclass) = (w.title(), w.class());
-        let effects = self.cfg.rules_for(&WinInfo {
-            class: &class,
-            title: &title,
-            wclass: &wclass,
-            floating,
-        });
+        let subject = RuleSubject::of(w);
+        let effects = self.cfg.rules_for(&subject.info(floating));
+        let RuleSubject { class, title, wclass } = subject;
         let mut place = place;
         let mut rect = w.frame_rect();
         let mut silent = false;
