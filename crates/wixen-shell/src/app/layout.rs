@@ -48,7 +48,7 @@ impl App {
             fx.relayout |= more.relayout;
             fx.slides.extend(more.slides);
         }
-        let switched = fx.slides.iter().any(|s| s.1 != 0);
+        let switched = fx.slides.iter().any(|slide| slide.direction != 0);
         self.slides.append(&mut fx.slides);
         if fx.relayout {
             self.apply(true);
@@ -165,7 +165,12 @@ impl App {
         let slides = std::mem::take(&mut self.slides);
         let slide_of = |mon: Option<usize>| -> Option<i32> {
             let m = mon?;
-            slides.iter().rev().find(|s| s.0 == m).map(|s| s.1).filter(|d| *d != 0)
+            slides
+                .iter()
+                .rev()
+                .find(|slide| slide.monitor == m)
+                .map(|slide| slide.direction)
+                .filter(|d| *d != 0)
         };
         let mut moves = std::mem::take(&mut self.extra_moves);
         let has_close = !moves.is_empty();
@@ -179,10 +184,13 @@ impl App {
             }
             match p {
                 Placement::Visible(frame) => {
-                    if recovery::has_hidden_tab(w) && !self.tabs.pending.iter().any(|p| p.0 == w) {
+                    if recovery::has_hidden_tab(w) && !self.tabs.pending.iter().any(|tab| tab.window == w) {
                         // Not now: the taskbar puts a new button on the monitor where the window is,
                         // and it is still parked off-screen. Once it is back on its monitor.
-                        self.tabs.pending.push((w, Instant::now()));
+                        self.tabs.pending.push(event_loop::HiddenTab {
+                            window: w,
+                            since: Instant::now(),
+                        });
                     }
                     // Never fight the user's mouse on the window being dragged.
                     if self.drag.is_some_and(|d| {
@@ -280,7 +288,7 @@ impl App {
             .collect();
         // Workspace switches use `workspaces`, closes `windowsOut`, opens `windowsIn`,
         // everything else `windowsMove`.
-        self.anim.spec = if slides.iter().any(|s| s.1 != 0) {
+        self.anim.spec = if slides.iter().any(|slide| slide.direction != 0) {
             self.cfg.ws_anim
         } else if has_close {
             self.cfg.close_anim

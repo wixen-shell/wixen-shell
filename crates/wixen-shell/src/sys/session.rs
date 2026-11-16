@@ -124,23 +124,16 @@ mod tests {
     use super::*;
     use wixen_core::geom::Rect;
     use wixen_core::layout::Gaps;
-    use wixen_core::wm::AddPlace;
+    use wixen_core::wm::{AddPlace, MonitorArea};
 
     #[test]
     fn placement_survives_a_save_and_load() {
+        let (left, right) = (Rect::new(0, 0, 1920, 1080), Rect::new(1920, 0, 1920, 1080));
         let mons = vec![
-            (
-                "left".to_string(),
-                Rect::new(0, 0, 1920, 1080),
-                Rect::new(0, 0, 1920, 1080),
-            ),
-            (
-                "right".to_string(),
-                Rect::new(1920, 0, 1920, 1080),
-                Rect::new(1920, 0, 1920, 1080),
-            ),
+            MonitorArea::new("left", left, left),
+            MonitorArea::new("right", right, right),
         ];
-        let mut wm = Wm::new_keyed(&mons, Gaps::default());
+        let mut wm = Wm::new(&mons, Gaps::default());
         // 1, 2 on left #1; 3 on left #2; 4 on right #1; left shows #2.
         wm.add_window(
             1,

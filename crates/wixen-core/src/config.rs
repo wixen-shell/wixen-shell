@@ -583,6 +583,39 @@ fn anim_parent(name: &str) -> Option<&'static str> {
     })
 }
 
+/// The integer at the start of `$v`; otherwise the error is reported and the setter returns
+/// (the option was recognised).
+macro_rules! int {
+    ($parser:expr, $key:expr, $v:expr) => {
+        match first_int($v) {
+            Some(n) => n,
+            None => {
+                $parser.error(format!("{}: expected a number, got '{}'", $key, $v));
+                return true;
+            }
+        }
+    };
+}
+
+/// `$v` as a boolean (true / false, yes / no, 1 / 0...); otherwise like [`int`].
+macro_rules! boolean {
+    ($parser:expr, $key:expr, $v:expr) => {
+        match parse_bool($v) {
+            Some(b) => b,
+            None => {
+                $parser.error(format!("{}: expected true/false, got '{}'", $key, $v));
+                return true;
+            }
+        }
+    };
+}
+
+/// The words of a list value (`a b c` or `a, b, c`).
+fn words(v: &str) -> impl Iterator<Item = &str> {
+    v.split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|s| !s.is_empty())
+}
+
 impl Parser<'_> {
     fn diag(&mut self, severity: Severity, msg: impl Into<String>) {
         self.diags.push(Diag {
@@ -684,81 +717,100 @@ impl Parser<'_> {
         self.set(&key, &v);
     }
 
+    /// Apply `key = value` (`key` with its sections, `general:gaps_in`), or report it.
     fn set(&mut self, key: &str, v: &str) {
-        macro_rules! int {
-            () => {
-                match first_int(v) {
-                    Some(n) => n,
-                    None => return self.error(format!("{key}: expected a number, got '{v}'")),
-                }
-            };
+        let handled = match key.split_once(':') {
+            Some(("general", name)) => self.set_general(key, name, v),
+            Some(("decoration", name)) => self.set_decoration(key, name, v),
+            Some(("animations", name)) => self.set_animations(key, name, v),
+            Some(("dwindle", name)) => self.set_dwindle(key, name, v),
+            Some(("input" | "cursor" | "misc" | "binds", _)) => self.set_input(key, v),
+            Some(("wixen", name)) => self.set_wixen(key, name, v),
+            Some(("bar", name)) => self.set_bar(key, name, v),
+            Some(("launcher", name)) => self.set_launcher(key, name, v),
+            Some(_) => false,
+            None => self.set_keyword(key, v),
+        };
+        if !handled {
+            self.unknown(key);
         }
-        macro_rules! boolean {
-            () => {
-                match parse_bool(v) {
-                    Some(b) => b,
-                    None => return self.error(format!("{key}: expected true/false, got '{v}'")),
-                }
-            };
-        }
-        match key {
-            "general:gaps_in" => self.cfg.gaps.inner = int!().max(0),
-            "general:gaps_out" => self.cfg.gaps.outer = int!().max(0),
-            "general:border" => self.cfg.border = boolean!(),
+    }
+
+    /// `general:...`. Returns false for an option it does not know.
+    fn set_general(&mut self, key: &str, name: &str, v: &str) -> bool {
+        match name {
+            "gaps_in" => self.cfg.gaps.inner = int!(self, key, v).max(0),
+            "gaps_out" => self.cfg.gaps.outer = int!(self, key, v).max(0),
+            "border" => self.cfg.border = boolean!(self, key, v),
             // Hyprland's option (configs brought over): Windows cannot change the thickness.
-            "general:border_size" => {
-                let n = int!();
-                self.cfg.border = n > 0;
-                if n > 1 {
+            "border_size" => {
+                let size = int!(self, key, v);
+                self.cfg.border = size > 0;
+                if size > 1 {
                     self.ignored(format!(
-                        "border_size = {n}: Windows draws a 1 px border, use 'border = true / false' instead"
+                        "border_size = {size}: Windows draws a 1 px border, use 'border = true / false' instead"
                     ));
                 }
             }
-            // Colours follow Windows (accent colour, light / dark mode).
-            "general:col.active_border" | "general:col.inactive_border" => self.ignored(format!(
-                "{key}: colours follow Windows (accent colour, light / dark mode)"
-            )),
-            "general:layout" => {
+            "col.active_border" | "col.inactive_border" => self.colours_follow_windows(key),
+            "layout" => {
                 if v.trim() != "dwindle" {
                     self.ignored(format!("layout '{}' not available yet, using dwindle", v.trim()));
                 }
             }
-            "decoration:rounding" => {
-                let r = int!();
-                self.cfg.corners = Some(match r {
+            _ => return false,
+        }
+        true
+    }
+
+    /// `decoration:...`.
+    fn set_decoration(&mut self, key: &str, name: &str, v: &str) -> bool {
+        match name {
+            "rounding" => {
+                self.cfg.corners = Some(match int!(self, key, v) {
                     i32::MIN..=0 => Corners::Square,
                     1..=5 => Corners::Small,
                     _ => Corners::Round,
                 });
             }
-            "decoration:dim_inactive" => self.cfg.dim_inactive = boolean!(),
-            "decoration:dim_strength" => match v.trim().parse::<f64>() {
-                Ok(f) if (0.0..=1.0).contains(&f) => self.cfg.dim_strength = f,
+            "dim_inactive" => self.cfg.dim_inactive = boolean!(self, key, v),
+            "dim_strength" => match v.trim().parse::<f64>() {
+                Ok(strength) if (0.0..=1.0).contains(&strength) => self.cfg.dim_strength = strength,
                 _ => self.error(format!("{key}: expected a number between 0 and 1, got '{v}'")),
             },
-            "animations:enabled" => self.animations_enabled = boolean!(),
-            "animations:bezier" | "bezier" => self.bezier(v),
-            "animations:animation" | "animation" => self.animation(v),
-            "dwindle:preserve_split" => self.cfg.preserve_split = boolean!(),
-            "dwindle:split_width_multiplier" => match v.trim().parse::<f64>() {
-                Ok(f) if f > 0.0 => self.cfg.split_width_multiplier = f,
+            _ => return false,
+        }
+        true
+    }
+
+    /// `animations:...` (the `bezier` and `animation` keywords also work outside the section).
+    fn set_animations(&mut self, key: &str, name: &str, v: &str) -> bool {
+        match name {
+            "enabled" => self.animations_enabled = boolean!(self, key, v),
+            "bezier" => self.bezier(v),
+            "animation" => self.animation(v),
+            _ => return false,
+        }
+        true
+    }
+
+    /// `dwindle:...`.
+    fn set_dwindle(&mut self, key: &str, name: &str, v: &str) -> bool {
+        match name {
+            "preserve_split" => self.cfg.preserve_split = boolean!(self, key, v),
+            "split_width_multiplier" => match v.trim().parse::<f64>() {
+                Ok(multiplier) if multiplier > 0.0 => self.cfg.split_width_multiplier = multiplier,
                 _ => self.error(format!("{key}: expected a positive number, got '{v}'")),
             },
-            "wixen:disable_windows_snap" => self.cfg.disable_windows_snap = boolean!(),
-            "wixen:windows_effects" => match v.trim() {
-                "keep" => self.cfg.windows_effects = WindowsEffects::Keep,
-                "standard" => self.cfg.windows_effects = WindowsEffects::Standard,
-                "minimal" => self.cfg.windows_effects = WindowsEffects::Minimal,
-                other => self.error(format!("{key}: expected keep, standard or minimal, got '{other}'")),
-            },
-            "wixen:language" => match v.trim() {
-                "auto" => self.cfg.language = Language::Auto,
-                "en" => self.cfg.language = Language::English,
-                "fr" => self.cfg.language = Language::French,
-                other => self.error(format!("{key}: expected auto, en or fr, got '{other}'")),
-            },
-            "input:follow_mouse" => match int!() {
+            _ => return false,
+        }
+        true
+    }
+
+    /// The few Hyprland options of `input:`, `cursor:`, `misc:` and `binds:` Wixen-Shell uses.
+    fn set_input(&mut self, key: &str, v: &str) -> bool {
+        match key {
+            "input:follow_mouse" => match int!(self, key, v) {
                 0 => self.cfg.follow_mouse = false,
                 1 => self.cfg.follow_mouse = true,
                 n => {
@@ -766,145 +818,212 @@ impl Parser<'_> {
                     self.ignored(format!("follow_mouse = {n} is not supported (only 0 or 1), using 0"));
                 }
             },
-            "cursor:no_warps" => self.cfg.no_warps = boolean!(),
-            "wixen:follow_mouse_delay" => self.cfg.follow_mouse_delay_ms = int!().clamp(0, 5000) as u32,
-            "wixen:disable_windows_focus_tracking" => self.cfg.disable_windows_focus_tracking = boolean!(),
-            "wixen:animate_system_close" => self.cfg.animate_system_close = boolean!(),
-            "misc:focus_on_activate" => self.cfg.focus_on_activate = boolean!(),
-            "wixen:taskbar_per_workspace" => self.cfg.taskbar_per_workspace = boolean!(),
-            "wixen:taskbar_where_window_open" => self.cfg.taskbar_where_window_open = boolean!(),
-            "wixen:hide_taskbar" => self.cfg.hide_taskbar = boolean!(),
-            "bar:enabled" => self.cfg.bar.enabled = boolean!(),
-            "bar:animate" => self.cfg.bar.animate = boolean!(),
-            "bar:height" => self.cfg.bar.height = int!().clamp(16, 120),
-            "bar:font" => self.cfg.bar.font = v.trim().to_string(),
-            "bar:font_size" => match v.trim().parse::<f32>() {
-                Ok(f) if (6.0..=72.0).contains(&f) => self.cfg.bar.font_size = f,
-                _ => self.error(format!("{key}: expected a size between 6 and 72, got '{v}'")),
+            "cursor:no_warps" => self.cfg.no_warps = boolean!(self, key, v),
+            "misc:focus_on_activate" => self.cfg.focus_on_activate = boolean!(self, key, v),
+            "binds:drag_threshold" => self.cfg.drag_threshold = int!(self, key, v).clamp(0, 100),
+            _ => return false,
+        }
+        true
+    }
+
+    /// `wixen:...`: the options of Wixen-Shell itself.
+    fn set_wixen(&mut self, key: &str, name: &str, v: &str) -> bool {
+        match name {
+            "disable_windows_snap" => self.cfg.disable_windows_snap = boolean!(self, key, v),
+            "windows_effects" => match v.trim() {
+                "keep" => self.cfg.windows_effects = WindowsEffects::Keep,
+                "standard" => self.cfg.windows_effects = WindowsEffects::Standard,
+                "minimal" => self.cfg.windows_effects = WindowsEffects::Minimal,
+                other => self.error(format!("{key}: expected keep, standard or minimal, got '{other}'")),
             },
-            "bar:time_format" => self.cfg.bar.time_format = v.trim().to_string(),
-            "bar:date_format" => self.cfg.bar.date_format = v.trim().to_string(),
-            "bar:modules_left" | "bar:modules_center" | "bar:modules_right" => {
-                let mods: Vec<String> = v
-                    .split(|c: char| c == ',' || c.is_whitespace())
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-                    .collect();
-                if let Some(bad) = mods.iter().find(|m| !BAR_MODULES.contains(&m.as_str())) {
-                    return self.error(format!(
-                        "{key}: unknown module '{bad}' (available: {})",
-                        BAR_MODULES.join(", ")
-                    ));
-                }
-                match key {
-                    "bar:modules_left" => self.cfg.bar.modules_left = mods,
-                    "bar:modules_center" => self.cfg.bar.modules_center = mods,
-                    _ => self.cfg.bar.modules_right = mods,
-                }
-            }
-            "bar:col.background" | "bar:col.text" | "bar:col.dim" | "bar:col.accent" | "bar:col.warning" => self
-                .ignored(format!(
-                    "{key}: colours follow Windows (accent colour, light / dark mode)"
-                )),
-            "launcher:max_results" => self.cfg.launcher.max_results = int!().clamp(3, 20) as usize,
-            "launcher:blur" => self.cfg.launcher.blur = boolean!(),
-            "launcher:entry" => match v.split_once(',') {
-                Some((name, cmd)) if !name.trim().is_empty() && !cmd.trim().is_empty() => self
-                    .cfg
-                    .launcher
-                    .entries
-                    .push((name.trim().to_string(), cmd.trim().to_string())),
-                _ => self.error(format!("{key}: expected 'Name, command', got '{v}'")),
+            "language" => match v.trim() {
+                "auto" => self.cfg.language = Language::Auto,
+                "en" => self.cfg.language = Language::English,
+                "fr" => self.cfg.language = Language::French,
+                other => self.error(format!("{key}: expected auto, en or fr, got '{other}'")),
             },
-            "wixen:drag_size" => {
-                let mut it = v
-                    .split(|c: char| c == ',' || c.is_whitespace())
-                    .filter(|s| !s.is_empty());
-                match (it.next().and_then(Dim::parse), it.next().and_then(Dim::parse)) {
-                    (Some(a), Some(b)) => self.cfg.drag_size = (a, b),
+            "follow_mouse_delay" => self.cfg.follow_mouse_delay_ms = int!(self, key, v).clamp(0, 5000) as u32,
+            "disable_windows_focus_tracking" => self.cfg.disable_windows_focus_tracking = boolean!(self, key, v),
+            "animate_system_close" => self.cfg.animate_system_close = boolean!(self, key, v),
+            "taskbar_per_workspace" => self.cfg.taskbar_per_workspace = boolean!(self, key, v),
+            "taskbar_where_window_open" => self.cfg.taskbar_where_window_open = boolean!(self, key, v),
+            "hide_taskbar" => self.cfg.hide_taskbar = boolean!(self, key, v),
+            "drag_size" => {
+                let mut sizes = words(v).map(Dim::parse);
+                match (sizes.next().flatten(), sizes.next().flatten()) {
+                    (Some(w), Some(h)) => self.cfg.drag_size = (w, h),
                     _ => self.error(format!("{key}: expected 'W H' in px or %, got '{v}'")),
                 }
             }
+            _ => return false,
+        }
+        true
+    }
+
+    /// `bar:...`: the top bar.
+    fn set_bar(&mut self, key: &str, name: &str, v: &str) -> bool {
+        match name {
+            "enabled" => self.cfg.bar.enabled = boolean!(self, key, v),
+            "animate" => self.cfg.bar.animate = boolean!(self, key, v),
+            "height" => self.cfg.bar.height = int!(self, key, v).clamp(16, 120),
+            "font" => self.cfg.bar.font = v.trim().to_string(),
+            "font_size" => match v.trim().parse::<f32>() {
+                Ok(size) if (6.0..=72.0).contains(&size) => self.cfg.bar.font_size = size,
+                _ => self.error(format!("{key}: expected a size between 6 and 72, got '{v}'")),
+            },
+            "time_format" => self.cfg.bar.time_format = v.trim().to_string(),
+            "date_format" => self.cfg.bar.date_format = v.trim().to_string(),
+            "modules_left" | "modules_center" | "modules_right" => {
+                let modules: Vec<String> = words(v).map(str::to_string).collect();
+                if let Some(bad) = modules.iter().find(|m| !BAR_MODULES.contains(&m.as_str())) {
+                    self.error(format!(
+                        "{key}: unknown module '{bad}' (available: {})",
+                        BAR_MODULES.join(", ")
+                    ));
+                    return true;
+                }
+                match name {
+                    "modules_left" => self.cfg.bar.modules_left = modules,
+                    "modules_center" => self.cfg.bar.modules_center = modules,
+                    _ => self.cfg.bar.modules_right = modules,
+                }
+            }
+            "col.background" | "col.text" | "col.dim" | "col.accent" | "col.warning" => {
+                self.colours_follow_windows(key)
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// `launcher:...`.
+    fn set_launcher(&mut self, key: &str, name: &str, v: &str) -> bool {
+        match name {
+            "max_results" => self.cfg.launcher.max_results = int!(self, key, v).clamp(3, 20) as usize,
+            "blur" => self.cfg.launcher.blur = boolean!(self, key, v),
+            "entry" => match v.split_once(',') {
+                Some((title, command)) if !title.trim().is_empty() && !command.trim().is_empty() => {
+                    let entry = (title.trim().to_string(), command.trim().to_string());
+                    self.cfg.launcher.entries.push(entry);
+                }
+                _ => self.error(format!("{key}: expected 'Name, command', got '{v}'")),
+            },
+            _ => return false,
+        }
+        true
+    }
+
+    /// Keywords outside any section: `exec`, `source`, window rules, binds...
+    fn set_keyword(&mut self, key: &str, v: &str) -> bool {
+        match key {
+            "bezier" => self.bezier(v),
+            "animation" => self.animation(v),
             "exec-once" => self.cfg.exec_once.push(v.to_string()),
             "exec" => self.cfg.exec.push(v.to_string()),
             "source" => self.source(v),
             "windowrule" | "windowrulev2" => self.rule(v),
-            "bindm" => {
-                let p: Vec<&str> = v.splitn(3, ',').map(str::trim).collect();
-                if p.len() < 3 {
-                    return self.error("bindm expects 'MODS, mouse:272, movewindow'");
-                }
-                match parse_mods(p[0]).and_then(|m| MouseBind::new(m, p[1], p[2])) {
-                    Ok(b) => self.cfg.mouse_binds.push(b),
-                    Err(e) => self.error(e),
-                }
+            "bindm" => self.mouse_bind(v),
+            "bindc" => self.click_bind(v),
+            k if k.starts_with("bind") => self.bind(k, v),
+            _ => return false,
+        }
+        true
+    }
+
+    /// `bindm = MODS, mouse:272, movewindow`: move or resize with the mouse.
+    fn mouse_bind(&mut self, v: &str) {
+        let parts: Vec<&str> = v.splitn(3, ',').map(str::trim).collect();
+        if parts.len() < 3 {
+            return self.error("bindm expects 'MODS, mouse:272, movewindow'");
+        }
+        match parse_mods(parts[0]).and_then(|mods| MouseBind::new(mods, parts[1], parts[2])) {
+            Ok(bind) => self.cfg.mouse_binds.push(bind),
+            Err(e) => self.error(e),
+        }
+    }
+
+    /// `bindc = MODS, mouse:272, dispatcher[, args]`: a click (no drag) with modifiers.
+    fn click_bind(&mut self, v: &str) {
+        let parts: Vec<&str> = v.splitn(4, ',').map(str::trim).collect();
+        if parts.len() < 3 {
+            return self.error("bindc expects 'MODS, mouse:272, dispatcher[, args]'");
+        }
+        let args = parts.get(3).copied().unwrap_or("");
+        match parse_mods(parts[0]).and_then(|mods| ClickBind::new(mods, parts[1], parts[2], args)) {
+            Ok(bind) => {
+                // A later bind on the same button replaces the earlier one.
+                self.cfg
+                    .click_binds
+                    .retain(|b| !(b.mods == bind.mods && b.button == bind.button));
+                self.cfg.click_binds.push(bind);
             }
-            "bindc" => {
-                let p: Vec<&str> = v.splitn(4, ',').map(str::trim).collect();
-                if p.len() < 3 {
-                    return self.error("bindc expects 'MODS, mouse:272, dispatcher[, args]'");
-                }
-                match parse_mods(p[0]).and_then(|m| ClickBind::new(m, p[1], p[2], p.get(3).copied().unwrap_or(""))) {
-                    Ok(b) => {
-                        // A later bind on the same button replaces the earlier one.
-                        self.cfg
-                            .click_binds
-                            .retain(|x| !(x.mods == b.mods && x.button == b.button));
-                        self.cfg.click_binds.push(b);
-                    }
-                    Err(e) => self.error(e),
-                }
-            }
-            "binds:drag_threshold" => self.cfg.drag_threshold = int!().clamp(0, 100) as i32,
-            k if k.starts_with("bind") && !k.contains(':') => self.bind(k, v),
-            "unbind" | "monitor" | "env" | "exec-shutdown" | "layerrule" | "workspace" | "permission" | "plugin"
-            | "submap" => self.ignored(format!("'{key}' is not supported on Windows")),
-            k if is_known_hyprland_option(k) => self.ignored(format!("option '{k}' is not supported on Windows")),
-            k if [
-                "general:",
-                "decoration:",
-                "animations:",
-                "dwindle:",
-                "wixen:",
-                "bar:",
-                "launcher:",
-            ]
-            .iter()
-            .any(|s| k.starts_with(s)) =>
-            {
-                self.error(format!("unknown option '{k}'"))
-            }
-            k => {
-                let top = k.split(':').next().unwrap_or("");
-                const HYPRLAND_SECTIONS: [&str; 21] = [
-                    "general",
-                    "decoration",
-                    "animations",
-                    "input",
-                    "gestures",
-                    "group",
-                    "misc",
-                    "binds",
-                    "xwayland",
-                    "opengl",
-                    "render",
-                    "cursor",
-                    "debug",
-                    "dwindle",
-                    "master",
-                    "ecosystem",
-                    "experimental",
-                    "device",
-                    "plugin",
-                    "wixen",
-                    "quirks",
-                ];
-                if HYPRLAND_SECTIONS.contains(&top) && k.contains(':') {
-                    self.ignored(format!("option '{k}' is not supported on Windows"));
-                } else {
-                    self.error(format!("unknown keyword '{k}'"));
-                }
-            }
+            Err(e) => self.error(e),
+        }
+    }
+
+    fn colours_follow_windows(&mut self, key: &str) {
+        self.ignored(format!(
+            "{key}: colours follow Windows (accent colour, light / dark mode)"
+        ));
+    }
+
+    /// A key no setter took: a valid Hyprland option that makes no sense on Windows is
+    /// ignored, anything else is an error.
+    fn unknown(&mut self, key: &str) {
+        const UNSUPPORTED_KEYWORDS: [&str; 9] = [
+            "unbind",
+            "monitor",
+            "env",
+            "exec-shutdown",
+            "layerrule",
+            "workspace",
+            "permission",
+            "plugin",
+            "submap",
+        ];
+        const OWN_SECTIONS: [&str; 7] = [
+            "general",
+            "decoration",
+            "animations",
+            "dwindle",
+            "wixen",
+            "bar",
+            "launcher",
+        ];
+        const HYPRLAND_SECTIONS: [&str; 21] = [
+            "general",
+            "decoration",
+            "animations",
+            "input",
+            "gestures",
+            "group",
+            "misc",
+            "binds",
+            "xwayland",
+            "opengl",
+            "render",
+            "cursor",
+            "debug",
+            "dwindle",
+            "master",
+            "ecosystem",
+            "experimental",
+            "device",
+            "plugin",
+            "wixen",
+            "quirks",
+        ];
+        let section = key.split_once(':').map(|(section, _)| section);
+        if UNSUPPORTED_KEYWORDS.contains(&key) {
+            self.ignored(format!("'{key}' is not supported on Windows"));
+        } else if is_known_hyprland_option(key) {
+            self.ignored(format!("option '{key}' is not supported on Windows"));
+        } else if section.is_some_and(|s| OWN_SECTIONS.contains(&s)) {
+            self.error(format!("unknown option '{key}'"));
+        } else if section.is_some_and(|s| HYPRLAND_SECTIONS.contains(&s)) {
+            self.ignored(format!("option '{key}' is not supported on Windows"));
+        } else {
+            self.error(format!("unknown keyword '{key}'"));
         }
     }
 

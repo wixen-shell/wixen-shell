@@ -89,7 +89,7 @@ struct Bar {
     state: BarState,
     target: Option<ID2D1HwndRenderTarget>,
     /// Clickable areas: (x0, x1, what).
-    hits: Vec<(f32, f32, Hit)>,
+    hits: Vec<HitZone>,
     hidden: bool,
     /// Window icons for this bar's render target (by executable path).
     icons: HashMap<String, Option<ID2D1Bitmap>>,
@@ -704,15 +704,19 @@ unsafe fn draw_items(
     h: f32,
     icons: &mut HashMap<String, Option<ID2D1Bitmap>>,
     alpha: f32,
-) -> Vec<(f32, f32, Hit)> {
+) -> Vec<HitZone> {
     let c = &sh.cfg;
     let mut hits = Vec::new();
     // Module being drawn: (name, start x).
     let mut module: Option<(&'static str, f32)> = None;
-    let close = |module: &mut Option<(&'static str, f32)>, x: f32, hits: &mut Vec<(f32, f32, Hit)>| {
+    let close = |module: &mut Option<(&'static str, f32)>, x: f32, hits: &mut Vec<HitZone>| {
         if let Some((name, x0)) = module.take() {
             // A little slack around small icons.
-            hits.push((x0 - 6.0, x + 6.0, Hit::Module(name)));
+            hits.push(HitZone {
+                left: x0 - 6.0,
+                right: x + 6.0,
+                hit: Hit::Module(name),
+            });
         }
     };
     let brush = |rgb: u32, a: f32| rt.CreateSolidColorBrush(&color(rgb, a), None).ok();
@@ -759,20 +763,15 @@ unsafe fn draw_items(
                             };
                             rt.FillEllipse(&e, &br);
                         }
-                        let br = D2D_RECT_F {
-                            left: bx,
-                            top: by,
-                            right: bx + s,
-                            bottom: by + s,
-                        };
+                        let br = gfx::rect(bx, by, bx + s, by + s);
                         rt.DrawBitmap(&b, Some(&br), alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
                     }
                 }
-                hits.push((
-                    x - WIN_ICON_GAP / 2.0,
-                    x + WIN_ICON + WIN_ICON_GAP / 2.0,
-                    Hit::Window(*id),
-                ));
+                hits.push(HitZone {
+                    left: x - WIN_ICON_GAP / 2.0,
+                    right: x + WIN_ICON + WIN_ICON_GAP / 2.0,
+                    hit: Hit::Window(*id),
+                });
                 x += WIN_ICON;
             }
             Item::Reveal(frac, inner) => {
@@ -780,15 +779,7 @@ unsafe fn draw_items(
                 let shown = full * frac;
                 if shown >= 0.5 {
                     use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED;
-                    rt.PushAxisAlignedClip(
-                        &D2D_RECT_F {
-                            left: x,
-                            top: 0.0,
-                            right: x + shown,
-                            bottom: h,
-                        },
-                        D2D1_ANTIALIAS_MODE_ALIASED,
-                    );
+                    rt.PushAxisAlignedClip(&gfx::rect(x, 0.0, x + shown, h), D2D1_ANTIALIAS_MODE_ALIASED);
                     // Anchored on the right (the chevron): the icons slide out from under it.
                     let sub = draw_items(rt, sh, inner, x + shown - full, h, icons, alpha * frac);
                     rt.PopAxisAlignedClip();
@@ -812,11 +803,11 @@ unsafe fn draw_items(
                 if let Some(b) = bmp {
                     rt.DrawBitmap(&b, Some(&r), alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
                 }
-                hits.push((
-                    x - TRAY_GAP / 2.0,
-                    x + s as f32 + TRAY_GAP / 2.0,
-                    Hit::Tray(key.clone()),
-                ));
+                hits.push(HitZone {
+                    left: x - TRAY_GAP / 2.0,
+                    right: x + s as f32 + TRAY_GAP / 2.0,
+                    hit: Hit::Tray(key.clone()),
+                });
                 x += s as f32;
             }
             Item::Mark(name) => {
@@ -878,12 +869,7 @@ unsafe fn draw_items(
                             let ph = DOT * (wdt / DOT).min(1.0);
                             let y = (h - ph) / 2.0;
                             let rr = D2D1_ROUNDED_RECT {
-                                rect: D2D_RECT_F {
-                                    left: x,
-                                    top: y,
-                                    right: x + wdt,
-                                    bottom: y + ph,
-                                },
+                                rect: gfx::rect(x, y, x + wdt, y + ph),
                                 radiusX: ph / 2.0,
                                 radiusY: ph / 2.0,
                             };
@@ -891,23 +877,18 @@ unsafe fn draw_items(
                         }
                     }
                     // Generous hit box around each pill.
-                    hits.push((
-                        x - PILL_GAP / 2.0,
-                        x + wdt + PILL_GAP / 2.0,
-                        Hit::Workspace(i as i32 + 1),
-                    ));
+                    hits.push(HitZone {
+                        left: x - PILL_GAP / 2.0,
+                        right: x + wdt + PILL_GAP / 2.0,
+                        hit: Hit::Workspace(i as i32 + 1),
+                    });
                     x += wdt + if i + 1 < n { pill_gap(wdt) } else { 0.0 };
                 }
             }
             Item::Meter(f) => {
                 let y = (h - METER_H) / 2.0;
                 let bg = D2D1_ROUNDED_RECT {
-                    rect: D2D_RECT_F {
-                        left: x,
-                        top: y,
-                        right: x + METER_W,
-                        bottom: y + METER_H,
-                    },
+                    rect: gfx::rect(x, y, x + METER_W, y + METER_H),
                     radiusX: METER_H / 2.0,
                     radiusY: METER_H / 2.0,
                 };
@@ -1053,6 +1034,13 @@ const TIMER_SOON: usize = 2;
 /// Animation frames (~60 per second) while a pill or the accordion moves.
 const TIMER_ANIM: usize = 3;
 
+/// A clickable span of a bar, in client x.
+struct HitZone {
+    left: f32,
+    right: f32,
+    hit: Hit,
+}
+
 fn hit_at(h: HWND, x: f32) -> Option<(usize, Hit)> {
     hit_span(h, x).map(|(m, hit, _)| (m, hit))
 }
@@ -1063,13 +1051,10 @@ fn hit_span(h: HWND, x: f32) -> Option<(usize, Hit, (i32, i32))> {
         b.borrow().get(&(h.0 as isize)).and_then(|bar| {
             bar.hits
                 .iter()
-                .find(|(x0, x1, _)| x >= *x0 && x <= *x1)
-                .map(|(x0, x1, hit)| {
-                    (
-                        bar.monitor,
-                        hit.clone(),
-                        (bar.rect.x + *x0 as i32, bar.rect.x + *x1 as i32),
-                    )
+                .find(|zone| x >= zone.left && x <= zone.right)
+                .map(|zone| {
+                    let span = (bar.rect.x + zone.left as i32, bar.rect.x + zone.right as i32);
+                    (bar.monitor, zone.hit.clone(), span)
                 })
         })
     })

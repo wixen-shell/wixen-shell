@@ -18,9 +18,7 @@ use std::time::Instant;
 
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
-};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_IGNORE, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, D2D1_BITMAP_PROPERTIES, D2D1_ROUNDED_RECT,
 };
@@ -973,16 +971,36 @@ fn present_time() -> Instant {
     crate::compositor::next_present()
 }
 
-/// Displayed card rects: (card, rect, opacity, eased progress, finished).
-fn shown_cards(st: &State, t: Instant) -> Vec<(Card, Rect, f32, f64, bool)> {
+/// A card as displayed at some instant of its animation.
+#[derive(Clone, Copy)]
+struct ShownCard {
+    card: Card,
+    rect: Rect,
+    opacity: f32,
+    /// Eased progress of its animation (0 to 1, may overshoot).
+    progress: f64,
+}
+
+/// Every card where it is at `t`.
+fn shown_cards(st: &State, t: Instant) -> Vec<ShownCard> {
     st.cards
         .iter()
-        .map(|c| match st.card_anim.get(&c.ws) {
-            Some(a) => {
-                let (r, al, e, done) = a.at(&st.style.spec, t);
-                (*c, r, al, e, done)
+        .map(|card| match st.card_anim.get(&card.ws) {
+            Some(anim) => {
+                let (rect, opacity, progress, _done) = anim.at(&st.style.spec, t);
+                ShownCard {
+                    card: *card,
+                    rect,
+                    opacity,
+                    progress,
+                }
             }
-            None => (*c, c.rect, 1.0, 1.0, true),
+            None => ShownCard {
+                card: *card,
+                rect: card.rect,
+                opacity: 1.0,
+                progress: 1.0,
+            },
         })
         .collect()
 }
@@ -999,17 +1017,22 @@ fn shown_window(st: &State, w: u64, t: Instant) -> Option<(Rect, f32)> {
 fn place_thumbs(st: &mut State, t: Instant) {
     let full = st.model.area;
     let cards = shown_cards(st, t);
-    let card = |ws: i32| cards.iter().find(|c| c.0.ws == ws).copied();
+    let card = |ws: i32| cards.iter().find(|shown| shown.card.ws == ws).copied();
     let closing_new = st.phase == Phase::Closing(NEW);
     let mut sets: Vec<(usize, Rect, Option<Rect>, u8)> = Vec::new();
     for (i, th) in st.thumbs.iter().enumerate() {
         let (r, a, src) = match th.key {
             Key::Wall(ws) => match card(ws) {
                 // The new-workspace card has no wallpaper until it is chosen.
-                Some((_, r, a, e, _)) if ws == NEW => {
-                    (r, if closing_new { a * e.clamp(0.0, 1.0) as f32 } else { 0.0 }, th.src)
+                Some(shown) if ws == NEW => {
+                    let opacity = if closing_new {
+                        shown.opacity * shown.progress.clamp(0.0, 1.0) as f32
+                    } else {
+                        0.0
+                    };
+                    (shown.rect, opacity, th.src)
                 }
-                Some((_, r, a, _, _)) => (r, a, th.src),
+                Some(shown) => (shown.rect, shown.opacity, th.src),
                 None => (Rect::default(), 0.0, th.src),
             },
             Key::Win(w) => {
@@ -1513,21 +1536,16 @@ fn ensure_target(st: &mut State) -> Option<ID2D1HwndRenderTarget> {
 }
 
 fn rf(r: Rect, full: Rect) -> D2D_RECT_F {
-    D2D_RECT_F {
-        left: (r.x - full.x) as f32,
-        top: (r.y - full.y) as f32,
-        right: (r.right() - full.x) as f32,
-        bottom: (r.bottom() - full.y) as f32,
-    }
+    gfx::rect(
+        (r.x - full.x) as f32,
+        (r.y - full.y) as f32,
+        (r.right() - full.x) as f32,
+        (r.bottom() - full.y) as f32,
+    )
 }
 
 fn grow(r: D2D_RECT_F, by: f32) -> D2D_RECT_F {
-    D2D_RECT_F {
-        left: r.left - by,
-        top: r.top - by,
-        right: r.right + by,
-        bottom: r.bottom + by,
-    }
+    gfx::rect(r.left - by, r.top - by, r.right + by, r.bottom + by)
 }
 
 fn paint(st: &mut State, t: Instant) {
@@ -1544,182 +1562,193 @@ fn paint(st: &mut State, t: Instant) {
     }
 }
 
+/// What every card is drawn with.
+struct Frame<'a> {
+    canvas: Canvas<'a>,
+    rt: &'a ID2D1RenderTarget,
+    gfx: &'a Gfx,
+    colors: &'a BarConfig,
+    /// Screen scaling (1.0 at 96 DPI).
+    scale: f32,
+    /// The monitor the overview covers.
+    area: Rect,
+    /// The captured desktop (wallpapers), if any.
+    desk: Option<(&'a ID2D1Bitmap, &'a Desk)>,
+}
+
 /// Returns false when the device was lost.
 unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Option<&ID2D1Bitmap>) -> bool {
-    let s = g.scale;
-    let c = &st.style.bar;
-    let full = st.model.area;
-    let p = Canvas::new(rt.clone(), &g.dw);
-    let (w, h) = (full.w as f32, full.h as f32);
+    let frame = Frame {
+        canvas: Canvas::new(rt.clone(), &g.dw),
+        rt,
+        gfx: g,
+        colors: &st.style.bar,
+        scale: g.scale,
+        area: st.model.area,
+        desk: desk.zip(st.desk.as_ref()),
+    };
+    let (w, h) = (frame.area.w as f32, frame.area.h as f32);
     let cards = shown_cards(st, t);
-    // Labels and hints fade in with the zoom out, and out with the zoom in.
+    // The card zooming in (or out) is drawn last, above the others.
     let top = match st.phase {
-        Phase::Closing(c) => c,
+        Phase::Closing(ws) => ws,
         Phase::Open => active_ws(st),
     };
-    let e = cards
+    // Labels and hints fade in with the zoom out, and out with the zoom in.
+    let top_progress = cards
         .iter()
-        .find(|x| x.0.ws == top)
-        .map(|x| x.3.clamp(0.0, 1.0) as f32)
+        .find(|shown| shown.card.ws == top)
+        .map(|shown| shown.progress.clamp(0.0, 1.0) as f32)
         .unwrap_or(1.0);
-    let ui = if st.phase == Phase::Open { e } else { 1.0 - e };
-    let active = active_ws(st);
+    let ui_opacity = if st.phase == Phase::Open {
+        top_progress
+    } else {
+        1.0 - top_progress
+    };
 
     rt.BeginDraw();
-    rt.Clear(Some(&D2D1_COLOR_F {
-        r: 0.0,
-        g: 0.0,
-        b: 0.0,
-        a: 0.0,
-    }));
-    p.fill(
-        D2D_RECT_F {
-            left: 0.0,
-            top: 0.0,
-            right: w,
-            bottom: h,
-        },
-        0.0,
-        c.background,
-        if st.style.blur { 0.55 } else { 0.97 },
-    );
+    rt.Clear(Some(&gfx::color(0, 0.0)));
+    let background = if st.style.blur { 0.55 } else { 0.97 };
+    frame
+        .canvas
+        .fill(gfx::rect(0.0, 0.0, w, h), 0.0, frame.colors.background, background);
 
-    // The card zooming in (or out) is drawn last, above the others.
-    let mut order: Vec<usize> = (0..cards.len()).filter(|i| cards[*i].0.ws != top).collect();
-    order.extend((0..cards.len()).filter(|i| cards[*i].0.ws == top));
-
-    let radius = 8.0 * s;
-    for i in order {
-        let (card, r, a, e, _) = cards[i];
-        let rr = rf(r, full);
-        let zooming = st.phase == Phase::Closing(card.ws);
-        // Square corners once it covers the screen (it then gives way to the real one).
-        let fill = ((full.w - r.w) as f32 / (full.w as f32 * 0.3)).clamp(0.0, 1.0);
-        let cr = radius * fill;
-        // Soft shadow (only its edge shows around the miniature).
-        if !zooming {
-            for k in 1..=4 {
-                p.fill(
-                    grow(rr, k as f32 * 3.0 * s),
-                    cr + k as f32 * 3.0 * s,
-                    0x000000,
-                    0.07 * a * fill,
-                );
-            }
-        }
-        let la = a * if zooming { ui } else { 1.0 };
-        // Wallpaper opacity: the new-workspace card gets one only when it is chosen.
-        let wall = if card.ws == NEW {
-            if zooming {
-                a * e.clamp(0.0, 1.0) as f32
-            } else {
-                0.0
-            }
-        } else {
-            a
-        };
-        if card.ws == NEW {
-            // "New workspace": an empty frame with a plus.
-            p.fill(rr, radius, c.text, 0.05 * a);
-            p.stroke(grow(rr, -0.5 * s), radius, 1.5 * s, c.text, 0.22 * a);
-            if let Some((l, m)) = p.layout("\u{E710}", &g.glyph, r.w as f32) {
-                p.draw_text(
-                    &l,
-                    (
-                        (rr.left + (rr.right - rr.left - m.width) / 2.0).round(),
-                        (rr.top + (rr.bottom - rr.top - m.height) / 2.0).round(),
-                    ),
-                    c.dim,
-                    la,
-                );
-            }
-        } else if desk.is_none() {
-            p.fill(rr, radius, 0x000000, 0.5 * a);
-        }
-        if let (Some(bmp), Some(d)) = (desk, st.desk.as_ref()) {
-            if wall > 0.0 {
-                // The monitor's part of the captured desktop, scaled into the card.
-                if let Ok(brush) = rt.CreateBitmapBrush(bmp, None, None) {
-                    let (sx, sy) = (
-                        (rr.right - rr.left) / full.w as f32,
-                        (rr.bottom - rr.top) / full.h as f32,
-                    );
-                    let (ox, oy) = ((full.x - d.rect.x) as f32, (full.y - d.rect.y) as f32);
-                    brush.SetTransform(&windows_numerics::Matrix3x2 {
-                        M11: sx,
-                        M12: 0.0,
-                        M21: 0.0,
-                        M22: sy,
-                        M31: rr.left - ox * sx,
-                        M32: rr.top - oy * sy,
-                    });
-                    brush.SetOpacity(wall);
-                    rt.FillRoundedRectangle(
-                        &D2D1_ROUNDED_RECT {
-                            rect: rr,
-                            radiusX: cr,
-                            radiusY: cr,
-                        },
-                        &brush,
-                    );
-                }
-            }
-        }
-        // Rings: the selected card (keyboard, hover, drop target), and the shown workspace.
-        if st.phase == Phase::Open {
-            if i == st.sel {
-                p.stroke(grow(rr, 5.0 * s), radius + 4.0 * s, 3.0 * s, c.accent, a);
-            } else if card.ws == active {
-                p.stroke(grow(rr, 4.0 * s), radius + 3.0 * s, 1.5 * s, c.accent, 0.55 * a);
-            }
-        }
-        // Label below: "Workspace N · n windows".
-        let t = tr();
-        let (title, sub) = if card.ws == NEW {
-            (t.new_workspace_short.to_string(), String::new())
-        } else {
-            let n = st
-                .model
-                .workspaces
-                .iter()
-                .find(|x| x.id == card.ws)
-                .map(|x| x.windows.len())
-                .unwrap_or(0);
-            let sub = match n {
-                0 => t.empty.to_string(),
-                n => (t.windows_count)(n),
-            };
-            ((t.workspace_n)(i + 1), sub)
-        };
-        let ly = rr.bottom + 12.0 * s;
-        let max_w = (rr.right - rr.left).max(40.0 * s);
-        let tl = p.layout(&title, &g.label, max_w);
-        let sl = (!sub.is_empty())
-            .then(|| p.layout(&format!("  ·  {sub}"), &g.sub, max_w))
-            .flatten();
-        let tw = tl.as_ref().map(|x| x.1.width).unwrap_or(0.0) + sl.as_ref().map(|x| x.1.width).unwrap_or(0.0);
-        let mut x = rr.left + ((rr.right - rr.left) - tw) / 2.0;
-        if let Some((l, m)) = &tl {
-            let col = if card.ws == active { c.accent } else { c.text };
-            p.draw_text(l, (x.round(), ly.round()), col, la);
-            x += m.width;
-            if let Some((sl, sm)) = &sl {
-                p.draw_text(sl, (x.round(), (ly + (m.height - sm.height) / 2.0).round()), c.dim, la);
-            }
-        }
+    let mut order: Vec<usize> = (0..cards.len()).filter(|i| cards[*i].card.ws != top).collect();
+    order.extend((0..cards.len()).filter(|i| cards[*i].card.ws == top));
+    for index in order {
+        draw_card(st, &frame, index, &cards[index], ui_opacity);
     }
 
     // Hints at the bottom.
-    let hint = tr().overview_help;
-    if let Some((l, m)) = p.layout(hint, &g.sub, w - 40.0 * s) {
-        p.draw_text(
-            &l,
-            (((w - m.width) / 2.0).round(), (h - 26.0 * s - m.height).round()),
-            c.dim,
-            ui,
-        );
+    let s = frame.scale;
+    if let Some((layout, m)) = frame.canvas.layout(tr().overview_help, &g.sub, w - 40.0 * s) {
+        let at = (((w - m.width) / 2.0).round(), (h - 26.0 * s - m.height).round());
+        frame.canvas.draw_text(&layout, at, frame.colors.dim, ui_opacity);
     }
     rt.EndDraw(None, None).is_ok()
+}
+
+/// One workspace card: shadow, wallpaper (or the "new workspace" frame), rings and label.
+/// The window miniatures are DWM thumbnails placed above it.
+unsafe fn draw_card(st: &State, frame: &Frame, index: usize, shown: &ShownCard, ui_opacity: f32) {
+    let (p, c, s, area) = (&frame.canvas, frame.colors, frame.scale, frame.area);
+    let (card, alpha) = (shown.card, shown.opacity);
+    let rect = rf(shown.rect, area);
+    let radius = 8.0 * s;
+    let zooming = st.phase == Phase::Closing(card.ws);
+    // Square corners once it covers the screen (it then gives way to the real one).
+    let roundness = ((area.w - shown.rect.w) as f32 / (area.w as f32 * 0.3)).clamp(0.0, 1.0);
+    let corner = radius * roundness;
+    // Soft shadow (only its edge shows around the miniature).
+    if !zooming {
+        for k in 1..=4 {
+            let spread = k as f32 * 3.0 * s;
+            p.fill(grow(rect, spread), corner + spread, 0x000000, 0.07 * alpha * roundness);
+        }
+    }
+    let label_alpha = alpha * if zooming { ui_opacity } else { 1.0 };
+    // Wallpaper opacity: the new-workspace card gets one only when it is chosen.
+    let wallpaper = match (card.ws == NEW, zooming) {
+        (false, _) => alpha,
+        (true, true) => alpha * shown.progress.clamp(0.0, 1.0) as f32,
+        (true, false) => 0.0,
+    };
+    if card.ws == NEW {
+        // "New workspace": an empty frame with a plus.
+        p.fill(rect, radius, c.text, 0.05 * alpha);
+        p.stroke(grow(rect, -0.5 * s), radius, 1.5 * s, c.text, 0.22 * alpha);
+        if let Some((layout, m)) = p.layout("\u{E710}", &frame.gfx.glyph, shown.rect.w as f32) {
+            let at = (
+                (rect.left + (rect.right - rect.left - m.width) / 2.0).round(),
+                (rect.top + (rect.bottom - rect.top - m.height) / 2.0).round(),
+            );
+            p.draw_text(&layout, at, c.dim, label_alpha);
+        }
+    } else if frame.desk.is_none() {
+        p.fill(rect, radius, 0x000000, 0.5 * alpha);
+    }
+    if wallpaper > 0.0 {
+        draw_wallpaper(frame, rect, corner, wallpaper);
+    }
+    // Rings: the selected card (keyboard, hover, drop target), and the shown workspace.
+    if st.phase == Phase::Open {
+        if index == st.sel {
+            p.stroke(grow(rect, 5.0 * s), radius + 4.0 * s, 3.0 * s, c.accent, alpha);
+        } else if card.ws == active_ws(st) {
+            p.stroke(grow(rect, 4.0 * s), radius + 3.0 * s, 1.5 * s, c.accent, 0.55 * alpha);
+        }
+    }
+    draw_card_label(st, frame, index, card, rect, label_alpha);
+}
+
+/// The monitor's part of the captured desktop, scaled into the card at `rect`.
+unsafe fn draw_wallpaper(frame: &Frame, rect: D2D_RECT_F, corner: f32, opacity: f32) {
+    let Some((bitmap, desk)) = frame.desk else { return };
+    let Ok(brush) = frame.rt.CreateBitmapBrush(bitmap, None, None) else {
+        return;
+    };
+    let area = frame.area;
+    let scale_x = (rect.right - rect.left) / area.w as f32;
+    let scale_y = (rect.bottom - rect.top) / area.h as f32;
+    // The desktop bitmap covers every monitor: offset of this one in it.
+    let (offset_x, offset_y) = ((area.x - desk.rect.x) as f32, (area.y - desk.rect.y) as f32);
+    brush.SetTransform(&windows_numerics::Matrix3x2 {
+        M11: scale_x,
+        M12: 0.0,
+        M21: 0.0,
+        M22: scale_y,
+        M31: rect.left - offset_x * scale_x,
+        M32: rect.top - offset_y * scale_y,
+    });
+    brush.SetOpacity(opacity);
+    let rounded = D2D1_ROUNDED_RECT {
+        rect,
+        radiusX: corner,
+        radiusY: corner,
+    };
+    frame.rt.FillRoundedRectangle(&rounded, &brush);
+}
+
+/// Below the card: "Workspace N · n windows" (or "New workspace").
+fn draw_card_label(st: &State, frame: &Frame, index: usize, card: Card, rect: D2D_RECT_F, alpha: f32) {
+    let (p, g, c, s) = (&frame.canvas, frame.gfx, frame.colors, frame.scale);
+    let t = tr();
+    let (title, detail) = if card.ws == NEW {
+        (t.new_workspace_short.to_string(), String::new())
+    } else {
+        let windows = st
+            .model
+            .workspaces
+            .iter()
+            .find(|ws| ws.id == card.ws)
+            .map(|ws| ws.windows.len())
+            .unwrap_or(0);
+        let detail = match windows {
+            0 => t.empty.to_string(),
+            n => (t.windows_count)(n),
+        };
+        ((t.workspace_n)(index + 1), detail)
+    };
+    let top = rect.bottom + 12.0 * s;
+    let max_w = (rect.right - rect.left).max(40.0 * s);
+    let Some((title_layout, title_m)) = p.layout(&title, &g.label, max_w) else {
+        return;
+    };
+    let detail_text = format!("  ·  {detail}");
+    let detail = (!detail.is_empty())
+        .then(|| p.layout(&detail_text, &g.sub, max_w))
+        .flatten();
+    let total_w = title_m.width + detail.as_ref().map_or(0.0, |(_, m)| m.width);
+    let x = rect.left + ((rect.right - rect.left) - total_w) / 2.0;
+    let title_color = if card.ws == active_ws(st) { c.accent } else { c.text };
+    p.draw_text(&title_layout, (x.round(), top.round()), title_color, alpha);
+    if let Some((layout, m)) = &detail {
+        let at = (
+            (x + title_m.width).round(),
+            (top + (title_m.height - m.height) / 2.0).round(),
+        );
+        p.draw_text(layout, at, c.dim, alpha);
+    }
 }
 
 #[cfg(test)]

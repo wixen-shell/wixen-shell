@@ -5,17 +5,32 @@ use super::*;
 /// Tiled windows that stayed larger than their slot after an animation.
 #[derive(Default)]
 pub(super) struct MinSizeChecks {
-    /// (window, frame seen, when to confirm). Still that size then, it is its minimum.
-    pub(super) pending: Vec<(Win, Rect, Instant)>,
+    pub(super) pending: Vec<MinSizeCheck>,
     pub(super) timer: usize,
+}
+
+/// A tiled window larger than its slot: still that size at `confirm_at`, it is its minimum.
+#[derive(Clone, Copy)]
+pub(super) struct MinSizeCheck {
+    window: Win,
+    /// Its frame when it was seen too large.
+    frame: Rect,
+    confirm_at: Instant,
 }
 
 /// Taskbar buttons to give back once their window is back on its monitor.
 #[derive(Default)]
 pub(super) struct TaskbarTabs {
-    pub(super) pending: Vec<(Win, Instant)>,
+    pub(super) pending: Vec<HiddenTab>,
     pub(super) timer: usize,
 }
+
+/// The hidden taskbar button of `window`, waiting since `since`.
+pub(super) struct HiddenTab {
+    pub(super) window: Win,
+    pub(super) since: Instant,
+}
+
 impl App {
     pub(super) fn shutdown(&mut self) {
         // (In classic Windows mode the session was saved on entering it.)
@@ -166,15 +181,19 @@ impl App {
             .map(|(id, _)| *id)
             .collect();
         for id in ids {
-            let w = Win::from_id(id);
-            let Some(t) = self.wm.last_rect(id) else { continue };
-            if fullscreen.contains(&id) || self.drag.is_some_and(|d| d.win == w) || !w.exists() {
+            let window = Win::from_id(id);
+            let Some(slot) = self.wm.last_rect(id) else { continue };
+            if fullscreen.contains(&id) || self.drag.is_some_and(|d| d.win == window) || !window.exists() {
                 continue;
             }
-            let f = w.frame_rect();
-            if f.w > t.w + SLACK || f.h > t.h + SLACK {
-                self.min_sizes.pending.retain(|c| c.0 != w);
-                self.min_sizes.pending.push((w, f, confirm));
+            let frame = window.frame_rect();
+            if frame.w > slot.w + SLACK || frame.h > slot.h + SLACK {
+                self.min_sizes.pending.retain(|check| check.window != window);
+                self.min_sizes.pending.push(MinSizeCheck {
+                    window,
+                    frame,
+                    confirm_at: confirm,
+                });
             }
         }
         unsafe {
@@ -191,29 +210,37 @@ impl App {
         }
         const SLACK: i32 = 2;
         let now = Instant::now();
-        let due: Vec<(Win, Rect, Instant)> = self.min_sizes.pending.iter().filter(|c| c.2 <= now).copied().collect();
-        self.min_sizes.pending.retain(|c| c.2 > now);
+        let (due, later): (Vec<MinSizeCheck>, Vec<MinSizeCheck>) =
+            self.min_sizes.pending.iter().partition(|check| check.confirm_at <= now);
+        self.min_sizes.pending = later;
         let mut changed = false;
-        for (w, seen, _) in due {
-            let id = w.id();
+        for check in due {
+            let window = check.window;
+            let id = window.id();
             // Not while anything moves; a hung application has not refused anything.
             if self.anim.active()
                 || self.drag.is_some()
-                || !w.exists()
-                || unsafe { IsHungAppWindow(w.hwnd()) }.as_bool()
+                || !window.exists()
+                || unsafe { IsHungAppWindow(window.hwnd()) }.as_bool()
             {
                 continue;
             }
-            let (Some(t), f) = (self.wm.last_rect(id), w.frame_rect()) else {
+            let (Some(slot), frame) = (self.wm.last_rect(id), window.frame_rect()) else {
                 continue;
             };
-            if f != seen {
+            if frame != check.frame {
                 continue;
             }
-            let mw = if f.w > t.w + SLACK { f.w } else { 0 };
-            let mh = if f.h > t.h + SLACK { f.h } else { 0 };
-            if (mw > 0 || mh > 0) && self.wm.note_min_size(id, mw, mh) {
-                debug!("min size {:?} '{}': {mw}x{mh} (slot {}x{})", w, w.title(), t.w, t.h);
+            let min_w = if frame.w > slot.w + SLACK { frame.w } else { 0 };
+            let min_h = if frame.h > slot.h + SLACK { frame.h } else { 0 };
+            if (min_w > 0 || min_h > 0) && self.wm.note_min_size(id, min_w, min_h) {
+                debug!(
+                    "min size {:?} '{}': {min_w}x{min_h} (slot {}x{})",
+                    window,
+                    window.title(),
+                    slot.w,
+                    slot.h
+                );
                 changed = true;
             }
         }
@@ -234,19 +261,21 @@ impl App {
         if self.tabs.pending.is_empty() {
             return;
         }
-        let mons: Vec<Rect> = self.mons.iter().map(|m| m.rect).collect();
-        let anim = self.anim.active();
-        self.tabs.pending.retain(|(w, since)| {
-            if !w.exists() {
-                recovery::tab_shown(*w);
+        let monitors: Vec<Rect> = self.mons.iter().map(|m| m.rect).collect();
+        let animating = self.anim.active();
+        self.tabs.pending.retain(|tab| {
+            let window = tab.window;
+            if !window.exists() {
+                recovery::tab_shown(window);
                 return false;
             }
-            let r = w.window_rect();
-            let on_screen = mons.iter().any(|m| m.contains(r.center().0, r.center().1));
-            let waited = since.elapsed();
-            if (on_screen && !anim && waited >= Duration::from_millis(60)) || waited >= Duration::from_secs(3) {
-                taskbar::show_tab(*w);
-                recovery::tab_shown(*w);
+            let (cx, cy) = window.window_rect().center();
+            let on_screen = monitors.iter().any(|m| m.contains(cx, cy));
+            let waited = tab.since.elapsed();
+            let settled = on_screen && !animating && waited >= Duration::from_millis(60);
+            if settled || waited >= Duration::from_secs(3) {
+                taskbar::show_tab(window);
+                recovery::tab_shown(window);
                 return false;
             }
             true

@@ -73,6 +73,14 @@ pub enum AddPlace {
     },
 }
 
+/// A workspace change on a monitor, to animate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slide {
+    pub monitor: usize,
+    /// +1: moved forward in the monitor's channel, -1: backward, 0: no slide.
+    pub direction: i32,
+}
+
 /// What the platform must do after an event or dispatcher.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Effects {
@@ -82,23 +90,23 @@ pub struct Effects {
     pub exec: Vec<String>,
     pub exit: bool,
     pub reload: bool,
-    /// Workspace changes to animate: (monitor, +1 = moved forward in the channel, -1 = backward).
-    pub slides: Vec<(usize, i32)>,
+    /// Workspace changes to animate.
+    pub slides: Vec<Slide>,
 }
 
 impl Effects {
-    pub fn merge(&mut self, o: Effects) {
-        self.slides.extend(o.slides);
-        self.relayout |= o.relayout;
-        if o.focus.is_some() {
-            self.focus = o.focus;
+    pub fn merge(&mut self, other: Effects) {
+        self.slides.extend(other.slides);
+        self.relayout |= other.relayout;
+        if other.focus.is_some() {
+            self.focus = other.focus;
         }
-        if o.close.is_some() {
-            self.close = o.close;
+        if other.close.is_some() {
+            self.close = other.close;
         }
-        self.exec.extend(o.exec);
-        self.exit |= o.exit;
-        self.reload |= o.reload;
+        self.exec.extend(other.exec);
+        self.exit |= other.exit;
+        self.reload |= other.reload;
     }
 }
 
@@ -133,19 +141,29 @@ enum Resolved {
     Stay,
 }
 
-impl Wm {
-    /// `monitors`: (work area, full rect) per monitor.
-    pub fn new(monitors: &[(Rect, Rect)], gaps: Gaps) -> Self {
-        let keyed: Vec<(String, Rect, Rect)> = monitors
-            .iter()
-            .enumerate()
-            .map(|(i, (w, f))| (format!("m{i}"), *w, *f))
-            .collect();
-        Self::new_keyed(&keyed, gaps)
-    }
+/// A monitor as the platform sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MonitorArea {
+    /// Stable identity (device path): a monitor plugged in again gets its workspaces back.
+    pub key: String,
+    /// Work area (without the taskbar and the bars).
+    pub work: Rect,
+    /// Whole monitor.
+    pub full: Rect,
+}
 
-    /// `monitors`: (stable key, work area, full rect) per monitor.
-    pub fn new_keyed(monitors: &[(String, Rect, Rect)], gaps: Gaps) -> Self {
+impl MonitorArea {
+    pub fn new(key: impl Into<String>, work: Rect, full: Rect) -> Self {
+        MonitorArea {
+            key: key.into(),
+            work,
+            full,
+        }
+    }
+}
+
+impl Wm {
+    pub fn new(monitors: &[MonitorArea], gaps: Gaps) -> Self {
         let mut wm = Wm {
             monitors: Vec::new(),
             workspaces: BTreeMap::new(),
@@ -163,13 +181,13 @@ impl Wm {
             lift: None,
             next_ws: 1,
         };
-        for (i, (key, work, full)) in monitors.iter().enumerate() {
+        for (i, monitor) in monitors.iter().enumerate() {
             wm.monitors.push(MonitorState {
-                work: *work,
-                full: *full,
+                work: monitor.work,
+                full: monitor.full,
                 active_ws: 0,
                 channel: Vec::new(),
-                key: key.clone(),
+                key: monitor.key.clone(),
             });
             let id = wm.create_ws(i);
             wm.monitors[i].active_ws = id;
@@ -225,10 +243,10 @@ impl Wm {
         }
     }
 
-    /// The monitors changed (hotplug, resolution, DPI, taskbar). `new`: (key, work, full);
-    /// `primary`: index in `new` that takes the workspaces of removed monitors. Workspaces go
-    /// back to their home monitor when it returns (Hyprland behaviour).
-    pub fn set_monitors(&mut self, new: &[(String, Rect, Rect)], primary: usize) -> Effects {
+    /// The monitors changed (hotplug, resolution, DPI, taskbar). `primary`: index in `new` that
+    /// takes the workspaces of removed monitors. Workspaces go back to their home monitor when it
+    /// returns (Hyprland behaviour).
+    pub fn set_monitors(&mut self, new: &[MonitorArea], primary: usize) -> Effects {
         if new.is_empty() {
             return Effects::default();
         }
@@ -237,12 +255,12 @@ impl Wm {
         let old_focused_key = old.get(self.focused_monitor).map(|m| m.key.clone());
         self.monitors = new
             .iter()
-            .map(|(k, w, f)| MonitorState {
-                work: *w,
-                full: *f,
+            .map(|monitor| MonitorState {
+                work: monitor.work,
+                full: monitor.full,
                 active_ws: 0,
                 channel: Vec::new(),
-                key: k.clone(),
+                key: monitor.key.clone(),
             })
             .collect();
         let mut orphans = Vec::new();
@@ -358,14 +376,14 @@ impl Wm {
         self.last_rects.get(&w).copied()
     }
 
-    /// `w` refused to be smaller than (w, h) (its real frame stayed larger than asked).
-    /// Returns true if that is new: the layout must be recomputed.
-    pub fn note_min_size(&mut self, w: WinId, mw: i32, mh: i32) -> bool {
+    /// `w` refused to be smaller than `min_w` x `min_h` (its real frame stayed larger than asked;
+    /// 0 = no minimum that way). Returns true if that is new: the layout must be recomputed.
+    pub fn note_min_size(&mut self, w: WinId, min_w: i32, min_h: i32) -> bool {
         if !self.windows.contains_key(&w) {
             return false;
         }
         let cur = self.min_sizes.entry(w).or_insert((0, 0));
-        let new = (cur.0.max(mw), cur.1.max(mh));
+        let new = (cur.0.max(min_w), cur.1.max(min_h));
         let changed = new != *cur;
         *cur = new;
         changed
@@ -577,7 +595,7 @@ impl Wm {
     }
 
     /// Show `ws` on its monitor (records the slide direction). Returns true if anything changed.
-    fn activate(&mut self, ws: WsId, slides: &mut Vec<(usize, i32)>) -> bool {
+    fn activate(&mut self, ws: WsId, slides: &mut Vec<Slide>) -> bool {
         let Some(m) = self.workspaces.get(&ws).map(|x| x.monitor) else {
             return false;
         };
@@ -587,7 +605,10 @@ impl Wm {
         }
         let ch = &self.monitors[m].channel;
         let pos = |id| ch.iter().position(|x| *x == id).unwrap_or(0) as i32;
-        slides.push((m, (pos(ws) - pos(old)).signum()));
+        slides.push(Slide {
+            monitor: m,
+            direction: (pos(ws) - pos(old)).signum(),
+        });
         self.monitors[m].active_ws = ws;
         self.prev_ws = Some(old);
         // Pinned windows of this monitor come along to the workspace now shown.
@@ -839,10 +860,11 @@ impl Wm {
         fx
     }
 
-    pub fn dispatch(&mut self, a: &Action) -> Effects {
+    /// Carry out a dispatcher (`workspace 2`, `movefocus l`...) on the focused window / monitor.
+    pub fn dispatch(&mut self, action: &Action) -> Effects {
         let focused = self.focused.filter(|f| self.windows.contains_key(f));
         let mut fx = Effects::default();
-        match a {
+        match action {
             Action::Exec(cmd) => fx.exec.push(cmd.clone()),
             Action::KillActive => fx.close = focused,
             Action::Exit => fx.exit = true,
@@ -1272,7 +1294,10 @@ mod tests {
     fn two_monitors() -> Wm {
         let a = Rect::new(0, 0, 1920, 1080);
         let b = Rect::new(1920, 0, 1920, 1080);
-        Wm::new(&[(a, a), (b, b)], Gaps { inner: 0, outer: 0 })
+        Wm::new(
+            &[MonitorArea::new("m0", a, a), MonitorArea::new("m1", b, b)],
+            Gaps { inner: 0, outer: 0 },
+        )
     }
 
     fn vis(p: &[(WinId, Placement)], w: WinId) -> Option<Rect> {
@@ -1485,8 +1510,8 @@ mod tests {
     fn monitor_unplug_and_replug() {
         let a = Rect::new(0, 0, 1920, 1080);
         let b = Rect::new(1920, 0, 1920, 1080);
-        let both = vec![("A".to_string(), a, a), ("B".to_string(), b, b)];
-        let mut wm = Wm::new_keyed(&both, Gaps { inner: 0, outer: 0 });
+        let both = vec![MonitorArea::new("A", a, a), MonitorArea::new("B", b, b)];
+        let mut wm = Wm::new(&both, Gaps { inner: 0, outer: 0 });
         wm.add_window(1, false, Rect::new(10, 10, 10, 10), AddPlace::ByRect);
         wm.add_window(2, false, Rect::new(2000, 10, 10, 10), AddPlace::ByRect);
         wm.add_window(3, true, Rect::new(2100, 100, 400, 300), AddPlace::ByRect);
@@ -1515,24 +1540,15 @@ mod tests {
         assert_eq!(wm.monitors[0].channel.len(), 1);
         // Resolution change of A: same workspace, new geometry.
         let a2 = Rect::new(0, 0, 2560, 1440);
-        let moved = vec![
-            ("A".to_string(), a2, a2),
-            (
-                "B".to_string(),
-                Rect::new(2560, 0, 1920, 1080),
-                Rect::new(2560, 0, 1920, 1080),
-            ),
-        ];
+        let b2 = Rect::new(2560, 0, 1920, 1080);
+        let moved = vec![MonitorArea::new("A", a2, a2), MonitorArea::new("B", b2, b2)];
         wm.set_monitors(&moved, 0);
         let p = wm.placements();
         assert_eq!(vis(&p, 1), Some(a2));
         // A brand-new monitor gets a fresh empty workspace.
         let mut three = moved.clone();
-        three.push((
-            "C".to_string(),
-            Rect::new(4480, 0, 800, 600),
-            Rect::new(4480, 0, 800, 600),
-        ));
+        let c = Rect::new(4480, 0, 800, 600);
+        three.push(MonitorArea::new("C", c, c));
         wm.set_monitors(&three, 0);
         assert_eq!(wm.monitors[2].channel.len(), 1);
         assert!(wm.is_ws_empty(wm.monitors[2].active_ws));
@@ -1604,7 +1620,13 @@ mod tests {
         wm.on_focus(1);
         let fx = d(&mut wm, "workspace", "m+1");
         assert_eq!(pos(&wm), Some((2, 2)));
-        assert_eq!(fx.slides, vec![(0, 1)]);
+        assert_eq!(
+            fx.slides,
+            vec![Slide {
+                monitor: 0,
+                direction: 1
+            }]
+        );
         // #2 is empty: next stays.
         d(&mut wm, "workspace", "m+1");
         assert_eq!(pos(&wm), Some((2, 2)));
@@ -1620,7 +1642,13 @@ mod tests {
         assert_eq!(pos(&wm), Some((2, 3)));
         wm.remove_window(2);
         let fx = d(&mut wm, "workspace", "m-1");
-        assert_eq!(fx.slides, vec![(0, -1)]);
+        assert_eq!(
+            fx.slides,
+            vec![Slide {
+                monitor: 0,
+                direction: -1
+            }]
+        );
         assert_eq!(pos(&wm), Some((1, 2)));
         d(&mut wm, "workspace", "m+1");
         assert_eq!(wm.windows[&3].ws, wm.current_ws());

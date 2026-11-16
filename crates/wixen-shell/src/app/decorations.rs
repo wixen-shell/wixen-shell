@@ -9,72 +9,87 @@ pub(super) struct Borders {
     pub(super) focus: Option<Win>,
     /// Current DWM border colour of each window.
     pub(super) colors: HashMap<Win, u32>,
-    /// Running fades: (window, from colour, to colour, start).
-    pub(super) fades: Vec<(Win, u32, u32, Instant)>,
+    pub(super) fades: Vec<BorderFade>,
 }
+
+/// A border changing colour (`animation = border`).
+pub(super) struct BorderFade {
+    window: Win,
+    from: u32,
+    to: u32,
+    start: Instant,
+}
+
+/// The colour between `from` and `to` (0xRRGGBB) at `progress` (0 to 1).
+fn blend(from: u32, to: u32, progress: f64) -> u32 {
+    let channel = |shift: u32| {
+        let (a, b) = (((from >> shift) & 0xFF) as f64, ((to >> shift) & 0xFF) as f64);
+        ((a + (b - a) * progress).round() as u32) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
 impl App {
     pub(super) fn border_color_for(&self, active: bool) -> BorderColor {
         if !self.cfg.border {
             return BorderColor::Hidden;
         }
-        match if active {
+        let configured = if active {
             self.cfg.active_border
         } else {
             self.cfg.inactive_border
-        } {
-            Some(c) => BorderColor::Rgb(c),
+        };
+        match configured {
+            Some(rgb) => BorderColor::Rgb(rgb),
             None => BorderColor::Default,
         }
     }
 
-    /// Fade the border of `w` towards its active/inactive colour (`animation = border`).
-    pub(super) fn fade_border(&mut self, w: Win, active: bool) {
+    /// Fade the border of `window` towards its active/inactive colour (`animation = border`).
+    pub(super) fn fade_border(&mut self, window: Win, active: bool) {
         let target = self.border_color_for(active);
+        self.borders.fades.retain(|fade| fade.window != window);
         let (BorderColor::Rgb(to), true) = (&target, self.cfg.border_anim.enabled) else {
-            self.borders.fades.retain(|f| f.0 != w);
-            self.borders.colors.remove(&w);
-            win::set_border_color(w, target);
+            self.borders.colors.remove(&window);
+            win::set_border_color(window, target);
             return;
         };
         let to = *to;
         let from = self
             .borders
             .colors
-            .get(&w)
+            .get(&window)
             .copied()
             .or(self.cfg.inactive_border)
             .unwrap_or(to);
-        self.borders.fades.retain(|f| f.0 != w);
         if from != to {
-            self.borders.fades.push((w, from, to, Instant::now()));
+            self.borders.fades.push(BorderFade {
+                window,
+                from,
+                to,
+                start: Instant::now(),
+            });
         }
     }
 
+    /// Advance the running border fades (one animation frame).
     pub(super) fn tick_border_fades(&mut self) {
-        if self.borders.fades.is_empty() {
-            return;
-        }
         let spec = self.cfg.border_anim;
-        let mut done_all = Vec::new();
-        for (i, (w, from, to, t0)) in self.borders.fades.iter().enumerate() {
-            let (e, done) = spec.progress(t0.elapsed().as_secs_f64() * 1000.0);
-            let e = e.clamp(0.0, 1.0);
-            let ch = |s: u32| {
-                let (a, b) = ((from >> s) & 0xFF, (to >> s) & 0xFF);
-                ((a as f64 + (b as f64 - a as f64) * e).round() as u32) << s
+        let colors = &mut self.borders.colors;
+        self.borders.fades.retain(|fade| {
+            let (progress, done) = spec.progress(fade.start.elapsed().as_secs_f64() * 1000.0);
+            let color = if done {
+                fade.to
+            } else {
+                blend(fade.from, fade.to, progress.clamp(0.0, 1.0))
             };
-            let c = if done { *to } else { ch(16) | ch(8) | ch(0) };
-            if w.exists() {
-                win::set_border_color(*w, BorderColor::Rgb(c));
+            let exists = fade.window.exists();
+            if exists {
+                win::set_border_color(fade.window, BorderColor::Rgb(color));
             }
-            self.borders.colors.insert(*w, c);
-            if done || !w.exists() {
-                done_all.push(i);
-            }
-        }
-        for i in done_all.into_iter().rev() {
-            self.borders.fades.remove(i);
-        }
+            colors.insert(fade.window, color);
+            !done && exists
+        });
     }
 
     /// Inactive, visible managed windows to darken (`decoration:dim_inactive`).
@@ -83,9 +98,9 @@ impl App {
             self.wm
                 .windows
                 .iter()
-                .filter(|(id, s)| Some(**id) != self.wm.focused && !s.minimized && self.wm.is_ws_visible(s.ws))
+                .filter(|(id, st)| Some(**id) != self.wm.focused && !st.minimized && self.wm.is_ws_visible(st.ws))
                 .filter_map(|(id, _)| Some((Win::from_id(*id), self.wm.last_rect(*id)?)))
-                .filter(|(w, _)| self.drag.is_none_or(|d| d.win != *w))
+                .filter(|(window, _)| self.drag.is_none_or(|drag| drag.win != *window))
                 .collect()
         } else {
             Vec::new()
@@ -97,45 +112,44 @@ impl App {
     }
 
     /// Border colour and corner shape from the config.
-    pub(super) fn decorate(&mut self, w: Win, active: bool) {
-        if !w.exists() {
+    pub(super) fn decorate(&mut self, window: Win, active: bool) {
+        if !window.exists() {
             return;
         }
         let color = self.border_color_for(active);
-        if let BorderColor::Rgb(c) = color {
-            self.borders.colors.insert(w, c);
+        if let BorderColor::Rgb(rgb) = color {
+            self.borders.colors.insert(window, rgb);
         }
-        win::set_border_color(w, color);
+        win::set_border_color(window, color);
         if self.cfg.animate_system_close {
-            win::set_transitions_disabled(w, true);
+            win::set_transitions_disabled(window, true);
         }
-        if let Some(c) = self.cfg.corners {
-            win::set_corner_preference(
-                w,
-                match c {
-                    Corners::Square => 1,
-                    Corners::Round => 2,
-                    Corners::Small => 3,
-                },
-            );
+        if let Some(corners) = self.cfg.corners {
+            // DWM corner preference: 1 = square, 2 = round, 3 = small round.
+            let preference = match corners {
+                Corners::Square => 1,
+                Corners::Round => 2,
+                Corners::Small => 3,
+            };
+            win::set_corner_preference(window, preference);
         }
-        recovery::decorated(w);
+        recovery::decorated(window);
     }
 
     /// Repaint borders when the focused window changed.
     pub(super) fn update_borders(&mut self) {
-        let now = self.wm.focused.map(Win::from_id);
-        if now == self.borders.focus {
+        let focused = self.wm.focused.map(Win::from_id);
+        if focused == self.borders.focus {
             return;
         }
         self.raise_floating();
-        if let Some(old) = self.borders.focus.filter(|o| self.wm.is_managed(o.id())) {
-            self.fade_border(old, false);
+        if let Some(previous) = self.borders.focus.filter(|w| self.wm.is_managed(w.id())) {
+            self.fade_border(previous, false);
         }
-        if let Some(new) = now {
-            self.fade_border(new, true);
+        if let Some(window) = focused {
+            self.fade_border(window, true);
         }
-        self.borders.focus = now;
+        self.borders.focus = focused;
         self.refresh_dims();
     }
 }

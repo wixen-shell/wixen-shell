@@ -82,7 +82,7 @@ impl App {
         );
         self.anim.finish_now();
         let primary = mons.iter().position(|m| m.primary).unwrap_or(0);
-        let keyed: Vec<(String, Rect, Rect)> = mons.iter().map(|m| (m.key.clone(), m.work, m.rect)).collect();
+        let keyed = monitor::areas(&mons);
         let fx = self.wm.set_monitors(&keyed, primary);
         if let Err(e) = self.anim.set_areas(&mons.iter().map(|m| m.work).collect::<Vec<_>>()) {
             warn!("overlays: {e:#}");

@@ -245,8 +245,8 @@ impl App {
         if mons.is_empty() {
             return;
         }
-        let keyed: Vec<(String, Rect, Rect)> = mons.iter().map(|m| (m.key.clone(), m.work, m.rect)).collect();
-        self.wm = Wm::new_keyed(&keyed, Default::default());
+        let keyed = monitor::areas(&mons);
+        self.wm = Wm::new(&keyed, Default::default());
         self.wm.gaps = self.cfg.gaps;
         self.wm
             .set_layout_options(self.cfg.preserve_split, self.cfg.split_width_multiplier);

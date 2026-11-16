@@ -32,7 +32,7 @@ use wixen_core::anim::{AnimSpec, AnimStyle};
 use wixen_core::config::{Config, Corners, RuleEffect, Severity, WinInfo, WindowRule, WsAnimStyle};
 use wixen_core::geom::Rect;
 use wixen_core::keys::MouseAction;
-use wixen_core::wm::{AddPlace, Effects, FullscreenMode, Placement, Wm};
+use wixen_core::wm::{AddPlace, Effects, FullscreenMode, Placement, Slide, Wm};
 
 use crate::compositor::{self, Animator, Move};
 use crate::i18n::{self, tr};
@@ -117,7 +117,7 @@ struct App {
     /// Screen x beyond every monitor where hidden windows are parked.
     park_x: i32,
     /// Workspace slides waiting for the next `apply`.
-    slides: Vec<(usize, i32)>,
+    slides: Vec<Slide>,
     /// Newly opened windows: they pop in on the next layout.
     opening: HashSet<Win>,
     /// Windows playing their close animation (no longer managed).
@@ -181,65 +181,38 @@ struct App {
 /// application windows only a moment later (Visual Studio 2026's main window), with no event.
 const CANDIDATE_WAIT: Duration = Duration::from_secs(10);
 
-fn waker(tid: u32) -> impl Fn() + Send + Sync + Clone {
+/// Wakes the main loop (a message to its thread `tid`).
+fn waker(tid: u32) -> impl Fn() + Send + Sync + Clone + 'static {
     move || unsafe {
         let _ = PostThreadMessageW(tid, WM_APP, WPARAM(0), LPARAM(0));
     }
 }
 
-pub fn run(o: Opts) -> Result<()> {
+pub fn run(opts: Opts) -> Result<()> {
+    let test = opts.test > 0;
     // One Wixen-Shell per session (test runs excepted).
-    let _instance = if o.test == 0 {
+    let instance = if test {
+        None
+    } else {
         match single_instance() {
-            Some(h) => Some(h),
+            Some(handle) => Some(handle),
             None => {
-                warn!("Wixen-Shell is already running");
-                if autostart::session_starting(180) {
-                    // A leftover startup entry while the session starts: nothing to tell.
-                    return Ok(());
-                }
-                let text = windows::core::HSTRING::from(tr().already_running);
-                unsafe {
-                    MessageBoxW(
-                        None,
-                        &text,
-                        windows::core::w!("Wixen-Shell"),
-                        MB_OK | MB_ICONINFORMATION,
-                    );
-                }
+                tell_already_running();
                 return Ok(());
             }
         }
-    } else {
-        None
     };
-    if o.test == 0 && !o.from_task && autostart::should_relaunch_elevated() {
-        // The logon task runs Wixen-Shell as administrator: same rights when started by hand.
-        if let Some(h) = _instance {
-            unsafe {
-                let _ = windows::Win32::Foundation::CloseHandle(h);
-            }
-        }
-        if autostart::run_task() {
-            info!("started through the '{}' task (administrator)", autostart::TASK);
-            return Ok(());
-        }
-        warn!(
-            "could not start the '{}' task: running with normal rights",
-            autostart::TASK
-        );
-        return run(Opts { from_task: true, ..o });
+    if !test && !opts.from_task && autostart::should_relaunch_elevated() {
+        return relaunch_elevated(opts, instance);
     }
-    info!(
-        "Wixen-Shell {} rights",
-        if autostart::is_elevated() {
-            "running with administrator"
-        } else {
-            "running with normal"
-        }
-    );
-    if o.test == 0 {
-        if o.from_task {
+    let rights = if autostart::is_elevated() {
+        "administrator"
+    } else {
+        "normal"
+    };
+    info!("Wixen-Shell running with {rights} rights");
+    if !test {
+        if opts.from_task {
             // The task replaces the former Run entry: make sure it cannot start a second Wixen-Shell.
             autostart::remove_run_key();
         }
@@ -251,115 +224,38 @@ pub fn run(o: Opts) -> Result<()> {
         anyhow::bail!("no monitor found");
     }
     for m in &mons {
+        let primary = if m.primary { " (primary)" } else { "" };
         info!(
-            "monitor {} work={:?} {}Hz dpi={}{} [{}]",
-            m.device,
-            m.work,
-            m.refresh_hz,
-            m.dpi,
-            if m.primary { " (primary)" } else { "" },
-            m.key
+            "monitor {} work={:?} {}Hz dpi={}{primary} [{}]",
+            m.device, m.work, m.refresh_hz, m.dpi, m.key
         );
     }
     // (Not in test mode: windows off-screen may be parked by the real Wixen-Shell session.)
-    if o.test == 0 {
+    if !test {
         recovery::rescue_offscreen(&mons);
     }
-    let primary = mons.iter().find(|m| m.primary).unwrap_or(&mons[0]).clone();
-    let _test = if o.test > 0 {
-        Some(testwin::spawn(o.test, o.heavy, primary.work)?)
+    let _test_windows = if test {
+        let primary = mons.iter().find(|m| m.primary).unwrap_or(&mons[0]);
+        Some(testwin::spawn(opts.test, opts.heavy, primary.work)?)
     } else {
         None
     };
 
+    // Everything that wakes the main loop sends it a command.
     let (tx, rx) = mpsc::channel::<Cmd>();
     let wake = waker(unsafe { GetCurrentThreadId() });
-    if o.keys {
-        let (tx, wake) = (tx.clone(), wake.clone());
-        input::start(move |e| {
-            let _ = tx.send(Cmd::Input(e));
-            wake();
-        })?;
-        info!("binds active (Win+M to exit)");
-    }
-    {
-        // wxm socket (a separate pipe for test runs, so they never talk to the real session).
-        let (tx, wake) = (tx.clone(), wake.clone());
-        let pipe = if o.test > 0 { ipc::PIPE_TEST } else { ipc::PIPE };
-        ipc::start(pipe, move |r| {
-            let _ = tx.send(Cmd::Ipc(r));
-            wake();
-        });
-    }
-    if let Some(s) = o.script.clone() {
-        let all = mons.iter().skip(1).fold(mons[0].rect, |a, m| {
-            Rect::from_ltrb(
-                a.x.min(m.rect.x),
-                a.y.min(m.rect.y),
-                a.right().max(m.rect.right()),
-                a.bottom().max(m.rect.bottom()),
-            )
-        });
-        script::spawn_script(s, tx.clone(), wake.clone(), all);
-    }
+    start_command_sources(&opts, &mons, &tx, &wake)?;
 
-    let anim = Animator::new(&mons.iter().map(|m| m.work).collect::<Vec<_>>(), AnimSpec::default())?;
-    let wm = Wm::new_keyed(
-        &mons.iter().map(|m| (m.key.clone(), m.work, m.rect)).collect::<Vec<_>>(),
-        Default::default(),
-    );
-    let park_x = mons.iter().map(|m| m.rect.right()).max().unwrap_or(0) + 200;
-    // Test mode never touches the user's config unless one is given explicitly.
-    let config_path = o.config.clone().or_else(|| (o.test == 0).then(conf::default_path));
-    let all_mons = mons.clone();
-    let mut app = App {
-        wm,
-        overlays: anim.overlay_wins().into_iter().collect(),
-        anim,
-        cfg: Config::default(),
-        config_path,
-        loaded: None,
-        last_config_check: Instant::now(),
-        theme: Default::default(),
-        last_session_save: Instant::now(),
-        speed_override: o.speed,
-        keys: o.keys,
-        silent_new: HashSet::new(),
-        mons,
-        only_test: o.test > 0,
-        parked: HashMap::new(),
-        park_x,
-        exit: false,
-        drag: None,
-        slides: Vec::new(),
-        emptied: None,
-        last_fg: None,
-        opening: HashSet::new(),
-        closing: HashSet::new(),
-        extra_moves: Vec::new(),
-        dimmer: dim::Dimmer::default(),
-        drop_preview: Default::default(),
-        bars: bar::Bars::default(),
-        bars_allowed: o.test == 0 || std::env::var_os("WIXEN_TEST_BAR").is_some(),
-        last_bar_refresh: Instant::now(),
-        classic: false,
-        borders: Default::default(),
-        stacking: Default::default(),
-        monitor_watch: monitors::MonitorWatch::new(all_mons),
-        live: Default::default(),
-        hover: Default::default(),
-        candidates: Default::default(),
-        min_sizes: Default::default(),
-        tabs: Default::default(),
-    };
+    let mut app = App::new(&opts, mons)?;
     app.load_config(true);
+    // SAFETY: a thread timer without callback; its messages only wake the loop.
     unsafe {
         // Wake the loop regularly to notice config edits.
         SetTimer(None, 0, 500, None);
     }
     let _hooks = events::install();
     // No tray icon for test runs.
-    let _tray = if o.test == 0 || std::env::var_os("WIXEN_TEST_TRAY").is_some() {
+    let _tray = if !test || std::env::var_os("WIXEN_TEST_TRAY").is_some() {
         tray::Tray::create()
     } else {
         None
@@ -371,6 +267,137 @@ pub fn run(o: Opts) -> Result<()> {
     Ok(())
 }
 
+/// Another Wixen-Shell runs: say so, unless the session is starting (a leftover startup entry).
+fn tell_already_running() {
+    warn!("Wixen-Shell is already running");
+    if autostart::session_starting(180) {
+        return;
+    }
+    let text = windows::core::HSTRING::from(tr().already_running);
+    // SAFETY: both strings outlive the (modal) call.
+    unsafe {
+        MessageBoxW(
+            None,
+            &text,
+            windows::core::w!("Wixen-Shell"),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    }
+}
+
+/// Started by hand while the logon task runs Wixen-Shell as administrator: start that task
+/// instead, for the same rights. If it cannot be started, run here with normal rights.
+fn relaunch_elevated(opts: Opts, instance: Option<windows::Win32::Foundation::HANDLE>) -> Result<()> {
+    // Let the task's instance own the session.
+    if let Some(handle) = instance {
+        // SAFETY: our own mutex handle, closed once.
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(handle);
+        }
+    }
+    if autostart::run_task() {
+        info!("started through the '{}' task (administrator)", autostart::TASK);
+        return Ok(());
+    }
+    warn!(
+        "could not start the '{}' task: running with normal rights",
+        autostart::TASK
+    );
+    run(Opts {
+        from_task: true,
+        ..opts
+    })
+}
+
+/// Keyboard and mouse hooks, the wxm pipe and the test script: each sends commands to the
+/// main loop and wakes it.
+fn start_command_sources(
+    opts: &Opts,
+    mons: &[Monitor],
+    tx: &Sender<Cmd>,
+    wake: &(impl Fn() + Send + Sync + Clone + 'static),
+) -> Result<()> {
+    if opts.keys {
+        let (tx, wake) = (tx.clone(), wake.clone());
+        input::start(move |event| {
+            let _ = tx.send(Cmd::Input(event));
+            wake();
+        })?;
+        info!("binds active (Win+M to exit)");
+    }
+    // A separate pipe for test runs, so they never talk to the real session.
+    let pipe = if opts.test > 0 { ipc::PIPE_TEST } else { ipc::PIPE };
+    let (ipc_tx, ipc_wake) = (tx.clone(), wake.clone());
+    ipc::start(pipe, move |request| {
+        let _ = ipc_tx.send(Cmd::Ipc(request));
+        ipc_wake();
+    });
+    if let Some(script) = opts.script.clone() {
+        // Screenshots of the script cover every monitor.
+        let everything = mons.iter().skip(1).fold(mons[0].rect, |all, m| {
+            Rect::from_ltrb(
+                all.x.min(m.rect.x),
+                all.y.min(m.rect.y),
+                all.right().max(m.rect.right()),
+                all.bottom().max(m.rect.bottom()),
+            )
+        });
+        script::spawn_script(script, tx.clone(), wake.clone(), everything);
+    }
+    Ok(())
+}
+
+impl App {
+    fn new(opts: &Opts, mons: Vec<Monitor>) -> Result<App> {
+        let anim = Animator::new(&mons.iter().map(|m| m.work).collect::<Vec<_>>(), AnimSpec::default())?;
+        let wm = Wm::new(&monitor::areas(&mons), Default::default());
+        // Hidden windows are parked beyond every monitor.
+        let park_x = mons.iter().map(|m| m.rect.right()).max().unwrap_or(0) + 200;
+        let test = opts.test > 0;
+        // Test mode never touches the user's config unless one is given explicitly.
+        let config_path = opts.config.clone().or_else(|| (!test).then(conf::default_path));
+        Ok(App {
+            wm,
+            overlays: anim.overlay_wins().into_iter().collect(),
+            anim,
+            parked: HashMap::new(),
+            park_x,
+            slides: Vec::new(),
+            opening: HashSet::new(),
+            closing: HashSet::new(),
+            extra_moves: Vec::new(),
+            cfg: Config::default(),
+            config_path,
+            loaded: None,
+            last_config_check: Instant::now(),
+            theme: Default::default(),
+            speed_override: opts.speed,
+            keys: opts.keys,
+            classic: false,
+            candidates: Default::default(),
+            silent_new: HashSet::new(),
+            emptied: None,
+            last_fg: None,
+            min_sizes: Default::default(),
+            drag: None,
+            drop_preview: Default::default(),
+            live: Default::default(),
+            hover: Default::default(),
+            borders: Default::default(),
+            dimmer: dim::Dimmer::default(),
+            stacking: Default::default(),
+            bars: bar::Bars::default(),
+            bars_allowed: !test || std::env::var_os("WIXEN_TEST_BAR").is_some(),
+            last_bar_refresh: Instant::now(),
+            tabs: Default::default(),
+            monitor_watch: monitors::MonitorWatch::new(mons.clone()),
+            mons,
+            last_session_save: Instant::now(),
+            only_test: test,
+            exit: false,
+        })
+    }
+}
 impl App {
     fn summary(&self) -> String {
         let mons: Vec<String> = self

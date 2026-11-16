@@ -6,6 +6,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use wixen_core::geom::Rect;
+use wixen_core::wm::MonitorArea;
 
 use crate::sys::win::rect_from;
 
@@ -23,6 +24,14 @@ pub struct Monitor {
     pub dpi: u32,
     pub primary: bool,
     pub refresh_hz: u32,
+}
+
+/// The monitors as the window manager sees them (key, work area, full rect).
+pub fn areas(monitors: &[Monitor]) -> Vec<MonitorArea> {
+    monitors
+        .iter()
+        .map(|m| MonitorArea::new(m.key.clone(), m.work, m.rect))
+        .collect()
 }
 
 pub fn enumerate() -> Vec<Monitor> {

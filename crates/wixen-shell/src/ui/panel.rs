@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::{ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget};
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
@@ -581,6 +581,64 @@ fn paint() {
     });
 }
 
+/// The volume row: mute button, track, thumb and percentage.
+struct VolumeSlider {
+    level: f32,
+    muted: bool,
+    mute_hovered: bool,
+    thumb_hovered: bool,
+}
+
+impl VolumeSlider {
+    /// Draw it in the row centred on `cy`, from `x` to `right`. Returns the track (x0, x1)
+    /// and the clickable areas.
+    fn draw(
+        &self,
+        p: &Painter,
+        g: &Gfx,
+        c: &BarConfig,
+        (x, cy, right): (f32, f32, f32),
+        s: f32,
+    ) -> ((f32, f32), Vec<(D2D_RECT_F, Hit)>) {
+        let mut hits = Vec::new();
+        // Mute button: the speaker with as many waves as the level (all of them dimmed behind).
+        let button = gfx::rect(x - 4.0 * s, cy - 18.0 * s, x + 32.0 * s, cy + 18.0 * s);
+        if self.mute_hovered {
+            p.fill(button, 6.0 * s, c.text, 0.09);
+        }
+        let (front, back) = if self.muted {
+            (glyph::MUTE, None)
+        } else {
+            let waves = if self.level <= 0.001 {
+                0
+            } else {
+                ((self.level * 3.0).ceil() as usize).clamp(1, 3)
+            };
+            (glyph::VOLUME[waves], Some(glyph::VOLUME[3]))
+        };
+        let text_color = if self.muted { c.dim } else { c.text };
+        p.glyph(front, back, x - 4.0 * s, cy, 36.0 * s, text_color);
+        hits.push((button, Hit::Mute));
+
+        // Percentage on the right, track and thumb in between.
+        let percent = format!("{:.0} %", self.level * 100.0);
+        let percent_w = p.text_right(&percent, &g.text, right, cy, text_color, 1.0);
+        let (x0, x1) = (x + 46.0 * s, right - percent_w - 16.0 * s);
+        let thickness = 4.0 * s;
+        let track = |to: f32| gfx::rect(x0, cy - thickness / 2.0, to, cy + thickness / 2.0);
+        p.fill(track(x1), thickness / 2.0, c.text, 0.22);
+        let thumb_x = x0 + (x1 - x0) * self.level.clamp(0.0, 1.0);
+        let fill_color = if self.muted { c.dim } else { c.accent };
+        p.fill(track(thumb_x), thickness / 2.0, fill_color, 1.0);
+        p.fill_circle((thumb_x, cy), 9.0 * s, c.background, 1.0);
+        let thumb_radius = if self.thumb_hovered { 6.0 } else { 5.0 } * s;
+        p.fill_circle((thumb_x, cy), thumb_radius, fill_color, 1.0);
+        let grab = gfx::rect(x0 - 8.0 * s, cy - 14.0 * s, x1 + 8.0 * s, cy + 14.0 * s);
+        hits.push((grab, Hit::Slider));
+        ((x0, x1), hits)
+    }
+}
+
 unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
     let s = g.scale;
     let c = st.bar.clone();
@@ -590,31 +648,11 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
     };
     let (w, h) = (st.size.0 as f32, st.size.1 as f32);
     rt.BeginDraw();
-    rt.Clear(Some(&D2D1_COLOR_F {
-        r: 0.0,
-        g: 0.0,
-        b: 0.0,
-        a: 0.0,
-    }));
-    p.fill(
-        D2D_RECT_F {
-            left: 0.0,
-            top: 0.0,
-            right: w,
-            bottom: h,
-        },
-        0.0,
-        c.background,
-        0.74,
-    );
+    rt.Clear(Some(&gfx::color(0, 0.0)));
+    p.fill(gfx::rect(0.0, 0.0, w, h), 0.0, c.background, 0.74);
     let mut hits = Vec::new();
     let pad = PAD * s;
-    let inner = |y: f32, rh: f32| D2D_RECT_F {
-        left: pad,
-        top: y,
-        right: w - pad,
-        bottom: y + rh,
-    };
+    let inner = |y: f32, rh: f32| gfx::rect(pad, y, w - pad, y + rh);
     let mut y = pad;
     for row in &st.rows {
         let rh = row.height() * s;
@@ -633,119 +671,38 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
                 sub,
                 right,
             } => {
-                let col = if *warn {
+                let icon_color = if *warn {
                     c.warning
                 } else if *accent {
                     c.accent
                 } else {
                     c.text
                 };
-                let box_r = D2D_RECT_F {
-                    left: x,
-                    top: cy - 16.0 * s,
-                    right: x + 32.0 * s,
-                    bottom: cy + 16.0 * s,
-                };
-                p.fill(box_r, 8.0 * s, if *accent { c.accent } else { c.text }, 0.08);
-                p.glyph(*glyph, *back, x, cy, 32.0 * s, col);
-                let tx = x + 44.0 * s;
-                let rw = if right.is_empty() {
+                let icon_box = gfx::rect(x, cy - 16.0 * s, x + 32.0 * s, cy + 16.0 * s);
+                p.fill(icon_box, 8.0 * s, if *accent { c.accent } else { c.text }, 0.08);
+                p.glyph(*glyph, *back, x, cy, 32.0 * s, icon_color);
+                let text_x = x + 44.0 * s;
+                let right_w = if right.is_empty() {
                     0.0
                 } else {
                     p.text_right(right, &g.small, w - x, cy, c.dim, 1.0) + 10.0 * s
                 };
-                let avail = w - x - tx - rw;
-                p.text_centered(title, &g.text, (tx, cy - 9.0 * s), avail, c.text, 1.0);
-                p.text_centered(
-                    sub,
-                    &g.small,
-                    (tx, cy + 10.0 * s),
-                    avail,
-                    if *warn { c.warning } else { c.dim },
-                    1.0,
-                );
+                let available = w - x - text_x - right_w;
+                let sub_color = if *warn { c.warning } else { c.dim };
+                p.text_centered(title, &g.text, (text_x, cy - 9.0 * s), available, c.text, 1.0);
+                p.text_centered(sub, &g.small, (text_x, cy + 10.0 * s), available, sub_color, 1.0);
             }
             Row::Slider { level, muted } => {
-                // Mute button.
-                let b = D2D_RECT_F {
-                    left: x - 4.0 * s,
-                    top: cy - 18.0 * s,
-                    right: x + 32.0 * s,
-                    bottom: cy + 18.0 * s,
+                let thumb_hovered = st.dragging || st.hover == Some(Hit::Slider);
+                let slider = VolumeSlider {
+                    level: *level,
+                    muted: *muted,
+                    mute_hovered: st.hover == Some(Hit::Mute),
+                    thumb_hovered,
                 };
-                if st.hover == Some(Hit::Mute) {
-                    p.fill(b, 6.0 * s, c.text, 0.09);
-                }
-                let (front, back) = if *muted {
-                    (glyph::MUTE, None)
-                } else {
-                    let i = if *level <= 0.001 {
-                        0
-                    } else {
-                        ((level * 3.0).ceil() as usize).clamp(1, 3)
-                    };
-                    (glyph::VOLUME[i], Some(glyph::VOLUME[3]))
-                };
-                p.glyph(
-                    front,
-                    back,
-                    x - 4.0 * s,
-                    cy,
-                    36.0 * s,
-                    if *muted { c.dim } else { c.text },
-                );
-                hits.push((b, Hit::Mute));
-                // Track and thumb.
-                let pct = format!("{:.0} %", level * 100.0);
-                let right = w - x;
-                let pw = p.text_right(&pct, &g.text, right, cy, if *muted { c.dim } else { c.text }, 1.0);
-                let (x0, x1) = (x + 46.0 * s, right - pw - 16.0 * s);
-                st.track = (x0, x1);
-                let th = 4.0 * s;
-                p.fill(
-                    D2D_RECT_F {
-                        left: x0,
-                        top: cy - th / 2.0,
-                        right: x1,
-                        bottom: cy + th / 2.0,
-                    },
-                    th / 2.0,
-                    c.text,
-                    0.22,
-                );
-                let fx = x0 + (x1 - x0) * level.clamp(0.0, 1.0);
-                let fill_col = if *muted { c.dim } else { c.accent };
-                p.fill(
-                    D2D_RECT_F {
-                        left: x0,
-                        top: cy - th / 2.0,
-                        right: fx,
-                        bottom: cy + th / 2.0,
-                    },
-                    th / 2.0,
-                    fill_col,
-                    1.0,
-                );
-                p.fill_circle((fx, cy), 9.0 * s, c.background, 1.0);
-                p.fill_circle(
-                    (fx, cy),
-                    if st.dragging || st.hover == Some(Hit::Slider) {
-                        6.0 * s
-                    } else {
-                        5.0 * s
-                    },
-                    fill_col,
-                    1.0,
-                );
-                hits.push((
-                    D2D_RECT_F {
-                        left: x0 - 8.0 * s,
-                        top: cy - 14.0 * s,
-                        right: x1 + 8.0 * s,
-                        bottom: cy + 14.0 * s,
-                    },
-                    Hit::Slider,
-                ));
+                let (track, slider_hits) = slider.draw(&p, g, &c, (x, cy, w - x), s);
+                st.track = track;
+                hits.extend(slider_hits);
             }
             Row::Label(t) => {
                 p.text_centered(t, &g.small, (x, cy + 2.0 * s), w - 2.0 * x, c.dim, 1.0);
@@ -790,17 +747,7 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
                 hits.push((r, hit));
             }
             Row::Sep => {
-                p.fill(
-                    D2D_RECT_F {
-                        left: pad,
-                        top: cy,
-                        right: w - pad,
-                        bottom: cy + 1.0,
-                    },
-                    0.0,
-                    c.text,
-                    0.08,
-                );
+                p.fill(gfx::rect(pad, cy, w - pad, cy + 1.0), 0.0, c.text, 0.08);
             }
         }
         y += rh;

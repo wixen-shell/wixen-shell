@@ -19,16 +19,14 @@ use crate::ui::gfx::{self, Canvas};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
-};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_SIZE_U};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
     D2D1_BITMAP_PROPERTIES,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_TEXT_RANGE,
+    IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_TEXT_RANGE,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
@@ -905,308 +903,274 @@ fn paint() {
     });
 }
 
+/// What every part of the launcher draws with.
+struct Frame<'a> {
+    canvas: Canvas<'a>,
+    gfx: &'a Gfx,
+    colors: &'a BarConfig,
+    /// Screen scaling (1.0 at 96 DPI).
+    scale: f32,
+    width: f32,
+    /// Side padding, scaled.
+    pad: f32,
+}
+
 /// Returns false when the device was lost (the target is recreated).
 unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
-    let s = g.scale;
-    let c = st.ctx.bar.clone();
-    let blur = st.ctx.cfg.blur;
+    let colors = st.ctx.bar.clone();
+    // Fade in when opened.
     let t = (st.opened.elapsed().as_secs_f32() * 1000.0 / ANIM_MS).min(1.0);
-    let p = Canvas::new(rt.clone(), &g.dw).with_opacity(1.0 - (1.0 - t).powi(2));
-    let (w, h) = (st.size.0 as f32, st.size.1 as f32);
-    rt.BeginDraw();
-    rt.Clear(Some(&D2D1_COLOR_F {
-        r: 0.0,
-        g: 0.0,
-        b: 0.0,
-        a: 0.0,
-    }));
-    // Background: tinted over the acrylic, or solid.
-    let full = D2D_RECT_F {
-        left: 0.0,
-        top: 0.0,
-        right: w,
-        bottom: h,
+    let frame = Frame {
+        canvas: Canvas::new(rt.clone(), &g.dw).with_opacity(1.0 - (1.0 - t).powi(2)),
+        gfx: g,
+        colors: &colors,
+        scale: g.scale,
+        width: st.size.0 as f32,
+        pad: PAD * g.scale,
     };
-    p.fill(full, 0.0, c.background, if blur { 0.72 } else { 0.98 });
+    rt.BeginDraw();
+    rt.Clear(Some(&gfx::color(0, 0.0)));
+    // Background: tinted over the acrylic, or solid.
+    let background = gfx::rect(0.0, 0.0, frame.width, st.size.1 as f32);
+    let opacity = if st.ctx.cfg.blur { 0.72 } else { 0.98 };
+    frame.canvas.fill(background, 0.0, colors.background, opacity);
 
-    // ── Input ──
-    let pad = PAD * s;
-    let cy = INPUT_H * s / 2.0;
     let text: String = st.text.iter().collect();
+    draw_input(st, &frame, rt, &text);
+    let rows = visible_rows(st);
+    let y = draw_results(st, &frame, rt, rows);
+    draw_footer(st, &frame, y, rows, &text);
+    rt.EndDraw(None, None).is_ok()
+}
+
+/// The search box: icon, typed text with its caret and selection, mode and target chips.
+unsafe fn draw_input(st: &State, frame: &Frame, rt: &ID2D1RenderTarget, text: &str) {
+    let (p, g, c, s) = (&frame.canvas, frame.gfx, frame.colors, frame.scale);
+    let pad = frame.pad;
+    let cy = INPUT_H * s / 2.0;
+    let icon_color = if text.is_empty() { c.dim } else { c.accent };
+    let search_glyph = items::glyph::SEARCH.to_string();
     p.text_centered(
-        &items::glyph::SEARCH.to_string(),
+        &search_glyph,
         &g.glyph_big,
         (pad + 6.0 * s, cy),
         40.0 * s,
-        if text.is_empty() { c.dim } else { c.accent },
+        icon_color,
         1.0,
     );
-    let tx = pad + 40.0 * s;
+    let text_x = pad + 40.0 * s;
+
     // Chips on the right: mode, launch target.
     let mut chips: Vec<String> = Vec::new();
-    if let Some(m) = items::mode_label(&text) {
-        chips.push(m.to_string());
+    if let Some(mode) = items::mode_label(text) {
+        chips.push(mode.to_string());
     }
     match st.ws {
         Some(WsChoice::Index(i)) => chips.push((tr().to_workspace)(i as usize)),
         Some(WsChoice::New) => chips.push(tr().to_new_workspace.into()),
         None => {}
     }
-    let mut right = w - pad;
+    let mut right = frame.width - pad;
     for chip in chips.iter().rev() {
-        let Some(l) = gfx::layout(&g.dw, chip, &g.chip, 300.0 * s) else {
+        let Some((layout, m)) = p.layout(chip, &g.chip, 300.0 * s) else {
             continue;
         };
-        let m = gfx::metrics(&l);
-        let (cw, ch) = (m.width + 18.0 * s, 24.0 * s);
-        let r = D2D_RECT_F {
-            left: right - cw,
-            top: cy - ch / 2.0,
-            right,
-            bottom: cy + ch / 2.0,
-        };
-        p.fill(r, ch / 2.0, c.accent, 0.18);
-        p.draw_text(&l, (r.left + 9.0 * s, (cy - m.height / 2.0).round()), c.accent, 1.0);
-        right -= cw + 8.0 * s;
+        let (chip_w, chip_h) = (m.width + 18.0 * s, 24.0 * s);
+        let r = gfx::rect(right - chip_w, cy - chip_h / 2.0, right, cy + chip_h / 2.0);
+        p.fill(r, chip_h / 2.0, c.accent, 0.18);
+        p.draw_text(
+            &layout,
+            (r.left + 9.0 * s, (cy - m.height / 2.0).round()),
+            c.accent,
+            1.0,
+        );
+        right -= chip_w + 8.0 * s;
     }
-    let input_w = right - tx - 8.0 * s;
+
+    let input_w = right - text_x - 8.0 * s;
+    let caret_at = |x: f32| gfx::rect(x, cy - 12.0 * s, x + 2.0 * s, cy + 12.0 * s);
     if text.is_empty() {
-        p.text_centered(tr().search_placeholder, &g.input, (tx, cy), input_w, c.dim, 0.9);
+        p.text_centered(tr().search_placeholder, &g.input, (text_x, cy), input_w, c.dim, 0.9);
         if st.caret_on {
-            p.fill(
-                D2D_RECT_F {
-                    left: tx,
-                    top: cy - 12.0 * s,
-                    right: tx + 2.0 * s,
-                    bottom: cy + 12.0 * s,
-                },
-                1.0 * s,
-                c.accent,
-                1.0,
-            );
+            p.fill(caret_at(text_x), 1.0 * s, c.accent, 1.0);
         }
-    } else if let Some(l) = gfx::layout(&g.dw, &text, &g.input, 10_000.0) {
-        let m = gfx::metrics(&l);
-        let caret16: u32 = st.text[..st.caret].iter().map(|c| c.len_utf16() as u32).sum();
-        let (mut cx, mut _y) = (0.0f32, 0.0f32);
-        let mut hm = DWRITE_HIT_TEST_METRICS::default();
-        let _ = l.HitTestTextPosition(caret16, false, &mut cx, &mut _y, &mut hm);
-        // Keep the caret in view.
-        let shift = (cx - input_w + 4.0 * s).max(0.0);
-        let ty = (cy - m.height / 2.0).round();
-        rt.PushAxisAlignedClip(
-            &D2D_RECT_F {
-                left: tx - 2.0,
-                top: 0.0,
-                right: tx + input_w,
-                bottom: INPUT_H * s,
-            },
-            Default::default(),
-        );
-        if st.all_selected {
-            p.fill(
-                D2D_RECT_F {
-                    left: tx - shift,
-                    top: ty,
-                    right: tx - shift + m.width,
-                    bottom: ty + m.height,
-                },
-                3.0 * s,
-                c.accent,
-                0.30,
-            );
-        }
-        p.draw_text(&l, (tx - shift, ty), c.text, 1.0);
-        if st.caret_on && !st.all_selected {
-            let x = tx - shift + cx;
-            p.fill(
-                D2D_RECT_F {
-                    left: x,
-                    top: cy - 12.0 * s,
-                    right: x + 2.0 * s,
-                    bottom: cy + 12.0 * s,
-                },
-                1.0 * s,
-                c.accent,
-                1.0,
-            );
-        }
-        rt.PopAxisAlignedClip();
+        return;
     }
-
-    // ── Results ──
-    let rows = visible_rows(st);
-    let mut y = INPUT_H * s;
-    if rows > 0 {
-        p.fill(
-            D2D_RECT_F {
-                left: 0.0,
-                top: y,
-                right: w,
-                bottom: y + 1.0,
-            },
-            0.0,
-            c.text,
-            0.08,
-        );
-        y += 1.0 + LIST_PAD * s;
-        let accent_brush = p.brush(c.accent, 1.0);
-        for i in st.top..st.top + rows {
-            let Some(it) = st.items.get(i).cloned() else { break };
-            let rh = ROW_H * s;
-            let row = D2D_RECT_F {
-                left: pad / 2.0,
-                top: y,
-                right: w - pad / 2.0,
-                bottom: y + rh,
-            };
-            let selected = i == st.sel;
-            if selected {
-                p.fill(row, 8.0 * s, c.text, 0.09);
-                let bar_h = rh * 0.42;
-                p.fill(
-                    D2D_RECT_F {
-                        left: row.left + 2.0 * s,
-                        top: y + (rh - bar_h) / 2.0,
-                        right: row.left + 5.0 * s,
-                        bottom: y + (rh + bar_h) / 2.0,
-                    },
-                    1.5 * s,
-                    c.accent,
-                    1.0,
-                );
-            } else if st.hover == Some(i) {
-                p.fill(row, 8.0 * s, c.text, 0.045);
-            }
-            // Icon.
-            // Whole pixels: the icon bitmap is exactly this size, drawn 1:1 (no resampling blur).
-            let ix = (pad + 10.0 * s).round();
-            let isz = (ICON * s).round();
-            let iy = (y + (rh - isz) / 2.0).round();
-            let icon_r = D2D_RECT_F {
-                left: ix,
-                top: iy,
-                right: ix + isz,
-                bottom: iy + isz,
-            };
-            let mut drawn = false;
-            if let IconSrc::Shell(src) = &it.icon {
-                if let Some(b) = icon_bitmap(st, rt, src, isz as u32) {
-                    rt.DrawBitmap(
-                        &b,
-                        Some(&icon_r),
-                        p.opacity(),
-                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                        None,
-                    );
-                    drawn = true;
-                }
-            }
-            if !drawn {
-                let gch = match &it.icon {
-                    IconSrc::Glyph(ch) => *ch,
-                    IconSrc::Shell(_) => {
-                        if matches!(it.act, Do::Window(_)) {
-                            items::glyph::WINDOW
-                        } else {
-                            items::glyph::APP
-                        }
-                    }
-                };
-                p.fill(icon_r, 8.0 * s, c.accent, 0.16);
-                if let Some(l) = gfx::layout(&g.dw, &gch.to_string(), &g.glyph, ICON * s) {
-                    let m = gfx::metrics(&l);
-                    p.draw_text(
-                        &l,
-                        (
-                            (icon_r.left + (ICON * s - m.width) / 2.0).round(),
-                            (icon_r.top + (ICON * s - m.height) / 2.0).round(),
-                        ),
-                        c.accent,
-                        1.0,
-                    );
-                }
-            }
-            // Badge on the right.
-            let text_x = ix + ICON * s + 12.0 * s;
-            let mut text_right = w - pad - 10.0 * s;
-            if !it.badge.is_empty() {
-                if let Some(l) = gfx::layout(&g.dw, &it.badge, &g.small, 260.0 * s) {
-                    let m = gfx::metrics(&l);
-                    let (bw, bh) = (m.width + 16.0 * s, 22.0 * s);
-                    let r = D2D_RECT_F {
-                        left: text_right - bw,
-                        top: y + (rh - bh) / 2.0,
-                        right: text_right,
-                        bottom: y + (rh + bh) / 2.0,
-                    };
-                    p.fill(r, bh / 2.0, c.text, 0.07);
-                    p.draw_text(&l, (r.left + 8.0 * s, (y + (rh - m.height) / 2.0).round()), c.dim, 1.0);
-                    text_right = r.left - 10.0 * s;
-                }
-            } else if selected {
-                // Segoe Fluent "return key".
-                let wdt = p.text_centered(
-                    "\u{E751}",
-                    &g.glyph,
-                    (text_right - 16.0 * s, y + rh / 2.0),
-                    30.0 * s,
-                    c.dim,
-                    1.0,
-                );
-                text_right -= wdt + 20.0 * s;
-            }
-            let avail = (text_right - text_x).max(10.0);
-            // Title with the matched letters highlighted.
-            if let Some(l) = gfx::layout(&g.dw, &it.title, &g.title, avail) {
-                if !it.positions.is_empty() {
-                    let mut u16pos = Vec::with_capacity(it.title.len());
-                    let mut acc = 0u32;
-                    for ch in it.title.chars() {
-                        u16pos.push((acc, ch.len_utf16() as u32));
-                        acc += ch.len_utf16() as u32;
-                    }
-                    for &pi in &it.positions {
-                        if let Some(&(start, len)) = u16pos.get(pi) {
-                            let range = DWRITE_TEXT_RANGE {
-                                startPosition: start,
-                                length: len,
-                            };
-                            let _ = l.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range);
-                            if let Some(b) = &accent_brush {
-                                let _ = l.SetDrawingEffect(b, range);
-                            }
-                        }
-                    }
-                }
-                p.draw_text(&l, (text_x, y + 7.0 * s), c.text, 1.0);
-            }
-            let (sub, sub_col) = if st.confirm.as_deref() == Some(it.key.as_str()) && !it.key.is_empty() {
-                (tr().press_enter_to_confirm.to_string(), c.warning)
-            } else {
-                (it.subtitle.clone(), c.dim)
-            };
-            if let Some(l) = gfx::layout(&g.dw, &sub, &g.sub, avail) {
-                p.draw_text(&l, (text_x, y + 28.0 * s), sub_col, 1.0);
-            }
-            y += rh;
-        }
-        y += LIST_PAD * s;
-    }
-
-    // ── Footer: key hints ──
-    p.fill(
-        D2D_RECT_F {
-            left: 0.0,
-            top: y,
-            right: w,
-            bottom: y + 1.0,
-        },
-        0.0,
-        c.text,
-        0.08,
+    let Some((layout, m)) = p.layout(text, &g.input, 10_000.0) else {
+        return;
+    };
+    // Caret position in the laid-out text (DirectWrite counts UTF-16 units).
+    let caret_utf16: u32 = st.text[..st.caret].iter().map(|ch| ch.len_utf16() as u32).sum();
+    let (mut caret_x, mut _caret_y) = (0.0f32, 0.0f32);
+    let mut hit = DWRITE_HIT_TEST_METRICS::default();
+    let _ = layout.HitTestTextPosition(caret_utf16, false, &mut caret_x, &mut _caret_y, &mut hit);
+    // Scroll the text to keep the caret in view.
+    let shift = (caret_x - input_w + 4.0 * s).max(0.0);
+    let top = (cy - m.height / 2.0).round();
+    rt.PushAxisAlignedClip(
+        &gfx::rect(text_x - 2.0, 0.0, text_x + input_w, INPUT_H * s),
+        Default::default(),
     );
-    let fy = y + FOOTER_H * s / 2.0;
+    if st.all_selected {
+        let selection = gfx::rect(text_x - shift, top, text_x - shift + m.width, top + m.height);
+        p.fill(selection, 3.0 * s, c.accent, 0.30);
+    }
+    p.draw_text(&layout, (text_x - shift, top), c.text, 1.0);
+    if st.caret_on && !st.all_selected {
+        p.fill(caret_at(text_x - shift + caret_x), 1.0 * s, c.accent, 1.0);
+    }
+    rt.PopAxisAlignedClip();
+}
+
+/// The visible result rows; returns the y below them.
+unsafe fn draw_results(st: &mut State, frame: &Frame, rt: &ID2D1RenderTarget, rows: usize) -> f32 {
+    let s = frame.scale;
+    let mut y = INPUT_H * s;
+    if rows == 0 {
+        return y;
+    }
+    let separator = gfx::rect(0.0, y, frame.width, y + 1.0);
+    frame.canvas.fill(separator, 0.0, frame.colors.text, 0.08);
+    y += 1.0 + LIST_PAD * s;
+    for index in st.top..st.top + rows {
+        let Some(item) = st.items.get(index).cloned() else {
+            break;
+        };
+        draw_row(st, frame, rt, index, &item, y);
+        y += ROW_H * s;
+    }
+    y + LIST_PAD * s
+}
+
+/// One result: highlight, icon, badge or Enter hint, title (matched letters in bold) and
+/// subtitle.
+unsafe fn draw_row(st: &mut State, frame: &Frame, rt: &ID2D1RenderTarget, index: usize, item: &Item, y: f32) {
+    let (p, g, c, s) = (&frame.canvas, frame.gfx, frame.colors, frame.scale);
+    let pad = frame.pad;
+    let row_h = ROW_H * s;
+    let row = gfx::rect(pad / 2.0, y, frame.width - pad / 2.0, y + row_h);
+    let selected = index == st.sel;
+    if selected {
+        p.fill(row, 8.0 * s, c.text, 0.09);
+        // Accent bar on the left.
+        let bar_h = row_h * 0.42;
+        let bar = gfx::rect(
+            row.left + 2.0 * s,
+            y + (row_h - bar_h) / 2.0,
+            row.left + 5.0 * s,
+            y + (row_h + bar_h) / 2.0,
+        );
+        p.fill(bar, 1.5 * s, c.accent, 1.0);
+    } else if st.hover == Some(index) {
+        p.fill(row, 8.0 * s, c.text, 0.045);
+    }
+
+    // Icon, on whole pixels: the bitmap is exactly this size, drawn 1:1 (no resampling blur).
+    let icon_x = (pad + 10.0 * s).round();
+    let icon_size = (ICON * s).round();
+    let icon_y = (y + (row_h - icon_size) / 2.0).round();
+    let icon_rect = gfx::rect(icon_x, icon_y, icon_x + icon_size, icon_y + icon_size);
+    let bitmap = match &item.icon {
+        IconSrc::Shell(src) => icon_bitmap(st, rt, src, icon_size as u32),
+        IconSrc::Glyph(_) => None,
+    };
+    if let Some(bitmap) = bitmap {
+        rt.DrawBitmap(
+            &bitmap,
+            Some(&icon_rect),
+            p.opacity(),
+            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+            None,
+        );
+    } else {
+        let glyph = match &item.icon {
+            IconSrc::Glyph(ch) => *ch,
+            IconSrc::Shell(_) if matches!(item.act, Do::Window(_)) => items::glyph::WINDOW,
+            IconSrc::Shell(_) => items::glyph::APP,
+        };
+        p.fill(icon_rect, 8.0 * s, c.accent, 0.16);
+        if let Some((layout, m)) = p.layout(&glyph.to_string(), &g.glyph, ICON * s) {
+            let at = (
+                (icon_rect.left + (ICON * s - m.width) / 2.0).round(),
+                (icon_rect.top + (ICON * s - m.height) / 2.0).round(),
+            );
+            p.draw_text(&layout, at, c.accent, 1.0);
+        }
+    }
+
+    // Badge on the right (the window's workspace...), or the Enter hint on the selected row.
+    let text_x = icon_x + ICON * s + 12.0 * s;
+    let mut text_right = frame.width - pad - 10.0 * s;
+    if !item.badge.is_empty() {
+        if let Some((layout, m)) = p.layout(&item.badge, &g.small, 260.0 * s) {
+            let (badge_w, badge_h) = (m.width + 16.0 * s, 22.0 * s);
+            let badge = gfx::rect(
+                text_right - badge_w,
+                y + (row_h - badge_h) / 2.0,
+                text_right,
+                y + (row_h + badge_h) / 2.0,
+            );
+            p.fill(badge, badge_h / 2.0, c.text, 0.07);
+            let at = (badge.left + 8.0 * s, (y + (row_h - m.height) / 2.0).round());
+            p.draw_text(&layout, at, c.dim, 1.0);
+            text_right = badge.left - 10.0 * s;
+        }
+    } else if selected {
+        // Segoe Fluent "return key".
+        let at = (text_right - 16.0 * s, y + row_h / 2.0);
+        let width = p.text_centered("\u{E751}", &g.glyph, at, 30.0 * s, c.dim, 1.0);
+        text_right -= width + 20.0 * s;
+    }
+
+    let available = (text_right - text_x).max(10.0);
+    if let Some((layout, _)) = p.layout(&item.title, &g.title, available) {
+        highlight_matches(p, &layout, item, c.accent);
+        p.draw_text(&layout, (text_x, y + 7.0 * s), c.text, 1.0);
+    }
+    let confirming = !item.key.is_empty() && st.confirm.as_deref() == Some(item.key.as_str());
+    let (subtitle, subtitle_color) = if confirming {
+        (tr().press_enter_to_confirm.to_string(), c.warning)
+    } else {
+        (item.subtitle.clone(), c.dim)
+    };
+    if let Some((layout, _)) = p.layout(&subtitle, &g.sub, available) {
+        p.draw_text(&layout, (text_x, y + 28.0 * s), subtitle_color, 1.0);
+    }
+}
+
+/// The letters of `item`'s title the search matched, in bold and the accent colour.
+unsafe fn highlight_matches(p: &Canvas, layout: &IDWriteTextLayout, item: &Item, accent: u32) {
+    if item.positions.is_empty() {
+        return;
+    }
+    let accent = p.brush(accent, 1.0);
+    // DirectWrite ranges count UTF-16 units: (start, length) of each character.
+    let mut utf16_ranges = Vec::with_capacity(item.title.len());
+    let mut offset = 0u32;
+    for ch in item.title.chars() {
+        utf16_ranges.push((offset, ch.len_utf16() as u32));
+        offset += ch.len_utf16() as u32;
+    }
+    for &position in &item.positions {
+        let Some(&(start, length)) = utf16_ranges.get(position) else {
+            continue;
+        };
+        let range = DWRITE_TEXT_RANGE {
+            startPosition: start,
+            length,
+        };
+        let _ = layout.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range);
+        if let Some(brush) = &accent {
+            let _ = layout.SetDrawingEffect(brush, range);
+        }
+    }
+}
+
+/// Footer: the prefixes (nothing typed) or the keys, and the number of results.
+fn draw_footer(st: &State, frame: &Frame, y: f32, rows: usize, text: &str) {
+    let (p, g, c, s) = (&frame.canvas, frame.gfx, frame.colors, frame.scale);
+    p.fill(gfx::rect(0.0, y, frame.width, y + 1.0), 0.0, c.text, 0.08);
+    let cy = y + FOOTER_H * s / 2.0;
     let t = tr();
     let prefix_hints = [
         ("=", t.hint_calculator),
@@ -1217,22 +1181,19 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
         ("?", "web"),
     ];
     let hints: &[(&str, &str)] = if text.is_empty() { &prefix_hints } else { t.key_hints };
-    let mut x = pad + 4.0 * s;
-    for (k, label) in hints {
-        x += p.text_centered(k, &g.chip, (x, fy), 200.0 * s, c.text, 0.85) + 5.0 * s;
-        x += p.text_centered(label, &g.small, (x, fy), 200.0 * s, c.dim, 1.0) + 16.0 * s;
+    let mut x = frame.pad + 4.0 * s;
+    for (key, label) in hints {
+        x += p.text_centered(key, &g.chip, (x, cy), 200.0 * s, c.text, 0.85) + 5.0 * s;
+        x += p.text_centered(label, &g.small, (x, cy), 200.0 * s, c.dim, 1.0) + 16.0 * s;
     }
     if !text.is_empty() && st.items.len() > rows {
-        let n = (t.results)(st.items.len());
-        if let Some(l) = gfx::layout(&g.dw, &n, &g.small, 200.0 * s) {
-            let m = gfx::metrics(&l);
-            p.draw_text(
-                &l,
-                (w - pad - m.width - 4.0 * s, (fy - m.height / 2.0).round()),
-                c.dim,
-                1.0,
+        let count = (t.results)(st.items.len());
+        if let Some((layout, m)) = p.layout(&count, &g.small, 200.0 * s) {
+            let at = (
+                frame.width - frame.pad - m.width - 4.0 * s,
+                (cy - m.height / 2.0).round(),
             );
+            p.draw_text(&layout, at, c.dim, 1.0);
         }
     }
-    rt.EndDraw(None, None).is_ok()
 }

@@ -40,8 +40,8 @@ impl Rect {
     pub const fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
         Self { x, y, w, h }
     }
-    pub fn from_ltrb(l: i32, t: i32, r: i32, b: i32) -> Self {
-        Self::new(l, t, r - l, b - t)
+    pub fn from_ltrb(left: i32, top: i32, right: i32, bottom: i32) -> Self {
+        Self::new(left, top, right - left, bottom - top)
     }
     pub fn right(&self) -> i32 {
         self.x + self.w
@@ -61,19 +61,19 @@ impl Rect {
     pub fn contains(&self, px: i32, py: i32) -> bool {
         px >= self.x && px < self.right() && py >= self.y && py < self.bottom()
     }
-    pub fn intersection(&self, o: &Rect) -> Rect {
-        let l = self.x.max(o.x);
-        let t = self.y.max(o.y);
-        let r = self.right().min(o.right());
-        let b = self.bottom().min(o.bottom());
-        if r <= l || b <= t {
+    pub fn intersection(&self, other: &Rect) -> Rect {
+        let left = self.x.max(other.x);
+        let top = self.y.max(other.y);
+        let right = self.right().min(other.right());
+        let bottom = self.bottom().min(other.bottom());
+        if right <= left || bottom <= top {
             Rect::default()
         } else {
-            Rect::from_ltrb(l, t, r, b)
+            Rect::from_ltrb(left, top, right, bottom)
         }
     }
-    pub fn intersects(&self, o: &Rect) -> bool {
-        !self.intersection(o).is_empty()
+    pub fn intersects(&self, other: &Rect) -> bool {
+        !self.intersection(other).is_empty()
     }
     /// Shrink uniformly on every side.
     pub fn shrink(&self, by: i32) -> Rect {
@@ -84,16 +84,16 @@ impl Rect {
             b: by,
         })
     }
-    pub fn inset(&self, i: Insets) -> Rect {
+    pub fn inset(&self, by: Insets) -> Rect {
         Rect::new(
-            self.x + i.l,
-            self.y + i.t,
-            (self.w - i.l - i.r).max(1),
-            (self.h - i.t - i.b).max(1),
+            self.x + by.l,
+            self.y + by.t,
+            (self.w - by.l - by.r).max(1),
+            (self.h - by.t - by.b).max(1),
         )
     }
-    pub fn outset(&self, i: Insets) -> Rect {
-        Rect::new(self.x - i.l, self.y - i.t, self.w + i.l + i.r, self.h + i.t + i.b)
+    pub fn outset(&self, by: Insets) -> Rect {
+        Rect::new(self.x - by.l, self.y - by.t, self.w + by.l + by.r, self.h + by.t + by.b)
     }
     pub fn translate(&self, dx: i32, dy: i32) -> Rect {
         Rect::new(self.x + dx, self.y + dy, self.w, self.h)
@@ -108,10 +108,10 @@ impl Rect {
         Rect::from_ltrb(l, tp, r.max(l + 1), bt.max(tp + 1))
     }
     /// Scale around the center (used by `popin`).
-    pub fn scale_center(&self, s: f64) -> Rect {
+    pub fn scale_center(&self, factor: f64) -> Rect {
         let (cx, cy) = self.center();
-        let w = (self.w as f64 * s).round().max(1.0) as i32;
-        let h = (self.h as f64 * s).round().max(1.0) as i32;
+        let w = (self.w as f64 * factor).round().max(1.0) as i32;
+        let h = (self.h as f64 * factor).round().max(1.0) as i32;
         Rect::new(cx - w / 2, cy - h / 2, w, h)
     }
 }

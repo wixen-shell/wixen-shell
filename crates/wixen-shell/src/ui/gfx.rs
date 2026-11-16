@@ -38,6 +38,16 @@ pub fn color(rgb: u32, alpha: f32) -> D2D1_COLOR_F {
     }
 }
 
+/// The rectangle between `left`..`right` and `top`..`bottom`.
+pub fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
 /// The Direct2D and DirectWrite factories a surface draws with.
 pub fn factories() -> Option<(ID2D1Factory, IDWriteFactory)> {
     // SAFETY: factory creation takes no pointers.
