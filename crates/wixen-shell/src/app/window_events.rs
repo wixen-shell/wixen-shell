@@ -20,178 +20,237 @@ impl App {
     }
 
     pub(super) fn on_event_inner(&mut self, ev: u32, w: Win) {
-        let id = w.id();
-        let managed = self.wm.is_managed(id);
-        // wixen:hide_taskbar: Explorer shows its taskbar again now and then.
+        let managed = self.wm.is_managed(w.id());
+        if self.watch_taskbar(ev, w, managed) {
+            return;
+        }
+        match ev {
+            EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED => self.on_shown(ev, w, managed),
+            EVENT_OBJECT_DESTROY => self.on_destroyed(w, managed),
+            EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED => self.on_hidden(w, managed),
+            EVENT_SYSTEM_MINIMIZESTART if managed => self.on_minimize_start(w),
+            EVENT_SYSTEM_MINIMIZEEND if managed => self.on_minimize_end(w),
+            EVENT_SYSTEM_FOREGROUND => self.on_foreground(w, managed),
+            EVENT_SYSTEM_MOVESIZESTART if managed && self.drag.is_none() => self.on_move_size_start(w),
+            EVENT_SYSTEM_MOVESIZEEND if managed => self.on_drag_end(w, win::cursor_pos()),
+            EVENT_OBJECT_LOCATIONCHANGE if self.drag.is_some_and(|drag| drag.win == w && !drag.by_bind) => {
+                self.on_drag_motion(w)
+            }
+            EVENT_OBJECT_LOCATIONCHANGE if managed && self.drag.is_none() && w.is_maximized() => self.on_maximized(w),
+            _ => {}
+        }
+    }
+
+    /// wixen:hide_taskbar: Explorer shows its taskbar again now and then. Returns true when the
+    /// event was the taskbar showing itself (fully handled: nothing else to do).
+    fn watch_taskbar(&mut self, ev: u32, w: Win, managed: bool) -> bool {
         if self.cfg.hide_taskbar && !managed && !self.only_test {
             if ev == EVENT_OBJECT_SHOW && taskbar::is_taskbar_class(&w.class()) {
                 taskbar::on_taskbar_shown(w.hwnd());
-                return;
+                return true;
             }
             if ev == EVENT_SYSTEM_FOREGROUND {
                 taskbar::on_foreground(&w.class());
             }
         }
-        match ev {
-            EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED => {
-                if !managed && ev == EVENT_OBJECT_SHOW {
-                    self.preplace_cloaked(w);
-                }
-                if !managed && self.should_manage(w) && self.manage(w, AddPlace::Focused) {
-                    self.candidates.preplaced.remove(&w);
-                    self.opening.insert(w);
-                    let mut fx = Effects {
-                        relayout: true,
-                        ..Default::default()
-                    };
-                    if !self.silent_new.contains(&w) {
-                        fx.merge(self.wm.on_focus(id));
-                    }
-                    self.handle(fx);
-                } else if !managed {
-                    self.consider_later(w);
-                }
-            }
-            EVENT_OBJECT_DESTROY => {
-                self.candidates.preplaced.remove(&w);
-                self.candidates.waiting.remove(&w);
-                if self.drag.is_some_and(|d| d.win == w) {
-                    self.drop_preview.hide();
-                    self.drag = None;
-                    self.anim.live = None;
-                    self.anim.live_from = None;
-                }
-                if managed {
-                    let fx = self.remove_managed(id);
-                    self.parked.remove(&w);
-                    recovery::unpark(w);
-                    recovery::tab_shown(w);
-                    self.handle(fx);
-                }
-            }
-            EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED => {
-                // Windows hides / cloaks some apps when they are minimized (UWP / XAML: Settings,
-                // Terminal, Explorer...): they still exist and stay on their workspace.
-                let minimized = w.is_minimized() || self.wm.windows.get(&id).is_some_and(|s| s.minimized);
-                if managed && !minimized && (!self.parked.contains_key(&w) && !w.is_visible() || w.is_cloaked()) {
-                    let fx = self.remove_managed(id);
-                    self.handle(fx);
-                }
-            }
-            EVENT_SYSTEM_MINIMIZESTART if managed => {
-                debug!("minimize {:?} '{}'", w, w.title());
-                let fx = self.wm.set_minimized(id, true);
-                self.handle(fx);
-            }
-            EVENT_SYSTEM_MINIMIZEEND if managed => {
-                debug!("restore {:?} '{}'", w, w.title());
-                let fx = self.wm.set_minimized(id, false);
-                self.handle(fx);
-            }
-            EVENT_SYSTEM_FOREGROUND => {
-                // Activation is asynchronous: an always-on-top window may just have jumped above us.
-                if self.anim.active() {
-                    self.anim.raise();
-                }
-                let hidden_ws = self.wm.windows.get(&id).is_some_and(|s| !self.wm.is_ws_visible(s.ws));
-                // Hyprland (misc:focus_on_activate = false): an application activating itself never
-                // switches workspaces. Only the user's shell actions do: taskbar, Alt+Tab, Win+Tab,
-                // notifications. This also covers Windows' own "activate the next window" after a
-                // close, a minimize or a launcher (Flow Launcher...) hiding itself.
-                let prev = self.last_fg.filter(|p| *p != w);
-                let from_shell = prev.is_some_and(|p| is_shell_activator(&p.class()));
-                if prev.is_some() {
-                    debug!(
-                        "foreground {:?} '{}' after {:?} [{}] shell={from_shell}",
-                        w,
-                        w.title(),
-                        prev,
-                        prev.map(|p| p.class()).unwrap_or_default()
-                    );
-                }
-                self.last_fg = Some(w);
-                // A window sent to another workspace by a `silent` rule activates itself on open.
-                let was_silent = self.silent_new.remove(&w);
-                let user_choice = !was_silent && (from_shell || self.cfg.focus_on_activate);
-                // The last window of a monitor just closed: Windows activates one on another
-                // monitor. With the mouse still on the emptied monitor, the focus stays there.
-                let emptied = self
-                    .emptied
-                    .take()
-                    .filter(|(_, t)| t.elapsed() < Duration::from_millis(1500));
-                let elsewhere = emptied.filter(|(m, _)| {
-                    let (x, y) = win::cursor_pos();
-                    managed
-                        && !user_choice
-                        && self.win_monitor(w).is_some_and(|wm_| wm_ != *m)
-                        && self.wm.monitors.get(*m).is_some_and(|mon| mon.full.contains(x, y))
-                });
-                if let Some((m, _)) = elsewhere {
-                    debug!(
-                        "ignoring activation of {:?} on another monitor: monitor {m} was just emptied",
-                        w
-                    );
-                    self.wm.focused_monitor = m;
-                    win::focus_desktop();
-                } else if managed && hidden_ws && !user_choice {
-                    // Stay on this workspace (even if it is empty) and give focus back to what is shown.
-                    debug!("ignoring activation of hidden {:?} (not from the taskbar / Alt+Tab)", w);
-                    // (Never a minimized window: focusing it would restore it.)
-                    match self.wm.focused.filter(|f| {
-                        self.wm
-                            .windows
-                            .get(f)
-                            .is_some_and(|s| !s.minimized && self.wm.is_ws_visible(s.ws))
-                    }) {
-                        Some(f) => win::focus_window(Win::from_id(f)),
-                        None => win::focus_desktop(),
-                    }
-                } else if managed {
-                    let fx = self.wm.on_focus(id);
-                    self.handle(fx);
-                    // Windows / the app may finish raising the activated window after this event:
-                    // put the floating windows back on top now and again a moment later.
-                    self.raise_floating();
-                    self.schedule_raise();
-                } else if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
-                    self.candidates.preplaced.remove(&w);
-                    self.opening.insert(w);
-                    let mut fx = self.wm.on_focus(id);
-                    fx.relayout = true;
-                    self.handle(fx);
-                } else {
-                    self.preplace_cloaked(w);
-                    self.consider_later(w);
-                }
-            }
-            EVENT_SYSTEM_MOVESIZESTART if managed && self.drag.is_none() => {
-                let f = w.frame_rect();
-                self.drag = Some(Drag {
-                    win: w,
-                    start: f,
-                    last: f,
-                    mode: DragMode::Pending,
-                    by_bind: false,
-                    grab: (0, 0),
-                    edges: (0, 0),
-                });
-            }
-            EVENT_SYSTEM_MOVESIZEEND if managed => {
-                self.on_drag_end(w, win::cursor_pos());
-            }
-            EVENT_OBJECT_LOCATIONCHANGE if self.drag.is_some_and(|d| d.win == w && !d.by_bind) => {
-                self.on_drag_motion(w);
-            }
-            EVENT_OBJECT_LOCATIONCHANGE if managed && self.drag.is_none() && w.is_maximized() => {
-                // No "maximize" in a tiler: turn it into Hyprland's fullscreen 1.
-                unsafe {
-                    let _ = ShowWindow(w.hwnd(), SW_RESTORE);
-                }
-                self.wm.on_focus(id);
-                let fx = self.wm.dispatch(&Action::Fullscreen(1));
-                self.handle(fx);
-            }
-            _ => {}
+        false
+    }
+
+    /// A window was shown or uncloaked: manage it if it qualifies, otherwise check it again later.
+    fn on_shown(&mut self, ev: u32, w: Win, managed: bool) {
+        if managed {
+            return;
         }
+        if ev == EVENT_OBJECT_SHOW {
+            self.preplace_cloaked(w);
+        }
+        if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
+            self.candidates.preplaced.remove(&w);
+            self.opening.insert(w);
+            let mut fx = Effects {
+                relayout: true,
+                ..Default::default()
+            };
+            if !self.silent_new.contains(&w) {
+                fx.merge(self.wm.on_focus(w.id()));
+            }
+            self.handle(fx);
+        } else {
+            self.consider_later(w);
+        }
+    }
+
+    /// A window was destroyed: forget it everywhere (candidates, drag, parking, the WM).
+    fn on_destroyed(&mut self, w: Win, managed: bool) {
+        self.candidates.preplaced.remove(&w);
+        self.candidates.waiting.remove(&w);
+        if self.drag.is_some_and(|drag| drag.win == w) {
+            self.drop_preview.hide();
+            self.drag = None;
+            self.anim.live = None;
+            self.anim.live_from = None;
+        }
+        if managed {
+            let fx = self.remove_managed(w.id());
+            self.parked.remove(&w);
+            recovery::unpark(w);
+            recovery::tab_shown(w);
+            self.handle(fx);
+        }
+    }
+
+    /// A window was hidden or cloaked: stop managing it, unless it is only minimized or parked.
+    fn on_hidden(&mut self, w: Win, managed: bool) {
+        let id = w.id();
+        // Windows hides / cloaks some apps when they are minimized (UWP / XAML: Settings,
+        // Terminal, Explorer...): they still exist and stay on their workspace.
+        let minimized = w.is_minimized() || self.wm.windows.get(&id).is_some_and(|state| state.minimized);
+        if managed && !minimized && (!self.parked.contains_key(&w) && !w.is_visible() || w.is_cloaked()) {
+            let fx = self.remove_managed(id);
+            self.handle(fx);
+        }
+    }
+
+    /// A managed window starts minimizing.
+    fn on_minimize_start(&mut self, w: Win) {
+        debug!("minimize {:?} '{}'", w, w.title());
+        let fx = self.wm.set_minimized(w.id(), true);
+        self.handle(fx);
+    }
+
+    /// A managed window is restored from minimized.
+    fn on_minimize_end(&mut self, w: Win) {
+        debug!("restore {:?} '{}'", w, w.title());
+        let fx = self.wm.set_minimized(w.id(), false);
+        self.handle(fx);
+    }
+
+    /// A window became the foreground window: follow it, or refuse an activation that would
+    /// switch workspaces / monitors behind the user's back.
+    fn on_foreground(&mut self, w: Win, managed: bool) {
+        let id = w.id();
+        // Activation is asynchronous: an always-on-top window may just have jumped above us.
+        if self.anim.active() {
+            self.anim.raise();
+        }
+        let hidden_ws = self
+            .wm
+            .windows
+            .get(&id)
+            .is_some_and(|state| !self.wm.is_ws_visible(state.ws));
+        let user_choice = self.track_activation(w);
+        if let Some(monitor) = self.just_emptied_monitor(w, managed, user_choice) {
+            debug!(
+                "ignoring activation of {:?} on another monitor: monitor {monitor} was just emptied",
+                w
+            );
+            self.wm.focused_monitor = monitor;
+            win::focus_desktop();
+        } else if managed && hidden_ws && !user_choice {
+            // Stay on this workspace (even if it is empty) and give focus back to what is shown.
+            debug!("ignoring activation of hidden {:?} (not from the taskbar / Alt+Tab)", w);
+            self.focus_shown_window();
+        } else if managed {
+            let fx = self.wm.on_focus(id);
+            self.handle(fx);
+            // Windows / the app may finish raising the activated window after this event:
+            // put the floating windows back on top now and again a moment later.
+            self.raise_floating();
+            self.schedule_raise();
+        } else if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
+            self.candidates.preplaced.remove(&w);
+            self.opening.insert(w);
+            let mut fx = self.wm.on_focus(id);
+            fx.relayout = true;
+            self.handle(fx);
+        } else {
+            self.preplace_cloaked(w);
+            self.consider_later(w);
+        }
+    }
+
+    /// Records `w` as the last foreground window and tells whether its activation is the user's
+    /// choice (allowed to switch workspaces).
+    fn track_activation(&mut self, w: Win) -> bool {
+        // Hyprland (misc:focus_on_activate = false): an application activating itself never
+        // switches workspaces. Only the user's shell actions do: taskbar, Alt+Tab, Win+Tab,
+        // notifications. This also covers Windows' own "activate the next window" after a
+        // close, a minimize or a launcher (Flow Launcher...) hiding itself.
+        let previous = self.last_fg.filter(|previous| *previous != w);
+        let from_shell = previous.is_some_and(|previous| is_shell_activator(&previous.class()));
+        if previous.is_some() {
+            debug!(
+                "foreground {:?} '{}' after {:?} [{}] shell={from_shell}",
+                w,
+                w.title(),
+                previous,
+                previous.map(|previous| previous.class()).unwrap_or_default()
+            );
+        }
+        self.last_fg = Some(w);
+        // A window sent to another workspace by a `silent` rule activates itself on open.
+        let was_silent = self.silent_new.remove(&w);
+        !was_silent && (from_shell || self.cfg.focus_on_activate)
+    }
+
+    /// The last window of a monitor just closed: Windows activates one on another monitor. With
+    /// the mouse still on the emptied monitor, the focus stays there: returns that monitor.
+    /// Consumes the "just emptied" record either way.
+    fn just_emptied_monitor(&mut self, w: Win, managed: bool, user_choice: bool) -> Option<usize> {
+        let emptied = self
+            .emptied
+            .take()
+            .filter(|(_, at)| at.elapsed() < Duration::from_millis(1500));
+        let elsewhere = emptied.filter(|(monitor, _)| {
+            let (x, y) = win::cursor_pos();
+            managed
+                && !user_choice
+                && self.win_monitor(w).is_some_and(|own| own != *monitor)
+                && self
+                    .wm
+                    .monitors
+                    .get(*monitor)
+                    .is_some_and(|mon| mon.full.contains(x, y))
+        });
+        elsewhere.map(|(monitor, _)| monitor)
+    }
+
+    /// Gives the keyboard focus back to the focused window if it is shown, else to the desktop.
+    fn focus_shown_window(&mut self) {
+        // (Never a minimized window: focusing it would restore it.)
+        match self.wm.focused.filter(|focused| {
+            self.wm
+                .windows
+                .get(focused)
+                .is_some_and(|state| !state.minimized && self.wm.is_ws_visible(state.ws))
+        }) {
+            Some(focused) => win::focus_window(Win::from_id(focused)),
+            None => win::focus_desktop(),
+        }
+    }
+
+    /// The user starts moving or resizing a managed window with the mouse (title bar, borders).
+    fn on_move_size_start(&mut self, w: Win) {
+        let frame = w.frame_rect();
+        self.drag = Some(Drag {
+            win: w,
+            start: frame,
+            last: frame,
+            mode: DragMode::Pending,
+            by_bind: false,
+            grab: (0, 0),
+            edges: (0, 0),
+        });
+    }
+
+    /// A managed window got maximized.
+    fn on_maximized(&mut self, w: Win) {
+        // No "maximize" in a tiler: turn it into Hyprland's fullscreen 1.
+        unsafe {
+            let _ = ShowWindow(w.hwnd(), SW_RESTORE);
+        }
+        self.wm.on_focus(w.id());
+        let fx = self.wm.dispatch(&Action::Fullscreen(1));
+        self.handle(fx);
     }
 }

@@ -17,8 +17,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_FORMAT_FLAGS};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U};
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ROUNDED_RECT,
+    ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL,
@@ -306,203 +306,226 @@ fn pill_gap(w: f32) -> f32 {
     PILL_GAP * (w / DOT).clamp(0.0, 1.0)
 }
 
+impl Item {
+    /// A single icon glyph, with nothing behind it.
+    fn icon(front: char, color: u32) -> Self {
+        Item::Glyph {
+            front,
+            back: None,
+            color,
+        }
+    }
+}
+
+/// The items of the bar module `name` (none for an unknown or empty module).
 fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item> {
     let c = &sh.cfg;
-    let usage = |frac: f64| if frac > 0.85 { c.warning } else { c.text };
     match name {
-        "workspaces" => vec![Item::Pills(
-            st.workspaces
-                .iter()
-                .enumerate()
-                .map(|(i, (active, occupied))| {
-                    (
-                        anim.pills
-                            .get(i)
-                            .copied()
-                            .unwrap_or(if *active { PILL_ACTIVE } else { DOT }),
-                        *occupied,
-                    )
-                })
-                .collect(),
-        )],
-        "title" => {
-            if st.title.is_empty() {
-                return vec![];
-            }
-            let mut t: String = st.title.chars().take(70).collect();
-            if st.title.chars().count() > 70 {
-                t.push('…');
-            }
-            vec![Item::Text(t, false, if st.focused { c.text } else { c.dim })]
-        }
+        "workspaces" => workspace_items(st, anim),
+        "title" => title_items(st, c),
         "clock" => vec![Item::Text(format_now(true, &c.time_format), true, c.text)],
         "date" => vec![Item::Text(format_now(false, &c.date_format), false, c.dim)],
-        "cpu" => vec![
-            Item::Text("CPU".into(), false, c.dim),
-            Item::Space(6.0),
-            Item::Num {
-                text: format!("{:.0}%", sh.stats.cpu * 100.0),
-                widest: "100%".into(),
-                color: usage(sh.stats.cpu),
-            },
-            Item::Space(6.0),
-            Item::Meter(sh.stats.cpu),
-        ],
-        "ram" => vec![
-            Item::Text("RAM".into(), false, c.dim),
-            Item::Space(6.0),
-            Item::Num {
-                text: format!("{:.1}/{:.0} Go", sh.stats.ram_used_gb, sh.stats.ram_total_gb),
-                widest: format!("{:.1}/{:.0} Go", sh.stats.ram_total_gb, sh.stats.ram_total_gb),
-                color: usage(sh.stats.ram),
-            },
-            Item::Space(6.0),
-            Item::Meter(sh.stats.ram),
-        ],
+        "cpu" => stat_items(
+            c,
+            "CPU".into(),
+            format!("{:.0}%", sh.stats.cpu * 100.0),
+            "100%".into(),
+            sh.stats.cpu,
+        ),
+        "ram" => stat_items(
+            c,
+            "RAM".into(),
+            format!("{:.1}/{:.0} Go", sh.stats.ram_used_gb, sh.stats.ram_total_gb),
+            format!("{:.1}/{:.0} Go", sh.stats.ram_total_gb, sh.stats.ram_total_gb),
+            sh.stats.ram,
+        ),
         // System modules: on the main monitor only.
         "volume" | "network" | "notifications" | "tray" if !st.primary => vec![],
-        "tray" => {
-            // Accordion: a chevron that unfolds the icons to its left.
-            let icons = crate::sys::systray::icons();
-            if icons.is_empty() {
-                return vec![];
-            }
-            let open = TRAY_OPEN.load(Ordering::Relaxed);
-            let mut v = Vec::new();
-            if anim.tray > 0.001 {
-                let mut inner = Vec::new();
-                for icon in icons {
-                    let key = icon.key();
-                    inner.push(Item::TrayIcon(key, icon.stamp, icon.pixels.unwrap_or_default()));
-                    inner.push(Item::Space(TRAY_GAP));
-                }
-                v.push(Item::Reveal(anim.tray, inner));
-            }
-            v.push(Item::Glyph {
-                front: if open {
-                    glyph::CHEVRON_RIGHT
-                } else {
-                    glyph::CHEVRON_LEFT
-                },
-                back: None,
-                color: c.dim,
-            });
-            v
-        }
-        "minimized" => {
-            let mut v = Vec::new();
-            for (i, (id, path)) in st.minimized.iter().enumerate() {
-                if i > 0 {
-                    v.push(Item::Space(WIN_ICON_GAP));
-                }
-                v.push(Item::WinIcon(
-                    *id,
-                    path.clone(),
-                    crate::sys::systray::overlay(*id as isize),
-                ));
-            }
-            v
-        }
-        "volume" => {
-            let mut v = Vec::new();
-            match sh.volume {
-                Some((_, true)) => {
-                    v.push(Item::Glyph {
-                        front: glyph::MUTE,
-                        back: None,
-                        color: c.dim,
-                    });
-                }
-                Some((level, false)) => {
-                    let i = if level <= 0.001 {
-                        0
-                    } else {
-                        ((level * 3.0).ceil() as usize).clamp(1, 3)
-                    };
-                    v.push(Item::Glyph {
-                        front: glyph::VOLUME[i],
-                        back: Some(glyph::VOLUME[3]),
-                        color: c.text,
-                    });
-                    v.push(Item::Space(5.0));
-                    v.push(Item::Num {
-                        text: format!("{:.0}%", level * 100.0),
-                        widest: "100%".into(),
-                        color: c.text,
-                    });
-                }
-                None => v.push(Item::Glyph {
-                    front: glyph::MUTE,
-                    back: None,
-                    color: c.dim,
-                }),
-            }
-            v
-        }
-        "network" => {
-            let mut v = Vec::new();
-            let st = crate::sys::net::state().unwrap_or_default();
-            let color = if st.internet { c.text } else { c.warning };
-            match st.link {
-                crate::sys::net::Link::None => v.push(Item::Glyph {
-                    front: glyph::OFFLINE,
-                    back: None,
-                    color: c.warning,
-                }),
-                crate::sys::net::Link::Ethernet => v.push(Item::Glyph {
-                    front: glyph::ETHERNET,
-                    back: None,
-                    color,
-                }),
-                crate::sys::net::Link::Wifi(q) => {
-                    let i = match q {
-                        0..=24 => 0,
-                        25..=49 => 1,
-                        50..=74 => 2,
-                        _ => 3,
-                    };
-                    v.push(Item::Glyph {
-                        front: glyph::WIFI[i],
-                        back: Some(glyph::WIFI[3]),
-                        color,
-                    });
-                }
-            }
-            if st.vpn {
-                v.push(Item::Space(6.0));
-                v.push(Item::Glyph {
-                    front: glyph::VPN,
-                    back: None,
-                    color: c.accent,
-                });
-            }
-            v
-        }
-        "notifications" => vec![Item::Glyph {
-            front: glyph::BELL,
-            back: None,
-            color: c.text,
-        }],
-        "disks" => {
-            let mut v = Vec::new();
-            for (i, d) in sh.stats.disks.iter().enumerate() {
-                if i > 0 {
-                    v.push(Item::Space(14.0));
-                }
-                v.push(Item::Text(d.name.clone(), false, c.dim));
-                v.push(Item::Space(6.0));
-                v.push(Item::Num {
-                    text: format!("{:.0}%", d.used * 100.0),
-                    widest: "100%".into(),
-                    color: usage(d.used),
-                });
-                v.push(Item::Space(6.0));
-                v.push(Item::Meter(d.used));
-            }
-            v
-        }
+        "tray" => tray_items(c, anim),
+        "minimized" => minimized_items(st),
+        "volume" => volume_items(c, sh.volume),
+        "network" => network_items(c),
+        "notifications" => vec![Item::icon(glyph::BELL, c.text)],
+        "disks" => disk_items(sh),
         _ => vec![],
     }
+}
+
+/// Colour of a usage figure: the warning colour above 85 %.
+fn usage_color(c: &BarConfig, frac: f64) -> u32 {
+    if frac > 0.85 {
+        c.warning
+    } else {
+        c.text
+    }
+}
+
+/// A usage statistic: its label, its value (`text`, as wide as `widest`) and a meter of `frac`.
+fn stat_items(c: &BarConfig, label: String, text: String, widest: String, frac: f64) -> Vec<Item> {
+    vec![
+        Item::Text(label, false, c.dim),
+        Item::Space(6.0),
+        Item::Num {
+            text,
+            widest,
+            color: usage_color(c, frac),
+        },
+        Item::Space(6.0),
+        Item::Meter(frac),
+    ]
+}
+
+/// `workspaces` module: one pill per workspace, at its animated width.
+fn workspace_items(st: &BarState, anim: &Anim) -> Vec<Item> {
+    vec![Item::Pills(
+        st.workspaces
+            .iter()
+            .enumerate()
+            .map(|(i, (active, occupied))| {
+                (
+                    anim.pills
+                        .get(i)
+                        .copied()
+                        .unwrap_or(if *active { PILL_ACTIVE } else { DOT }),
+                    *occupied,
+                )
+            })
+            .collect(),
+    )]
+}
+
+/// `title` module: the focused window's title, cut at 70 characters.
+fn title_items(st: &BarState, c: &BarConfig) -> Vec<Item> {
+    if st.title.is_empty() {
+        return vec![];
+    }
+    let mut title: String = st.title.chars().take(70).collect();
+    if st.title.chars().count() > 70 {
+        title.push('…');
+    }
+    vec![Item::Text(title, false, if st.focused { c.text } else { c.dim })]
+}
+
+/// `tray` module, an accordion: a chevron that unfolds the icons to its left.
+fn tray_items(c: &BarConfig, anim: &Anim) -> Vec<Item> {
+    let icons = crate::sys::systray::icons();
+    if icons.is_empty() {
+        return vec![];
+    }
+    let open = TRAY_OPEN.load(Ordering::Relaxed);
+    let mut items = Vec::new();
+    if anim.tray > 0.001 {
+        let mut inner = Vec::new();
+        for icon in icons {
+            let key = icon.key();
+            inner.push(Item::TrayIcon(key, icon.stamp, icon.pixels.unwrap_or_default()));
+            inner.push(Item::Space(TRAY_GAP));
+        }
+        items.push(Item::Reveal(anim.tray, inner));
+    }
+    let chevron = if open {
+        glyph::CHEVRON_RIGHT
+    } else {
+        glyph::CHEVRON_LEFT
+    };
+    items.push(Item::icon(chevron, c.dim));
+    items
+}
+
+/// `minimized` module: the icon of each minimized window, with its badge.
+fn minimized_items(st: &BarState) -> Vec<Item> {
+    let mut items = Vec::new();
+    for (i, (id, path)) in st.minimized.iter().enumerate() {
+        if i > 0 {
+            items.push(Item::Space(WIN_ICON_GAP));
+        }
+        items.push(Item::WinIcon(
+            *id,
+            path.clone(),
+            crate::sys::systray::overlay(*id as isize),
+        ));
+    }
+    items
+}
+
+/// `volume` module: a speaker with as many waves as the level, and the level in percent
+/// (a muted speaker when muted or unknown).
+fn volume_items(c: &BarConfig, volume: Option<(f32, bool)>) -> Vec<Item> {
+    let mut items = Vec::new();
+    match volume {
+        Some((_, true)) => {
+            items.push(Item::icon(glyph::MUTE, c.dim));
+        }
+        Some((level, false)) => {
+            let waves = if level <= 0.001 {
+                0
+            } else {
+                ((level * 3.0).ceil() as usize).clamp(1, 3)
+            };
+            items.push(Item::Glyph {
+                front: glyph::VOLUME[waves],
+                back: Some(glyph::VOLUME[3]),
+                color: c.text,
+            });
+            items.push(Item::Space(5.0));
+            items.push(Item::Num {
+                text: format!("{:.0}%", level * 100.0),
+                widest: "100%".into(),
+                color: c.text,
+            });
+        }
+        None => items.push(Item::icon(glyph::MUTE, c.dim)),
+    }
+    items
+}
+
+/// `network` module: the link (offline, Ethernet or Wi-Fi with its signal), in the warning colour
+/// without Internet, and a VPN mark.
+fn network_items(c: &BarConfig) -> Vec<Item> {
+    let mut items = Vec::new();
+    let net = crate::sys::net::state().unwrap_or_default();
+    let color = if net.internet { c.text } else { c.warning };
+    match net.link {
+        crate::sys::net::Link::None => items.push(Item::icon(glyph::OFFLINE, c.warning)),
+        crate::sys::net::Link::Ethernet => items.push(Item::icon(glyph::ETHERNET, color)),
+        crate::sys::net::Link::Wifi(quality) => {
+            let bars = match quality {
+                0..=24 => 0,
+                25..=49 => 1,
+                50..=74 => 2,
+                _ => 3,
+            };
+            items.push(Item::Glyph {
+                front: glyph::WIFI[bars],
+                back: Some(glyph::WIFI[3]),
+                color,
+            });
+        }
+    }
+    if net.vpn {
+        items.push(Item::Space(6.0));
+        items.push(Item::icon(glyph::VPN, c.accent));
+    }
+    items
+}
+
+/// `disks` module: the usage of each disk.
+fn disk_items(sh: &Shared) -> Vec<Item> {
+    let c = &sh.cfg;
+    let mut items = Vec::new();
+    for (i, disk) in sh.stats.disks.iter().enumerate() {
+        if i > 0 {
+            items.push(Item::Space(14.0));
+        }
+        items.extend(stat_items(
+            c,
+            disk.name.clone(),
+            format!("{:.0}%", disk.used * 100.0),
+            "100%".into(),
+            disk.used,
+        ));
+    }
+    items
 }
 
 fn text_width(sh: &Shared, s: &str, bold: bool) -> f32 {
@@ -705,214 +728,301 @@ unsafe fn draw_items(
     icons: &mut HashMap<String, Option<ID2D1Bitmap>>,
     alpha: f32,
 ) -> Vec<HitZone> {
-    let c = &sh.cfg;
+    let mut painter = Painter {
+        rt,
+        sh,
+        icons,
+        height: h,
+        alpha,
+    };
     let mut hits = Vec::new();
     // Module being drawn: (name, start x).
     let mut module: Option<(&'static str, f32)> = None;
-    let close = |module: &mut Option<(&'static str, f32)>, x: f32, hits: &mut Vec<HitZone>| {
-        if let Some((name, x0)) = module.take() {
-            // A little slack around small icons.
-            hits.push(HitZone {
-                left: x0 - 6.0,
-                right: x + 6.0,
-                hit: Hit::Module(name),
-            });
-        }
-    };
-    let brush = |rgb: u32, a: f32| rt.CreateSolidColorBrush(&color(rgb, a), None).ok();
     for it in items {
-        match it {
-            Item::WinIcon(id, path, badge) => {
-                let top = ((h - WIN_ICON) / 2.0).round();
-                let r = D2D_RECT_F {
-                    left: x.round(),
-                    top,
-                    right: x.round() + WIN_ICON,
-                    bottom: top + WIN_ICON,
-                };
-                match (!path.is_empty()).then(|| win_icon(rt, icons, path)).flatten() {
-                    Some(b) => rt.DrawBitmap(&b, Some(&r), 0.9 * alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None),
-                    None => {
-                        if let Some(br) = brush(c.dim, 0.8 * alpha) {
-                            rt.FillRoundedRectangle(
-                                &D2D1_ROUNDED_RECT {
-                                    rect: r,
-                                    radiusX: 4.0,
-                                    radiusY: 4.0,
-                                },
-                                &br,
-                            );
-                        }
-                    }
-                }
-                // The application's badge (unread count...), on the bottom-right corner, cut out
-                // of the icon by a ring of the bar's colour, like the taskbar.
-                if let Some(o) = badge {
-                    let s = crate::sys::systray::BADGE;
-                    if let Some(b) = cached_bitmap(rt, icons, &format!("badge:{id}:"), o.stamp, s, &o.pixels) {
-                        let s = s as f32;
-                        let (bx, by) = (r.right - s + 4.0, r.bottom - s + 4.0);
-                        if let Some(br) = brush(c.background, 1.0) {
-                            let e = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
-                                point: windows_numerics::Vector2 {
-                                    X: bx + s / 2.0,
-                                    Y: by + s / 2.0,
-                                },
-                                radiusX: s / 2.0 + 1.5,
-                                radiusY: s / 2.0 + 1.5,
-                            };
-                            rt.FillEllipse(&e, &br);
-                        }
-                        let br = gfx::rect(bx, by, bx + s, by + s);
-                        rt.DrawBitmap(&b, Some(&br), alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
-                    }
-                }
-                hits.push(HitZone {
-                    left: x - WIN_ICON_GAP / 2.0,
-                    right: x + WIN_ICON + WIN_ICON_GAP / 2.0,
-                    hit: Hit::Window(*id),
-                });
-                x += WIN_ICON;
-            }
-            Item::Reveal(frac, inner) => {
-                let full = items_width(sh, inner);
-                let shown = full * frac;
-                if shown >= 0.5 {
-                    use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED;
-                    rt.PushAxisAlignedClip(&gfx::rect(x, 0.0, x + shown, h), D2D1_ANTIALIAS_MODE_ALIASED);
-                    // Anchored on the right (the chevron): the icons slide out from under it.
-                    let sub = draw_items(rt, sh, inner, x + shown - full, h, icons, alpha * frac);
-                    rt.PopAxisAlignedClip();
-                    // Clickable once unfolded.
-                    if *frac >= 0.999 {
-                        hits.extend(sub);
-                    }
-                }
-                x += shown;
-            }
-            Item::TrayIcon(key, stamp, px) => {
-                let s = crate::sys::systray::ICON;
-                let bmp = cached_bitmap(rt, icons, &format!("tray:{key}:"), *stamp, s, px);
-                let top = ((h - s as f32) / 2.0).round();
-                let r = D2D_RECT_F {
-                    left: x.round(),
-                    top,
-                    right: x.round() + s as f32,
-                    bottom: top + s as f32,
-                };
-                if let Some(b) = bmp {
-                    rt.DrawBitmap(&b, Some(&r), alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
-                }
-                hits.push(HitZone {
-                    left: x - TRAY_GAP / 2.0,
-                    right: x + s as f32 + TRAY_GAP / 2.0,
-                    hit: Hit::Tray(key.clone()),
-                });
-                x += s as f32;
-            }
+        x = match it {
+            Item::WinIcon(id, path, badge) => painter.window_icon(x, *id, path, badge.as_ref(), &mut hits),
+            Item::Reveal(frac, inner) => painter.reveal(x, *frac, inner, &mut hits),
+            Item::TrayIcon(key, stamp, px) => painter.tray_icon(x, key, *stamp, px, &mut hits),
             Item::Mark(name) => {
-                close(&mut module, x - MODULE_GAP, &mut hits);
+                close_module(&mut module, x - MODULE_GAP, &mut hits);
                 // "" = a module that is not clickable.
                 module = (!name.is_empty()).then_some((*name, x));
+                x
             }
-            Item::Glyph {
-                front,
-                back,
-                color: col,
-            } => {
-                let draw = |ch: char, a: f32| {
-                    let (Some(l), Some(br)) = (glyph_layout(sh, ch), brush(*col, a)) else {
-                        return 0.0;
-                    };
-                    let mut m = DWRITE_TEXT_METRICS::default();
-                    let _ = l.GetMetrics(&mut m);
-                    let top = ((h - m.height) / 2.0).round();
-                    rt.DrawTextLayout(
-                        windows_numerics::Vector2 { X: x, Y: top },
-                        &l,
-                        &br,
-                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                    );
-                    m.widthIncludingTrailingWhitespace
-                };
-                let wb = back.filter(|b| b != front).map(|b| draw(b, 0.3)).unwrap_or(0.0);
-                let wf = draw(*front, 1.0);
-                x += wf.max(wb);
-            }
-            Item::Text(s, b, col) => {
-                x += draw_text(rt, sh, s, *b, *col, x, h);
-            }
-            Item::Num { text, widest, color } => {
-                let wdt = text_width(sh, text, false);
-                let full = wdt.max(text_width(sh, widest, false));
-                // Right-aligned, on a whole pixel (no blur as the value changes).
-                draw_text(rt, sh, text, false, *color, (x + full - wdt).round(), h);
-                x += full;
-            }
-            Item::Pills(p) => {
-                let n = p.len();
-                for (i, (wdt, occupied)) in p.iter().enumerate() {
-                    let wdt = *wdt;
-                    // Colour follows the width: dot colour → accent as the pill grows.
-                    let t = ((wdt - DOT) / (PILL_ACTIVE - DOT)).clamp(0.0, 1.0);
-                    let (rgb, a) = if *occupied { (c.text, 0.85) } else { (c.dim, 0.7) };
-                    let (from, to) = (color(rgb, a), color(c.accent, 1.0));
-                    let mix = D2D1_COLOR_F {
-                        r: from.r + (to.r - from.r) * t,
-                        g: from.g + (to.g - from.g) * t,
-                        b: from.b + (to.b - from.b) * t,
-                        a: from.a + (to.a - from.a) * t,
-                    };
-                    if wdt > 0.3 {
-                        if let Ok(br) = rt.CreateSolidColorBrush(&mix, None) {
-                            // A pill appearing grows from a point: also shrink its height.
-                            let ph = DOT * (wdt / DOT).min(1.0);
-                            let y = (h - ph) / 2.0;
-                            let rr = D2D1_ROUNDED_RECT {
-                                rect: gfx::rect(x, y, x + wdt, y + ph),
-                                radiusX: ph / 2.0,
-                                radiusY: ph / 2.0,
-                            };
-                            rt.FillRoundedRectangle(&rr, &br);
-                        }
-                    }
-                    // Generous hit box around each pill.
-                    hits.push(HitZone {
-                        left: x - PILL_GAP / 2.0,
-                        right: x + wdt + PILL_GAP / 2.0,
-                        hit: Hit::Workspace(i as i32 + 1),
-                    });
-                    x += wdt + if i + 1 < n { pill_gap(wdt) } else { 0.0 };
-                }
-            }
-            Item::Meter(f) => {
-                let y = (h - METER_H) / 2.0;
-                let bg = D2D1_ROUNDED_RECT {
-                    rect: gfx::rect(x, y, x + METER_W, y + METER_H),
-                    radiusX: METER_H / 2.0,
-                    radiusY: METER_H / 2.0,
-                };
-                if let Some(br) = brush(c.dim, 0.45) {
-                    rt.FillRoundedRectangle(&bg, &br);
-                }
-                let fill = (METER_W * f.clamp(0.0, 1.0) as f32).max(METER_H);
-                let fg = D2D1_ROUNDED_RECT {
-                    rect: D2D_RECT_F {
-                        right: x + fill,
-                        ..bg.rect
-                    },
-                    ..bg
-                };
-                if let Some(br) = brush(if *f > 0.85 { c.warning } else { c.accent }, 1.0) {
-                    rt.FillRoundedRectangle(&fg, &br);
-                }
-                x += METER_W;
-            }
-            Item::Space(s) => x += s,
-        }
+            Item::Glyph { front, back, color } => painter.glyph(x, *front, *back, *color),
+            Item::Text(s, bold, col) => x + draw_text(rt, sh, s, *bold, *col, x, h),
+            Item::Num { text, widest, color } => painter.number(x, text, widest, *color),
+            Item::Pills(pills) => painter.pills(x, pills, &mut hits),
+            Item::Meter(frac) => painter.meter(x, *frac),
+            Item::Space(s) => x + s,
+        };
     }
-    close(&mut module, x, &mut hits);
+    close_module(&mut module, x, &mut hits);
     hits
+}
+
+/// End the module opened by the last `Item::Mark` at `right`: it becomes a clickable span.
+fn close_module(module: &mut Option<(&'static str, f32)>, right: f32, hits: &mut Vec<HitZone>) {
+    if let Some((name, left)) = module.take() {
+        // A little slack around small icons.
+        hits.push(HitZone {
+            left: left - 6.0,
+            right: right + 6.0,
+            hit: Hit::Module(name),
+        });
+    }
+}
+
+/// Colour of a workspace pill: it follows the width, from the dot colour to the accent as the
+/// pill grows.
+fn pill_color(c: &BarConfig, width: f32, occupied: bool) -> D2D1_COLOR_F {
+    let t = ((width - DOT) / (PILL_ACTIVE - DOT)).clamp(0.0, 1.0);
+    let (rgb, a) = if occupied { (c.text, 0.85) } else { (c.dim, 0.7) };
+    let (from, to) = (color(rgb, a), color(c.accent, 1.0));
+    D2D1_COLOR_F {
+        r: from.r + (to.r - from.r) * t,
+        g: from.g + (to.g - from.g) * t,
+        b: from.b + (to.b - from.b) * t,
+        a: from.a + (to.a - from.a) * t,
+    }
+}
+
+/// What `draw_items` draws with: the render target, the shared resources, the bitmap cache, the
+/// bar's height and the opacity of the pictures.
+///
+/// Each `Item` kind has its method: it draws the item with its left edge at `x`, pushes its
+/// clickable areas to `hits`, and returns the x where the next item starts.
+struct Painter<'a> {
+    rt: &'a ID2D1RenderTarget,
+    sh: &'a Shared,
+    icons: &'a mut HashMap<String, Option<ID2D1Bitmap>>,
+    height: f32,
+    alpha: f32,
+}
+
+impl Painter<'_> {
+    /// A solid brush of `rgb` at `opacity`.
+    unsafe fn brush(&self, rgb: u32, opacity: f32) -> Option<ID2D1SolidColorBrush> {
+        self.rt.CreateSolidColorBrush(&color(rgb, opacity), None).ok()
+    }
+
+    /// A minimized window: its application icon (a grey square without one) and its badge.
+    unsafe fn window_icon(
+        &mut self,
+        x: f32,
+        id: u64,
+        path: &str,
+        badge: Option<&crate::sys::systray::Overlay>,
+        hits: &mut Vec<HitZone>,
+    ) -> f32 {
+        let c = &self.sh.cfg;
+        let top = ((self.height - WIN_ICON) / 2.0).round();
+        let r = gfx::rect(x.round(), top, x.round() + WIN_ICON, top + WIN_ICON);
+        let bitmap = if path.is_empty() {
+            None
+        } else {
+            win_icon(self.rt, self.icons, path)
+        };
+        match bitmap {
+            Some(b) => {
+                let opacity = 0.9 * self.alpha;
+                self.rt
+                    .DrawBitmap(&b, Some(&r), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None)
+            }
+            None => {
+                if let Some(br) = self.brush(c.dim, 0.8 * self.alpha) {
+                    self.rt.FillRoundedRectangle(
+                        &D2D1_ROUNDED_RECT {
+                            rect: r,
+                            radiusX: 4.0,
+                            radiusY: 4.0,
+                        },
+                        &br,
+                    );
+                }
+            }
+        }
+        if let Some(overlay) = badge {
+            self.badge(id, overlay, &r);
+        }
+        hits.push(HitZone {
+            left: x - WIN_ICON_GAP / 2.0,
+            right: x + WIN_ICON + WIN_ICON_GAP / 2.0,
+            hit: Hit::Window(id),
+        });
+        x + WIN_ICON
+    }
+
+    /// The application's badge (unread count...) of window `id`, on the bottom-right corner of
+    /// its icon `icon`, cut out of the icon by a ring of the bar's colour, like the taskbar.
+    unsafe fn badge(&mut self, id: u64, overlay: &crate::sys::systray::Overlay, icon: &D2D_RECT_F) {
+        let size = crate::sys::systray::BADGE;
+        let prefix = format!("badge:{id}:");
+        let Some(b) = cached_bitmap(self.rt, self.icons, &prefix, overlay.stamp, size, &overlay.pixels) else {
+            return;
+        };
+        let s = size as f32;
+        let (bx, by) = (icon.right - s + 4.0, icon.bottom - s + 4.0);
+        if let Some(br) = self.brush(self.sh.cfg.background, 1.0) {
+            let ring = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
+                point: windows_numerics::Vector2 {
+                    X: bx + s / 2.0,
+                    Y: by + s / 2.0,
+                },
+                radiusX: s / 2.0 + 1.5,
+                radiusY: s / 2.0 + 1.5,
+            };
+            self.rt.FillEllipse(&ring, &br);
+        }
+        let r = gfx::rect(bx, by, bx + s, by + s);
+        self.rt
+            .DrawBitmap(&b, Some(&r), self.alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+    }
+
+    /// The tray accordion: `inner` unfolded by `frac`, clipped to the part shown.
+    unsafe fn reveal(&mut self, x: f32, frac: f32, inner: &[Item], hits: &mut Vec<HitZone>) -> f32 {
+        let full = items_width(self.sh, inner);
+        let shown = full * frac;
+        if shown >= 0.5 {
+            use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED;
+            let clip = gfx::rect(x, 0.0, x + shown, self.height);
+            self.rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+            // Anchored on the right (the chevron): the icons slide out from under it.
+            let left = x + shown - full;
+            let sub = draw_items(
+                self.rt,
+                self.sh,
+                inner,
+                left,
+                self.height,
+                self.icons,
+                self.alpha * frac,
+            );
+            self.rt.PopAxisAlignedClip();
+            // Clickable once unfolded.
+            if frac >= 0.999 {
+                hits.extend(sub);
+            }
+        }
+        x + shown
+    }
+
+    /// A notification-area icon (key, picture stamp, premultiplied BGRA pixels).
+    unsafe fn tray_icon(&mut self, x: f32, key: &str, stamp: u64, px: &[u8], hits: &mut Vec<HitZone>) -> f32 {
+        let size = crate::sys::systray::ICON;
+        let bmp = cached_bitmap(self.rt, self.icons, &format!("tray:{key}:"), stamp, size, px);
+        let s = size as f32;
+        let top = ((self.height - s) / 2.0).round();
+        let r = gfx::rect(x.round(), top, x.round() + s, top + s);
+        if let Some(b) = bmp {
+            self.rt
+                .DrawBitmap(&b, Some(&r), self.alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+        }
+        hits.push(HitZone {
+            left: x - TRAY_GAP / 2.0,
+            right: x + s + TRAY_GAP / 2.0,
+            hit: Hit::Tray(key.to_string()),
+        });
+        x + s
+    }
+
+    /// An icon glyph, with `back` dimmed behind it.
+    unsafe fn glyph(&self, x: f32, front: char, back: Option<char>, rgb: u32) -> f32 {
+        let back_width = back
+            .filter(|b| *b != front)
+            .map(|b| self.glyph_char(x, b, rgb, 0.3))
+            .unwrap_or(0.0);
+        let front_width = self.glyph_char(x, front, rgb, 1.0);
+        x + front_width.max(back_width)
+    }
+
+    /// Draw one glyph `ch` at `x`, centred on the bar's height; returns its width.
+    unsafe fn glyph_char(&self, x: f32, ch: char, rgb: u32, opacity: f32) -> f32 {
+        let (Some(layout), Some(br)) = (glyph_layout(self.sh, ch), self.brush(rgb, opacity)) else {
+            return 0.0;
+        };
+        let mut m = DWRITE_TEXT_METRICS::default();
+        let _ = layout.GetMetrics(&mut m);
+        let top = ((self.height - m.height) / 2.0).round();
+        self.rt.DrawTextLayout(
+            windows_numerics::Vector2 { X: x, Y: top },
+            &layout,
+            &br,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+        );
+        m.widthIncludingTrailingWhitespace
+    }
+
+    /// A changing number, right-aligned in the width of `widest`.
+    unsafe fn number(&self, x: f32, text: &str, widest: &str, rgb: u32) -> f32 {
+        let width = text_width(self.sh, text, false);
+        let full = width.max(text_width(self.sh, widest, false));
+        // Right-aligned, on a whole pixel (no blur as the value changes).
+        draw_text(
+            self.rt,
+            self.sh,
+            text,
+            false,
+            rgb,
+            (x + full - width).round(),
+            self.height,
+        );
+        x + full
+    }
+
+    /// The workspace pills, each with its hit box.
+    unsafe fn pills(&self, mut x: f32, pills: &[(f32, bool)], hits: &mut Vec<HitZone>) -> f32 {
+        let c = &self.sh.cfg;
+        let count = pills.len();
+        for (i, (width, occupied)) in pills.iter().enumerate() {
+            let width = *width;
+            let mix = pill_color(c, width, *occupied);
+            if width > 0.3 {
+                if let Ok(br) = self.rt.CreateSolidColorBrush(&mix, None) {
+                    // A pill appearing grows from a point: also shrink its height.
+                    let pill_h = DOT * (width / DOT).min(1.0);
+                    let y = (self.height - pill_h) / 2.0;
+                    let pill = D2D1_ROUNDED_RECT {
+                        rect: gfx::rect(x, y, x + width, y + pill_h),
+                        radiusX: pill_h / 2.0,
+                        radiusY: pill_h / 2.0,
+                    };
+                    self.rt.FillRoundedRectangle(&pill, &br);
+                }
+            }
+            // Generous hit box around each pill.
+            hits.push(HitZone {
+                left: x - PILL_GAP / 2.0,
+                right: x + width + PILL_GAP / 2.0,
+                hit: Hit::Workspace(i as i32 + 1),
+            });
+            x += width + if i + 1 < count { pill_gap(width) } else { 0.0 };
+        }
+        x
+    }
+
+    /// A small usage meter filled to `frac` (in the warning colour above 85 %).
+    unsafe fn meter(&self, x: f32, frac: f64) -> f32 {
+        let c = &self.sh.cfg;
+        let y = (self.height - METER_H) / 2.0;
+        let bg = D2D1_ROUNDED_RECT {
+            rect: gfx::rect(x, y, x + METER_W, y + METER_H),
+            radiusX: METER_H / 2.0,
+            radiusY: METER_H / 2.0,
+        };
+        if let Some(br) = self.brush(c.dim, 0.45) {
+            self.rt.FillRoundedRectangle(&bg, &br);
+        }
+        let fill = (METER_W * frac.clamp(0.0, 1.0) as f32).max(METER_H);
+        let fg = D2D1_ROUNDED_RECT {
+            rect: gfx::rect(x, y, x + fill, y + METER_H),
+            ..bg
+        };
+        if let Some(br) = self.brush(if frac > 0.85 { c.warning } else { c.accent }, 1.0) {
+            self.rt.FillRoundedRectangle(&fg, &br);
+        }
+        x + METER_W
+    }
 }
 
 unsafe fn paint(h: HWND) {
@@ -1206,151 +1316,185 @@ unsafe fn set_appbar_pos(h: HWND, r: Rect) -> Rect {
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => {
-            let mut ps = PAINTSTRUCT::default();
-            BeginPaint(h, &mut ps);
-            let t0 = Instant::now();
-            paint(h);
-            let dt = t0.elapsed();
-            if dt > std::time::Duration::from_millis(4) {
-                tracing::debug!("bar: slow paint {:.1} ms", dt.as_secs_f32() * 1000.0);
-            }
-            if std::env::var_os("WIXEN_BAR_TRACE").is_some() {
-                let drew = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.drawn));
-                tracing::debug!(
-                    "bar paint {:.2} ms, fingerprint {:?}",
-                    dt.as_secs_f32() * 1000.0,
-                    drew.flatten()
-                );
-            }
-            let _ = EndPaint(h, &ps);
+            on_paint(h);
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_TIMER => {
-            if wp.0 == TIMER_ANIM {
-                // Animation frame: just redraw (paint stops the timer when done).
-                let _ = InvalidateRect(Some(h), None, false);
-                return LRESULT(0);
-            }
-            if wp.0 == TIMER_SOON {
-                let _ = KillTimer(Some(h), TIMER_SOON);
-            }
-            let wants_volume = uses_module("volume");
-            if uses_module("tray") || uses_module("minimized") {
-                crate::sys::systray::keep_in_front();
-            }
-            SHARED.with(|s| {
-                if let Some(sh) = s.borrow_mut().as_mut() {
-                    if sh.last_sample.is_none_or(|t| t.elapsed().as_millis() >= 1900) {
-                        sh.stats.sample();
-                        sh.last_sample = Some(Instant::now());
-                    }
-                    if wants_volume {
-                        sh.volume = crate::sys::audio::state();
-                    }
-                }
-            });
-            let _ = InvalidateRect(Some(h), None, false);
+            on_timer(h, wp.0);
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
-            let x = (lp.0 & 0xFFFF) as i16 as f32;
-            let hit = hit_span(h, x);
-            // A click elsewhere on the bar closes an open panel.
-            let panel = match &hit {
-                Some((_, Hit::Module("network"), _)) => Some(crate::ui::panel::Kind::Network),
-                Some((_, Hit::Module("volume"), _)) => Some(crate::ui::panel::Kind::Volume),
-                _ => None,
-            };
-            if msg != WM_LBUTTONUP || panel.is_none() {
-                crate::ui::panel::hide();
-            }
-            match hit {
-                Some((monitor, Hit::Workspace(index), _)) if msg == WM_LBUTTONUP => {
-                    push(BarEvent::Workspace { monitor, index })
-                }
-                Some((_, Hit::Window(id), _)) if msg == WM_LBUTTONUP => push(BarEvent::Restore(id)),
-                Some((_, Hit::Window(id), _)) if msg == WM_MBUTTONUP => push(BarEvent::Close(id)),
-                Some((_, Hit::Module(_), span)) if msg == WM_LBUTTONUP && panel.is_some() => {
-                    toggle_panel_under(h, panel.unwrap(), span)
-                }
-                Some((_, Hit::Module(m), _)) => module_click(m, msg),
-                Some((_, Hit::Tray(key), span)) => {
-                    let button = match msg {
-                        WM_LBUTTONUP => crate::sys::systray::Button::Left,
-                        WM_RBUTTONUP => crate::sys::systray::Button::Right,
-                        _ => crate::sys::systray::Button::Middle,
-                    };
-                    let bottom = BARS
-                        .with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect.bottom()))
-                        .unwrap_or(0);
-                    crate::sys::systray::click(&key, button, (span.0 + span.1) / 2, bottom);
-                }
-                _ => {}
-            }
+            on_button_up(h, msg, lp);
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
-            let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16;
-            // Wheel coordinates are on the screen.
-            let mut pt = windows::Win32::Foundation::POINT {
-                x: (lp.0 & 0xFFFF) as i16 as i32,
-                y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
-            };
-            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt);
-            match hit_at(h, pt.x as f32) {
-                Some((_, Hit::Module("volume"))) => {
-                    crate::sys::audio::step(if delta > 0 { 0.02 } else { -0.02 });
-                    refresh_soon();
-                }
-                _ => {
-                    if let Some(monitor) = bar_monitor(h) {
-                        push(BarEvent::Scroll {
-                            monitor,
-                            delta: if delta < 0 { 1 } else { -1 },
-                        });
-                    }
-                }
-            }
+            on_wheel(h, wp, lp);
             LRESULT(0)
         }
         WM_APPBAR => {
-            match wp.0 as u32 {
-                ABN_POSCHANGED => {
-                    let r = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect));
-                    if let Some(r) = r {
-                        set_appbar_pos(h, r);
-                    }
-                }
-                ABN_FULLSCREENAPP => {
-                    // A fullscreen app (game, video...) on this monitor: step aside.
-                    let full = lp.0 != 0 && {
-                        let fg = GetForegroundWindow();
-                        let r = Win::from_hwnd(fg).window_rect();
-                        BARS.with(|b| {
-                            b.borrow()
-                                .get(&(h.0 as isize))
-                                .is_some_and(|x| r.contains(x.rect.x + 1, x.rect.y + 1))
-                        })
-                    };
-                    set_hidden(h, full);
-                }
-                _ => {}
-            }
+            on_appbar(h, wp, lp);
             LRESULT(0)
         }
         _ if msg != 0 && msg == TASKBAR_CREATED.load(Ordering::Relaxed) => {
-            // Explorer (re)started: it forgot the appbars, register again to get the space back.
-            let r = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect));
-            if let Some(r) = r {
-                register_appbar(h);
-                set_appbar_pos(h, r);
-                tracing::info!("bar: space reserved again after an Explorer start");
-            }
+            on_taskbar_created(h);
             LRESULT(0)
         }
         _ => DefWindowProcW(h, msg, wp, lp),
+    }
+}
+
+/// `WM_PAINT`: draw the bar, timing slow paints.
+unsafe fn on_paint(h: HWND) {
+    let mut ps = PAINTSTRUCT::default();
+    BeginPaint(h, &mut ps);
+    let t0 = Instant::now();
+    paint(h);
+    let dt = t0.elapsed();
+    if dt > std::time::Duration::from_millis(4) {
+        tracing::debug!("bar: slow paint {:.1} ms", dt.as_secs_f32() * 1000.0);
+    }
+    if std::env::var_os("WIXEN_BAR_TRACE").is_some() {
+        let drew = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.drawn));
+        tracing::debug!(
+            "bar paint {:.2} ms, fingerprint {:?}",
+            dt.as_secs_f32() * 1000.0,
+            drew.flatten()
+        );
+    }
+    let _ = EndPaint(h, &ps);
+}
+
+/// `WM_TIMER`: an animation frame, or a tick (sample the stats and the volume, then redraw).
+unsafe fn on_timer(h: HWND, timer: usize) {
+    if timer == TIMER_ANIM {
+        // Animation frame: just redraw (paint stops the timer when done).
+        let _ = InvalidateRect(Some(h), None, false);
+        return;
+    }
+    if timer == TIMER_SOON {
+        let _ = KillTimer(Some(h), TIMER_SOON);
+    }
+    let wants_volume = uses_module("volume");
+    if uses_module("tray") || uses_module("minimized") {
+        crate::sys::systray::keep_in_front();
+    }
+    SHARED.with(|s| {
+        if let Some(sh) = s.borrow_mut().as_mut() {
+            if sh.last_sample.is_none_or(|t| t.elapsed().as_millis() >= 1900) {
+                sh.stats.sample();
+                sh.last_sample = Some(Instant::now());
+            }
+            if wants_volume {
+                sh.volume = crate::sys::audio::state();
+            }
+        }
+    });
+    let _ = InvalidateRect(Some(h), None, false);
+}
+
+/// `WM_xBUTTONUP` (`msg`): act on what the click lands on.
+fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
+    let x = (lp.0 & 0xFFFF) as i16 as f32;
+    let hit = hit_span(h, x);
+    // A click elsewhere on the bar closes an open panel.
+    let panel = match &hit {
+        Some((_, Hit::Module("network"), _)) => Some(crate::ui::panel::Kind::Network),
+        Some((_, Hit::Module("volume"), _)) => Some(crate::ui::panel::Kind::Volume),
+        _ => None,
+    };
+    if msg != WM_LBUTTONUP || panel.is_none() {
+        crate::ui::panel::hide();
+    }
+    match hit {
+        Some((monitor, Hit::Workspace(index), _)) if msg == WM_LBUTTONUP => {
+            push(BarEvent::Workspace { monitor, index })
+        }
+        Some((_, Hit::Window(id), _)) if msg == WM_LBUTTONUP => push(BarEvent::Restore(id)),
+        Some((_, Hit::Window(id), _)) if msg == WM_MBUTTONUP => push(BarEvent::Close(id)),
+        Some((_, Hit::Module(_), span)) if msg == WM_LBUTTONUP && panel.is_some() => {
+            toggle_panel_under(h, panel.unwrap(), span)
+        }
+        Some((_, Hit::Module(m), _)) => module_click(m, msg),
+        Some((_, Hit::Tray(key), span)) => tray_click(h, msg, &key, span),
+        _ => {}
+    }
+}
+
+/// A click (`msg`) on the notification-area icon `key`, at screen span `span` of bar `h`: passed
+/// on to its application, as if under the bar's bottom edge.
+fn tray_click(h: HWND, msg: u32, key: &str, span: (i32, i32)) {
+    let button = match msg {
+        WM_LBUTTONUP => crate::sys::systray::Button::Left,
+        WM_RBUTTONUP => crate::sys::systray::Button::Right,
+        _ => crate::sys::systray::Button::Middle,
+    };
+    let bottom = BARS
+        .with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect.bottom()))
+        .unwrap_or(0);
+    crate::sys::systray::click(key, button, (span.0 + span.1) / 2, bottom);
+}
+
+/// `WM_MOUSEWHEEL`: the volume over the volume module, the workspaces anywhere else.
+unsafe fn on_wheel(h: HWND, wp: WPARAM, lp: LPARAM) {
+    let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16;
+    // Wheel coordinates are on the screen.
+    let mut pt = windows::Win32::Foundation::POINT {
+        x: (lp.0 & 0xFFFF) as i16 as i32,
+        y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
+    };
+    let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt);
+    match hit_at(h, pt.x as f32) {
+        Some((_, Hit::Module("volume"))) => {
+            crate::sys::audio::step(if delta > 0 { 0.02 } else { -0.02 });
+            refresh_soon();
+        }
+        _ => {
+            if let Some(monitor) = bar_monitor(h) {
+                push(BarEvent::Scroll {
+                    monitor,
+                    delta: if delta < 0 { 1 } else { -1 },
+                });
+            }
+        }
+    }
+}
+
+/// `WM_APPBAR`: a notification of the shell about the appbars.
+unsafe fn on_appbar(h: HWND, wp: WPARAM, lp: LPARAM) {
+    match wp.0 as u32 {
+        ABN_POSCHANGED => {
+            let r = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect));
+            if let Some(r) = r {
+                set_appbar_pos(h, r);
+            }
+        }
+        ABN_FULLSCREENAPP => {
+            // A fullscreen app (game, video...) on this monitor: step aside.
+            let full = lp.0 != 0 && {
+                let fg = GetForegroundWindow();
+                let r = Win::from_hwnd(fg).window_rect();
+                BARS.with(|b| {
+                    b.borrow()
+                        .get(&(h.0 as isize))
+                        .is_some_and(|x| r.contains(x.rect.x + 1, x.rect.y + 1))
+                })
+            };
+            set_hidden(h, full);
+        }
+        _ => {}
+    }
+}
+
+/// "TaskbarCreated": Explorer (re)started; it forgot the appbars, register again to get the
+/// space back.
+unsafe fn on_taskbar_created(h: HWND) {
+    let r = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect));
+    if let Some(r) = r {
+        register_appbar(h);
+        set_appbar_pos(h, r);
+        tracing::info!("bar: space reserved again after an Explorer start");
     }
 }
 

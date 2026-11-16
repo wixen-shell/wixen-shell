@@ -163,144 +163,186 @@ impl App {
         // Under the overview the real windows just go to their place: it shows them meanwhile.
         let animate = animate && !overview::is_open();
         let slides = std::mem::take(&mut self.slides);
-        let slide_of = |mon: Option<usize>| -> Option<i32> {
-            let m = mon?;
-            slides
-                .iter()
-                .rev()
-                .find(|slide| slide.monitor == m)
-                .map(|slide| slide.direction)
-                .filter(|d| *d != 0)
+        let plan = self.plan_placements(&slides);
+        self.sync_minimized_tabs();
+        if plan.moves.is_empty() && plan.parks.is_empty() {
+            self.refresh_dims();
+            return;
+        }
+        let final_rects = self.final_rects(&plan);
+        self.anim.spec = self.anim_spec_for(&slides, &plan);
+        // Dimming as it will be after this change (drawn by the overlay during the animation).
+        self.refresh_dims();
+        self.run_placements(plan, final_rects, animate);
+        self.raise_floating();
+        if self.drag.is_some() {
+            // Again a moment later: activations of the windows shown finish asynchronously.
+            self.raise_held();
+            self.schedule_raise();
+        }
+        self.refresh_dims();
+    }
+
+    /// Goes through the WM placements: parks / unparks the windows and collects the moves to animate.
+    fn plan_placements(&mut self, slides: &[Slide]) -> Plan {
+        let moves = std::mem::take(&mut self.extra_moves);
+        let mut plan = Plan {
+            has_close: !moves.is_empty(),
+            moves,
+            has_open: false,
+            hidden: HashSet::new(),
+            parks: Vec::new(),
         };
-        let mut moves = std::mem::take(&mut self.extra_moves);
-        let has_close = !moves.is_empty();
-        let mut has_open = false;
-        let mut hidden = HashSet::new();
-        let mut parks = Vec::new();
-        for (id, p) in self.wm.placements() {
+        for (id, placement) in self.wm.placements() {
             let w = Win::from_id(id);
             if !w.exists() {
                 continue;
             }
-            match p {
-                Placement::Visible(frame) => {
-                    if recovery::has_hidden_tab(w) && !self.tabs.pending.iter().any(|tab| tab.window == w) {
-                        // Not now: the taskbar puts a new button on the monitor where the window is,
-                        // and it is still parked off-screen. Once it is back on its monitor.
-                        self.tabs.pending.push(event_loop::HiddenTab {
-                            window: w,
-                            since: Instant::now(),
-                        });
-                    }
-                    // Never fight the user's mouse on the window being dragged.
-                    if self.drag.is_some_and(|d| {
-                        d.win == w && (d.mode == DragMode::Move || (d.mode == DragMode::Resize && !d.by_bind))
-                    }) {
-                        continue;
-                    }
-                    let to = w.window_rect_for(frame);
-                    let was_parked = self.parked.remove(&w).is_some();
-                    if was_parked {
-                        recovery::unpark(w);
-                    }
-                    let real = w.window_rect();
-                    let shown = self.anim.displayed(w).unwrap_or(real);
-                    if !was_parked && real == to && shown == to {
-                        continue;
-                    }
-                    if self.opening.remove(&w) {
-                        // New window: pop in at its slot (or appear there directly).
-                        has_open = true;
-                        if self.cfg.open_anim.enabled {
-                            let from = to.scale_center(popin_scale(&self.cfg.open_anim));
-                            moves.push(Move {
-                                win: w,
-                                from,
-                                to,
-                                alpha: (0, 255),
-                            });
-                        } else {
-                            moves.push(Move::new(w, to, to));
-                        }
-                        continue;
-                    }
-                    let from = if was_parked {
-                        // Incoming workspace slides in from the opposite side.
-                        let mon = self.win_monitor(w);
-                        match slide_of(mon).and_then(|d| self.slide_offset(mon.unwrap(), d)) {
-                            Some((ox, oy)) => to.translate(-ox, -oy),
-                            None => to,
-                        }
-                    } else {
-                        shown
-                    };
-                    moves.push(Move::new(w, from, to));
-                }
-                Placement::Hidden => {
-                    if let std::collections::hash_map::Entry::Vacant(e) = self.parked.entry(w) {
-                        let r = w.window_rect();
-                        e.insert(r);
-                        recovery::park(w, r);
-                        hidden.insert(w);
-                        if self.cfg.taskbar_per_workspace {
-                            taskbar::hide_tab(w);
-                            recovery::tab_hidden(w);
-                        }
-                        parks.push((w, self.park_x, r.y));
-                        let mon = self.win_monitor(w);
-                        if let Some((ox, oy)) = slide_of(mon).and_then(|d| self.slide_offset(mon.unwrap(), d)) {
-                            let shown = self.anim.displayed(w).unwrap_or(r);
-                            moves.push(Move::new(w, shown, shown.translate(ox, oy)));
-                        }
-                    }
-                }
+            match placement {
+                Placement::Visible(frame) => self.plan_visible(w, frame, slides, &mut plan),
+                Placement::Hidden => self.plan_hidden(w, slides, &mut plan),
             }
         }
-        // Minimized windows are not parked, but their taskbar button follows their workspace too.
-        if self.cfg.taskbar_per_workspace {
-            let minimized: Vec<(Win, bool)> = self
-                .wm
-                .windows
-                .iter()
-                .filter(|(_, s)| s.minimized)
-                .map(|(id, s)| (Win::from_id(*id), self.wm.is_ws_visible(s.ws)))
-                .collect();
-            for (w, shown) in minimized {
-                let hidden_tab = recovery::has_hidden_tab(w);
-                if !shown && !hidden_tab {
-                    taskbar::hide_tab(w);
-                    recovery::tab_hidden(w);
-                } else if shown && hidden_tab {
-                    // Minimized: no position to wait for, give it back now.
-                    taskbar::show_tab(w);
-                    recovery::tab_shown(w);
-                }
-            }
+        plan
+    }
+
+    /// A window shown at `frame`: unpark it if needed and add its move (pop-in, slide-in or plain move).
+    fn plan_visible(&mut self, w: Win, frame: Rect, slides: &[Slide], plan: &mut Plan) {
+        if recovery::has_hidden_tab(w) && !self.tabs.pending.iter().any(|tab| tab.window == w) {
+            // Not now: the taskbar puts a new button on the monitor where the window is,
+            // and it is still parked off-screen. Once it is back on its monitor.
+            self.tabs.pending.push(event_loop::HiddenTab {
+                window: w,
+                since: Instant::now(),
+            });
         }
-        if moves.is_empty() && parks.is_empty() {
-            self.refresh_dims();
+        // Never fight the user's mouse on the window being dragged.
+        if self.drag.is_some_and(|drag| {
+            drag.win == w && (drag.mode == DragMode::Move || (drag.mode == DragMode::Resize && !drag.by_bind))
+        }) {
             return;
         }
-        let real: Vec<(Win, Rect)> = moves
+        let to = w.window_rect_for(frame);
+        let was_parked = self.parked.remove(&w).is_some();
+        if was_parked {
+            recovery::unpark(w);
+        }
+        let real = w.window_rect();
+        let shown = self.anim.displayed(w).unwrap_or(real);
+        if !was_parked && real == to && shown == to {
+            return;
+        }
+        if self.opening.remove(&w) {
+            // New window: pop in at its slot (or appear there directly).
+            plan.has_open = true;
+            if self.cfg.open_anim.enabled {
+                let from = to.scale_center(popin_scale(&self.cfg.open_anim));
+                plan.moves.push(Move {
+                    win: w,
+                    from,
+                    to,
+                    alpha: (0, 255),
+                });
+            } else {
+                plan.moves.push(Move::new(w, to, to));
+            }
+            return;
+        }
+        let from = if was_parked {
+            // Incoming workspace slides in from the opposite side.
+            match self.window_slide_offset(w, slides) {
+                Some((ox, oy)) => to.translate(-ox, -oy),
+                None => to,
+            }
+        } else {
+            shown
+        };
+        plan.moves.push(Move::new(w, from, to));
+    }
+
+    /// A window on a hidden workspace: park it off-screen (once) and slide it out with its workspace.
+    fn plan_hidden(&mut self, w: Win, slides: &[Slide], plan: &mut Plan) {
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.parked.entry(w) {
+            let rect = w.window_rect();
+            entry.insert(rect);
+            recovery::park(w, rect);
+            plan.hidden.insert(w);
+            if self.cfg.taskbar_per_workspace {
+                taskbar::hide_tab(w);
+                recovery::tab_hidden(w);
+            }
+            plan.parks.push((w, self.park_x, rect.y));
+            if let Some((ox, oy)) = self.window_slide_offset(w, slides) {
+                let shown = self.anim.displayed(w).unwrap_or(rect);
+                plan.moves.push(Move::new(w, shown, shown.translate(ox, oy)));
+            }
+        }
+    }
+
+    /// Offset by which the workspace of `w` slides out in this change, if its monitor slides.
+    fn window_slide_offset(&self, w: Win, slides: &[Slide]) -> Option<(i32, i32)> {
+        let monitor = self.win_monitor(w)?;
+        let direction = slide_direction(slides, monitor)?;
+        self.slide_offset(monitor, direction)
+    }
+
+    /// Minimized windows are not parked, but their taskbar button follows their workspace too.
+    fn sync_minimized_tabs(&self) {
+        if !self.cfg.taskbar_per_workspace {
+            return;
+        }
+        let minimized: Vec<(Win, bool)> = self
+            .wm
+            .windows
             .iter()
-            .filter(|m| !hidden.contains(&m.win) && !self.closing.contains(&m.win))
-            .map(|m| (m.win, m.to))
+            .filter(|(_, state)| state.minimized)
+            .map(|(id, state)| (Win::from_id(*id), self.wm.is_ws_visible(state.ws)))
             .collect();
+        for (w, shown) in minimized {
+            let hidden_tab = recovery::has_hidden_tab(w);
+            if !shown && !hidden_tab {
+                taskbar::hide_tab(w);
+                recovery::tab_hidden(w);
+            } else if shown && hidden_tab {
+                // Minimized: no position to wait for, give it back now.
+                taskbar::show_tab(w);
+                recovery::tab_shown(w);
+            }
+        }
+    }
+
+    /// Final rects of the moved windows that stay on screen (not parked, not closing).
+    fn final_rects(&self, plan: &Plan) -> Vec<(Win, Rect)> {
+        plan.moves
+            .iter()
+            .filter(|m| !plan.hidden.contains(&m.win) && !self.closing.contains(&m.win))
+            .map(|m| (m.win, m.to))
+            .collect()
+    }
+
+    /// Animation settings for this change.
+    fn anim_spec_for(&self, slides: &[Slide], plan: &Plan) -> AnimSpec {
         // Workspace switches use `workspaces`, closes `windowsOut`, opens `windowsIn`,
         // everything else `windowsMove`.
-        self.anim.spec = if slides.iter().any(|slide| slide.direction != 0) {
+        if slides.iter().any(|slide| slide.direction != 0) {
             self.cfg.ws_anim
-        } else if has_close {
+        } else if plan.has_close {
             self.cfg.close_anim
-        } else if has_open {
+        } else if plan.has_open {
             self.cfg.open_anim
         } else {
             self.cfg.move_anim
-        };
-        // Dimming as it will be after this change (drawn by the overlay during the animation).
-        self.refresh_dims();
+        }
+    }
+
+    /// Moves the real windows to their final place: through the animator, or at once (then the
+    /// windows waiting for the end of their close animation are closed right away).
+    fn run_placements(&mut self, plan: Plan, final_rects: Vec<(Win, Rect)>, animate: bool) {
+        let Plan {
+            moves, hidden, parks, ..
+        } = plan;
         let commit = || {
-            win::set_window_rects(&real, true);
+            win::set_window_rects(&final_rects, true);
             win::move_windows(&parks);
         };
         if animate && self.anim.spec.enabled {
@@ -313,14 +355,31 @@ impl App {
                 win::close_window(w);
             }
         }
-        self.raise_floating();
-        if self.drag.is_some() {
-            // Again a moment later: activations of the windows shown finish asynchronously.
-            self.raise_held();
-            self.schedule_raise();
-        }
-        self.refresh_dims();
     }
+}
+
+/// What `App::apply` does to the real windows, gathered from the WM placements.
+struct Plan {
+    /// Animated moves (starting with the close animations queued in `extra_moves`).
+    moves: Vec<Move>,
+    /// Windows parked by this change.
+    hidden: HashSet<Win>,
+    /// Off-screen positions of the parked windows: (window, x, y).
+    parks: Vec<(Win, i32, i32)>,
+    /// A window plays its close animation.
+    has_close: bool,
+    /// A new window pops in.
+    has_open: bool,
+}
+
+/// Direction in which `monitor` switches workspaces in this change (the last slide wins), if it does.
+fn slide_direction(slides: &[Slide], monitor: usize) -> Option<i32> {
+    slides
+        .iter()
+        .rev()
+        .find(|slide| slide.monitor == monitor)
+        .map(|slide| slide.direction)
+        .filter(|direction| *direction != 0)
 }
 
 /// Scale factor of a `popin N%` animation style (default 80 %).

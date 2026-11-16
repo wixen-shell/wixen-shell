@@ -104,6 +104,37 @@ pub struct Animator {
 /// How long the images may wait at the end for the real windows to take their size.
 const SETTLE_MAX: Duration = Duration::from_millis(150);
 
+/// What `Animator::start` needs to know about the screen before building the overlays.
+struct Scan {
+    /// Windows the overlays may draw, bottom to top.
+    z_order: Vec<Win>,
+    /// Where the hidden (parked) windows are.
+    hidden_rects: Vec<Rect>,
+    /// Where the windows starting to move really are now.
+    real_rects: Vec<Rect>,
+}
+
+/// Outcome of building the overlays of a transition.
+struct PreparedOverlays {
+    /// At least one overlay shows: there is something to animate.
+    any_shown: bool,
+    /// At least one overlay was hidden until now.
+    newly_shown: bool,
+}
+
+/// Log how long a slow `Animator::start` took, step by step.
+fn log_slow_start(n_moves: usize, t_scan: Duration, t_prep: Duration, total: Duration, waited: bool) {
+    if total > Duration::from_millis(8) {
+        tracing::debug!(
+            "anim start: {n_moves} moves, scan {:.1} ms, overlays {:.1} ms, wait {}, total {:.1} ms",
+            t_scan.as_secs_f32() * 1000.0,
+            (t_prep - t_scan).as_secs_f32() * 1000.0,
+            if waited { "yes" } else { "no" },
+            total.as_secs_f32() * 1000.0
+        );
+    }
+}
+
 impl Animator {
     pub fn new(areas: &[Rect], spec: AnimSpec) -> Result<Self> {
         let mut a = Self {
@@ -192,9 +223,39 @@ impl Animator {
         Some(self.items.get(&w)?.at(Instant::now()).0)
     }
 
+    /// Start (or retarget) the transition of `moves`: cover the affected monitors with an image of
+    /// the screen, let `commit` move the real windows under it, then animate the images.
     pub fn start(&mut self, moves: Vec<Move>, hidden: &HashSet<Win>, commit: impl FnOnce()) -> Result<()> {
         let now = Instant::now();
         let n_moves = moves.len();
+        let fresh = self.retarget_items(moves, hidden, now);
+        self.settle_until = None;
+
+        let scan = self.scan(&fresh, hidden);
+        let t_scan = now.elapsed();
+        let overlays = self.prepare_overlays(&scan, hidden, now)?;
+        let t_prep = now.elapsed();
+        if overlays.newly_shown {
+            wait_vblank();
+        }
+        commit();
+        let total = now.elapsed();
+        log_slow_start(n_moves, t_scan, t_prep, total, overlays.newly_shown);
+        self.restart_clocks(&fresh);
+        self.active = overlays.any_shown;
+        if !overlays.any_shown {
+            self.items.clear();
+            for w in self.close_at_end.drain(..) {
+                close_window(w);
+            }
+        }
+        Ok(())
+    }
+
+    /// Replace the animated windows with those still on their way (unless now hidden) plus the
+    /// windows of `moves`. Returns the windows whose animation (re)starts with this call: their
+    /// clock starts after `commit`.
+    fn retarget_items(&mut self, moves: Vec<Move>, hidden: &HashSet<Win>, now: Instant) -> Vec<Win> {
         let mut items = HashMap::new();
         if self.active {
             for (w, it) in &self.items {
@@ -203,39 +264,45 @@ impl Animator {
                 }
             }
         }
-        // Windows whose animation (re)starts with this call: their clock starts after `commit`.
         let mut fresh = Vec::new();
         for m in moves {
-            let cur = items.get(&m.win).copied();
+            let current = items.get(&m.win).copied();
             // Already heading there: it keeps its own pace.
-            if cur.is_some_and(|it| it.to == m.to && it.at == m.alpha.1) {
+            if current.is_some_and(|it| it.to == m.to && it.at == m.alpha.1) {
                 continue;
             }
-            // Retargeting keeps the current opacity unless the move says otherwise.
-            let af = match cur {
-                Some(it) if m.alpha.0 == 255 => it.at(now).1,
-                _ => m.alpha.0,
-            };
-            let settle = !hidden.contains(&m.win) && m.alpha.1 > 0 && !self.close_at_end.contains(&m.win);
-            items.insert(
-                m.win,
-                Item {
-                    from: m.from,
-                    to: m.to,
-                    af,
-                    at: m.alpha.1,
-                    start: now,
-                    spec: self.spec,
-                    settle,
-                },
-            );
+            let item = self.new_item(&m, current, hidden, now);
+            items.insert(m.win, item);
             fresh.push(m.win);
         }
         self.items = items;
-        self.settle_until = None;
+        fresh
+    }
 
+    /// The animation of `m` starting at `now`, from where `current` (its running animation, if
+    /// any) shows it.
+    fn new_item(&self, m: &Move, current: Option<Item>, hidden: &HashSet<Win>, now: Instant) -> Item {
+        // Retargeting keeps the current opacity unless the move says otherwise.
+        let from_alpha = match current {
+            Some(it) if m.alpha.0 == 255 => it.at(now).1,
+            _ => m.alpha.0,
+        };
+        let settle = !hidden.contains(&m.win) && m.alpha.1 > 0 && !self.close_at_end.contains(&m.win);
+        Item {
+            from: m.from,
+            to: m.to,
+            af: from_alpha,
+            at: m.alpha.1,
+            start: now,
+            spec: self.spec,
+            settle,
+        }
+    }
+
+    /// The windows the overlays may draw (bottom to top) and the places they must cover.
+    fn scan(&self, fresh: &[Win], hidden: &HashSet<Win>) -> Scan {
         let excluded: HashSet<Win> = self.overlay_wins().into_iter().collect();
-        let z: Vec<Win> = enum_windows()
+        let z_order: Vec<Win> = enum_windows()
             .into_iter()
             .rev()
             .filter(|w| {
@@ -254,83 +321,88 @@ impl Animator {
             .map(|w| w.window_rect())
             .filter(|r| !r.is_empty())
             .collect();
-        let t_scan = now.elapsed();
-        let mut any = false;
+        Scan {
+            z_order,
+            hidden_rects,
+            real_rects,
+        }
+    }
+
+    /// Build the scene of every overlay and show those of the monitors the transition affects.
+    fn prepare_overlays(&mut self, scan: &Scan, hidden: &HashSet<Win>, now: Instant) -> Result<PreparedOverlays> {
+        let mut any_shown = false;
         // An overlay that was hidden must be on screen before the real windows move under it;
         // one already showing hides them already: no need to wait for a composition.
         let mut newly_shown = false;
         for i in 0..self.overlays.len() {
             let area = self.overlays[i].area();
-            let mut moving = false;
-            // Hidden (parked) windows stay in the scene only if they animate out (workspace slide).
-            let scene: Vec<(Win, Rect)> = z
-                .iter()
-                .filter(|w| !hidden.contains(w) || self.items.contains_key(w))
-                .filter_map(|w| match self.items.get(w) {
-                    // Drawn where it is now (a window still on its way is not sent back to its start).
-                    Some(it) => (it.from.intersects(&area) || it.to.intersects(&area)).then(|| {
-                        moving = true;
-                        (*w, it.at(now).0)
-                    }),
-                    None => {
-                        let r = w.window_rect();
-                        r.intersects(&area).then_some((*w, r))
-                    }
-                })
-                .collect();
+            let (scene, moving) = self.scene(area, &scan.z_order, hidden, now);
             let affected = self.overlays[i].is_visible()
                 || moving
-                || hidden_rects.iter().any(|r| r.intersects(&area))
-                || real_rects.iter().any(|r| r.intersects(&area));
+                || scan.hidden_rects.iter().any(|r| r.intersects(&area))
+                || scan.real_rects.iter().any(|r| r.intersects(&area));
             if affected {
-                let veils: Vec<Option<Win>> = scene.iter().map(|(w, _)| self.veils.get(w).copied()).collect();
-                let alphas: Vec<(u8, u8)> = scene
-                    .iter()
-                    .map(|(w, _)| {
-                        let a = self.items.get(w).map(|it| it.at(now).1).unwrap_or(255);
-                        (a, (a as u32 * self.veil_alpha as u32 / 255) as u8)
-                    })
-                    .collect();
-                let ov = &mut self.overlays[i];
-                ov.begin(&scene, &veils)?;
-                for (j, (_, r)) in scene.iter().enumerate() {
-                    ov.set(j, *r, alphas[j].0, alphas[j].1);
-                }
-                newly_shown |= !ov.is_visible();
-                ov.show();
-                any = true;
+                newly_shown |= self.show_scene(i, &scene, now)?;
+                any_shown = true;
             }
             self.scenes[i] = scene;
         }
-        let t_prep = now.elapsed();
-        if newly_shown {
-            wait_vblank();
+        Ok(PreparedOverlays { any_shown, newly_shown })
+    }
+
+    /// The windows of `z_order` an overlay covering `area` draws, with their rects at `now`, and
+    /// whether any of them is animated there.
+    fn scene(&self, area: Rect, z_order: &[Win], hidden: &HashSet<Win>, now: Instant) -> (Vec<(Win, Rect)>, bool) {
+        let mut moving = false;
+        // Hidden (parked) windows stay in the scene only if they animate out (workspace slide).
+        let scene: Vec<(Win, Rect)> = z_order
+            .iter()
+            .filter(|w| !hidden.contains(w) || self.items.contains_key(w))
+            .filter_map(|w| match self.items.get(w) {
+                // Drawn where it is now (a window still on its way is not sent back to its start).
+                Some(it) => (it.from.intersects(&area) || it.to.intersects(&area)).then(|| {
+                    moving = true;
+                    (*w, it.at(now).0)
+                }),
+                None => {
+                    let r = w.window_rect();
+                    r.intersects(&area).then_some((*w, r))
+                }
+            })
+            .collect();
+        (scene, moving)
+    }
+
+    /// Load `scene` into overlay `i` (windows and their veils, as shown at `now`) and show it.
+    /// Returns whether the overlay was hidden until now.
+    fn show_scene(&mut self, i: usize, scene: &[(Win, Rect)], now: Instant) -> Result<bool> {
+        let veils: Vec<Option<Win>> = scene.iter().map(|(w, _)| self.veils.get(w).copied()).collect();
+        // (window opacity, veil opacity) of each window.
+        let alphas: Vec<(u8, u8)> = scene
+            .iter()
+            .map(|(w, _)| {
+                let alpha = self.items.get(w).map(|it| it.at(now).1).unwrap_or(255);
+                (alpha, (alpha as u32 * self.veil_alpha as u32 / 255) as u8)
+            })
+            .collect();
+        let ov = &mut self.overlays[i];
+        ov.begin(scene, &veils)?;
+        for (j, (_, r)) in scene.iter().enumerate() {
+            ov.set(j, *r, alphas[j].0, alphas[j].1);
         }
-        commit();
-        let total = now.elapsed();
-        if total > Duration::from_millis(8) {
-            tracing::debug!(
-                "anim start: {n_moves} moves, scan {:.1} ms, overlays {:.1} ms, wait {}, total {:.1} ms",
-                t_scan.as_secs_f32() * 1000.0,
-                (t_prep - t_scan).as_secs_f32() * 1000.0,
-                if newly_shown { "yes" } else { "no" },
-                total.as_secs_f32() * 1000.0
-            );
-        }
+        let newly_shown = !ov.is_visible();
+        ov.show();
+        Ok(newly_shown)
+    }
+
+    /// Start the clock of the `fresh` windows now (after `commit`).
+    fn restart_clocks(&mut self, fresh: &[Win]) {
         let t = Instant::now();
-        for w in &fresh {
+        for w in fresh {
             if let Some(it) = self.items.get_mut(w) {
                 it.start = t;
             }
         }
-        self.active = any;
-        if !any {
-            self.items.clear();
-            for w in self.close_at_end.drain(..) {
-                close_window(w);
-            }
-        }
-        Ok(())
     }
 
     /// Render one frame (blocks until the next composition).

@@ -120,6 +120,23 @@ struct Anim {
 }
 
 impl Anim {
+    /// From `from` (shown with opacity `from_opacity`) to `target`, starting at `now`.
+    fn towards(from: Rect, from_opacity: f32, target: Target, now: Instant, quick: bool) -> Self {
+        Self {
+            from,
+            to: target.rect,
+            af: from_opacity,
+            at: target.opacity,
+            start: now,
+            quick,
+        }
+    }
+
+    /// Already in place at `target`, fading in from transparent, starting at `now`.
+    fn in_place(target: Target, now: Instant) -> Self {
+        Self::towards(target.rect, 0.0, target, now, false)
+    }
+
     /// (rect, opacity, eased progress, finished) at `t`.
     fn at(&self, spec: &AnimSpec, t: Instant) -> (Rect, f32, f64, bool) {
         let quick = AnimSpec {
@@ -719,13 +736,37 @@ fn active_ws(st: &State) -> i32 {
 /// Where every card and window goes now (phase, model, hover), and from where the new ones come.
 /// `quick`: only the hover changed (short animation).
 fn retarget(st: &mut State, now: Instant, opening: bool, quick: bool) {
+    layout_cards(st);
+    let cards = card_targets(st);
+    let wins = window_targets(st, &cards);
+    animate_cards(st, &cards, now, opening);
+    animate_windows(st, &wins, now, opening, quick);
+    st.animating = true;
+}
+
+/// Where a card or a window miniature is heading.
+#[derive(Clone, Copy)]
+struct Target {
+    rect: Rect,
+    opacity: f32,
+}
+
+/// Where a window miniature is heading, and the card it belongs to.
+#[derive(Clone, Copy)]
+struct WindowTarget {
+    target: Target,
+    /// Workspace id of its card.
+    card: i32,
+}
+
+/// Lay the cards out: one per workspace, and one for a new workspace.
+fn layout_cards(st: &mut State) {
     let s = scale(st);
-    let full = st.model.area;
     // No "new workspace" card while one is empty: that one is the new workspace (Wixen-Shell creates
     // a workspace only when the current one is not empty).
     let new = !st.model.workspaces.iter().any(|w| w.empty);
     let n = st.model.workspaces.len() + new as usize;
-    let (rects, cols) = grid(full, n, s);
+    let (rects, cols) = grid(st.model.area, n, s);
     st.cols = cols;
     st.cards = st
         .model
@@ -737,141 +778,130 @@ fn retarget(st: &mut State, now: Instant, opening: bool, quick: bool) {
         .map(|(ws, rect)| Card { ws, rect })
         .collect();
     st.sel = st.sel.min(st.cards.len().saturating_sub(1));
-    let active = active_ws(st);
+}
+
+/// Where each card (by workspace id) is heading: its slot, or while closing, the whole area for
+/// the chosen one and a fade out for the others.
+fn card_targets(st: &State) -> HashMap<i32, Target> {
+    let full = st.model.area;
     let closing = match st.phase {
-        Phase::Closing(c) => Some(c),
+        Phase::Closing(ws) => Some(ws),
         Phase::Open => None,
     };
-    let lifted = lifted(st);
-    // Cards: (rect, opacity).
-    let mut cards: HashMap<i32, (Rect, f32)> = HashMap::new();
-    for c in &st.cards {
-        let t = match closing {
-            Some(z) if z == c.ws => (full, 1.0),
-            Some(_) => (c.rect, 0.0),
-            None => (c.rect, 1.0),
+    let mut cards = HashMap::new();
+    for card in &st.cards {
+        let target = match closing {
+            Some(chosen) if chosen == card.ws => Target {
+                rect: full,
+                opacity: 1.0,
+            },
+            Some(_) => Target {
+                rect: card.rect,
+                opacity: 0.0,
+            },
+            None => Target {
+                rect: card.rect,
+                opacity: 1.0,
+            },
         };
-        cards.insert(c.ws, t);
+        cards.insert(card.ws, target);
     }
-    // Windows: (rect, opacity, card).
-    let mut wins: HashMap<u64, (Rect, f32, i32)> = HashMap::new();
+    cards
+}
+
+/// Where each window miniature is heading: its place in its card's target (lifted if hovered),
+/// visible only if the card is.
+fn window_targets(st: &State, cards: &HashMap<i32, Target>) -> HashMap<u64, WindowTarget> {
+    let full = st.model.area;
+    let lifted = lifted(st);
+    let mut wins = HashMap::new();
     for ws in &st.model.workspaces {
-        let (card, alpha) = cards.get(&ws.id).copied().unwrap_or((full, 0.0));
+        let card = cards.get(&ws.id).copied().unwrap_or(Target {
+            rect: full,
+            opacity: 0.0,
+        });
         for (w, r) in &ws.windows {
-            let mut to = map(*r, card, full);
+            let mut rect = map(*r, card.rect, full);
             if lifted == Some(*w) {
-                to = to.scale_center(LIFT);
+                rect = rect.scale_center(LIFT);
             }
-            wins.insert(*w, (to, if alpha > 0.0 { 1.0 } else { 0.0 }, ws.id));
+            let opacity = if card.opacity > 0.0 { 1.0 } else { 0.0 };
+            let target = Target { rect, opacity };
+            wins.insert(*w, WindowTarget { target, card: ws.id });
         }
     }
+    wins
+}
+
+/// Send every card towards its target: a card changing course starts from where it is shown, a
+/// new one appears in place, or when the overview opens, the shown workspace's comes from the
+/// whole area.
+fn animate_cards(st: &mut State, cards: &HashMap<i32, Target>, now: Instant, opening: bool) {
     let spec = st.style.spec;
-    let t = now;
-    st.card_anim.retain(|k, _| cards.contains_key(k));
-    for (k, (r, a)) in &cards {
-        match st.card_anim.get(k).copied() {
-            Some(an) if an.to == *r && an.at == *a => {}
-            Some(an) => {
-                let (cur, ca, _, _) = an.at(&spec, t);
-                st.card_anim.insert(
-                    *k,
-                    Anim {
-                        from: cur,
-                        to: *r,
-                        af: ca,
-                        at: *a,
-                        start: now,
-                        quick: false,
-                    },
-                );
+    let full = st.model.area;
+    let active = active_ws(st);
+    st.card_anim.retain(|ws, _| cards.contains_key(ws));
+    for (ws, target) in cards {
+        let anim = match st.card_anim.get(ws).copied() {
+            // Already heading there.
+            Some(anim) if anim.to == target.rect && anim.at == target.opacity => continue,
+            Some(anim) => {
+                let (rect, opacity, _, _) = anim.at(&spec, now);
+                Anim::towards(rect, opacity, *target, now, false)
             }
-            None => {
-                let an = if opening && *k == active {
-                    Anim {
-                        from: full,
-                        to: *r,
-                        af: 1.0,
-                        at: *a,
-                        start: now,
-                        quick: false,
-                    }
-                } else {
-                    Anim {
-                        from: *r,
-                        to: *r,
-                        af: 0.0,
-                        at: *a,
-                        start: now,
-                        quick: false,
-                    }
-                };
-                st.card_anim.insert(*k, an);
-            }
-        }
+            None if opening && *ws == active => Anim::towards(full, 1.0, *target, now, false),
+            None => Anim::in_place(*target, now),
+        };
+        st.card_anim.insert(*ws, anim);
     }
-    st.win_anim.retain(|k, _| wins.contains_key(k));
-    st.win_card.retain(|k, _| wins.contains_key(k));
-    st.flying.retain(|k| wins.contains_key(k));
-    for (k, (r, a, card)) in &wins {
-        if st.win_card.insert(*k, *card).is_some_and(|old| old != *card) && !st.flying.contains(k) {
-            st.flying.push(*k);
+}
+
+/// Send every window miniature towards its target and note those changing cards (`flying`): a
+/// miniature changing course starts from where it is shown, a new one appears in place, or when
+/// the overview opens, those of the shown workspace come from their real window.
+fn animate_windows(st: &mut State, wins: &HashMap<u64, WindowTarget>, now: Instant, opening: bool, quick: bool) {
+    let spec = st.style.spec;
+    let active = active_ws(st);
+    st.win_anim.retain(|w, _| wins.contains_key(w));
+    st.win_card.retain(|w, _| wins.contains_key(w));
+    st.flying.retain(|w| wins.contains_key(w));
+    for (w, WindowTarget { target, card }) in wins {
+        if st.win_card.insert(*w, *card).is_some_and(|old| old != *card) && !st.flying.contains(w) {
+            st.flying.push(*w);
         }
-        match st.win_anim.get(k).copied() {
-            Some(an) if an.to == *r && an.at == *a => {}
-            Some(an) => {
+        let anim = match st.win_anim.get(w).copied() {
+            // Already heading there.
+            Some(anim) if anim.to == target.rect && anim.at == target.opacity => continue,
+            Some(anim) => {
                 // A window let go after a drag starts from where it was dropped.
-                let (cur, ca) = match &st.drag {
-                    Some(d) if d.win == *k => (d.rect, 1.0),
+                let (rect, opacity) = match &st.drag {
+                    Some(d) if d.win == *w => (d.rect, 1.0),
                     _ => {
-                        let (cur, ca, _, _) = an.at(&spec, t);
-                        (cur, ca)
+                        let (rect, opacity, _, _) = anim.at(&spec, now);
+                        (rect, opacity)
                     }
                 };
-                st.win_anim.insert(
-                    *k,
-                    Anim {
-                        from: cur,
-                        to: *r,
-                        af: ca,
-                        at: *a,
-                        start: now,
-                        quick,
-                    },
-                );
+                Anim::towards(rect, opacity, *target, now, quick)
             }
-            None => {
-                let an = if opening && *card == active {
-                    // Exactly where the real window is.
-                    let real = st
-                        .model
-                        .workspaces
-                        .iter()
-                        .flat_map(|w| w.windows.iter())
-                        .find(|x| x.0 == *k)
-                        .map(|x| x.1);
-                    Anim {
-                        from: real.unwrap_or(*r),
-                        to: *r,
-                        af: 1.0,
-                        at: *a,
-                        start: now,
-                        quick: false,
-                    }
-                } else {
-                    Anim {
-                        from: *r,
-                        to: *r,
-                        af: 0.0,
-                        at: *a,
-                        start: now,
-                        quick: false,
-                    }
-                };
-                st.win_anim.insert(*k, an);
+            None if opening && *card == active => {
+                // Exactly where the real window is.
+                let real = model_window_rect(&st.model, *w);
+                Anim::towards(real.unwrap_or(target.rect), 1.0, *target, now, false)
             }
-        }
+            None => Anim::in_place(*target, now),
+        };
+        st.win_anim.insert(*w, anim);
     }
-    st.animating = true;
+}
+
+/// The visible frame of window `w` in the model (where it is, or would be, shown).
+fn model_window_rect(model: &Model, w: u64) -> Option<Rect> {
+    model
+        .workspaces
+        .iter()
+        .flat_map(|ws| ws.windows.iter())
+        .find(|(id, _)| *id == w)
+        .map(|(_, rect)| *rect)
 }
 
 /// The window drawn lifted: the hovered one, while nothing else goes on.
