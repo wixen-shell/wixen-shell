@@ -10,13 +10,17 @@ use std::sync::Once;
 use std::time::Instant;
 
 use hypr_core::config::BarConfig;
+use hypr_core::geom::Rect;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
+};
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-    D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_IMMEDIATELY,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
+    D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES,
+    D2D1_PRESENT_OPTIONS_IMMEDIATELY, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
+    D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED,
@@ -56,11 +60,30 @@ mod glyph {
 
 enum Row {
     Header(String),
-    Info { glyph: char, back: Option<char>, accent: bool, warn: bool, title: String, sub: String, right: String },
-    Slider { level: f32, muted: bool },
+    Info {
+        glyph: char,
+        back: Option<char>,
+        accent: bool,
+        warn: bool,
+        title: String,
+        sub: String,
+        right: String,
+    },
+    Slider {
+        level: f32,
+        muted: bool,
+    },
     Label(String),
-    Device { id: String, name: String, selected: bool },
-    Button { glyph: char, label: String, uri: &'static str },
+    Device {
+        id: String,
+        name: String,
+        selected: bool,
+    },
+    Button {
+        glyph: char,
+        label: String,
+        uri: &'static str,
+    },
     Sep,
 }
 
@@ -115,8 +138,6 @@ struct State {
     gfx: Option<Gfx>,
     scale: f32,
     size: (i32, i32),
-    /// Icon centre x, bar bottom y, bar left / right (screen).
-    anchor: (i32, i32, i32, i32),
     opened: Instant,
 }
 
@@ -154,31 +175,74 @@ fn build(kind: Kind) -> Vec<Row> {
             let (glyph, back, right) = match st.link {
                 Link::None => (glyph::OFFLINE, None, String::new()),
                 Link::Ethernet => (glyph::ETHERNET, None, String::new()),
-                Link::Wifi(q) => (glyph::WIFI[(q as usize * 4 / 101).min(3)], Some(glyph::WIFI[3]), format!("{q} %")),
+                Link::Wifi(q) => (
+                    glyph::WIFI[(q as usize * 4 / 101).min(3)],
+                    Some(glyph::WIFI[3]),
+                    format!("{q} %"),
+                ),
             };
             let (title, sub) = if st.link == Link::None {
                 ("Non connecté".to_string(), "Aucune connexion réseau".to_string())
             } else {
-                let net = if st.internet { "Accès Internet" } else { "Pas d'accès Internet" };
-                let name = if st.name.is_empty() { "Connecté".to_string() } else { st.name.clone() };
-                (name, if st.ip.is_empty() { net.to_string() } else { format!("{net} · {}", st.ip) })
+                let net = if st.internet {
+                    "Accès Internet"
+                } else {
+                    "Pas d'accès Internet"
+                };
+                let name = if st.name.is_empty() {
+                    "Connecté".to_string()
+                } else {
+                    st.name.clone()
+                };
+                (
+                    name,
+                    if st.ip.is_empty() {
+                        net.to_string()
+                    } else {
+                        format!("{net} · {}", st.ip)
+                    },
+                )
             };
-            rows.push(Row::Info { glyph, back, accent: false, warn: !st.internet, title, sub, right });
+            rows.push(Row::Info {
+                glyph,
+                back,
+                accent: false,
+                warn: !st.internet,
+                title,
+                sub,
+                right,
+            });
             if st.vpn {
                 rows.push(Row::Info {
                     glyph: glyph::VPN,
                     back: None,
                     accent: true,
                     warn: false,
-                    title: if st.vpn_name.is_empty() { "VPN".into() } else { st.vpn_name.clone() },
+                    title: if st.vpn_name.is_empty() {
+                        "VPN".into()
+                    } else {
+                        st.vpn_name.clone()
+                    },
                     sub: "VPN connecté".into(),
                     right: String::new(),
                 });
             }
             rows.push(Row::Sep);
-            rows.push(Row::Button { glyph: glyph::WIFI[3], label: "Réseaux Wi-Fi".into(), uri: "ms-availablenetworks:" });
-            rows.push(Row::Button { glyph: glyph::VPN, label: "VPN".into(), uri: "ms-settings:network-vpn" });
-            rows.push(Row::Button { glyph: glyph::SETTINGS, label: "Paramètres réseau et Internet".into(), uri: "ms-settings:network-status" });
+            rows.push(Row::Button {
+                glyph: glyph::WIFI[3],
+                label: "Réseaux Wi-Fi".into(),
+                uri: "ms-availablenetworks:",
+            });
+            rows.push(Row::Button {
+                glyph: glyph::VPN,
+                label: "VPN".into(),
+                uri: "ms-settings:network-vpn",
+            });
+            rows.push(Row::Button {
+                glyph: glyph::SETTINGS,
+                label: "Paramètres réseau et Internet".into(),
+                uri: "ms-settings:network-status",
+            });
             rows
         }
         Kind::Volume => {
@@ -188,11 +252,23 @@ fn build(kind: Kind) -> Vec<Row> {
             if !devices.is_empty() {
                 rows.push(Row::Sep);
                 rows.push(Row::Label("Sortie".into()));
-                rows.extend(devices.into_iter().map(|d| Row::Device { id: d.id, name: d.name, selected: d.default }));
+                rows.extend(devices.into_iter().map(|d| Row::Device {
+                    id: d.id,
+                    name: d.name,
+                    selected: d.default,
+                }));
             }
             rows.push(Row::Sep);
-            rows.push(Row::Button { glyph: glyph::MIXER, label: "Mélangeur de volume".into(), uri: "ms-settings:apps-volume" });
-            rows.push(Row::Button { glyph: glyph::SETTINGS, label: "Paramètres son".into(), uri: "ms-settings:sound" });
+            rows.push(Row::Button {
+                glyph: glyph::MIXER,
+                label: "Mélangeur de volume".into(),
+                uri: "ms-settings:apps-volume",
+            });
+            rows.push(Row::Button {
+                glyph: glyph::SETTINGS,
+                label: "Paramètres son".into(),
+                uri: "ms-settings:sound",
+            });
             rows
         }
     }
@@ -218,9 +294,10 @@ fn register_class() {
     });
 }
 
-/// Open `kind` under the icon spanning screen x `x0..x1` of a bar whose bottom edge is at `bar_bottom`
-/// (and which spans `bar_left..bar_right`); close it if it is already open.
-pub fn toggle(kind: Kind, x0: i32, x1: i32, bar_bottom: i32, bar_left: i32, bar_right: i32, bar: &BarConfig, dpi: u32) {
+/// Open `kind` under the icon spanning screen x `icon_span.0..icon_span.1` of the bar at screen
+/// rect `bar_rect`; close it if it is already open.
+pub fn toggle(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig, dpi: u32) {
+    let (bar_left, bar_right, bar_bottom) = (bar_rect.x, bar_rect.right(), bar_rect.bottom());
     if open_kind() == Some(kind) {
         hide();
         return;
@@ -259,7 +336,6 @@ pub fn toggle(kind: Kind, x0: i32, x1: i32, bar_bottom: i32, bar_left: i32, bar_
                 gfx: None,
                 scale: 1.0,
                 size: (0, 0),
-                anchor: (0, 0, 0, 0),
                 opened: Instant::now(),
             })
         });
@@ -287,8 +363,7 @@ pub fn toggle(kind: Kind, x0: i32, x1: i32, bar_bottom: i32, bar_left: i32, bar_
         st.opened = Instant::now();
         let (w, hgt) = panel_size(&st.rows, scale);
         st.size = (w, hgt);
-        let cx = (x0 + x1) / 2;
-        st.anchor = (cx, bar_bottom, bar_left, bar_right);
+        let cx = (icon_span.0 + icon_span.1) / 2;
         let x = (cx - w / 2).clamp(bar_left + 6, (bar_right - w - 6).max(bar_left + 6));
         (st.hwnd, x, bar_bottom + (6.0 * scale) as i32, w, hgt)
     }) else {
@@ -304,9 +379,7 @@ pub fn toggle(kind: Kind, x0: i32, x1: i32, bar_bottom: i32, bar_left: i32, bar_
 
 pub fn hide() {
     let Some(h) = with(|st| {
-        if st.kind.take().is_none() {
-            return None;
-        }
+        st.kind.take()?;
         st.dragging = false;
         Some(st.hwnd)
     })
@@ -335,7 +408,15 @@ fn refresh() {
     };
     unsafe {
         if changed {
-            let _ = SetWindowPos(h, None, 0, 0, size.0, size.1, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            let _ = SetWindowPos(
+                h,
+                None,
+                0,
+                0,
+                size.0,
+                size.1,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
         }
         let _ = InvalidateRect(Some(h), None, false);
     }
@@ -343,7 +424,13 @@ fn refresh() {
 }
 
 fn hit_at(x: f32, y: f32) -> Option<Hit> {
-    with(|st| st.hits.iter().find(|(r, _)| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom).map(|(_, h)| h.clone())).flatten()
+    with(|st| {
+        st.hits
+            .iter()
+            .find(|(r, _)| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
+            .map(|(_, h)| h.clone())
+    })
+    .flatten()
 }
 
 fn set_from_x(x: f32) {
@@ -473,12 +560,24 @@ fn make_gfx(font: &str, scale: f32) -> Option<Gfx> {
         let fmt = |family: &str, weight: DWRITE_FONT_WEIGHT, size: f32| -> Option<IDWriteTextFormat> {
             let fam = wide(family);
             let f = dw
-                .CreateTextFormat(PCWSTR(fam.as_ptr()), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size * scale, w!(""))
+                .CreateTextFormat(
+                    PCWSTR(fam.as_ptr()),
+                    None,
+                    weight,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size * scale,
+                    w!(""),
+                )
                 .ok()?;
             let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
             let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
             if let Ok(sign) = dw.CreateEllipsisTrimmingSign(&f) {
-                let t = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 };
+                let t = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    delimiter: 0,
+                    delimiterCount: 0,
+                };
                 let _ = f.SetTrimming(&t, &sign);
             }
             Some(f)
@@ -505,7 +604,14 @@ impl Painter<'_> {
         unsafe {
             if let Ok(b) = self.rt.CreateSolidColorBrush(&color(rgb, a), None) {
                 if radius > 0.0 {
-                    self.rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: radius, radiusY: radius }, &b);
+                    self.rt.FillRoundedRectangle(
+                        &D2D1_ROUNDED_RECT {
+                            rect: r,
+                            radiusX: radius,
+                            radiusY: radius,
+                        },
+                        &b,
+                    );
                 } else {
                     self.rt.FillRectangle(&r, &b);
                 }
@@ -516,7 +622,14 @@ impl Painter<'_> {
     fn circle(&self, cx: f32, cy: f32, radius: f32, rgb: u32, a: f32) {
         unsafe {
             if let Ok(b) = self.rt.CreateSolidColorBrush(&color(rgb, a), None) {
-                self.rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: radius, radiusY: radius }, &b);
+                self.rt.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 { X: cx, Y: cy },
+                        radiusX: radius,
+                        radiusY: radius,
+                    },
+                    &b,
+                );
             }
         }
     }
@@ -532,11 +645,23 @@ impl Painter<'_> {
     }
 
     /// Text vertically centred on `cy`, from `x`; returns its width.
+    // TODO: take one colour value (rgb + alpha) once the painters share a drawing module.
+    #[allow(clippy::too_many_arguments)]
     fn text(&self, s: &str, fmt: &IDWriteTextFormat, x: f32, cy: f32, max_w: f32, rgb: u32, a: f32) -> f32 {
-        let Some((l, m)) = self.layout(s, fmt, max_w) else { return 0.0 };
+        let Some((l, m)) = self.layout(s, fmt, max_w) else {
+            return 0.0;
+        };
         unsafe {
             if let Ok(b) = self.rt.CreateSolidColorBrush(&color(rgb, a), None) {
-                self.rt.DrawTextLayout(Vector2 { X: x, Y: (cy - m.height / 2.0).round() }, &l, &b, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                self.rt.DrawTextLayout(
+                    Vector2 {
+                        X: x,
+                        Y: (cy - m.height / 2.0).round(),
+                    },
+                    &l,
+                    &b,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                );
             }
         }
         m.widthIncludingTrailingWhitespace
@@ -544,15 +669,30 @@ impl Painter<'_> {
 
     /// Text right-aligned on `right`.
     fn text_right(&self, s: &str, fmt: &IDWriteTextFormat, right: f32, cy: f32, rgb: u32, a: f32) -> f32 {
-        let Some((_, m)) = self.layout(s, fmt, 1000.0) else { return 0.0 };
+        let Some((_, m)) = self.layout(s, fmt, 1000.0) else {
+            return 0.0;
+        };
         self.text(s, fmt, right - m.widthIncludingTrailingWhitespace, cy, 1000.0, rgb, a)
     }
 
     /// Icon glyph centred in a `size` box at (x, cy); `back` dimmed behind it.
     fn glyph(&self, front: char, back: Option<char>, x: f32, cy: f32, size: f32, rgb: u32) {
-        for (ch, a) in back.filter(|b| *b != front).map(|b| (b, 0.3)).into_iter().chain(std::iter::once((front, 1.0))) {
+        for (ch, a) in back
+            .filter(|b| *b != front)
+            .map(|b| (b, 0.3))
+            .into_iter()
+            .chain(std::iter::once((front, 1.0)))
+        {
             if let Some((_, m)) = self.layout(&ch.to_string(), &self.g.glyph, size) {
-                self.text(&ch.to_string(), &self.g.glyph, (x + (size - m.width) / 2.0).round(), cy, size, rgb, a);
+                self.text(
+                    &ch.to_string(),
+                    &self.g.glyph,
+                    (x + (size - m.width) / 2.0).round(),
+                    cy,
+                    size,
+                    rgb,
+                    a,
+                );
             }
         }
     }
@@ -568,16 +708,26 @@ fn paint() {
             st.target = None;
         }
         let Some(g) = st.gfx.take() else { return };
-        let size = D2D_SIZE_U { width: st.size.0.max(1) as u32, height: st.size.1.max(1) as u32 };
+        let size = D2D_SIZE_U {
+            width: st.size.0.max(1) as u32,
+            height: st.size.1.max(1) as u32,
+        };
         if st.target.is_none() {
             let props = D2D1_RENDER_TARGET_PROPERTIES {
                 r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
-                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
                 dpiX: 96.0,
                 dpiY: 96.0,
                 ..Default::default()
             };
-            let hp = D2D1_HWND_RENDER_TARGET_PROPERTIES { hwnd: st.hwnd, pixelSize: size, presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY };
+            let hp = D2D1_HWND_RENDER_TARGET_PROPERTIES {
+                hwnd: st.hwnd,
+                pixelSize: size,
+                presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
+            };
             st.target = unsafe { g.d2d.CreateHwndRenderTarget(&props, &hp).ok() };
         } else if let Some(t) = &st.target {
             let cur = unsafe { t.GetPixelSize() };
@@ -603,11 +753,31 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
     let p = Painter { rt: rt.clone(), g };
     let (w, h) = (st.size.0 as f32, st.size.1 as f32);
     rt.BeginDraw();
-    rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
-    p.fill(D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: h }, 0.0, c.background, 0.74);
+    rt.Clear(Some(&D2D1_COLOR_F {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 0.0,
+    }));
+    p.fill(
+        D2D_RECT_F {
+            left: 0.0,
+            top: 0.0,
+            right: w,
+            bottom: h,
+        },
+        0.0,
+        c.background,
+        0.74,
+    );
     let mut hits = Vec::new();
     let pad = PAD * s;
-    let inner = |y: f32, rh: f32| D2D_RECT_F { left: pad, top: y, right: w - pad, bottom: y + rh };
+    let inner = |y: f32, rh: f32| D2D_RECT_F {
+        left: pad,
+        top: y,
+        right: w - pad,
+        bottom: y + rh,
+    };
     let mut y = pad;
     for row in &st.rows {
         let rh = row.height() * s;
@@ -617,30 +787,77 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
             Row::Header(t) => {
                 p.text(t, &g.header, x, cy, w - 2.0 * x, c.text, 1.0);
             }
-            Row::Info { glyph, back, accent, warn, title, sub, right } => {
-                let col = if *warn { c.warning } else if *accent { c.accent } else { c.text };
-                let box_r = D2D_RECT_F { left: x, top: cy - 16.0 * s, right: x + 32.0 * s, bottom: cy + 16.0 * s };
+            Row::Info {
+                glyph,
+                back,
+                accent,
+                warn,
+                title,
+                sub,
+                right,
+            } => {
+                let col = if *warn {
+                    c.warning
+                } else if *accent {
+                    c.accent
+                } else {
+                    c.text
+                };
+                let box_r = D2D_RECT_F {
+                    left: x,
+                    top: cy - 16.0 * s,
+                    right: x + 32.0 * s,
+                    bottom: cy + 16.0 * s,
+                };
                 p.fill(box_r, 8.0 * s, if *accent { c.accent } else { c.text }, 0.08);
                 p.glyph(*glyph, *back, x, cy, 32.0 * s, col);
                 let tx = x + 44.0 * s;
-                let rw = if right.is_empty() { 0.0 } else { p.text_right(right, &g.small, w - x, cy, c.dim, 1.0) + 10.0 * s };
+                let rw = if right.is_empty() {
+                    0.0
+                } else {
+                    p.text_right(right, &g.small, w - x, cy, c.dim, 1.0) + 10.0 * s
+                };
                 let avail = w - x - tx - rw;
                 p.text(title, &g.text, tx, cy - 9.0 * s, avail, c.text, 1.0);
-                p.text(sub, &g.small, tx, cy + 10.0 * s, avail, if *warn { c.warning } else { c.dim }, 1.0);
+                p.text(
+                    sub,
+                    &g.small,
+                    tx,
+                    cy + 10.0 * s,
+                    avail,
+                    if *warn { c.warning } else { c.dim },
+                    1.0,
+                );
             }
             Row::Slider { level, muted } => {
                 // Mute button.
-                let b = D2D_RECT_F { left: x - 4.0 * s, top: cy - 18.0 * s, right: x + 32.0 * s, bottom: cy + 18.0 * s };
+                let b = D2D_RECT_F {
+                    left: x - 4.0 * s,
+                    top: cy - 18.0 * s,
+                    right: x + 32.0 * s,
+                    bottom: cy + 18.0 * s,
+                };
                 if st.hover == Some(Hit::Mute) {
                     p.fill(b, 6.0 * s, c.text, 0.09);
                 }
                 let (front, back) = if *muted {
                     (glyph::MUTE, None)
                 } else {
-                    let i = if *level <= 0.001 { 0 } else { ((level * 3.0).ceil() as usize).clamp(1, 3) };
+                    let i = if *level <= 0.001 {
+                        0
+                    } else {
+                        ((level * 3.0).ceil() as usize).clamp(1, 3)
+                    };
                     (glyph::VOLUME[i], Some(glyph::VOLUME[3]))
                 };
-                p.glyph(front, back, x - 4.0 * s, cy, 36.0 * s, if *muted { c.dim } else { c.text });
+                p.glyph(
+                    front,
+                    back,
+                    x - 4.0 * s,
+                    cy,
+                    36.0 * s,
+                    if *muted { c.dim } else { c.text },
+                );
                 hits.push((b, Hit::Mute));
                 // Track and thumb.
                 let pct = format!("{:.0} %", level * 100.0);
@@ -649,13 +866,51 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
                 let (x0, x1) = (x + 46.0 * s, right - pw - 16.0 * s);
                 st.track = (x0, x1);
                 let th = 4.0 * s;
-                p.fill(D2D_RECT_F { left: x0, top: cy - th / 2.0, right: x1, bottom: cy + th / 2.0 }, th / 2.0, c.text, 0.22);
+                p.fill(
+                    D2D_RECT_F {
+                        left: x0,
+                        top: cy - th / 2.0,
+                        right: x1,
+                        bottom: cy + th / 2.0,
+                    },
+                    th / 2.0,
+                    c.text,
+                    0.22,
+                );
                 let fx = x0 + (x1 - x0) * level.clamp(0.0, 1.0);
                 let fill_col = if *muted { c.dim } else { c.accent };
-                p.fill(D2D_RECT_F { left: x0, top: cy - th / 2.0, right: fx, bottom: cy + th / 2.0 }, th / 2.0, fill_col, 1.0);
+                p.fill(
+                    D2D_RECT_F {
+                        left: x0,
+                        top: cy - th / 2.0,
+                        right: fx,
+                        bottom: cy + th / 2.0,
+                    },
+                    th / 2.0,
+                    fill_col,
+                    1.0,
+                );
                 p.circle(fx, cy, 9.0 * s, c.background, 1.0);
-                p.circle(fx, cy, if st.dragging || st.hover == Some(Hit::Slider) { 6.0 * s } else { 5.0 * s }, fill_col, 1.0);
-                hits.push((D2D_RECT_F { left: x0 - 8.0 * s, top: cy - 14.0 * s, right: x1 + 8.0 * s, bottom: cy + 14.0 * s }, Hit::Slider));
+                p.circle(
+                    fx,
+                    cy,
+                    if st.dragging || st.hover == Some(Hit::Slider) {
+                        6.0 * s
+                    } else {
+                        5.0 * s
+                    },
+                    fill_col,
+                    1.0,
+                );
+                hits.push((
+                    D2D_RECT_F {
+                        left: x0 - 8.0 * s,
+                        top: cy - 14.0 * s,
+                        right: x1 + 8.0 * s,
+                        bottom: cy + 14.0 * s,
+                    },
+                    Hit::Slider,
+                ));
             }
             Row::Label(t) => {
                 p.text(t, &g.small, x, cy + 2.0 * s, w - 2.0 * x, c.dim, 1.0);
@@ -671,7 +926,15 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
                 } else {
                     p.glyph(glyph::SPEAKER, None, x, cy, 24.0 * s, c.dim);
                 }
-                p.text(name, &g.text, x + 34.0 * s, cy, w - x - 34.0 * s - x, if *selected { c.text } else { c.text }, if *selected { 1.0 } else { 0.85 });
+                p.text(
+                    name,
+                    &g.text,
+                    x + 34.0 * s,
+                    cy,
+                    w - x - 34.0 * s - x,
+                    c.text,
+                    if *selected { 1.0 } else { 0.85 },
+                );
                 hits.push((r, hit));
             }
             Row::Button { glyph: gl, label, uri } => {
@@ -681,12 +944,30 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
                     p.fill(r, 6.0 * s, c.text, 0.07);
                 }
                 p.glyph(*gl, None, x, cy, 24.0 * s, c.text);
-                p.text(label, &g.text, x + 34.0 * s, cy, w - x - 34.0 * s - 40.0 * s, c.text, 1.0);
+                p.text(
+                    label,
+                    &g.text,
+                    x + 34.0 * s,
+                    cy,
+                    w - x - 34.0 * s - 40.0 * s,
+                    c.text,
+                    1.0,
+                );
                 p.glyph(glyph::CHEVRON, None, w - x - 20.0 * s, cy, 20.0 * s, c.dim);
                 hits.push((r, hit));
             }
             Row::Sep => {
-                p.fill(D2D_RECT_F { left: pad, top: cy, right: w - pad, bottom: cy + 1.0 }, 0.0, c.text, 0.08);
+                p.fill(
+                    D2D_RECT_F {
+                        left: pad,
+                        top: cy,
+                        right: w - pad,
+                        bottom: cy + 1.0,
+                    },
+                    0.0,
+                    c.text,
+                    0.08,
+                );
             }
         }
         y += rh;

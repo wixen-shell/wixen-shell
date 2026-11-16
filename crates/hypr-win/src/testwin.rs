@@ -48,8 +48,13 @@ fn test_min_w(h: HWND) -> Option<(i32, bool)> {
     let v = std::env::var("HYPRWIN_TEST_MINW").ok()?;
     let silent = v.ends_with('!');
     let v = v.trim_end_matches('!');
-    let (px, idx) = v.split_once('@').map(|(p, i)| (p, i.parse().ok())).unwrap_or((v, Some(0isize)));
-    (unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) } == idx?).then(|| px.parse().ok().map(|px| (px, silent))).flatten()
+    let (px, idx) = v
+        .split_once('@')
+        .map(|(p, i)| (p, i.parse().ok()))
+        .unwrap_or((v, Some(0isize)));
+    (unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) } == idx?)
+        .then(|| px.parse().ok().map(|px| (px, silent)))
+        .flatten()
 }
 
 const TIMER_UNCLOAK: usize = 7;
@@ -60,7 +65,14 @@ unsafe fn set_cloak(h: HWND, on: bool) {
     let _ = DwmSetWindowAttribute(h, DWMWA_CLOAK, &v as *const _ as *const std::ffi::c_void, 4);
 }
 
-const COLORS: [u32; 6] = [0x00A0_5A33, 0x0036_7D4C, 0x0080_3D7A, 0x002D_6FA6, 0x006E_6E2A, 0x0040_40A0];
+const COLORS: [u32; 6] = [
+    0x00A0_5A33,
+    0x0036_7D4C,
+    0x0080_3D7A,
+    0x002D_6FA6,
+    0x006E_6E2A,
+    0x0040_40A0,
+];
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
@@ -110,18 +122,38 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let grid = CreateSolidBrush(COLORREF(0x0020_2020));
             let mut x = 0;
             while x < rc.right {
-                FillRect(hdc, &RECT { left: x, top: 0, right: x + 1, bottom: rc.bottom }, grid);
+                FillRect(
+                    hdc,
+                    &RECT {
+                        left: x,
+                        top: 0,
+                        right: x + 1,
+                        bottom: rc.bottom,
+                    },
+                    grid,
+                );
                 x += 64;
             }
             let mut y = 0;
             while y < rc.bottom {
-                FillRect(hdc, &RECT { left: 0, top: y, right: rc.right, bottom: y + 1 }, grid);
+                FillRect(
+                    hdc,
+                    &RECT {
+                        left: 0,
+                        top: y,
+                        right: rc.right,
+                        bottom: y + 1,
+                    },
+                    grid,
+                );
                 y += 64;
             }
             let _ = DeleteObject(grid.into());
             SetBkMode(hdc, TRANSPARENT);
             SetTextColor(hdc, COLORREF(0x00FF_FFFF));
-            let mut text: Vec<u16> = format!("test {}   {} x {}", idx, rc.right, rc.bottom).encode_utf16().collect();
+            let mut text: Vec<u16> = format!("test {}   {} x {}", idx, rc.right, rc.bottom)
+                .encode_utf16()
+                .collect();
             DrawTextW(hdc, &mut text, &mut rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             if HEAVY.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(30));
@@ -160,7 +192,11 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
             let off = 40 * i as i32;
             // Topmost so test snapshots are not hidden behind the user's own windows
             // (HYPRWIN_TEST_PLAIN: ordinary windows, for z-order tests).
-            let ex = if std::env::var_os("HYPRWIN_TEST_PLAIN").is_some() { WINDOW_EX_STYLE::default() } else { WS_EX_TOPMOST };
+            let ex = if std::env::var_os("HYPRWIN_TEST_PLAIN").is_some() {
+                WINDOW_EX_STYLE::default()
+            } else {
+                WS_EX_TOPMOST
+            };
             // HYPRWIN_TEST_CLOAK: windows opened later show cloaked and uncloak 80 ms after, like
             // WinUI apps (Windows Terminal).
             let cloak = i > 0 && std::env::var_os("HYPRWIN_TEST_CLOAK").is_some();
@@ -168,7 +204,11 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
                 ex,
                 w!("HyprwinTestWin"),
                 windows::core::PCWSTR(title.as_ptr()),
-                if cloak { WS_OVERLAPPEDWINDOW } else { WS_OVERLAPPEDWINDOW | WS_VISIBLE },
+                if cloak {
+                    WS_OVERLAPPEDWINDOW
+                } else {
+                    WS_OVERLAPPEDWINDOW | WS_VISIBLE
+                },
                 area.x + 100 + off,
                 area.y + 100 + off,
                 640,
@@ -235,9 +275,15 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
             let _ = DestroyWindow(HWND(h as *mut _));
         }
     });
-    let (tid, hs) = rx.recv_timeout(Duration::from_secs(5)).map_err(|_| anyhow!("test windows thread did not start"))?;
+    let (tid, hs) = rx
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| anyhow!("test windows thread did not start"))?;
     std::thread::sleep(Duration::from_millis(300));
-    Ok(TestWindows { wins: hs.into_iter().map(Win).collect(), tid, thread: Some(thread) })
+    Ok(TestWindows {
+        wins: hs.into_iter().map(Win).collect(),
+        tid,
+        thread: Some(thread),
+    })
 }
 
 impl Drop for TestWindows {

@@ -8,14 +8,14 @@ use std::time::{Duration, Instant};
 use windows::core::{Interface, GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{PROPERTYKEY, SIZE};
 use windows::Win32::Graphics::Gdi::{
-    DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-    HBITMAP,
+    DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    DIB_RGB_COLORS, HBITMAP,
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2, IShellItemImageFactory,
-    SHCreateItemFromParsingName, SHGetKnownFolderItem, KF_FLAG_DEFAULT, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
-    SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+    SHCreateItemFromParsingName, SHGetKnownFolderItem, KF_FLAG_DEFAULT, SIGDN_NORMALDISPLAY,
+    SIGDN_PARENTRELATIVEPARSING, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
 };
 
 #[derive(Clone, Debug)]
@@ -57,7 +57,11 @@ pub fn refresh(max_age: Duration) {
     let _ = std::thread::Builder::new().name("hyprwin-apps".into()).spawn(|| {
         let t = Instant::now();
         let apps = unsafe { enumerate() };
-        tracing::debug!("launcher: {} applications indexed in {} ms", apps.len(), t.elapsed().as_millis());
+        tracing::debug!(
+            "launcher: {} applications indexed in {} ms",
+            apps.len(),
+            t.elapsed().as_millis()
+        );
         if let Ok(mut i) = index().lock() {
             if !apps.is_empty() {
                 i.apps = apps;
@@ -78,14 +82,28 @@ unsafe fn take_pwstr(p: PWSTR) -> Option<String> {
 }
 
 /// `System.Link.TargetParsingPath`.
-const PKEY_LINK_TARGET: PROPERTYKEY =
-    PROPERTYKEY { fmtid: GUID::from_u128(0xB9B4B3FC_2B51_4A42_B5D8_324146AFCF25), pid: 2 };
+const PKEY_LINK_TARGET: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0xB9B4B3FC_2B51_4A42_B5D8_324146AFCF25),
+    pid: 2,
+};
 
 fn is_noise(name: &str, id: &str) -> bool {
     let n = name.to_lowercase();
     let id = id.to_lowercase();
-    ["uninstall", "dÃ©sinstall", "desinstall", "read me", "readme", "lisez-moi", "release notes"].iter().any(|w| n.contains(w))
-        || [".chm", ".txt", ".pdf", ".rtf", ".html", ".htm", ".url"].iter().any(|e| id.ends_with(e))
+    [
+        "uninstall",
+        "désinstall",
+        "desinstall",
+        "read me",
+        "readme",
+        "lisez-moi",
+        "release notes",
+    ]
+    .iter()
+    .any(|w| n.contains(w))
+        || [".chm", ".txt", ".pdf", ".rtf", ".html", ".htm", ".url"]
+            .iter()
+            .any(|e| id.ends_with(e))
 }
 
 unsafe fn enumerate() -> Vec<App> {
@@ -101,10 +119,15 @@ unsafe fn enumerate() -> Vec<App> {
                 break;
             }
             for it in batch.iter().take(n as usize).flatten() {
-                let (Ok(name), Ok(id)) = (it.GetDisplayName(SIGDN_NORMALDISPLAY), it.GetDisplayName(SIGDN_PARENTRELATIVEPARSING)) else {
+                let (Ok(name), Ok(id)) = (
+                    it.GetDisplayName(SIGDN_NORMALDISPLAY),
+                    it.GetDisplayName(SIGDN_PARENTRELATIVEPARSING),
+                ) else {
                     continue;
                 };
-                let (Some(name), Some(id)) = (take_pwstr(name), take_pwstr(id)) else { continue };
+                let (Some(name), Some(id)) = (take_pwstr(name), take_pwstr(id)) else {
+                    continue;
+                };
                 if name.is_empty() || is_noise(&name, &id) {
                     continue;
                 }
@@ -128,7 +151,7 @@ unsafe fn enumerate() -> Vec<App> {
     if init {
         CoUninitialize();
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     out.dedup_by(|a, b| a.name == b.name && a.id == b.id);
     out
 }
@@ -159,7 +182,15 @@ pub fn icon(parsing: &str, size: u32) -> Option<Icon> {
 unsafe fn load_icon(parsing: &str, size: u32) -> Option<Icon> {
     let wide: Vec<u16> = parsing.encode_utf16().chain(std::iter::once(0)).collect();
     let f: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
-    let hbm = f.GetImage(SIZE { cx: size as i32, cy: size as i32 }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK).ok()?;
+    let hbm = f
+        .GetImage(
+            SIZE {
+                cx: size as i32,
+                cy: size as i32,
+            },
+            SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
+        )
+        .ok()?;
     let icon = bitmap_pixels(hbm, size);
     let _ = DeleteObject(hbm.into());
     icon
@@ -168,7 +199,12 @@ unsafe fn load_icon(parsing: &str, size: u32) -> Option<Icon> {
 /// Read a 32-bit HBITMAP as top-down BGRA scaled (nearest) to `size` Ã— `size`.
 unsafe fn bitmap_pixels(hbm: HBITMAP, size: u32) -> Option<Icon> {
     let mut bm = BITMAP::default();
-    if GetObjectW(hbm.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut _)) == 0 {
+    if GetObjectW(
+        hbm.into(),
+        std::mem::size_of::<BITMAP>() as i32,
+        Some(&mut bm as *mut _ as *mut _),
+    ) == 0
+    {
         return None;
     }
     let (w, h) = (bm.bmWidth.max(1) as usize, bm.bmHeight.unsigned_abs().max(1) as usize);
@@ -186,26 +222,42 @@ unsafe fn bitmap_pixels(hbm: HBITMAP, size: u32) -> Option<Icon> {
     };
     let mut px = vec![0u8; w * h * 4];
     let dc = GetDC(None);
-    let lines = GetDIBits(dc, hbm, 0, h as u32, Some(px.as_mut_ptr() as *mut _), &mut bmi, DIB_RGB_COLORS);
+    let lines = GetDIBits(
+        dc,
+        hbm,
+        0,
+        h as u32,
+        Some(px.as_mut_ptr() as *mut _),
+        &mut bmi,
+        DIB_RGB_COLORS,
+    );
     ReleaseDC(None, dc);
     if lines == 0 {
         return None;
     }
     // Icons without an alpha channel: opaque.
-    if px.chunks_exact(4).all(|p| p[3] == 0) {
-        px.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+    if px.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
+        px.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
     }
     // The shell hands out straight (non-premultiplied) alpha; Direct2D wants premultiplied.
     // A colour above its alpha can only be straight: premultiply then.
-    if px.chunks_exact(4).any(|p| p[0] > p[3] || p[1] > p[3] || p[2] > p[3]) {
-        for p in px.chunks_exact_mut(4) {
+    if px
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|p| p[0] > p[3] || p[1] > p[3] || p[2] > p[3])
+    {
+        for p in px.as_chunks_mut::<4>().0 {
             let a = p[3] as u32;
             for c in &mut p[..3] {
                 *c = ((*c as u32 * a + 127) / 255) as u8;
             }
         }
     }
-    Some(Icon { size, bgra: downscale(&px, w, h, size as usize) })
+    Some(Icon {
+        size,
+        bgra: downscale(&px, w, h, size as usize),
+    })
 }
 
 /// Area-average resample of premultiplied BGRA to `s` × `s` (smooth edges when shrinking).

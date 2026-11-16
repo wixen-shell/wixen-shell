@@ -25,7 +25,12 @@ pub struct Move {
 
 impl Move {
     pub fn new(win: Win, from: Rect, to: Rect) -> Self {
-        Self { win, from, to, alpha: (255, 255) }
+        Self {
+            win,
+            from,
+            to,
+            alpha: (255, 255),
+        }
     }
 }
 
@@ -46,7 +51,8 @@ struct Item {
 impl Item {
     /// (eased progress, finished) at time `t`.
     fn progress(&self, t: Instant) -> (f64, bool) {
-        self.spec.progress(t.saturating_duration_since(self.start).as_secs_f64() * 1000.0)
+        self.spec
+            .progress(t.saturating_duration_since(self.start).as_secs_f64() * 1000.0)
     }
 
     /// Rect and opacity at time `t`.
@@ -211,7 +217,18 @@ impl Animator {
                 _ => m.alpha.0,
             };
             let settle = !hidden.contains(&m.win) && m.alpha.1 > 0 && !self.close_at_end.contains(&m.win);
-            items.insert(m.win, Item { from: m.from, to: m.to, af, at: m.alpha.1, start: now, spec: self.spec, settle });
+            items.insert(
+                m.win,
+                Item {
+                    from: m.from,
+                    to: m.to,
+                    af,
+                    at: m.alpha.1,
+                    start: now,
+                    spec: self.spec,
+                    settle,
+                },
+            );
             fresh.push(m.win);
         }
         self.items = items;
@@ -231,8 +248,12 @@ impl Animator {
         let hidden_rects: Vec<Rect> = hidden.iter().map(|w| w.window_rect()).collect();
         // Where the moving windows really are now: a window leaving a monitor (one just opened
         // where Windows put it, on another monitor) must be hidden there too until it has moved.
-        let real_rects: Vec<Rect> =
-            fresh.iter().filter(|w| !hidden.contains(w)).map(|w| w.window_rect()).filter(|r| !r.is_empty()).collect();
+        let real_rects: Vec<Rect> = fresh
+            .iter()
+            .filter(|w| !hidden.contains(w))
+            .map(|w| w.window_rect())
+            .filter(|r| !r.is_empty())
+            .collect();
         let t_scan = now.elapsed();
         let mut any = false;
         // An overlay that was hidden must be on screen before the real windows move under it;
@@ -321,7 +342,8 @@ impl Animator {
         // early or late within a refresh, the screen does not.
         let t = super::next_present();
         if let Some(prev) = self.last_frame.replace(t) {
-            self.steps.push(t.saturating_duration_since(prev).as_secs_f32() * 1000.0);
+            self.steps
+                .push(t.saturating_duration_since(prev).as_secs_f32() * 1000.0);
         }
         let done = self.items.values().all(|it| it.progress(t).1);
         for i in 0..self.overlays.len() {
@@ -334,7 +356,9 @@ impl Animator {
                     let real = w.window_rect();
                     let rect = match self.live_from {
                         Some((from, t0)) => {
-                            let (le, ldone) = self.spec.progress(t.saturating_duration_since(t0).as_secs_f64() * 1000.0);
+                            let (le, ldone) = self
+                                .spec
+                                .progress(t.saturating_duration_since(t0).as_secs_f64() * 1000.0);
                             if ldone {
                                 real
                             } else {
@@ -378,7 +402,8 @@ impl Animator {
             let waiting = self.hold.iter().any(|w| w.exists() && w.is_visible());
             // A modal dialog ("save changes?") disables its owner: show the window now.
             let dialog = self.hold.iter().any(|w| {
-                w.exists() && !unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(w.hwnd()) }.as_bool()
+                w.exists()
+                    && !unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(w.hwnd()) }.as_bool()
             });
             if Instant::now() < t && waiting && !dialog {
                 return;
@@ -387,7 +412,9 @@ impl Animator {
         // The real windows replace the images only once they have their slot (an application
         // resizing late would otherwise show its old size for a frame or two).
         let until = *self.settle_until.get_or_insert_with(|| Instant::now() + SETTLE_MAX);
-        let near = |a: Rect, b: Rect| (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1 && (a.w - b.w).abs() <= 1 && (a.h - b.h).abs() <= 1;
+        let near = |a: Rect, b: Rect| {
+            (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1 && (a.w - b.w).abs() <= 1 && (a.h - b.h).abs() <= 1
+        };
         let unsettled = self
             .items
             .iter()
@@ -397,7 +424,11 @@ impl Animator {
         }
         let waited = SETTLE_MAX.saturating_sub(until.saturating_duration_since(Instant::now()));
         if unsettled || waited > Duration::from_millis(20) {
-            tracing::debug!("anim: windows settled after {} ms{}", waited.as_millis(), if unsettled { " (gave up)" } else { "" });
+            tracing::debug!(
+                "anim: windows settled after {} ms{}",
+                waited.as_millis(),
+                if unsettled { " (gave up)" } else { "" }
+            );
         }
         // One extra composition so late repaints land before we reveal the real windows.
         wait_vblank();

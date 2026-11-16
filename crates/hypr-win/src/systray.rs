@@ -211,13 +211,23 @@ pub fn keep_in_front() {
     unsafe {
         let found = FindWindowW(w!("Shell_TrayWnd"), None).ok();
         if found != Some(h) {
-            let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            let _ = SetWindowPos(
+                h,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
         }
     }
     // Icons of applications that died without removing them.
     with(|st| {
-        st.icons.retain(|i| unsafe { IsWindow(Some(HWND(i.hwnd as *mut c_void))).as_bool() });
-        st.overlays.retain(|h, _| unsafe { IsWindow(Some(HWND(*h as *mut c_void))).as_bool() });
+        st.icons
+            .retain(|i| unsafe { IsWindow(Some(HWND(i.hwnd as *mut c_void))).as_bool() });
+        st.overlays
+            .retain(|h, _| unsafe { IsWindow(Some(HWND(*h as *mut c_void))).as_bool() });
     });
 }
 
@@ -234,14 +244,23 @@ pub fn overlay(hwnd: isize) -> Option<Overlay> {
             p
         };
         let me = pid(hwnd);
-        (me != 0).then(|| st.overlays.iter().find(|(h, _)| pid(**h) == me).map(|(_, o)| o.clone())).flatten()
+        (me != 0)
+            .then(|| st.overlays.iter().find(|(h, _)| pid(**h) == me).map(|(_, o)| o.clone()))
+            .flatten()
     })
     .flatten()
 }
 
 /// The icons to show (not hidden), in registration order.
 pub fn icons() -> Vec<TrayIcon> {
-    with(|st| st.icons.iter().filter(|i| !i.hidden && i.pixels.is_some()).cloned().collect()).unwrap_or_default()
+    with(|st| {
+        st.icons
+            .iter()
+            .filter(|i| !i.hidden && i.pixels.is_some())
+            .cloned()
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,7 +273,9 @@ pub enum Button {
 /// Send a click on icon `key` to its application, as the taskbar does. (x, y): the icon's
 /// position on the screen (where its menu or flyout should appear).
 pub fn click(key: &str, button: Button, x: i32, y: i32) {
-    let Some(icon) = with(|st| st.icons.iter().find(|i| i.key() == key).cloned()).flatten() else { return };
+    let Some(icon) = with(|st| st.icons.iter().find(|i| i.key() == key).cloned()).flatten() else {
+        return;
+    };
     let h = HWND(icon.hwnd as *mut c_void);
     unsafe {
         // The application may open a menu / window: let it come to the foreground.
@@ -294,7 +315,13 @@ fn parse_notify(data: &[u8]) -> Option<(u32, Notify)> {
         if o >= end {
             return String::new();
         }
-        let v: Vec<u16> = data[o..end].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+        let v: Vec<u16> = data[o..end]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .take_while(|c| *c != 0)
+            .collect();
         String::from_utf16_lossy(&v)
     };
     if u32_at(0)? != 0x3475_3423 {
@@ -303,7 +330,10 @@ fn parse_notify(data: &[u8]) -> Option<(u32, Notify)> {
     let msg = u32_at(4)?;
     const N: usize = 8;
     let flags = u32_at(N + 12)?;
-    let guid = data.get(N + 936..N + 952).filter(|_| flags & 0x20 != 0).map(|b| GUID::from_u128(u128::from_be_bytes(guid_be(b))));
+    let guid = data
+        .get(N + 936..N + 952)
+        .filter(|_| flags & 0x20 != 0)
+        .map(|b| GUID::from_u128(u128::from_be_bytes(guid_be(b))));
     Some((
         msg,
         Notify {
@@ -501,7 +531,11 @@ unsafe fn forward_appbar(real: HWND, wp: WPARAM, cds: &COPYDATASTRUCT) -> Option
     }
     let mut copy = payload.to_vec();
     copy[APPBAR_SHARED..APPBAR_SHARED + 8].copy_from_slice(&(theirs.0 as usize as u64).to_le_bytes());
-    let fwd = COPYDATASTRUCT { dwData: 0, cbData: copy.len() as u32, lpData: copy.as_mut_ptr() as *mut c_void };
+    let fwd = COPYDATASTRUCT {
+        dwData: 0,
+        cbData: copy.len() as u32,
+        lpData: copy.as_mut_ptr() as *mut c_void,
+    };
     let mut res = 0usize;
     let _ = SendMessageTimeoutW(
         real,
@@ -538,7 +572,21 @@ unsafe fn make_band(hinst: windows::Win32::Foundation::HINSTANCE) -> Option<HWND
         ..Default::default()
     };
     RegisterClassExW(&wc);
-    let h = CreateWindowExW(WS_EX_TOOLWINDOW, w!("HyprwinTaskband"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(hinst), None).ok()?;
+    let h = CreateWindowExW(
+        WS_EX_TOOLWINDOW,
+        w!("HyprwinTaskband"),
+        w!(""),
+        WS_POPUP,
+        0,
+        0,
+        0,
+        0,
+        None,
+        None,
+        Some(hinst),
+        None,
+    )
+    .ok()?;
     for m in WM_USER..WM_USER + 0x100 {
         let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
     }
@@ -550,7 +598,7 @@ unsafe fn make_band(hinst: windows::Win32::Foundation::HINSTANCE) -> Option<HWND
 fn real_band() -> Option<HWND> {
     let real = real_taskbar()?;
     let p = unsafe { GetPropW(real, w!("TaskbandHWND")) };
-    (!p.is_invalid()).then(|| HWND(p.0))
+    (!p.is_invalid()).then_some(HWND(p.0))
 }
 
 /// ITaskbarList3::SetOverlayIcon: (window, HICON or 0 to remove).
@@ -565,18 +613,30 @@ unsafe extern "system" fn band_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         match msg {
             TB_OVERLAY_ICON => {
                 // The icon belongs to the application, which may destroy it: copy it now.
-                let px = (lp.0 != 0).then(|| icon_pixels(HICON(lp.0 as *mut c_void), BADGE)).flatten();
+                let px = (lp.0 != 0)
+                    .then(|| icon_pixels(HICON(lp.0 as *mut c_void), BADGE))
+                    .flatten();
                 with(|st| match px {
                     Some(pixels) => {
                         st.stamp += 1;
                         let desc = st.overlays.get(&win).map(|o| o.desc.clone()).unwrap_or_default();
-                        st.overlays.insert(win, Overlay { pixels, stamp: st.stamp, desc });
+                        st.overlays.insert(
+                            win,
+                            Overlay {
+                                pixels,
+                                stamp: st.stamp,
+                                desc,
+                            },
+                        );
                     }
                     None => {
                         st.overlays.remove(&win);
                     }
                 });
-                tracing::debug!("taskband: badge {} on {win:x}", if lp.0 != 0 { "set" } else { "removed" });
+                tracing::debug!(
+                    "taskband: badge {} on {win:x}",
+                    if lp.0 != 0 { "set" } else { "removed" }
+                );
                 crate::bar::refresh_soon();
             }
             TB_OVERLAY_DESC => {
@@ -607,7 +667,12 @@ unsafe extern "system" fn band_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
 
 unsafe fn read_bitmap(dc: windows::Win32::Graphics::Gdi::HDC, hbm: HBITMAP) -> Option<(usize, usize, Vec<u8>)> {
     let mut bm = BITMAP::default();
-    if GetObjectW(hbm.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut c_void)) == 0 {
+    if GetObjectW(
+        hbm.into(),
+        std::mem::size_of::<BITMAP>() as i32,
+        Some(&mut bm as *mut _ as *mut c_void),
+    ) == 0
+    {
         return None;
     }
     let (w, h) = (bm.bmWidth.max(1) as usize, bm.bmHeight.unsigned_abs().max(1) as usize);
@@ -624,7 +689,16 @@ unsafe fn read_bitmap(dc: windows::Win32::Graphics::Gdi::HDC, hbm: HBITMAP) -> O
         ..Default::default()
     };
     let mut px = vec![0u8; w * h * 4];
-    (GetDIBits(dc, hbm, 0, h as u32, Some(px.as_mut_ptr() as *mut c_void), &mut bmi, DIB_RGB_COLORS) != 0).then_some((w, h, px))
+    (GetDIBits(
+        dc,
+        hbm,
+        0,
+        h as u32,
+        Some(px.as_mut_ptr() as *mut c_void),
+        &mut bmi,
+        DIB_RGB_COLORS,
+    ) != 0)
+        .then_some((w, h, px))
 }
 
 /// An icon as premultiplied BGRA `size` × `size` (alpha from the icon, else from its mask).
@@ -633,7 +707,11 @@ unsafe fn icon_pixels(icon: HICON, size: u32) -> Option<Vec<u8>> {
     GetIconInfo(icon, &mut ii).ok()?;
     let screen = GetDC(None);
     let dc = CreateCompatibleDC(Some(screen));
-    let color = if ii.hbmColor.is_invalid() { None } else { read_bitmap(dc, ii.hbmColor) };
+    let color = if ii.hbmColor.is_invalid() {
+        None
+    } else {
+        read_bitmap(dc, ii.hbmColor)
+    };
     let mask = read_bitmap(dc, ii.hbmMask);
     let _ = DeleteDC(dc);
     ReleaseDC(None, screen);
@@ -642,7 +720,7 @@ unsafe fn icon_pixels(icon: HICON, size: u32) -> Option<Vec<u8>> {
     }
     let _ = DeleteObject(ii.hbmMask.into());
     let (w, h, mut px) = color?;
-    if px.chunks_exact(4).all(|p| p[3] == 0) {
+    if px.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
         // No alpha channel: transparent where the mask is set.
         match &mask {
             Some((mw, _, m)) => {
@@ -653,11 +731,11 @@ unsafe fn icon_pixels(icon: HICON, size: u32) -> Option<Vec<u8>> {
                     }
                 }
             }
-            None => px.chunks_exact_mut(4).for_each(|p| p[3] = 255),
+            None => px.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255),
         }
     }
     // Straight alpha → premultiplied.
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0 {
         let a = p[3] as u32;
         for c in &mut p[..3] {
             *c = ((*c as u32 * a + 127) / 255) as u8;
@@ -688,8 +766,14 @@ mod tests {
         assert_eq!((p.hwnd, p.uid, p.callback), (0x1234, 7, 0x8001));
         assert_eq!(p.tip, "Bonjour");
         assert!(p.guid.is_none());
-        let mut st =
-            State { hwnd: HWND::default(), band: None, icons: Vec::new(), stamp: 0, broadcast_at: None, overlays: HashMap::new() };
+        let mut st = State {
+            hwnd: HWND::default(),
+            band: None,
+            icons: Vec::new(),
+            stamp: 0,
+            broadcast_at: None,
+            overlays: HashMap::new(),
+        };
         apply(&mut st, m, p);
         assert_eq!(st.icons.len(), 1);
         assert_eq!(st.icons[0].tip, "Bonjour");

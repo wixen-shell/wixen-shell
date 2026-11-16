@@ -50,14 +50,16 @@ pub fn state() -> Option<NetState> {
 
 /// Sample now (the network panel opens with fresh data).
 pub fn refresh_now() {
-    let _ = std::thread::Builder::new().name("hyprwin-net-now".into()).spawn(|| unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let nlm: Option<INetworkListManager> = CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL).ok();
-        let s = sample(nlm.as_ref());
-        if let Ok(mut g) = STATE.lock() {
-            *g = Some(s);
-        }
-    });
+    let _ = std::thread::Builder::new()
+        .name("hyprwin-net-now".into())
+        .spawn(|| unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let nlm: Option<INetworkListManager> = CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL).ok();
+            let s = sample(nlm.as_ref());
+            if let Ok(mut g) = STATE.lock() {
+                *g = Some(s);
+            }
+        });
 }
 
 /// First IPv4 unicast address of an adapter.
@@ -98,9 +100,19 @@ const IF_TYPE_WIFI: u32 = 71;
 
 fn is_vpn(desc: &str) -> bool {
     let d = desc.to_lowercase();
-    ["pangp", "globalprotect", "vpn", "wireguard", "tap-windows", "openvpn", "anyconnect", "fortinet", "wintun"]
-        .iter()
-        .any(|k| d.contains(k))
+    [
+        "pangp",
+        "globalprotect",
+        "vpn",
+        "wireguard",
+        "tap-windows",
+        "openvpn",
+        "anyconnect",
+        "fortinet",
+        "wintun",
+    ]
+    .iter()
+    .any(|k| d.contains(k))
 }
 
 unsafe fn sample(nlm: Option<&INetworkListManager>) -> NetState {
@@ -110,7 +122,13 @@ unsafe fn sample(nlm: Option<&INetworkListManager>) -> NetState {
     let mut buf: Vec<u64> = Vec::new();
     for _ in 0..3 {
         buf = vec![0u64; (size as usize).div_ceil(8)];
-        let r = GetAdaptersAddresses(0, flags, None, Some(buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH), &mut size);
+        let r = GetAdaptersAddresses(
+            0,
+            flags,
+            None,
+            Some(buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH),
+            &mut size,
+        );
         if r == 0 {
             break;
         }
@@ -122,7 +140,11 @@ unsafe fn sample(nlm: Option<&INetworkListManager>) -> NetState {
     }
     // The physical link carrying the default route (lowest metric): (metric, link, name, ip).
     let mut best: Option<(u32, Link, String, String)> = None;
-    let mut p = if buf.is_empty() { std::ptr::null() } else { buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH };
+    let mut p = if buf.is_empty() {
+        std::ptr::null()
+    } else {
+        buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH
+    };
     while let Some(a) = p.as_ref() {
         p = a.Next;
         if a.OperStatus != IfOperStatusUp {
@@ -184,12 +206,21 @@ unsafe fn wifi_info() -> Option<(u8, String)> {
         for i in infos.iter().filter(|i| i.isState == wlan_interface_state_connected) {
             let mut n = 0u32;
             let mut data: *mut std::ffi::c_void = std::ptr::null_mut();
-            if WlanQueryInterface(h, &i.InterfaceGuid, wlan_intf_opcode_current_connection, None, &mut n, &mut data, None) == 0
+            if WlanQueryInterface(
+                h,
+                &i.InterfaceGuid,
+                wlan_intf_opcode_current_connection,
+                None,
+                &mut n,
+                &mut data,
+                None,
+            ) == 0
                 && !data.is_null()
             {
                 let attr = &*(data as *const WLAN_CONNECTION_ATTRIBUTES);
                 let a = &attr.wlanAssociationAttributes;
-                let ssid = String::from_utf8_lossy(&a.dot11Ssid.ucSSID[..(a.dot11Ssid.uSSIDLength as usize).min(32)]).into_owned();
+                let ssid = String::from_utf8_lossy(&a.dot11Ssid.ucSSID[..(a.dot11Ssid.uSSIDLength as usize).min(32)])
+                    .into_owned();
                 out = Some((a.wlanSignalQuality.min(100) as u8, ssid));
                 WlanFreeMemory(data);
                 break;

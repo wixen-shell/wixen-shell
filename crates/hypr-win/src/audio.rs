@@ -29,7 +29,11 @@ fn default_device() -> Option<IMMDevice> {
 /// The default playback device's volume control. Asked again each time: the default device can
 /// change (headset plugged in...).
 fn endpoint() -> Option<IAudioEndpointVolume> {
-    unsafe { default_device()?.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok() }
+    unsafe {
+        default_device()?
+            .Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)
+            .ok()
+    }
 }
 
 /// (level 0..1, muted); None without a playback device.
@@ -81,8 +85,10 @@ pub struct Device {
 }
 
 /// `PKEY_Device_FriendlyName`.
-const PKEY_FRIENDLY_NAME: PROPERTYKEY =
-    PROPERTYKEY { fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 14 };
+const PKEY_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+    pid: 14,
+};
 
 unsafe fn device_id(d: &IMMDevice) -> Option<String> {
     let p = d.GetId().ok()?;
@@ -96,8 +102,13 @@ pub fn devices() -> Vec<Device> {
     let Some(en) = enumerator() else { return Vec::new() };
     let mut out = Vec::new();
     unsafe {
-        let def = en.GetDefaultAudioEndpoint(eRender, eMultimedia).ok().and_then(|d| device_id(&d));
-        let Ok(col) = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else { return out };
+        let def = en
+            .GetDefaultAudioEndpoint(eRender, eMultimedia)
+            .ok()
+            .and_then(|d| device_id(&d));
+        let Ok(col) = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
+            return out;
+        };
         for i in 0..col.GetCount().unwrap_or(0) {
             let Ok(d) = col.Item(i) else { continue };
             let Some(id) = device_id(&d) else { continue };
@@ -108,10 +119,14 @@ pub fn devices() -> Vec<Device> {
                 .map(|v| v.to_string())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "Périphérique audio".into());
-            out.push(Device { default: def.as_deref() == Some(id.as_str()), id, name });
+            out.push(Device {
+                default: def.as_deref() == Some(id.as_str()),
+                id,
+                name,
+            });
         }
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     out
 }
 

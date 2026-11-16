@@ -59,7 +59,10 @@ fn fit(want: i32, min_a: i32, min_b: i32, total: i32) -> i32 {
 
 impl Dwindle {
     pub fn new() -> Self {
-        Self { split_width_multiplier: 1.0, ..Default::default() }
+        Self {
+            split_width_multiplier: 1.0,
+            ..Default::default()
+        }
     }
 
     fn alloc(&mut self, n: Node) -> usize {
@@ -81,7 +84,9 @@ impl Dwindle {
     }
 
     fn leaf_of(&self, w: WinId) -> Option<usize> {
-        self.nodes.iter().position(|n| matches!(n, Some(Node { kind: Kind::Leaf(x), .. }) if *x == w))
+        self.nodes
+            .iter()
+            .position(|n| matches!(n, Some(Node { kind: Kind::Leaf(x), .. }) if *x == w))
     }
 
     pub fn contains(&self, w: WinId) -> bool {
@@ -121,7 +126,11 @@ impl Dwindle {
             return;
         }
         let Some(root) = self.root else {
-            let i = self.alloc(Node { parent: None, kind: Kind::Leaf(w), bbox: Rect::default() });
+            let i = self.alloc(Node {
+                parent: None,
+                kind: Kind::Leaf(w),
+                bbox: Rect::default(),
+            });
             self.root = Some(i);
             self.last_inserted = Some(w);
             return;
@@ -134,10 +143,24 @@ impl Dwindle {
             let n = self.node(t);
             (n.kind.clone(), n.bbox)
         };
-        let a = self.alloc(Node { parent: Some(t), kind: old_kind, bbox });
-        let b = self.alloc(Node { parent: Some(t), kind: Kind::Leaf(w), bbox });
+        let a = self.alloc(Node {
+            parent: Some(t),
+            kind: old_kind,
+            bbox,
+        });
+        let b = self.alloc(Node {
+            parent: Some(t),
+            kind: Kind::Leaf(w),
+            bbox,
+        });
         let horizontal = self.auto_orientation(bbox);
-        self.node_mut(t).kind = Kind::Split { a, b, horizontal, ratio: 0.5, auto: true };
+        self.node_mut(t).kind = Kind::Split {
+            a,
+            b,
+            horizontal,
+            ratio: 0.5,
+            auto: true,
+        };
         self.last_inserted = Some(w);
     }
 
@@ -155,12 +178,26 @@ impl Dwindle {
             let n = self.node(t);
             (n.kind.clone(), n.bbox)
         };
-        let old = self.alloc(Node { parent: Some(t), kind: old_kind, bbox });
-        let new = self.alloc(Node { parent: Some(t), kind: Kind::Leaf(w), bbox });
+        let old = self.alloc(Node {
+            parent: Some(t),
+            kind: old_kind,
+            bbox,
+        });
+        let new = self.alloc(Node {
+            parent: Some(t),
+            kind: Kind::Leaf(w),
+            bbox,
+        });
         let first = matches!(side, Direction::Left | Direction::Up);
         let (a, b) = if first { (new, old) } else { (old, new) };
         let horizontal = matches!(side, Direction::Left | Direction::Right);
-        self.node_mut(t).kind = Kind::Split { a, b, horizontal, ratio: 0.5, auto: false };
+        self.node_mut(t).kind = Kind::Split {
+            a,
+            b,
+            horizontal,
+            ratio: 0.5,
+            auto: false,
+        };
         self.last_inserted = Some(w);
     }
 
@@ -177,7 +214,10 @@ impl Dwindle {
         let mut child = l;
         while let Some(p) = self.node(child).parent {
             let bbox = self.node(p).bbox;
-            if let Kind::Split { a, horizontal, ratio, .. } = &mut self.node_mut(p).kind {
+            if let Kind::Split {
+                a, horizontal, ratio, ..
+            } = &mut self.node_mut(p).kind
+            {
                 if *horizontal == want_h && (*a == child) == want_a {
                     let span = if want_h { bbox.w } else { bbox.h }.max(1) as f64;
                     *ratio = (*ratio + delta as f64 / span).clamp(MIN_RATIO, 1.0 - MIN_RATIO);
@@ -213,7 +253,9 @@ impl Dwindle {
             self.root = None;
             return true;
         };
-        let Kind::Split { a, b, .. } = self.node(p).kind else { unreachable!() };
+        let Kind::Split { a, b, .. } = self.node(p).kind else {
+            unreachable!()
+        };
         let s = if a == l { b } else { a };
         // Hoist sibling into the parent slot so grand-parent links stay valid.
         let s_kind = self.node(s).kind.clone();
@@ -230,14 +272,18 @@ impl Dwindle {
     }
 
     pub fn swap(&mut self, x: WinId, y: WinId) {
-        let (Some(a), Some(b)) = (self.leaf_of(x), self.leaf_of(y)) else { return };
+        let (Some(a), Some(b)) = (self.leaf_of(x), self.leaf_of(y)) else {
+            return;
+        };
         self.node_mut(a).kind = Kind::Leaf(y);
         self.node_mut(b).kind = Kind::Leaf(x);
     }
 
     /// Flip the orientation of the split containing `w` and pin it.
     pub fn toggle_split(&mut self, w: WinId) {
-        let Some(p) = self.leaf_of(w).and_then(|l| self.node(l).parent) else { return };
+        let Some(p) = self.leaf_of(w).and_then(|l| self.node(l).parent) else {
+            return;
+        };
         if let Kind::Split { horizontal, auto, .. } = &mut self.node_mut(p).kind {
             *horizontal = !*horizontal;
             *auto = false;
@@ -254,7 +300,10 @@ impl Dwindle {
             let mut child = l;
             while let Some(p) = self.node(child).parent {
                 let bbox = self.node(p).bbox;
-                if let Kind::Split { a, horizontal, ratio, .. } = &mut self.node_mut(p).kind {
+                if let Kind::Split {
+                    a, horizontal, ratio, ..
+                } = &mut self.node_mut(p).kind
+                {
                     if *horizontal == want_h {
                         let span = if want_h { bbox.w } else { bbox.h }.max(1) as f64;
                         let d = delta as f64 / span;
@@ -269,7 +318,9 @@ impl Dwindle {
 
     /// Set the ratio of the split directly containing `w` (mouse drag resize).
     pub fn set_ratio_at(&mut self, w: WinId, ratio: f64) {
-        let Some(p) = self.leaf_of(w).and_then(|l| self.node(l).parent) else { return };
+        let Some(p) = self.leaf_of(w).and_then(|l| self.node(l).parent) else {
+            return;
+        };
         if let Kind::Split { ratio: r, .. } = &mut self.node_mut(p).kind {
             *r = ratio.clamp(MIN_RATIO, 1.0 - MIN_RATIO);
         }
@@ -300,7 +351,14 @@ impl Dwindle {
         out
     }
 
-    fn layout_node(&mut self, i: usize, bbox: Rect, gap: i32, min: &dyn Fn(WinId) -> (i32, i32), out: &mut Vec<(WinId, Rect)>) {
+    fn layout_node(
+        &mut self,
+        i: usize,
+        bbox: Rect,
+        gap: i32,
+        min: &dyn Fn(WinId) -> (i32, i32),
+        out: &mut Vec<(WinId, Rect)>,
+    ) {
         let auto_h = self.auto_orientation(bbox);
         let preserve = self.preserve_split;
         self.node_mut(i).bbox = bbox;
@@ -309,7 +367,13 @@ impl Dwindle {
                 out.push((w, bbox));
                 return;
             }
-            Kind::Split { a, b, horizontal, ratio, auto } => (a, b, horizontal, ratio, auto),
+            Kind::Split {
+                a,
+                b,
+                horizontal,
+                ratio,
+                auto,
+            } => (a, b, horizontal, ratio, auto),
         };
         let (ma, mb) = (self.min_size(a, gap, min), self.min_size(b, gap, min));
         let fits = |h: bool| {
@@ -332,7 +396,11 @@ impl Dwindle {
                 *auto = false;
             }
         }
-        let (total, mins) = if h { (bbox.w, (ma.0, mb.0)) } else { (bbox.h, (ma.1, mb.1)) };
+        let (total, mins) = if h {
+            (bbox.w, (ma.0, mb.0))
+        } else {
+            (bbox.h, (ma.1, mb.1))
+        };
         let want = (total as f64 * r).round() as i32;
         let size_a = fit(want, mins.0, mins.1, total);
         if size_a != want && total > 0 {
@@ -343,9 +411,15 @@ impl Dwindle {
             }
         }
         let (ra, rb) = if h {
-            (Rect::new(bbox.x, bbox.y, size_a, bbox.h), Rect::new(bbox.x + size_a, bbox.y, bbox.w - size_a, bbox.h))
+            (
+                Rect::new(bbox.x, bbox.y, size_a, bbox.h),
+                Rect::new(bbox.x + size_a, bbox.y, bbox.w - size_a, bbox.h),
+            )
         } else {
-            (Rect::new(bbox.x, bbox.y, bbox.w, size_a), Rect::new(bbox.x, bbox.y + size_a, bbox.w, bbox.h - size_a))
+            (
+                Rect::new(bbox.x, bbox.y, bbox.w, size_a),
+                Rect::new(bbox.x, bbox.y + size_a, bbox.w, bbox.h - size_a),
+            )
         };
         self.layout_node(a, ra, gap, min, out);
         self.layout_node(b, rb, gap, min, out);

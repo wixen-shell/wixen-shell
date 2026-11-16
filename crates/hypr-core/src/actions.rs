@@ -39,7 +39,9 @@ pub enum Action {
     ToggleSplit,
     ResizeActive(i32, i32),
     FocusMonitor(MonTarget),
-    CycleNext { prev: bool },
+    CycleNext {
+        prev: bool,
+    },
     /// Open (or close) the launcher, with this text already typed (`launcher`, `launcher =`...).
     Launcher(String),
     /// Show Windows' hidden taskbar for a moment (`hyprwin:hide_taskbar`), or hide it again.
@@ -86,16 +88,25 @@ fn parse_ws(arg: &str) -> Result<WsTarget, String> {
     // m+1 / r+1: relative on the monitor's channel (creating past the end when allowed).
     if let Some(r) = a.strip_prefix('m').or_else(|| a.strip_prefix('r')) {
         if r.starts_with('+') || r.starts_with('-') {
-            return r.parse::<i32>().map(WsTarget::Relative).map_err(|_| format!("bad workspace '{a}'"));
+            return r
+                .parse::<i32>()
+                .map(WsTarget::Relative)
+                .map_err(|_| format!("bad workspace '{a}'"));
         }
     }
     if let Some(r) = a.strip_prefix('e') {
         if r.starts_with('+') || r.starts_with('-') {
-            return r.parse::<i32>().map(WsTarget::RelativeExisting).map_err(|_| format!("bad workspace '{a}'"));
+            return r
+                .parse::<i32>()
+                .map(WsTarget::RelativeExisting)
+                .map_err(|_| format!("bad workspace '{a}'"));
         }
     }
     if a.starts_with('+') || a.starts_with('-') {
-        return a.parse::<i32>().map(WsTarget::Relative).map_err(|_| format!("bad workspace '{a}'"));
+        return a
+            .parse::<i32>()
+            .map(WsTarget::Relative)
+            .map_err(|_| format!("bad workspace '{a}'"));
     }
     match a.parse::<i32>() {
         Ok(n) if n >= 1 => Ok(WsTarget::Id(n)),
@@ -126,7 +137,11 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         "movewindow" => Action::MoveWindow(parse_dir(arg)?),
         "swapwindow" => Action::SwapWindow(parse_dir(arg)?),
         "togglefloating" => Action::ToggleFloating,
-        "fullscreen" => Action::Fullscreen(if arg.is_empty() { 0 } else { arg.parse().map_err(|_| format!("bad fullscreen mode '{arg}'"))? }),
+        "fullscreen" => Action::Fullscreen(if arg.is_empty() {
+            0
+        } else {
+            arg.parse().map_err(|_| format!("bad fullscreen mode '{arg}'"))?
+        }),
         "togglesplit" => Action::ToggleSplit,
         "resizeactive" => {
             let mut it = arg.split_whitespace().map(|s| s.parse::<i32>());
@@ -160,11 +175,17 @@ mod tests {
     #[test]
     fn parses_common_dispatchers() {
         assert_eq!(parse("workspace", "3"), Ok(Action::Workspace(WsTarget::Id(3))));
-        assert_eq!(parse("workspace", "e+1"), Ok(Action::Workspace(WsTarget::RelativeExisting(1))));
+        assert_eq!(
+            parse("workspace", "e+1"),
+            Ok(Action::Workspace(WsTarget::RelativeExisting(1)))
+        );
         assert_eq!(parse("workspace", "-1"), Ok(Action::Workspace(WsTarget::Relative(-1))));
         assert_eq!(parse("movefocus", "l"), Ok(Action::MoveFocus(Direction::Left)));
         assert_eq!(parse("resizeactive", "-20 0"), Ok(Action::ResizeActive(-20, 0)));
-        assert_eq!(parse("exec", "wt.exe -p PowerShell"), Ok(Action::Exec("wt.exe -p PowerShell".into())));
+        assert_eq!(
+            parse("exec", "wt.exe -p PowerShell"),
+            Ok(Action::Exec("wt.exe -p PowerShell".into()))
+        );
         assert_eq!(parse("fullscreen", ""), Ok(Action::Fullscreen(0)));
         assert_eq!(parse("launcher", ""), Ok(Action::Launcher(String::new())));
         assert_eq!(parse("launcher", "="), Ok(Action::Launcher("=".into())));

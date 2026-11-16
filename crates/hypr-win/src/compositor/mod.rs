@@ -24,7 +24,10 @@ pub fn wait_vblank() {
 pub fn next_present() -> Instant {
     let now = Instant::now();
     unsafe {
-        let mut ti = DWM_TIMING_INFO { cbSize: std::mem::size_of::<DWM_TIMING_INFO>() as u32, ..Default::default() };
+        let mut ti = DWM_TIMING_INFO {
+            cbSize: std::mem::size_of::<DWM_TIMING_INFO>() as u32,
+            ..Default::default()
+        };
         let (mut qpc, mut freq) = (0i64, 0i64);
         if DwmGetCompositionTimingInfo(HWND::default(), &mut ti).is_err()
             || QueryPerformanceCounter(&mut qpc).is_err()
@@ -35,7 +38,11 @@ pub fn next_present() -> Instant {
             return now;
         }
         let (qpc, period, vblank) = (qpc as u64, ti.qpcRefreshPeriod, ti.qpcVBlank);
-        let next = if qpc <= vblank { vblank } else { vblank + ((qpc - vblank) / period + 1) * period };
+        let next = if qpc <= vblank {
+            vblank
+        } else {
+            vblank + ((qpc - vblank) / period + 1) * period
+        };
         // Never more than a few frames ahead, whatever DWM reports.
         let ahead = ((next - qpc) as f64 / freq as f64).min(0.05);
         now + Duration::from_secs_f64(ahead)

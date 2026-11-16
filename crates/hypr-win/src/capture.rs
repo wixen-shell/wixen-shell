@@ -29,7 +29,15 @@ pub fn screenshot_bmp(area: Rect, path: &Path) -> Result<()> {
             },
             ..Default::default()
         };
-        GetDIBits(mem, bmp, 0, h as u32, Some(buf.as_mut_ptr() as *mut c_void), &mut bi, DIB_RGB_COLORS);
+        GetDIBits(
+            mem,
+            bmp,
+            0,
+            h as u32,
+            Some(buf.as_mut_ptr() as *mut c_void),
+            &mut bi,
+            DIB_RGB_COLORS,
+        );
         SelectObject(mem, old);
         let _ = DeleteObject(bmp.into());
         let _ = DeleteDC(mem);

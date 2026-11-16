@@ -47,7 +47,11 @@ impl MouseBind {
         let action = match dispatcher.trim() {
             "movewindow" => MouseAction::Move,
             "resizewindow" => MouseAction::Resize,
-            other => return Err(format!("bindm dispatcher must be movewindow or resizewindow, got '{other}'")),
+            other => {
+                return Err(format!(
+                    "bindm dispatcher must be movewindow or resizewindow, got '{other}'"
+                ))
+            }
         };
         Ok(Self { mods, button, action })
     }
@@ -64,14 +68,21 @@ pub struct ClickBind {
 
 impl ClickBind {
     pub fn new(mods: u8, key: &str, dispatcher: &str, arg: &str) -> Result<Self, String> {
-        Ok(Self { mods, button: parse_button(key)?, action: crate::actions::parse(dispatcher, arg)? })
+        Ok(Self {
+            mods,
+            button: parse_button(key)?,
+            action: crate::actions::parse(dispatcher, arg)?,
+        })
     }
 }
 
 /// Parse `SUPER SHIFT`, `SUPER_SHIFT`, `$mainMod CTRL` (after variable expansion).
 pub fn parse_mods(s: &str) -> Result<u8, String> {
     let mut m = 0;
-    for tok in s.split(|c: char| c.is_whitespace() || c == '_' || c == '+').filter(|t| !t.is_empty()) {
+    for tok in s
+        .split(|c: char| c.is_whitespace() || c == '_' || c == '+')
+        .filter(|t| !t.is_empty())
+    {
         m |= match tok.to_ascii_uppercase().as_str() {
             "SUPER" | "WIN" | "MOD4" | "LOGO" | "META" => MOD_SUPER,
             "SHIFT" => MOD_SHIFT,
@@ -151,7 +162,13 @@ pub struct Bind {
 impl Bind {
     pub fn new(mods: u8, key: &str, dispatcher: &str, arg: &str) -> Result<Self, String> {
         let vk = vk_from_name(key).ok_or_else(|| format!("unknown key '{key}'"))?;
-        Ok(Self { mods, vk, action: crate::actions::parse(dispatcher, arg)?, repeat: false, release: false })
+        Ok(Self {
+            mods,
+            vk,
+            action: crate::actions::parse(dispatcher, arg)?,
+            repeat: false,
+            release: false,
+        })
     }
 
     /// A bind on the Win key itself (left and right Win count as the same key).
@@ -177,7 +194,10 @@ mod tests {
         assert_eq!(vk_from_name("nope"), None);
         assert_eq!(vk_from_name("mouse_down"), Some(VK_WHEEL_DOWN));
         assert_eq!(vk_from_name("SUPER_L"), Some(VK_LWIN));
-        assert_eq!(MouseBind::new(MOD_SUPER, "mouse:273", "resizewindow").unwrap().action, MouseAction::Resize);
+        assert_eq!(
+            MouseBind::new(MOD_SUPER, "mouse:273", "resizewindow").unwrap().action,
+            MouseAction::Resize
+        );
         assert!(MouseBind::new(MOD_SUPER, "mouse:999", "movewindow").is_err());
         let c = ClickBind::new(MOD_SUPER, "mouse:273", "minimize", "").unwrap();
         assert_eq!((c.button, c.action), (BTN_RIGHT, Action::Minimize));

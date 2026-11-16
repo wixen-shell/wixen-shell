@@ -38,7 +38,10 @@ pub enum Sys {
 /// What choosing an entry does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
-    App { id: String, target: Option<String> },
+    App {
+        id: String,
+        target: Option<String>,
+    },
     Window(u64),
     Action(Action),
     OpenConfig,
@@ -78,7 +81,13 @@ pub struct Item {
 }
 
 impl Item {
-    fn new(key: impl Into<String>, title: impl Into<String>, subtitle: impl Into<String>, icon: IconSrc, act: Do) -> Item {
+    fn new(
+        key: impl Into<String>,
+        title: impl Into<String>,
+        subtitle: impl Into<String>,
+        icon: IconSrc,
+        act: Do,
+    ) -> Item {
         Item {
             key: key.into(),
             title: title.into(),
@@ -114,23 +123,53 @@ pub struct Ctx<'a> {
 fn commands() -> Vec<Item> {
     let g = IconSrc::Glyph(glyph::SETTINGS);
     let a = |key: &str, title: &str, act: Action| {
-        Item::new(format!("cmd:{key}"), title, format!("hyprwin · {key}"), g.clone(), Do::Action(act))
+        Item::new(
+            format!("cmd:{key}"),
+            title,
+            format!("hyprwin · {key}"),
+            g.clone(),
+            Do::Action(act),
+        )
     };
     let mut quit = a("exit", "Quitter hyprwin", Action::Exit);
     quit.confirm = true;
     vec![
         a("reload", "Recharger la configuration", Action::Reload),
-        Item::new("cmd:config", "Ouvrir la configuration", "hyprwin · hyprwin.conf", IconSrc::Glyph(glyph::DOC), Do::OpenConfig),
-        Item::new("cmd:log", "Ouvrir le journal", "hyprwin · hyprwin.log", IconSrc::Glyph(glyph::DOC), Do::OpenLog),
+        Item::new(
+            "cmd:config",
+            "Ouvrir la configuration",
+            "hyprwin · hyprwin.conf",
+            IconSrc::Glyph(glyph::DOC),
+            Do::OpenConfig,
+        ),
+        Item::new(
+            "cmd:log",
+            "Ouvrir le journal",
+            "hyprwin · hyprwin.log",
+            IconSrc::Glyph(glyph::DOC),
+            Do::OpenLog,
+        ),
         a("togglefloating", "Basculer flottant / tuilé", Action::ToggleFloating),
         a("fullscreen 0", "Plein écran", Action::Fullscreen(0)),
         a("fullscreen 1", "Maximiser (garde les marges)", Action::Fullscreen(1)),
         a("togglesplit", "Inverser la division", Action::ToggleSplit),
         a("killactive", "Fermer la fenêtre active", Action::KillActive),
-        a("workspace empty", "Nouvel espace de travail", Action::Workspace(WsTarget::Empty)),
-        a("workspace previous", "Espace de travail précédent", Action::Workspace(WsTarget::Previous)),
+        a(
+            "workspace empty",
+            "Nouvel espace de travail",
+            Action::Workspace(WsTarget::Empty),
+        ),
+        a(
+            "workspace previous",
+            "Espace de travail précédent",
+            Action::Workspace(WsTarget::Previous),
+        ),
         a("overview", "Vue d'ensemble des espaces de travail", Action::Overview),
-        a("toggleclassic", "Windows classique (hyprwin en pause)", Action::ToggleClassic),
+        a(
+            "toggleclassic",
+            "Windows classique (hyprwin en pause)",
+            Action::ToggleClassic,
+        ),
         quit,
     ]
 }
@@ -142,11 +181,46 @@ fn system() -> Vec<Item> {
         it
     };
     vec![
-        s("lock", "Verrouiller", "Système · verrouiller la session", glyph::LOCK, Sys::Lock, false),
-        s("sleep", "Mettre en veille", "Système · veille", glyph::SLEEP, Sys::Sleep, false),
-        s("restart", "Redémarrer", "Système · redémarrer l'ordinateur", glyph::RESTART, Sys::Restart, true),
-        s("shutdown", "Éteindre", "Système · arrêter l'ordinateur", glyph::POWER, Sys::Shutdown, true),
-        s("logoff", "Se déconnecter", "Système · fermer la session", glyph::SIGNOUT, Sys::Logoff, true),
+        s(
+            "lock",
+            "Verrouiller",
+            "Système · verrouiller la session",
+            glyph::LOCK,
+            Sys::Lock,
+            false,
+        ),
+        s(
+            "sleep",
+            "Mettre en veille",
+            "Système · veille",
+            glyph::SLEEP,
+            Sys::Sleep,
+            false,
+        ),
+        s(
+            "restart",
+            "Redémarrer",
+            "Système · redémarrer l'ordinateur",
+            glyph::RESTART,
+            Sys::Restart,
+            true,
+        ),
+        s(
+            "shutdown",
+            "Éteindre",
+            "Système · arrêter l'ordinateur",
+            glyph::POWER,
+            Sys::Shutdown,
+            true,
+        ),
+        s(
+            "logoff",
+            "Se déconnecter",
+            "Système · fermer la session",
+            glyph::SIGNOUT,
+            Sys::Logoff,
+            true,
+        ),
     ]
 }
 
@@ -160,7 +234,16 @@ fn app_items() -> Vec<Item> {
                 None => "Application".to_string(),
             };
             let icon = IconSrc::Shell(format!("shell:AppsFolder\\{}", a.id));
-            Item::new(format!("app:{}", a.id), a.name, sub, icon, Do::App { id: a.id, target: a.target })
+            Item::new(
+                format!("app:{}", a.id),
+                a.name,
+                sub,
+                icon,
+                Do::App {
+                    id: a.id,
+                    target: a.target,
+                },
+            )
         })
         .collect()
 }
@@ -169,10 +252,24 @@ fn window_items(ws: &[WinInfo]) -> Vec<Item> {
     ws.iter()
         .map(|w| {
             let exe = w.exe_path.rsplit('\\').next().unwrap_or("").to_string();
-            let icon = if w.exe_path.is_empty() { IconSrc::Glyph(glyph::WINDOW) } else { IconSrc::Shell(w.exe_path.clone()) };
+            let icon = if w.exe_path.is_empty() {
+                IconSrc::Glyph(glyph::WINDOW)
+            } else {
+                IconSrc::Shell(w.exe_path.clone())
+            };
             // (Windows minimized before hyprwin started already say so in their badge.)
-            let sub = if w.minimized && w.place != "Réduite" { format!("Fenêtre · {exe} · réduite") } else { format!("Fenêtre · {exe}") };
-            let mut it = Item::new(format!("win:{}", exe.to_lowercase()), w.title.clone(), sub, icon, Do::Window(w.id));
+            let sub = if w.minimized && w.place != "Réduite" {
+                format!("Fenêtre · {exe} · réduite")
+            } else {
+                format!("Fenêtre · {exe}")
+            };
+            let mut it = Item::new(
+                format!("win:{}", exe.to_lowercase()),
+                w.title.clone(),
+                sub,
+                icon,
+                Do::Window(w.id),
+            );
             it.badge = w.place.clone();
             it
         })
@@ -182,7 +279,15 @@ fn window_items(ws: &[WinInfo]) -> Vec<Item> {
 fn custom_items(entries: &[(String, String)]) -> Vec<Item> {
     entries
         .iter()
-        .map(|(name, cmd)| Item::new(format!("custom:{name}"), name.clone(), cmd.clone(), IconSrc::Glyph(glyph::STAR), Do::Shell(cmd.clone())))
+        .map(|(name, cmd)| {
+            Item::new(
+                format!("custom:{name}"),
+                name.clone(),
+                cmd.clone(),
+                IconSrc::Glyph(glyph::STAR),
+                Do::Shell(cmd.clone()),
+            )
+        })
         .collect()
 }
 
@@ -193,7 +298,11 @@ fn rank(items: Vec<Item>, q: &str, ctx: &Ctx, weight: impl Fn(&Item) -> i32) -> 
         .into_iter()
         .filter_map(|mut it| {
             let on_title = core::fuzzy(q, &it.title);
-            let on_sub = if matches!(it.act, Do::Action(_) | Do::Window(_)) { core::fuzzy(q, &it.subtitle).map(|m| m.score - 8) } else { None };
+            let on_sub = if matches!(it.act, Do::Action(_) | Do::Window(_)) {
+                core::fuzzy(q, &it.subtitle).map(|m| m.score - 8)
+            } else {
+                None
+            };
             let best = match (&on_title, on_sub) {
                 (Some(m), Some(s)) if s > m.score => s,
                 (Some(m), _) => m.score,
@@ -225,7 +334,13 @@ fn web(engine: &str, q: &str) -> Option<(String, String)> {
 }
 
 fn web_item(name: &str, url: String, q: &str) -> Item {
-    Item::new(format!("web:{name}"), format!("Rechercher « {q} » sur {name}"), url.clone(), IconSrc::Glyph(glyph::GLOBE), Do::Open(url))
+    Item::new(
+        format!("web:{name}"),
+        format!("Rechercher « {q} » sur {name}"),
+        url.clone(),
+        IconSrc::Glyph(glyph::GLOBE),
+        Do::Open(url),
+    )
 }
 
 /// Expand `%VAR%` and a leading `~`.
@@ -257,7 +372,10 @@ pub fn expand_path(s: &str) -> String {
 
 fn looks_like_path(s: &str) -> bool {
     let b = s.as_bytes();
-    (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':') || s.starts_with("\\\\") || s.starts_with('%') || s.starts_with('~')
+    (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+        || s.starts_with("\\\\")
+        || s.starts_with('%')
+        || s.starts_with('~')
 }
 
 /// The mode a prefix selects, shown as a chip next to the input.
@@ -282,43 +400,85 @@ pub fn search(input: &str, ctx: &Ctx) -> Vec<Item> {
         Some('=') => {
             let mut v = Vec::new();
             if rest.is_empty() {
-                v.push(Item::new("", "Tapez un calcul", "+ − × ÷ ^ %, parenthèses, sqrt, sin, ln, pi…", IconSrc::Glyph(glyph::CALC), Do::Complete("=".into())));
+                v.push(Item::new(
+                    "",
+                    "Tapez un calcul",
+                    "+ − × ÷ ^ %, parenthèses, sqrt, sin, ln, pi…",
+                    IconSrc::Glyph(glyph::CALC),
+                    Do::Complete("=".into()),
+                ));
             } else if let Some(r) = core::calc(rest) {
                 v.push(calc_item(r));
             } else {
-                v.push(Item::new("", "…", "Expression incomplète", IconSrc::Glyph(glyph::CALC), Do::Complete(input.into())));
+                v.push(Item::new(
+                    "",
+                    "…",
+                    "Expression incomplète",
+                    IconSrc::Glyph(glyph::CALC),
+                    Do::Complete(input.into()),
+                ));
             }
             v
         }
         Some('>') => {
             if rest.is_empty() {
-                return vec![Item::new("", "Tapez une commande", "Lancée comme Win+R · Ctrl+Entrée : en administrateur", IconSrc::Glyph(glyph::TERMINAL), Do::Complete(">".into()))];
+                return vec![Item::new(
+                    "",
+                    "Tapez une commande",
+                    "Lancée comme Win+R · Ctrl+Entrée : en administrateur",
+                    IconSrc::Glyph(glyph::TERMINAL),
+                    Do::Complete(">".into()),
+                )];
             }
-            vec![Item::new(format!("shell:{rest}"), format!("Exécuter « {rest} »"), "Commande · Ctrl+Entrée : en administrateur", IconSrc::Glyph(glyph::TERMINAL), Do::Shell(rest.to_string()))]
+            vec![Item::new(
+                format!("shell:{rest}"),
+                format!("Exécuter « {rest} »"),
+                "Commande · Ctrl+Entrée : en administrateur",
+                IconSrc::Glyph(glyph::TERMINAL),
+                Do::Shell(rest.to_string()),
+            )]
         }
         Some(':') => {
             let mut v = Vec::new();
             if let Some((d, a)) = rest.split_once(' ').or(Some((rest, ""))) {
                 if let Ok(act) = actions::parse(d, a) {
                     if !matches!(act, Action::Launcher(_)) {
-                        let mut it = Item::new(format!("dispatch:{rest}"), format!("Exécuter « {rest} »"), "Dispatcher hyprwin", IconSrc::Glyph(glyph::SETTINGS), Do::Action(act));
+                        let mut it = Item::new(
+                            format!("dispatch:{rest}"),
+                            format!("Exécuter « {rest} »"),
+                            "Dispatcher hyprwin",
+                            IconSrc::Glyph(glyph::SETTINGS),
+                            Do::Action(act),
+                        );
                         it.score = 1000;
                         v.push(it);
                     }
                 }
             }
-            let mut cmds = if rest.is_empty() { commands() } else { rank(commands(), rest, ctx, |_| 0) };
+            let mut cmds = if rest.is_empty() {
+                commands()
+            } else {
+                rank(commands(), rest, ctx, |_| 0)
+            };
             sort(&mut cmds);
             v.extend(cmds);
             v
         }
         Some('!') => {
-            let mut v = if rest.is_empty() { system() } else { rank(system(), rest, ctx, |_| 0) };
+            let mut v = if rest.is_empty() {
+                system()
+            } else {
+                rank(system(), rest, ctx, |_| 0)
+            };
             sort(&mut v);
             v
         }
         Some('@') => {
-            let mut v = if rest.is_empty() { window_items(ctx.windows) } else { rank(window_items(ctx.windows), rest, ctx, |_| 0) };
+            let mut v = if rest.is_empty() {
+                window_items(ctx.windows)
+            } else {
+                rank(window_items(ctx.windows), rest, ctx, |_| 0)
+            };
             if !rest.is_empty() {
                 sort(&mut v);
             }
@@ -326,7 +486,13 @@ pub fn search(input: &str, ctx: &Ctx) -> Vec<Item> {
         }
         Some('?') => {
             if rest.is_empty() {
-                return vec![Item::new("", "Tapez une recherche web", "Ou : g, yt, w, gh, ddg, maps suivis d'un espace", IconSrc::Glyph(glyph::GLOBE), Do::Complete("?".into()))];
+                return vec![Item::new(
+                    "",
+                    "Tapez une recherche web",
+                    "Ou : g, yt, w, gh, ddg, maps suivis d'un espace",
+                    IconSrc::Glyph(glyph::GLOBE),
+                    Do::Complete("?".into()),
+                )];
             }
             let (name, url) = web("g", rest).unwrap();
             vec![web_item(&name, url, rest)]
@@ -338,7 +504,13 @@ pub fn search(input: &str, ctx: &Ctx) -> Vec<Item> {
 
 fn calc_item(r: f64) -> Item {
     let shown = core::format_number(r);
-    Item::new("", format!("= {shown}"), "Calcul · Entrée : copier le résultat", IconSrc::Glyph(glyph::CALC), Do::Copy(core::format_plain(r)))
+    Item::new(
+        "",
+        format!("= {shown}"),
+        "Calcul · Entrée : copier le résultat",
+        IconSrc::Glyph(glyph::CALC),
+        Do::Copy(core::format_plain(r)),
+    )
 }
 
 /// No text yet: most used entries, then the open windows.
@@ -371,15 +543,31 @@ fn everything(q: &str, ctx: &Ctx) -> Vec<Item> {
         }
     }
     if core::looks_like_url(q) {
-        let url = if q.contains("://") { q.to_string() } else { format!("https://{q}") };
-        top.push(Item::new(format!("url:{q}"), format!("Ouvrir {q}"), url.clone(), IconSrc::Glyph(glyph::LINK), Do::Open(url)));
+        let url = if q.contains("://") {
+            q.to_string()
+        } else {
+            format!("https://{q}")
+        };
+        top.push(Item::new(
+            format!("url:{q}"),
+            format!("Ouvrir {q}"),
+            url.clone(),
+            IconSrc::Glyph(glyph::LINK),
+            Do::Open(url),
+        ));
     }
     if looks_like_path(q) {
         let p = expand_path(q);
         if std::path::Path::new(&p).exists() {
             let dir = std::path::Path::new(&p).is_dir();
             let icon = IconSrc::Shell(p.clone());
-            let mut it = Item::new(format!("path:{p}"), format!("Ouvrir {p}"), if dir { "Dossier" } else { "Fichier" }, icon, Do::Open(p));
+            let mut it = Item::new(
+                format!("path:{p}"),
+                format!("Ouvrir {p}"),
+                if dir { "Dossier" } else { "Fichier" },
+                icon,
+                Do::Open(p),
+            );
             it.icon = if dir { IconSrc::Glyph(glyph::FOLDER) } else { it.icon };
             top.push(it);
         }
@@ -417,7 +605,12 @@ mod tests {
     #[test]
     fn prefixes() {
         let h = History::default();
-        let ctx = Ctx { windows: &[], entries: &[], history: &h, now: 0 };
+        let ctx = Ctx {
+            windows: &[],
+            entries: &[],
+            history: &h,
+            now: 0,
+        };
         let calc = search("=2*21", &ctx);
         assert_eq!(calc[0].act, Do::Copy("42".into()));
         let sh = search("> notepad", &ctx);

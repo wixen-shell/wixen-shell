@@ -89,7 +89,12 @@ pub struct AnimSpec {
 impl AnimSpec {
     /// Hyprland speed unit is deciseconds.
     pub fn from_speed(speed: f64, curve: CubicBezier) -> Self {
-        Self { enabled: true, duration_ms: (speed * 100.0).max(1.0), curve, style: AnimStyle::Popin(0.8) }
+        Self {
+            enabled: true,
+            duration_ms: (speed * 100.0).max(1.0),
+            curve,
+            style: AnimStyle::Popin(0.8),
+        }
     }
 
     /// Returns (eased progress, finished).
@@ -129,7 +134,9 @@ mod tests {
 
     #[test]
     fn hypr_default_overshoots() {
-        let max = (0..1000).map(|i| CubicBezier::HYPR_DEFAULT.ease(i as f64 / 1000.0)).fold(0.0, f64::max);
+        let max = (0..1000)
+            .map(|i| CubicBezier::HYPR_DEFAULT.ease(i as f64 / 1000.0))
+            .fold(0.0, f64::max);
         assert!(max > 1.0 && max < 1.1);
     }
 

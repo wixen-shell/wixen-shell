@@ -157,7 +157,10 @@ pub fn is_open() -> bool {
 }
 
 fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn history_path() -> std::path::PathBuf {
@@ -201,7 +204,12 @@ fn register_class() {
 }
 
 unsafe fn dwm_set<T>(h: HWND, attr: i32, v: &T) {
-    let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(attr), v as *const T as *const c_void, std::mem::size_of::<T>() as u32);
+    let _ = DwmSetWindowAttribute(
+        h,
+        DWMWINDOWATTRIBUTE(attr),
+        v as *const T as *const c_void,
+        std::mem::size_of::<T>() as u32,
+    );
 }
 
 /// Acrylic backdrop, rounded corners, dark title colours, a subtle border (also used by the
@@ -211,7 +219,8 @@ pub(crate) unsafe fn style_window(h: HWND, bar: &BarConfig, blur: bool) {
     const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
     const DWMWA_BORDER_COLOR: i32 = 34;
     const DWMWA_SYSTEMBACKDROP_TYPE: i32 = 38;
-    let lum = |c: u32| 0.2126 * ((c >> 16) & 0xFF) as f32 + 0.7152 * ((c >> 8) & 0xFF) as f32 + 0.0722 * (c & 0xFF) as f32;
+    let lum =
+        |c: u32| 0.2126 * ((c >> 16) & 0xFF) as f32 + 0.7152 * ((c >> 8) & 0xFF) as f32 + 0.0722 * (c & 0xFF) as f32;
     let dark: u32 = (lum(bar.background) < 128.0) as u32;
     dwm_set(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark);
     dwm_set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &2u32);
@@ -220,7 +229,16 @@ pub(crate) unsafe fn style_window(h: HWND, bar: &BarConfig, blur: bool) {
     dwm_set(h, DWMWA_BORDER_COLOR, &COLORREF(cref));
     // 3 = transient window (acrylic), 1 = none.
     dwm_set(h, DWMWA_SYSTEMBACKDROP_TYPE, &(if blur { 3u32 } else { 1u32 }));
-    let m = if blur { MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 } } else { MARGINS::default() };
+    let m = if blur {
+        MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        }
+    } else {
+        MARGINS::default()
+    };
     let _ = DwmExtendFrameIntoClientArea(h, &m);
 }
 
@@ -228,7 +246,8 @@ fn create_window() -> Option<HWND> {
     register_class();
     unsafe {
         // Icons come from shell items (COM) on this thread.
-        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        let _ =
+            windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             CLASS,
@@ -336,7 +355,15 @@ pub fn open(ctx: OpenCtx) {
             style_window(h, &bar, blur);
         }
         let dy = (10.0 * scale_of(h)) as i32;
-        let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y + dy, cw, ch, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        let _ = SetWindowPos(
+            h,
+            Some(HWND_TOPMOST),
+            x,
+            y + dy,
+            cw,
+            ch,
+            SWP_SHOWWINDOW | SWP_NOACTIVATE,
+        );
         crate::win::focus_window(crate::win::Win::from_hwnd(h));
         let _ = SetTimer(Some(h), TIMER_CARET, 530, None);
         let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
@@ -379,14 +406,26 @@ fn visible_rows(st: &State) -> usize {
 fn window_size(st: &State) -> (i32, i32) {
     let s = st.ctx.dpi as f32 / 96.0;
     let rows = visible_rows(st);
-    let list = if rows > 0 { 1.0 + LIST_PAD * 2.0 + rows as f32 * ROW_H } else { 0.0 };
-    ((WIDTH * s).round() as i32, ((INPUT_H + list + FOOTER_H) * s).round() as i32)
+    let list = if rows > 0 {
+        1.0 + LIST_PAD * 2.0 + rows as f32 * ROW_H
+    } else {
+        0.0
+    };
+    (
+        (WIDTH * s).round() as i32,
+        ((INPUT_H + list + FOOTER_H) * s).round() as i32,
+    )
 }
 
 /// Search again after the text changed.
 fn refresh(st: &mut State) {
     let text: String = st.text.iter().collect();
-    let ctx = items::Ctx { windows: &st.ctx.windows, entries: &st.ctx.cfg.entries, history: &st.history, now: now_secs() };
+    let ctx = items::Ctx {
+        windows: &st.ctx.windows,
+        entries: &st.ctx.cfg.entries,
+        history: &st.history,
+        now: now_secs(),
+    };
     st.items = items::search(&text, &ctx);
     st.sel = 0;
     st.top = 0;
@@ -405,7 +444,15 @@ fn relayout() {
     };
     unsafe {
         if changed {
-            let _ = SetWindowPos(h, None, 0, 0, size.0, size.1, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            let _ = SetWindowPos(
+                h,
+                None,
+                0,
+                0,
+                size.0,
+                size.1,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
         }
         let _ = InvalidateRect(Some(h), None, false);
     }
@@ -427,7 +474,11 @@ fn move_sel(delta: i32) {
             return;
         }
         let cur = st.sel as i32;
-        let next = if delta.abs() == 1 { (cur + delta).rem_euclid(n) } else { (cur + delta).clamp(0, n - 1) };
+        let next = if delta.abs() == 1 {
+            (cur + delta).rem_euclid(n)
+        } else {
+            (cur + delta).clamp(0, n - 1)
+        };
         st.sel = next as usize;
         st.confirm = None;
         ensure_visible(st);
@@ -481,8 +532,10 @@ fn cycle_ws(back: bool) {
     with(|st| {
         let n = st.ctx.workspaces.max(1) as i32;
         // None → 1 … n → New → None
-        let order: Vec<Option<WsChoice>> =
-            std::iter::once(None).chain((1..=n).map(|i| Some(WsChoice::Index(i)))).chain(std::iter::once(Some(WsChoice::New))).collect();
+        let order: Vec<Option<WsChoice>> = std::iter::once(None)
+            .chain((1..=n).map(|i| Some(WsChoice::Index(i))))
+            .chain(std::iter::once(Some(WsChoice::New)))
+            .collect();
         let pos = order.iter().position(|x| *x == st.ws).unwrap_or(0) as i32;
         let len = order.len() as i32;
         st.ws = order[(pos + if back { -1 } else { 1 }).rem_euclid(len) as usize];
@@ -556,7 +609,9 @@ fn execute(ctrl: bool, shift: bool, alt: bool) {
         Launch(Launch),
     }
     let next = with(|st| {
-        let Some(it) = st.items.get(st.sel).cloned() else { return Next::Nothing };
+        let Some(it) = st.items.get(st.sel).cloned() else {
+            return Next::Nothing;
+        };
         if let Do::Complete(t) = &it.act {
             return Next::Complete(t.clone());
         }
@@ -572,7 +627,12 @@ fn execute(ctrl: bool, shift: bool, alt: bool) {
             return Next::Copy(st.hwnd, s.clone());
         }
         let ws = if shift { Some(WsChoice::New) } else { st.ws };
-        Next::Launch(Launch { act: it.act, admin: ctrl, ws, reveal: alt })
+        Next::Launch(Launch {
+            act: it.act,
+            admin: ctrl,
+            ws,
+            reveal: alt,
+        })
     });
     match next {
         None | Some(Next::Nothing) => {}
@@ -598,7 +658,12 @@ fn execute(ctrl: bool, shift: bool, alt: bool) {
                 hide(restore);
             }
             unsafe {
-                let _ = PostThreadMessageW(windows::Win32::System::Threading::GetCurrentThreadId(), WM_APP, WPARAM(0), LPARAM(0));
+                let _ = PostThreadMessageW(
+                    windows::Win32::System::Threading::GetCurrentThreadId(),
+                    WM_APP,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
             }
         }
     }
@@ -685,7 +750,11 @@ fn on_key(vk: u32) -> bool {
         }
         VK_C if ctrl => {
             if let Some((h, t)) = with(|st| {
-                let t = if st.all_selected { st.text.iter().collect() } else { st.items.get(st.sel).map(copy_text).unwrap_or_default() };
+                let t = if st.all_selected {
+                    st.text.iter().collect()
+                } else {
+                    st.items.get(st.sel).map(copy_text).unwrap_or_default()
+                };
                 (st.hwnd, t)
             }) {
                 if !t.is_empty() {
@@ -825,13 +894,25 @@ fn make_gfx(font: &str, scale: f32) -> Option<Gfx> {
         let fmt = |family: &str, weight: DWRITE_FONT_WEIGHT, size: f32, trim: bool| -> Option<IDWriteTextFormat> {
             let fam = wide(family);
             let f = dw
-                .CreateTextFormat(PCWSTR(fam.as_ptr()), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size * scale, w!(""))
+                .CreateTextFormat(
+                    PCWSTR(fam.as_ptr()),
+                    None,
+                    weight,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size * scale,
+                    w!(""),
+                )
                 .ok()?;
             let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
             let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
             if trim {
                 if let Ok(sign) = dw.CreateEllipsisTrimmingSign(&f) {
-                    let t = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 };
+                    let t = DWRITE_TRIMMING {
+                        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                        delimiter: 0,
+                        delimiterCount: 0,
+                    };
                     let _ = f.SetTrimming(&t, &sign);
                 }
             }
@@ -883,7 +964,14 @@ impl Painter<'_> {
         if let Some(b) = self.brush(rgb, a) {
             unsafe {
                 if radius > 0.0 {
-                    self.rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: radius, radiusY: radius }, &b);
+                    self.rt.FillRoundedRectangle(
+                        &D2D1_ROUNDED_RECT {
+                            rect: r,
+                            radiusX: radius,
+                            radiusY: radius,
+                        },
+                        &b,
+                    );
                 } else {
                     self.rt.FillRectangle(&r, &b);
                 }
@@ -894,13 +982,20 @@ impl Painter<'_> {
     /// Draw a layout with its top-left at (x, y).
     fn text(&self, l: &IDWriteTextLayout, x: f32, y: f32, rgb: u32, a: f32) {
         if let Some(b) = self.brush(rgb, a) {
-            unsafe { self.rt.DrawTextLayout(Vector2 { X: x, Y: y }, l, &b, D2D1_DRAW_TEXT_OPTIONS_CLIP) };
+            unsafe {
+                self.rt
+                    .DrawTextLayout(Vector2 { X: x, Y: y }, l, &b, D2D1_DRAW_TEXT_OPTIONS_CLIP)
+            };
         }
     }
 
     /// Text vertically centred on `cy`; returns its width.
+    // TODO: take one colour value (rgb + alpha) once the painters share a drawing module.
+    #[allow(clippy::too_many_arguments)]
     fn text_centered(&self, s: &str, fmt: &IDWriteTextFormat, x: f32, cy: f32, max_w: f32, rgb: u32, a: f32) -> f32 {
-        let Some(l) = layout(self.g, s, fmt, max_w) else { return 0.0 };
+        let Some(l) = layout(self.g, s, fmt, max_w) else {
+            return 0.0;
+        };
         let m = metrics(&l);
         self.text(&l, x, (cy - m.height / 2.0).round(), rgb, a);
         m.widthIncludingTrailingWhitespace
@@ -913,11 +1008,23 @@ fn icon_bitmap(st: &mut State, rt: &ID2D1RenderTarget, src: &str, px: u32) -> Op
     }
     let bmp = apps::icon(src, px).and_then(|ic| unsafe {
         let props = D2D1_BITMAP_PROPERTIES {
-            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
             dpiX: 96.0,
             dpiY: 96.0,
         };
-        rt.CreateBitmap(D2D_SIZE_U { width: ic.size, height: ic.size }, Some(ic.bgra.as_ptr() as *const c_void), ic.size * 4, &props).ok()
+        rt.CreateBitmap(
+            D2D_SIZE_U {
+                width: ic.size,
+                height: ic.size,
+            },
+            Some(ic.bgra.as_ptr() as *const c_void),
+            ic.size * 4,
+            &props,
+        )
+        .ok()
     });
     st.bitmaps.insert(src.to_string(), bmp.clone());
     bmp
@@ -925,21 +1032,35 @@ fn icon_bitmap(st: &mut State, rt: &ID2D1RenderTarget, src: &str, px: u32) -> Op
 
 fn ensure_target(st: &mut State) -> Option<ID2D1HwndRenderTarget> {
     let scale = st.ctx.dpi as f32 / 96.0;
-    if st.gfx.as_ref().is_none_or(|g| g.scale != scale || g.font != st.ctx.bar.font) {
+    if st
+        .gfx
+        .as_ref()
+        .is_none_or(|g| g.scale != scale || g.font != st.ctx.bar.font)
+    {
         st.gfx = make_gfx(&st.ctx.bar.font, scale);
         st.target = None;
     }
     let g = st.gfx.as_ref()?;
-    let size = D2D_SIZE_U { width: st.size.0.max(1) as u32, height: st.size.1.max(1) as u32 };
+    let size = D2D_SIZE_U {
+        width: st.size.0.max(1) as u32,
+        height: st.size.1.max(1) as u32,
+    };
     if st.target.is_none() {
         let props = D2D1_RENDER_TARGET_PROPERTIES {
             r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
-            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
             dpiX: 96.0,
             dpiY: 96.0,
             ..Default::default()
         };
-        let hprops = D2D1_HWND_RENDER_TARGET_PROPERTIES { hwnd: st.hwnd, pixelSize: size, presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY };
+        let hprops = D2D1_HWND_RENDER_TARGET_PROPERTIES {
+            hwnd: st.hwnd,
+            pixelSize: size,
+            presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
+        };
         st.target = unsafe { g.d2d.CreateHwndRenderTarget(&props, &hprops).ok() };
         st.bitmaps.clear();
     } else if let Some(t) = &st.target {
@@ -976,19 +1097,41 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
     let c = st.ctx.bar.clone();
     let blur = st.ctx.cfg.blur;
     let t = (st.opened.elapsed().as_secs_f32() * 1000.0 / ANIM_MS).min(1.0);
-    let p = Painter { rt: rt.clone(), g, a: 1.0 - (1.0 - t).powi(2) };
+    let p = Painter {
+        rt: rt.clone(),
+        g,
+        a: 1.0 - (1.0 - t).powi(2),
+    };
     let (w, h) = (st.size.0 as f32, st.size.1 as f32);
     rt.BeginDraw();
-    rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
+    rt.Clear(Some(&D2D1_COLOR_F {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 0.0,
+    }));
     // Background: tinted over the acrylic, or solid.
-    let full = D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: h };
+    let full = D2D_RECT_F {
+        left: 0.0,
+        top: 0.0,
+        right: w,
+        bottom: h,
+    };
     p.fill(full, 0.0, c.background, if blur { 0.72 } else { 0.98 });
 
     // ── Input ──
     let pad = PAD * s;
     let cy = INPUT_H * s / 2.0;
     let text: String = st.text.iter().collect();
-    p.text_centered(&items::glyph::SEARCH.to_string(), &g.glyph_big, pad + 6.0 * s, cy, 40.0 * s, if text.is_empty() { c.dim } else { c.accent }, 1.0);
+    p.text_centered(
+        &items::glyph::SEARCH.to_string(),
+        &g.glyph_big,
+        pad + 6.0 * s,
+        cy,
+        40.0 * s,
+        if text.is_empty() { c.dim } else { c.accent },
+        1.0,
+    );
     let tx = pad + 40.0 * s;
     // Chips on the right: mode, launch target.
     let mut chips: Vec<String> = Vec::new();
@@ -1002,19 +1145,44 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
     }
     let mut right = w - pad;
     for chip in chips.iter().rev() {
-        let Some(l) = layout(g, chip, &g.chip, 300.0 * s) else { continue };
+        let Some(l) = layout(g, chip, &g.chip, 300.0 * s) else {
+            continue;
+        };
         let m = metrics(&l);
         let (cw, ch) = (m.width + 18.0 * s, 24.0 * s);
-        let r = D2D_RECT_F { left: right - cw, top: cy - ch / 2.0, right, bottom: cy + ch / 2.0 };
+        let r = D2D_RECT_F {
+            left: right - cw,
+            top: cy - ch / 2.0,
+            right,
+            bottom: cy + ch / 2.0,
+        };
         p.fill(r, ch / 2.0, c.accent, 0.18);
         p.text(&l, r.left + 9.0 * s, (cy - m.height / 2.0).round(), c.accent, 1.0);
         right -= cw + 8.0 * s;
     }
     let input_w = right - tx - 8.0 * s;
     if text.is_empty() {
-        p.text_centered("Rechercher des applications, des fenêtres, des commandes…", &g.input, tx, cy, input_w, c.dim, 0.9);
+        p.text_centered(
+            "Rechercher des applications, des fenêtres, des commandes…",
+            &g.input,
+            tx,
+            cy,
+            input_w,
+            c.dim,
+            0.9,
+        );
         if st.caret_on {
-            p.fill(D2D_RECT_F { left: tx, top: cy - 12.0 * s, right: tx + 2.0 * s, bottom: cy + 12.0 * s }, 1.0 * s, c.accent, 1.0);
+            p.fill(
+                D2D_RECT_F {
+                    left: tx,
+                    top: cy - 12.0 * s,
+                    right: tx + 2.0 * s,
+                    bottom: cy + 12.0 * s,
+                },
+                1.0 * s,
+                c.accent,
+                1.0,
+            );
         }
     } else if let Some(l) = layout(g, &text, &g.input, 10_000.0) {
         let m = metrics(&l);
@@ -1025,14 +1193,42 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
         // Keep the caret in view.
         let shift = (cx - input_w + 4.0 * s).max(0.0);
         let ty = (cy - m.height / 2.0).round();
-        rt.PushAxisAlignedClip(&D2D_RECT_F { left: tx - 2.0, top: 0.0, right: tx + input_w, bottom: INPUT_H * s }, Default::default());
+        rt.PushAxisAlignedClip(
+            &D2D_RECT_F {
+                left: tx - 2.0,
+                top: 0.0,
+                right: tx + input_w,
+                bottom: INPUT_H * s,
+            },
+            Default::default(),
+        );
         if st.all_selected {
-            p.fill(D2D_RECT_F { left: tx - shift, top: ty, right: tx - shift + m.width, bottom: ty + m.height }, 3.0 * s, c.accent, 0.30);
+            p.fill(
+                D2D_RECT_F {
+                    left: tx - shift,
+                    top: ty,
+                    right: tx - shift + m.width,
+                    bottom: ty + m.height,
+                },
+                3.0 * s,
+                c.accent,
+                0.30,
+            );
         }
         p.text(&l, tx - shift, ty, c.text, 1.0);
         if st.caret_on && !st.all_selected {
             let x = tx - shift + cx;
-            p.fill(D2D_RECT_F { left: x, top: cy - 12.0 * s, right: x + 2.0 * s, bottom: cy + 12.0 * s }, 1.0 * s, c.accent, 1.0);
+            p.fill(
+                D2D_RECT_F {
+                    left: x,
+                    top: cy - 12.0 * s,
+                    right: x + 2.0 * s,
+                    bottom: cy + 12.0 * s,
+                },
+                1.0 * s,
+                c.accent,
+                1.0,
+            );
         }
         rt.PopAxisAlignedClip();
     }
@@ -1041,19 +1237,39 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
     let rows = visible_rows(st);
     let mut y = INPUT_H * s;
     if rows > 0 {
-        p.fill(D2D_RECT_F { left: 0.0, top: y, right: w, bottom: y + 1.0 }, 0.0, c.text, 0.08);
+        p.fill(
+            D2D_RECT_F {
+                left: 0.0,
+                top: y,
+                right: w,
+                bottom: y + 1.0,
+            },
+            0.0,
+            c.text,
+            0.08,
+        );
         y += 1.0 + LIST_PAD * s;
         let accent_brush = p.brush(c.accent, 1.0);
         for i in st.top..st.top + rows {
             let Some(it) = st.items.get(i).cloned() else { break };
             let rh = ROW_H * s;
-            let row = D2D_RECT_F { left: pad / 2.0, top: y, right: w - pad / 2.0, bottom: y + rh };
+            let row = D2D_RECT_F {
+                left: pad / 2.0,
+                top: y,
+                right: w - pad / 2.0,
+                bottom: y + rh,
+            };
             let selected = i == st.sel;
             if selected {
                 p.fill(row, 8.0 * s, c.text, 0.09);
                 let bar_h = rh * 0.42;
                 p.fill(
-                    D2D_RECT_F { left: row.left + 2.0 * s, top: y + (rh - bar_h) / 2.0, right: row.left + 5.0 * s, bottom: y + (rh + bar_h) / 2.0 },
+                    D2D_RECT_F {
+                        left: row.left + 2.0 * s,
+                        top: y + (rh - bar_h) / 2.0,
+                        right: row.left + 5.0 * s,
+                        bottom: y + (rh + bar_h) / 2.0,
+                    },
                     1.5 * s,
                     c.accent,
                     1.0,
@@ -1066,7 +1282,12 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
             let ix = (pad + 10.0 * s).round();
             let isz = (ICON * s).round();
             let iy = (y + (rh - isz) / 2.0).round();
-            let icon_r = D2D_RECT_F { left: ix, top: iy, right: ix + isz, bottom: iy + isz };
+            let icon_r = D2D_RECT_F {
+                left: ix,
+                top: iy,
+                right: ix + isz,
+                bottom: iy + isz,
+            };
             let mut drawn = false;
             if let IconSrc::Shell(src) = &it.icon {
                 if let Some(b) = icon_bitmap(st, rt, src, isz as u32) {
@@ -1077,12 +1298,24 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
             if !drawn {
                 let gch = match &it.icon {
                     IconSrc::Glyph(ch) => *ch,
-                    IconSrc::Shell(_) => if matches!(it.act, Do::Window(_)) { items::glyph::WINDOW } else { items::glyph::APP },
+                    IconSrc::Shell(_) => {
+                        if matches!(it.act, Do::Window(_)) {
+                            items::glyph::WINDOW
+                        } else {
+                            items::glyph::APP
+                        }
+                    }
                 };
                 p.fill(icon_r, 8.0 * s, c.accent, 0.16);
                 if let Some(l) = layout(g, &gch.to_string(), &g.glyph, ICON * s) {
                     let m = metrics(&l);
-                    p.text(&l, (icon_r.left + (ICON * s - m.width) / 2.0).round(), (icon_r.top + (ICON * s - m.height) / 2.0).round(), c.accent, 1.0);
+                    p.text(
+                        &l,
+                        (icon_r.left + (ICON * s - m.width) / 2.0).round(),
+                        (icon_r.top + (ICON * s - m.height) / 2.0).round(),
+                        c.accent,
+                        1.0,
+                    );
                 }
             }
             // Badge on the right.
@@ -1092,14 +1325,27 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
                 if let Some(l) = layout(g, &it.badge, &g.small, 260.0 * s) {
                     let m = metrics(&l);
                     let (bw, bh) = (m.width + 16.0 * s, 22.0 * s);
-                    let r = D2D_RECT_F { left: text_right - bw, top: y + (rh - bh) / 2.0, right: text_right, bottom: y + (rh + bh) / 2.0 };
+                    let r = D2D_RECT_F {
+                        left: text_right - bw,
+                        top: y + (rh - bh) / 2.0,
+                        right: text_right,
+                        bottom: y + (rh + bh) / 2.0,
+                    };
                     p.fill(r, bh / 2.0, c.text, 0.07);
                     p.text(&l, r.left + 8.0 * s, (y + (rh - m.height) / 2.0).round(), c.dim, 1.0);
                     text_right = r.left - 10.0 * s;
                 }
             } else if selected {
                 // Segoe Fluent "return key".
-                let wdt = p.text_centered("\u{E751}", &g.glyph, text_right - 16.0 * s, y + rh / 2.0, 30.0 * s, c.dim, 1.0);
+                let wdt = p.text_centered(
+                    "\u{E751}",
+                    &g.glyph,
+                    text_right - 16.0 * s,
+                    y + rh / 2.0,
+                    30.0 * s,
+                    c.dim,
+                    1.0,
+                );
                 text_right -= wdt + 20.0 * s;
             }
             let avail = (text_right - text_x).max(10.0);
@@ -1114,7 +1360,10 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
                     }
                     for &pi in &it.positions {
                         if let Some(&(start, len)) = u16pos.get(pi) {
-                            let range = DWRITE_TEXT_RANGE { startPosition: start, length: len };
+                            let range = DWRITE_TEXT_RANGE {
+                                startPosition: start,
+                                length: len,
+                            };
                             let _ = l.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range);
                             if let Some(b) = &accent_brush {
                                 let _ = l.SetDrawingEffect(b, range);
@@ -1138,12 +1387,35 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
     }
 
     // ── Footer: key hints ──
-    p.fill(D2D_RECT_F { left: 0.0, top: y, right: w, bottom: y + 1.0 }, 0.0, c.text, 0.08);
+    p.fill(
+        D2D_RECT_F {
+            left: 0.0,
+            top: y,
+            right: w,
+            bottom: y + 1.0,
+        },
+        0.0,
+        c.text,
+        0.08,
+    );
     let fy = y + FOOTER_H * s / 2.0;
     let hints: &[(&str, &str)] = if text.is_empty() {
-        &[("=", "calcul"), (">", "commande"), (":", "hyprwin"), ("!", "système"), ("@", "fenêtres"), ("?", "web")]
+        &[
+            ("=", "calcul"),
+            (">", "commande"),
+            (":", "hyprwin"),
+            ("!", "système"),
+            ("@", "fenêtres"),
+            ("?", "web"),
+        ]
     } else {
-        &[("Entrée", "ouvrir"), ("Ctrl+Entrée", "admin"), ("Maj+Entrée", "nouvel espace"), ("Tab", "espace"), ("Alt+Entrée", "dossier")]
+        &[
+            ("Entrée", "ouvrir"),
+            ("Ctrl+Entrée", "admin"),
+            ("Maj+Entrée", "nouvel espace"),
+            ("Tab", "espace"),
+            ("Alt+Entrée", "dossier"),
+        ]
     };
     let mut x = pad + 4.0 * s;
     for (k, label) in hints {
@@ -1154,7 +1426,13 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
         let n = format!("{} résultats", st.items.len());
         if let Some(l) = layout(g, &n, &g.small, 200.0 * s) {
             let m = metrics(&l);
-            p.text(&l, w - pad - m.width - 4.0 * s, (fy - m.height / 2.0).round(), c.dim, 1.0);
+            p.text(
+                &l,
+                w - pad - m.width - 4.0 * s,
+                (fy - m.height / 2.0).round(),
+                c.dim,
+                1.0,
+            );
         }
     }
     rt.EndDraw(None, None).is_ok()

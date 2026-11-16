@@ -47,8 +47,12 @@ pub fn capture(wm: &Wm) -> Value {
             // Tiling order first, then the floating and minimized ones.
             let mut ids = ws.tree.windows();
             ids.extend(ws.floating.iter().copied());
-            let mut rest: Vec<u64> =
-                wm.windows.iter().filter(|(id, s)| s.ws == *ws_id && !ids.contains(id)).map(|(id, _)| *id).collect();
+            let mut rest: Vec<u64> = wm
+                .windows
+                .iter()
+                .filter(|(id, s)| s.ws == *ws_id && !ids.contains(id))
+                .map(|(id, _)| *id)
+                .collect();
             rest.sort();
             ids.extend(rest);
             for (order, id) in ids.into_iter().enumerate() {
@@ -69,7 +73,10 @@ pub fn save(wm: &Wm) {
     let text = capture(wm).to_string();
     // Written next to it, then renamed: never a half-written file.
     let tmp = path().with_extension("json.tmp");
-    if std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path())).is_err() {
+    if std::fs::write(&tmp, text)
+        .and_then(|_| std::fs::rename(&tmp, path()))
+        .is_err()
+    {
         tracing::debug!("session: cannot save {}", path().display());
     }
 }
@@ -77,12 +84,24 @@ pub fn save(wm: &Wm) {
 pub fn parse(v: &Value) -> Session {
     let mut s = Session::default();
     for w in v["windows"].as_array().into_iter().flatten() {
-        let (Some(hwnd), Some(pid), Some(monitor), Some(ws), Some(order)) =
-            (w["hwnd"].as_u64(), w["pid"].as_u64(), w["monitor"].as_str(), w["ws"].as_i64(), w["order"].as_u64())
-        else {
+        let (Some(hwnd), Some(pid), Some(monitor), Some(ws), Some(order)) = (
+            w["hwnd"].as_u64(),
+            w["pid"].as_u64(),
+            w["monitor"].as_str(),
+            w["ws"].as_i64(),
+            w["order"].as_u64(),
+        ) else {
             continue;
         };
-        s.windows.insert(hwnd, Entry { pid: pid as u32, monitor: monitor.to_string(), ws: ws as i32, order: order as usize });
+        s.windows.insert(
+            hwnd,
+            Entry {
+                pid: pid as u32,
+                monitor: monitor.to_string(),
+                ws: ws as i32,
+                order: order as usize,
+            },
+        );
     }
     for a in v["active"].as_array().into_iter().flatten() {
         if let (Some(m), Some(ws)) = (a["monitor"].as_str(), a["ws"].as_i64()) {
@@ -90,6 +109,14 @@ pub fn parse(v: &Value) -> Session {
         }
     }
     s
+}
+
+pub fn load() -> Session {
+    std::fs::read_to_string(path())
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .map(|v| parse(&v))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -102,15 +129,55 @@ mod tests {
     #[test]
     fn placement_survives_a_save_and_load() {
         let mons = vec![
-            ("left".to_string(), Rect::new(0, 0, 1920, 1080), Rect::new(0, 0, 1920, 1080)),
-            ("right".to_string(), Rect::new(1920, 0, 1920, 1080), Rect::new(1920, 0, 1920, 1080)),
+            (
+                "left".to_string(),
+                Rect::new(0, 0, 1920, 1080),
+                Rect::new(0, 0, 1920, 1080),
+            ),
+            (
+                "right".to_string(),
+                Rect::new(1920, 0, 1920, 1080),
+                Rect::new(1920, 0, 1920, 1080),
+            ),
         ];
         let mut wm = Wm::new_keyed(&mons, Gaps::default());
         // 1, 2 on left #1; 3 on left #2; 4 on right #1; left shows #2.
-        wm.add_window(1, false, Rect::new(10, 10, 100, 100), AddPlace::Channel { monitor: 0, index: Some(1) });
-        wm.add_window(2, false, Rect::new(10, 10, 100, 100), AddPlace::Channel { monitor: 0, index: Some(1) });
-        wm.add_window(3, false, Rect::new(10, 10, 100, 100), AddPlace::Channel { monitor: 0, index: Some(2) });
-        wm.add_window(4, false, Rect::new(2000, 10, 100, 100), AddPlace::Channel { monitor: 1, index: Some(1) });
+        wm.add_window(
+            1,
+            false,
+            Rect::new(10, 10, 100, 100),
+            AddPlace::Channel {
+                monitor: 0,
+                index: Some(1),
+            },
+        );
+        wm.add_window(
+            2,
+            false,
+            Rect::new(10, 10, 100, 100),
+            AddPlace::Channel {
+                monitor: 0,
+                index: Some(1),
+            },
+        );
+        wm.add_window(
+            3,
+            false,
+            Rect::new(10, 10, 100, 100),
+            AddPlace::Channel {
+                monitor: 0,
+                index: Some(2),
+            },
+        );
+        wm.add_window(
+            4,
+            false,
+            Rect::new(2000, 10, 100, 100),
+            AddPlace::Channel {
+                monitor: 1,
+                index: Some(1),
+            },
+        );
         wm.monitors[0].active_ws = wm.monitors[0].channel[1];
         let s = parse(&capture(&wm));
         let at = |w: u64| s.windows.get(&w).map(|e| (e.monitor.as_str(), e.ws, e.order));
@@ -121,12 +188,4 @@ mod tests {
         assert!(s.active.contains(&("left".to_string(), 2)));
         assert!(s.active.contains(&("right".to_string(), 1)));
     }
-}
-
-pub fn load() -> Session {
-    std::fs::read_to_string(path())
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .map(|v| parse(&v))
-        .unwrap_or_default()
 }

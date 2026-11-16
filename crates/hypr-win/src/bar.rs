@@ -15,18 +15,20 @@ use hypr_core::geom::Rect;
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_FORMAT_FLAGS};
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
+};
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget,
-    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_IMMEDIATELY,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_IMMEDIATELY, D2D1_RENDER_TARGET_PROPERTIES,
+    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
-    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_FONT_WEIGHT,
-    DWRITE_LINE_METRICS, DWRITE_FONT_METRICS, IDWriteFontCollection,
+    DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
+    DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_LINE_METRICS, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
@@ -115,7 +117,11 @@ struct Tween {
 
 impl Tween {
     fn fixed(v: f32) -> Self {
-        Self { from: v, to: v, start: Instant::now() }
+        Self {
+            from: v,
+            to: v,
+            start: Instant::now(),
+        }
     }
 
     fn progress(&self, ms: f32) -> f32 {
@@ -138,7 +144,11 @@ impl Tween {
     /// New target; starts from where the value is now.
     fn set(&mut self, to: f32, ms: f32) {
         if to != self.to {
-            *self = Self { from: self.value(ms), to, start: Instant::now() };
+            *self = Self {
+                from: self.value(ms),
+                to,
+                start: Instant::now(),
+            };
         }
     }
 }
@@ -182,7 +192,12 @@ pub fn drain() -> Vec<BarEvent> {
 fn push(e: BarEvent) {
     EVENTS.with(|q| q.borrow_mut().push_back(e));
     unsafe {
-        let _ = PostThreadMessageW(windows::Win32::System::Threading::GetCurrentThreadId(), WM_APP, WPARAM(0), LPARAM(0));
+        let _ = PostThreadMessageW(
+            windows::Win32::System::Threading::GetCurrentThreadId(),
+            WM_APP,
+            WPARAM(0),
+            LPARAM(0),
+        );
     }
 }
 
@@ -193,7 +208,11 @@ pub fn remove_all_appbars() {
         Err(p) => p.into_inner().drain(..).collect(),
     };
     for h in hs {
-        let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: HWND(h as *mut _), ..Default::default() };
+        let mut abd = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            hWnd: HWND(h as *mut _),
+            ..Default::default()
+        };
         unsafe {
             SHAppBarMessage(ABM_REMOVE, &mut abd);
         }
@@ -218,9 +237,22 @@ fn format_now(time: bool, picture: &str) -> String {
     let mut buf = [0u16; 128];
     let n = unsafe {
         if time {
-            GetTimeFormatEx(PCWSTR::null(), TIME_FORMAT_FLAGS(0), None, PCWSTR(pic.as_ptr()), Some(&mut buf))
+            GetTimeFormatEx(
+                PCWSTR::null(),
+                TIME_FORMAT_FLAGS(0),
+                None,
+                PCWSTR(pic.as_ptr()),
+                Some(&mut buf),
+            )
         } else {
-            GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), None, PCWSTR(pic.as_ptr()), Some(&mut buf), PCWSTR::null())
+            GetDateFormatEx(
+                PCWSTR::null(),
+                ENUM_DATE_FORMATS_FLAGS(0),
+                None,
+                PCWSTR(pic.as_ptr()),
+                Some(&mut buf),
+                PCWSTR::null(),
+            )
         }
     };
     String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
@@ -231,7 +263,11 @@ enum Item {
     Text(String, bool, u32),
     /// A changing number: right-aligned in the width of `widest` (its longest value), so that
     /// "9%" becoming "12%" does not shift the modules around it.
-    Num { text: String, widest: String, color: u32 },
+    Num {
+        text: String,
+        widest: String,
+        color: u32,
+    },
     /// Workspace pills (current width, has windows): `PILL_ACTIVE` wide when shown, `DOT` else.
     Pills(Vec<(f32, bool)>),
     /// Items unfolded by this fraction (0..1), sliding out from their right edge.
@@ -240,7 +276,11 @@ enum Item {
     Meter(f64),
     Space(f32),
     /// Icon glyph; `back` is drawn dimmed behind it (the empty bars of a Wi-Fi / volume icon).
-    Glyph { front: char, back: Option<char>, color: u32 },
+    Glyph {
+        front: char,
+        back: Option<char>,
+        color: u32,
+    },
     /// Start of a clickable module (zero width).
     Mark(&'static str),
     /// A minimized window: its application icon (executable path), its badge, clickable.
@@ -291,7 +331,13 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
                 .iter()
                 .enumerate()
                 .map(|(i, (active, occupied))| {
-                    (anim.pills.get(i).copied().unwrap_or(if *active { PILL_ACTIVE } else { DOT }), *occupied)
+                    (
+                        anim.pills
+                            .get(i)
+                            .copied()
+                            .unwrap_or(if *active { PILL_ACTIVE } else { DOT }),
+                        *occupied,
+                    )
                 })
                 .collect(),
         )],
@@ -310,7 +356,11 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
         "cpu" => vec![
             Item::Text("CPU".into(), false, c.dim),
             Item::Space(6.0),
-            Item::Num { text: format!("{:.0}%", sh.stats.cpu * 100.0), widest: "100%".into(), color: usage(sh.stats.cpu) },
+            Item::Num {
+                text: format!("{:.0}%", sh.stats.cpu * 100.0),
+                widest: "100%".into(),
+                color: usage(sh.stats.cpu),
+            },
             Item::Space(6.0),
             Item::Meter(sh.stats.cpu),
         ],
@@ -344,7 +394,15 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
                 }
                 v.push(Item::Reveal(anim.tray, inner));
             }
-            v.push(Item::Glyph { front: if open { glyph::CHEVRON_RIGHT } else { glyph::CHEVRON_LEFT }, back: None, color: c.dim });
+            v.push(Item::Glyph {
+                front: if open {
+                    glyph::CHEVRON_RIGHT
+                } else {
+                    glyph::CHEVRON_LEFT
+                },
+                back: None,
+                color: c.dim,
+            });
             v
         }
         "minimized" => {
@@ -361,15 +419,35 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
             let mut v = Vec::new();
             match sh.volume {
                 Some((_, true)) => {
-                    v.push(Item::Glyph { front: glyph::MUTE, back: None, color: c.dim });
+                    v.push(Item::Glyph {
+                        front: glyph::MUTE,
+                        back: None,
+                        color: c.dim,
+                    });
                 }
                 Some((level, false)) => {
-                    let i = if level <= 0.001 { 0 } else { ((level * 3.0).ceil() as usize).clamp(1, 3) };
-                    v.push(Item::Glyph { front: glyph::VOLUME[i], back: Some(glyph::VOLUME[3]), color: c.text });
+                    let i = if level <= 0.001 {
+                        0
+                    } else {
+                        ((level * 3.0).ceil() as usize).clamp(1, 3)
+                    };
+                    v.push(Item::Glyph {
+                        front: glyph::VOLUME[i],
+                        back: Some(glyph::VOLUME[3]),
+                        color: c.text,
+                    });
                     v.push(Item::Space(5.0));
-                    v.push(Item::Num { text: format!("{:.0}%", level * 100.0), widest: "100%".into(), color: c.text });
+                    v.push(Item::Num {
+                        text: format!("{:.0}%", level * 100.0),
+                        widest: "100%".into(),
+                        color: c.text,
+                    });
                 }
-                None => v.push(Item::Glyph { front: glyph::MUTE, back: None, color: c.dim }),
+                None => v.push(Item::Glyph {
+                    front: glyph::MUTE,
+                    back: None,
+                    color: c.dim,
+                }),
             }
             v
         }
@@ -378,8 +456,16 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
             let st = crate::net::state().unwrap_or_default();
             let color = if st.internet { c.text } else { c.warning };
             match st.link {
-                crate::net::Link::None => v.push(Item::Glyph { front: glyph::OFFLINE, back: None, color: c.warning }),
-                crate::net::Link::Ethernet => v.push(Item::Glyph { front: glyph::ETHERNET, back: None, color }),
+                crate::net::Link::None => v.push(Item::Glyph {
+                    front: glyph::OFFLINE,
+                    back: None,
+                    color: c.warning,
+                }),
+                crate::net::Link::Ethernet => v.push(Item::Glyph {
+                    front: glyph::ETHERNET,
+                    back: None,
+                    color,
+                }),
                 crate::net::Link::Wifi(q) => {
                     let i = match q {
                         0..=24 => 0,
@@ -387,16 +473,28 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
                         50..=74 => 2,
                         _ => 3,
                     };
-                    v.push(Item::Glyph { front: glyph::WIFI[i], back: Some(glyph::WIFI[3]), color });
+                    v.push(Item::Glyph {
+                        front: glyph::WIFI[i],
+                        back: Some(glyph::WIFI[3]),
+                        color,
+                    });
                 }
             }
             if st.vpn {
                 v.push(Item::Space(6.0));
-                v.push(Item::Glyph { front: glyph::VPN, back: None, color: c.accent });
+                v.push(Item::Glyph {
+                    front: glyph::VPN,
+                    back: None,
+                    color: c.accent,
+                });
             }
             v
         }
-        "notifications" => vec![Item::Glyph { front: glyph::BELL, back: None, color: c.text }],
+        "notifications" => vec![Item::Glyph {
+            front: glyph::BELL,
+            back: None,
+            color: c.text,
+        }],
         "disks" => {
             let mut v = Vec::new();
             for (i, d) in sh.stats.disks.iter().enumerate() {
@@ -405,7 +503,11 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
                 }
                 v.push(Item::Text(d.name.clone(), false, c.dim));
                 v.push(Item::Space(6.0));
-                v.push(Item::Num { text: format!("{:.0}%", d.used * 100.0), widest: "100%".into(), color: usage(d.used) });
+                v.push(Item::Num {
+                    text: format!("{:.0}%", d.used * 100.0),
+                    widest: "100%".into(),
+                    color: usage(d.used),
+                });
                 v.push(Item::Space(6.0));
                 v.push(Item::Meter(d.used));
             }
@@ -419,7 +521,9 @@ fn text_width(sh: &Shared, s: &str, bold: bool) -> f32 {
     let t: Vec<u16> = s.encode_utf16().collect();
     let fmt = if bold { &sh.bold } else { &sh.normal };
     unsafe {
-        let Ok(layout) = sh.dw.CreateTextLayout(&t, fmt, 4000.0, 100.0) else { return 0.0 };
+        let Ok(layout) = sh.dw.CreateTextLayout(&t, fmt, 4000.0, 100.0) else {
+            return 0.0;
+        };
         let mut m = DWRITE_TEXT_METRICS::default();
         if layout.GetMetrics(&mut m).is_ok() {
             m.widthIncludingTrailingWhitespace
@@ -437,7 +541,9 @@ fn glyph_layout(sh: &Shared, ch: char) -> Option<windows::Win32::Graphics::Direc
 }
 
 fn glyph_metrics(sh: &Shared, ch: char) -> (f32, f32) {
-    let Some(l) = glyph_layout(sh, ch) else { return (0.0, 0.0) };
+    let Some(l) = glyph_layout(sh, ch) else {
+        return (0.0, 0.0);
+    };
     let mut m = DWRITE_TEXT_METRICS::default();
     unsafe {
         let _ = l.GetMetrics(&mut m);
@@ -451,13 +557,18 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
         .map(|it| match it {
             Item::Text(s, b, _) => text_width(sh, s, *b),
             Item::Num { text, widest, .. } => text_width(sh, text, false).max(text_width(sh, widest, false)),
-            Item::Glyph { front, back, .. } => glyph_metrics(sh, *front).0.max(back.map(|b| glyph_metrics(sh, b).0).unwrap_or(0.0)),
+            Item::Glyph { front, back, .. } => glyph_metrics(sh, *front)
+                .0
+                .max(back.map(|b| glyph_metrics(sh, b).0).unwrap_or(0.0)),
             Item::Mark(_) => 0.0,
             Item::WinIcon(..) => WIN_ICON,
             Item::TrayIcon(..) => crate::systray::ICON as f32,
             Item::Pills(p) => {
                 let n = p.len();
-                p.iter().enumerate().map(|(i, (w, _))| w + if i + 1 < n { pill_gap(*w) } else { 0.0 }).sum::<f32>()
+                p.iter()
+                    .enumerate()
+                    .map(|(i, (w, _))| w + if i + 1 < n { pill_gap(*w) } else { 0.0 })
+                    .sum::<f32>()
             }
             Item::Reveal(f, inner) => items_width(sh, inner) * f,
             Item::Meter(_) => METER_W,
@@ -467,7 +578,11 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
 }
 
 /// Icon of an executable as a bitmap of this render target (cached).
-unsafe fn win_icon(rt: &ID2D1RenderTarget, icons: &mut HashMap<String, Option<ID2D1Bitmap>>, path: &str) -> Option<ID2D1Bitmap> {
+unsafe fn win_icon(
+    rt: &ID2D1RenderTarget,
+    icons: &mut HashMap<String, Option<ID2D1Bitmap>>,
+    path: &str,
+) -> Option<ID2D1Bitmap> {
     use windows::Win32::Graphics::Direct2D::Common::D2D1_ALPHA_MODE_PREMULTIPLIED;
     use windows::Win32::Graphics::Direct2D::D2D1_BITMAP_PROPERTIES;
     if let Some(b) = icons.get(path) {
@@ -475,11 +590,23 @@ unsafe fn win_icon(rt: &ID2D1RenderTarget, icons: &mut HashMap<String, Option<ID
     }
     let bmp = crate::launcher::icon(path, WIN_ICON as u32).and_then(|ic| {
         let props = D2D1_BITMAP_PROPERTIES {
-            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
             dpiX: 96.0,
             dpiY: 96.0,
         };
-        rt.CreateBitmap(D2D_SIZE_U { width: ic.size, height: ic.size }, Some(ic.bgra.as_ptr() as *const _), ic.size * 4, &props).ok()
+        rt.CreateBitmap(
+            D2D_SIZE_U {
+                width: ic.size,
+                height: ic.size,
+            },
+            Some(ic.bgra.as_ptr() as *const _),
+            ic.size * 4,
+            &props,
+        )
+        .ok()
     });
     icons.insert(path.to_string(), bmp.clone());
     bmp
@@ -502,12 +629,26 @@ unsafe fn cached_bitmap(
         return b.clone();
     }
     let props = D2D1_BITMAP_PROPERTIES {
-        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        },
         dpiX: 96.0,
         dpiY: 96.0,
     };
     let b = (px.len() == (size * size * 4) as usize)
-        .then(|| rt.CreateBitmap(D2D_SIZE_U { width: size, height: size }, Some(px.as_ptr() as *const _), size * 4, &props).ok())
+        .then(|| {
+            rt.CreateBitmap(
+                D2D_SIZE_U {
+                    width: size,
+                    height: size,
+                },
+                Some(px.as_ptr() as *const _),
+                size * 4,
+                &props,
+            )
+            .ok()
+        })
         .flatten();
     icons.retain(|k, _| !k.starts_with(prefix));
     icons.insert(key, b.clone());
@@ -547,8 +688,20 @@ unsafe fn draw_text(rt: &ID2D1RenderTarget, sh: &Shared, s: &str, bold: bool, co
     let wdt = text_width(sh, s, bold);
     if let Ok(br) = rt.CreateSolidColorBrush(&color(col, 1.0), None) {
         let top = (h / 2.0 - if bold { sh.bold_off } else { sh.normal_off }).round();
-        let r = D2D_RECT_F { left: x, top, right: x + wdt + 1.0, bottom: top + h };
-        rt.DrawText(&t, if bold { &sh.bold } else { &sh.normal }, &r, &br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+        let r = D2D_RECT_F {
+            left: x,
+            top,
+            right: x + wdt + 1.0,
+            bottom: top + h,
+        };
+        rt.DrawText(
+            &t,
+            if bold { &sh.bold } else { &sh.normal },
+            &r,
+            &br,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
     }
     wdt
 }
@@ -579,12 +732,24 @@ unsafe fn draw_items(
         match it {
             Item::WinIcon(id, path, badge) => {
                 let top = ((h - WIN_ICON) / 2.0).round();
-                let r = D2D_RECT_F { left: x.round(), top, right: x.round() + WIN_ICON, bottom: top + WIN_ICON };
+                let r = D2D_RECT_F {
+                    left: x.round(),
+                    top,
+                    right: x.round() + WIN_ICON,
+                    bottom: top + WIN_ICON,
+                };
                 match (!path.is_empty()).then(|| win_icon(rt, icons, path)).flatten() {
                     Some(b) => rt.DrawBitmap(&b, Some(&r), 0.9 * alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None),
                     None => {
                         if let Some(br) = brush(c.dim, 0.8 * alpha) {
-                            rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: 4.0, radiusY: 4.0 }, &br);
+                            rt.FillRoundedRectangle(
+                                &D2D1_ROUNDED_RECT {
+                                    rect: r,
+                                    radiusX: 4.0,
+                                    radiusY: 4.0,
+                                },
+                                &br,
+                            );
                         }
                     }
                 }
@@ -597,17 +762,29 @@ unsafe fn draw_items(
                         let (bx, by) = (r.right - s + 4.0, r.bottom - s + 4.0);
                         if let Some(br) = brush(c.background, 1.0) {
                             let e = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
-                                point: windows_numerics::Vector2 { X: bx + s / 2.0, Y: by + s / 2.0 },
+                                point: windows_numerics::Vector2 {
+                                    X: bx + s / 2.0,
+                                    Y: by + s / 2.0,
+                                },
                                 radiusX: s / 2.0 + 1.5,
                                 radiusY: s / 2.0 + 1.5,
                             };
                             rt.FillEllipse(&e, &br);
                         }
-                        let br = D2D_RECT_F { left: bx, top: by, right: bx + s, bottom: by + s };
+                        let br = D2D_RECT_F {
+                            left: bx,
+                            top: by,
+                            right: bx + s,
+                            bottom: by + s,
+                        };
                         rt.DrawBitmap(&b, Some(&br), alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
                     }
                 }
-                hits.push((x - WIN_ICON_GAP / 2.0, x + WIN_ICON + WIN_ICON_GAP / 2.0, Hit::Window(*id)));
+                hits.push((
+                    x - WIN_ICON_GAP / 2.0,
+                    x + WIN_ICON + WIN_ICON_GAP / 2.0,
+                    Hit::Window(*id),
+                ));
                 x += WIN_ICON;
             }
             Item::Reveal(frac, inner) => {
@@ -615,7 +792,15 @@ unsafe fn draw_items(
                 let shown = full * frac;
                 if shown >= 0.5 {
                     use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED;
-                    rt.PushAxisAlignedClip(&D2D_RECT_F { left: x, top: 0.0, right: x + shown, bottom: h }, D2D1_ANTIALIAS_MODE_ALIASED);
+                    rt.PushAxisAlignedClip(
+                        &D2D_RECT_F {
+                            left: x,
+                            top: 0.0,
+                            right: x + shown,
+                            bottom: h,
+                        },
+                        D2D1_ANTIALIAS_MODE_ALIASED,
+                    );
                     // Anchored on the right (the chevron): the icons slide out from under it.
                     let sub = draw_items(rt, sh, inner, x + shown - full, h, icons, alpha * frac);
                     rt.PopAxisAlignedClip();
@@ -630,11 +815,20 @@ unsafe fn draw_items(
                 let s = crate::systray::ICON;
                 let bmp = cached_bitmap(rt, icons, &format!("tray:{key}:"), *stamp, s, px);
                 let top = ((h - s as f32) / 2.0).round();
-                let r = D2D_RECT_F { left: x.round(), top, right: x.round() + s as f32, bottom: top + s as f32 };
+                let r = D2D_RECT_F {
+                    left: x.round(),
+                    top,
+                    right: x.round() + s as f32,
+                    bottom: top + s as f32,
+                };
                 if let Some(b) = bmp {
                     rt.DrawBitmap(&b, Some(&r), alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
                 }
-                hits.push((x - TRAY_GAP / 2.0, x + s as f32 + TRAY_GAP / 2.0, Hit::Tray(key.clone())));
+                hits.push((
+                    x - TRAY_GAP / 2.0,
+                    x + s as f32 + TRAY_GAP / 2.0,
+                    Hit::Tray(key.clone()),
+                ));
                 x += s as f32;
             }
             Item::Mark(name) => {
@@ -642,13 +836,24 @@ unsafe fn draw_items(
                 // "" = a module that is not clickable.
                 module = (!name.is_empty()).then_some((*name, x));
             }
-            Item::Glyph { front, back, color: col } => {
+            Item::Glyph {
+                front,
+                back,
+                color: col,
+            } => {
                 let draw = |ch: char, a: f32| {
-                    let (Some(l), Some(br)) = (glyph_layout(sh, ch), brush(*col, a)) else { return 0.0 };
+                    let (Some(l), Some(br)) = (glyph_layout(sh, ch), brush(*col, a)) else {
+                        return 0.0;
+                    };
                     let mut m = DWRITE_TEXT_METRICS::default();
                     let _ = l.GetMetrics(&mut m);
                     let top = ((h - m.height) / 2.0).round();
-                    rt.DrawTextLayout(windows_numerics::Vector2 { X: x, Y: top }, &l, &br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                    rt.DrawTextLayout(
+                        windows_numerics::Vector2 { X: x, Y: top },
+                        &l,
+                        &br,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    );
                     m.widthIncludingTrailingWhitespace
                 };
                 let wb = back.filter(|b| b != front).map(|b| draw(b, 0.3)).unwrap_or(0.0);
@@ -685,7 +890,12 @@ unsafe fn draw_items(
                             let ph = DOT * (wdt / DOT).min(1.0);
                             let y = (h - ph) / 2.0;
                             let rr = D2D1_ROUNDED_RECT {
-                                rect: D2D_RECT_F { left: x, top: y, right: x + wdt, bottom: y + ph },
+                                rect: D2D_RECT_F {
+                                    left: x,
+                                    top: y,
+                                    right: x + wdt,
+                                    bottom: y + ph,
+                                },
                                 radiusX: ph / 2.0,
                                 radiusY: ph / 2.0,
                             };
@@ -693,14 +903,23 @@ unsafe fn draw_items(
                         }
                     }
                     // Generous hit box around each pill.
-                    hits.push((x - PILL_GAP / 2.0, x + wdt + PILL_GAP / 2.0, Hit::Workspace(i as i32 + 1)));
+                    hits.push((
+                        x - PILL_GAP / 2.0,
+                        x + wdt + PILL_GAP / 2.0,
+                        Hit::Workspace(i as i32 + 1),
+                    ));
                     x += wdt + if i + 1 < n { pill_gap(wdt) } else { 0.0 };
                 }
             }
             Item::Meter(f) => {
                 let y = (h - METER_H) / 2.0;
                 let bg = D2D1_ROUNDED_RECT {
-                    rect: D2D_RECT_F { left: x, top: y, right: x + METER_W, bottom: y + METER_H },
+                    rect: D2D_RECT_F {
+                        left: x,
+                        top: y,
+                        right: x + METER_W,
+                        bottom: y + METER_H,
+                    },
                     radiusX: METER_H / 2.0,
                     radiusY: METER_H / 2.0,
                 };
@@ -708,7 +927,13 @@ unsafe fn draw_items(
                     rt.FillRoundedRectangle(&bg, &br);
                 }
                 let fill = (METER_W * f.clamp(0.0, 1.0) as f32).max(METER_H);
-                let fg = D2D1_ROUNDED_RECT { rect: D2D_RECT_F { right: x + fill, ..bg.rect }, ..bg };
+                let fg = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        right: x + fill,
+                        ..bg.rect
+                    },
+                    ..bg
+                };
                 if let Some(br) = brush(if *f > 0.85 { c.warning } else { c.accent }, 1.0) {
                     rt.FillRoundedRectangle(&fg, &br);
                 }
@@ -732,7 +957,10 @@ unsafe fn paint(h: HWND) {
             if bar.target.is_none() {
                 let props = D2D1_RENDER_TARGET_PROPERTIES {
                     r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
-                    pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                    },
                     // Physical pixels (the process is per-monitor DPI aware).
                     dpiX: 96.0,
                     dpiY: 96.0,
@@ -740,7 +968,10 @@ unsafe fn paint(h: HWND) {
                 };
                 let hprops = D2D1_HWND_RENDER_TARGET_PROPERTIES {
                     hwnd: h,
-                    pixelSize: D2D_SIZE_U { width: bar.rect.w as u32, height: bar.rect.h as u32 },
+                    pixelSize: D2D_SIZE_U {
+                        width: bar.rect.w as u32,
+                        height: bar.rect.h as u32,
+                    },
                     presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
                 };
                 bar.target = sh.d2d.CreateHwndRenderTarget(&props, &hprops).ok();
@@ -754,7 +985,12 @@ unsafe fn paint(h: HWND) {
             let pad = 12.0;
             // Animations: pills grow / shrink to their new width, the accordion unfolds.
             let ms = if sh.cfg.animate { ANIM_MS } else { 0.0 };
-            let targets: Vec<f32> = bar.state.workspaces.iter().map(|(a, _)| if *a { PILL_ACTIVE } else { DOT }).collect();
+            let targets: Vec<f32> = bar
+                .state
+                .workspaces
+                .iter()
+                .map(|(a, _)| if *a { PILL_ACTIVE } else { DOT })
+                .collect();
             if bar.pills.is_empty() {
                 bar.pills = targets.iter().map(|t| Tween::fixed(*t)).collect();
             } else {
@@ -767,8 +1003,12 @@ unsafe fn paint(h: HWND) {
                     tw.set(*t, ms);
                 }
             }
-            bar.tray.set(if TRAY_OPEN.load(Ordering::Relaxed) { 1.0 } else { 0.0 }, ms);
-            let anim = Anim { pills: bar.pills.iter().map(|t| t.value(ms)).collect(), tray: bar.tray.value(ms) };
+            bar.tray
+                .set(if TRAY_OPEN.load(Ordering::Relaxed) { 1.0 } else { 0.0 }, ms);
+            let anim = Anim {
+                pills: bar.pills.iter().map(|t| t.value(ms)).collect(),
+                tray: bar.tray.value(ms),
+            };
             if bar.pills.iter().any(|t| !t.done(ms)) || !bar.tray.done(ms) {
                 SetTimer(Some(h), TIMER_ANIM, 15, None);
             } else {
@@ -784,7 +1024,9 @@ unsafe fn paint(h: HWND) {
                     if i > 0 && !v.is_empty() {
                         v.push(Item::Space(MODULE_GAP));
                     }
-                    v.push(Item::Mark(CLICKABLE.iter().find(|c| **c == m.as_str()).copied().unwrap_or("")));
+                    v.push(Item::Mark(
+                        CLICKABLE.iter().find(|c| **c == m.as_str()).copied().unwrap_or(""),
+                    ));
                     v.extend(items);
                 }
                 v
@@ -812,7 +1054,15 @@ unsafe fn paint(h: HWND) {
             let icons = &mut bar.icons;
             let mut hits = draw_items(&rt, sh, &left, pad, hgt, icons, 1.0);
             let cw = items_width(sh, &center);
-            hits.extend(draw_items(&rt, sh, &center, ((wdt - cw) / 2.0).max(pad), hgt, icons, 1.0));
+            hits.extend(draw_items(
+                &rt,
+                sh,
+                &center,
+                ((wdt - cw) / 2.0).max(pad),
+                hgt,
+                icons,
+                1.0,
+            ));
             let rw = items_width(sh, &right);
             hits.extend(draw_items(&rt, sh, &right, (wdt - pad - rw).max(pad), hgt, icons, 1.0));
             bar.hits = hits;
@@ -844,23 +1094,35 @@ fn hit_span(h: HWND, x: f32) -> Option<(usize, Hit, (i32, i32))> {
             bar.hits
                 .iter()
                 .find(|(x0, x1, _)| x >= *x0 && x <= *x1)
-                .map(|(x0, x1, hit)| (bar.monitor, hit.clone(), (bar.rect.x + *x0 as i32, bar.rect.x + *x1 as i32)))
+                .map(|(x0, x1, hit)| {
+                    (
+                        bar.monitor,
+                        hit.clone(),
+                        (bar.rect.x + *x0 as i32, bar.rect.x + *x1 as i32),
+                    )
+                })
         })
     })
 }
 
 /// Open (or close) a panel under the module at screen span `span` of bar `h`.
 fn toggle_panel_under(h: HWND, kind: crate::panel::Kind, span: (i32, i32)) {
-    let Some(rect) = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect)) else { return };
-    let Some(cfg) = SHARED.with(|s| s.borrow().as_ref().map(|sh| sh.cfg.clone())) else { return };
+    let Some(rect) = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect)) else {
+        return;
+    };
+    let Some(cfg) = SHARED.with(|s| s.borrow().as_ref().map(|sh| sh.cfg.clone())) else {
+        return;
+    };
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(h) }.max(96);
-    crate::panel::toggle(kind, span.0, span.1, rect.bottom(), rect.x, rect.right(), &cfg, dpi);
+    crate::panel::toggle(kind, span, rect, &cfg, dpi);
 }
 
 fn uses_module(name: &str) -> bool {
     SHARED.with(|s| {
         s.borrow().as_ref().is_some_and(|sh| {
-            [&sh.cfg.modules_left, &sh.cfg.modules_center, &sh.cfg.modules_right].iter().any(|v| v.iter().any(|m| m == name))
+            [&sh.cfg.modules_left, &sh.cfg.modules_center, &sh.cfg.modules_right]
+                .iter()
+                .any(|v| v.iter().any(|m| m == name))
         })
     })
 }
@@ -887,20 +1149,33 @@ fn panel_open() -> Option<Panel> {
     let fg = Win::from_hwnd(unsafe { GetForegroundWindow() });
     match fg.class().as_str() {
         "ControlCenterWindow" => Some(Panel::QuickSettings),
-        "Windows.UI.Core.CoreWindow" if fg.exe().eq_ignore_ascii_case("ShellExperienceHost.exe") => Some(Panel::Notifications),
+        "Windows.UI.Core.CoreWindow" if fg.exe().eq_ignore_ascii_case("ShellExperienceHost.exe") => {
+            Some(Panel::Notifications)
+        }
         _ => None,
     }
 }
 
 /// Close the flyout in front (Escape, like the keyboard).
 fn close_panel() {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_ESCAPE};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_ESCAPE,
+    };
     let key = |flags| INPUT {
         r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_ESCAPE, dwFlags: flags, ..Default::default() } },
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VK_ESCAPE,
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
     };
     unsafe {
-        SendInput(&[key(Default::default()), key(KEYEVENTF_KEYUP)], std::mem::size_of::<INPUT>() as i32);
+        SendInput(
+            &[key(Default::default()), key(KEYEVENTF_KEYUP)],
+            std::mem::size_of::<INPUT>() as i32,
+        );
     }
 }
 
@@ -957,7 +1232,12 @@ unsafe fn set_appbar_pos(h: HWND, r: Rect) -> Rect {
         cbSize: std::mem::size_of::<APPBARDATA>() as u32,
         hWnd: h,
         uEdge: ABE_TOP,
-        rc: RECT { left: r.x, top: r.y, right: r.right(), bottom: r.bottom() },
+        rc: RECT {
+            left: r.x,
+            top: r.y,
+            right: r.right(),
+            bottom: r.bottom(),
+        },
         ..Default::default()
     };
     SHAppBarMessage(ABM_QUERYPOS, &mut abd);
@@ -981,7 +1261,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             if std::env::var_os("HYPRWIN_BAR_TRACE").is_some() {
                 let drew = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.drawn));
-                tracing::debug!("bar paint {:.2} ms, fingerprint {:?}", dt.as_secs_f32() * 1000.0, drew.flatten());
+                tracing::debug!(
+                    "bar paint {:.2} ms, fingerprint {:?}",
+                    dt.as_secs_f32() * 1000.0,
+                    drew.flatten()
+                );
             }
             let _ = EndPaint(h, &ps);
             LRESULT(0)
@@ -1028,7 +1312,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 crate::panel::hide();
             }
             match hit {
-                Some((monitor, Hit::Workspace(index), _)) if msg == WM_LBUTTONUP => push(BarEvent::Workspace { monitor, index }),
+                Some((monitor, Hit::Workspace(index), _)) if msg == WM_LBUTTONUP => {
+                    push(BarEvent::Workspace { monitor, index })
+                }
                 Some((_, Hit::Window(id), _)) if msg == WM_LBUTTONUP => push(BarEvent::Restore(id)),
                 Some((_, Hit::Window(id), _)) if msg == WM_MBUTTONUP => push(BarEvent::Close(id)),
                 Some((_, Hit::Module(_), span)) if msg == WM_LBUTTONUP && panel.is_some() => {
@@ -1041,7 +1327,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         WM_RBUTTONUP => crate::systray::Button::Right,
                         _ => crate::systray::Button::Middle,
                     };
-                    let bottom = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect.bottom())).unwrap_or(0);
+                    let bottom = BARS
+                        .with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect.bottom()))
+                        .unwrap_or(0);
                     crate::systray::click(&key, button, (span.0 + span.1) / 2, bottom);
                 }
                 _ => {}
@@ -1051,7 +1339,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16;
             // Wheel coordinates are on the screen.
-            let mut pt = windows::Win32::Foundation::POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
+            let mut pt = windows::Win32::Foundation::POINT {
+                x: (lp.0 & 0xFFFF) as i16 as i32,
+                y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
+            };
             let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt);
             match hit_at(h, pt.x as f32) {
                 Some((_, Hit::Module("volume"))) => {
@@ -1060,7 +1351,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 _ => {
                     if let Some(monitor) = bar_monitor(h) {
-                        push(BarEvent::Scroll { monitor, delta: if delta < 0 { 1 } else { -1 } });
+                        push(BarEvent::Scroll {
+                            monitor,
+                            delta: if delta < 0 { 1 } else { -1 },
+                        });
                     }
                 }
             }
@@ -1079,7 +1373,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     let full = lp.0 != 0 && {
                         let fg = GetForegroundWindow();
                         let r = Win::from_hwnd(fg).window_rect();
-                        BARS.with(|b| b.borrow().get(&(h.0 as isize)).is_some_and(|x| r.contains(x.rect.x + 1, x.rect.y + 1)))
+                        BARS.with(|b| {
+                            b.borrow()
+                                .get(&(h.0 as isize))
+                                .is_some_and(|x| r.contains(x.rect.x + 1, x.rect.y + 1))
+                        })
                     };
                     set_hidden(h, full);
                 }
@@ -1154,7 +1452,13 @@ fn register_class() {
 
 /// Distance from the top of a text line to the middle of its capitals/digits, so that text is
 /// centred on what you see (not on the line box, which has more room above than below).
-unsafe fn center_offset(dw: &IDWriteFactory, fmt: &IDWriteTextFormat, family: &[u16], weight: DWRITE_FONT_WEIGHT, size: f32) -> f32 {
+unsafe fn center_offset(
+    dw: &IDWriteFactory,
+    fmt: &IDWriteTextFormat,
+    family: &[u16],
+    weight: DWRITE_FONT_WEIGHT,
+    size: f32,
+) -> f32 {
     // Baseline of a laid-out line.
     let zero: Vec<u16> = "0".encode_utf16().collect();
     let mut baseline = size * 0.93;
@@ -1171,9 +1475,15 @@ unsafe fn center_offset(dw: &IDWriteFactory, fmt: &IDWriteTextFormat, family: &[
     if dw.GetSystemFontCollection(&mut coll, false).is_ok() {
         if let Some(coll) = coll {
             let (mut idx, mut exists) = (0u32, BOOL(0));
-            if coll.FindFamilyName(PCWSTR(family.as_ptr()), &mut idx, &mut exists).is_ok() && exists.as_bool() {
+            if coll
+                .FindFamilyName(PCWSTR(family.as_ptr()), &mut idx, &mut exists)
+                .is_ok()
+                && exists.as_bool()
+            {
                 if let Ok(fam) = coll.GetFontFamily(idx) {
-                    if let Ok(font) = fam.GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL) {
+                    if let Ok(font) =
+                        fam.GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL)
+                    {
                         let mut m = DWRITE_FONT_METRICS::default();
                         font.GetMetrics(&mut m);
                         if m.designUnitsPerEm > 0 && m.capHeight > 0 {
@@ -1219,18 +1529,30 @@ fn make_shared(cfg: &BarConfig) -> Option<Shared> {
         // Icons a bit larger than the text, like the Windows taskbar.
         let glyph = {
             let fam = wide("Segoe Fluent Icons");
-            dw.CreateTextFormat(PCWSTR(fam.as_ptr()), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size * 0.95, w!(""))
-                .ok()
-                .inspect(|f| {
-                    let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-                    let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-                })
+            dw.CreateTextFormat(
+                PCWSTR(fam.as_ptr()),
+                None,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size * 0.95,
+                w!(""),
+            )
+            .ok()
+            .inspect(|f| {
+                let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+                let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            })
         };
         let mods = [&cfg.modules_left, &cfg.modules_center, &cfg.modules_right];
         if mods.iter().any(|v| v.iter().any(|m| m == "network")) {
             crate::net::start();
         }
-        let volume = if mods.iter().any(|v| v.iter().any(|m| m == "volume")) { crate::audio::state() } else { None };
+        let volume = if mods.iter().any(|v| v.iter().any(|m| m == "volume")) {
+            crate::audio::state()
+        } else {
+            None
+        };
         Some(Shared {
             cfg: cfg.clone(),
             stats,
@@ -1265,7 +1587,9 @@ impl Bars {
     /// Returns true if the reserved screen space changed (work areas will change).
     pub fn configure(&mut self, cfg: &BarConfig, mons: &[Monitor]) -> bool {
         let font_changed = SHARED.with(|s| {
-            s.borrow().as_ref().is_none_or(|sh| sh.cfg.font != cfg.font || sh.cfg.font_size != cfg.font_size)
+            s.borrow()
+                .as_ref()
+                .is_none_or(|sh| sh.cfg.font != cfg.font || sh.cfg.font_size != cfg.font_size)
         });
         let mods = [&cfg.modules_left, &cfg.modules_center, &cfg.modules_right];
         if mods.iter().any(|v| v.iter().any(|m| m == "network")) {
@@ -1316,7 +1640,12 @@ impl Bars {
                     if let Some(x) = b.borrow_mut().get_mut(h) {
                         x.rect = Rect::new(got.x, got.y, got.w.max(1), got.h.max(1));
                         if let Some(t) = &x.target {
-                            let _ = unsafe { t.Resize(&D2D_SIZE_U { width: x.rect.w as u32, height: x.rect.h as u32 }) };
+                            let _ = unsafe {
+                                t.Resize(&D2D_SIZE_U {
+                                    width: x.rect.w as u32,
+                                    height: x.rect.h as u32,
+                                })
+                            };
                         }
                     }
                 });
@@ -1423,7 +1752,11 @@ impl Bars {
     pub fn remove(&mut self) {
         for (_, _, h) in self.bars.drain(..) {
             let hwnd = HWND(h as *mut _);
-            let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, ..Default::default() };
+            let mut abd = APPBARDATA {
+                cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+                hWnd: hwnd,
+                ..Default::default()
+            };
             unsafe {
                 SHAppBarMessage(ABM_REMOVE, &mut abd);
                 let _ = DestroyWindow(hwnd);
@@ -1432,7 +1765,6 @@ impl Bars {
             BARS.with(|b| b.borrow_mut().remove(&h));
         }
     }
-
 }
 
 impl Drop for Bars {

@@ -46,7 +46,10 @@ impl Stats {
                 }
                 self.prev = Some((i, t));
             }
-            let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+            let mut m = MEMORYSTATUSEX {
+                dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+                ..Default::default()
+            };
             if GlobalMemoryStatusEx(&mut m).is_ok() && m.ullTotalPhys > 0 {
                 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
                 self.ram_total_gb = m.ullTotalPhys as f64 / GB;
@@ -65,7 +68,9 @@ impl Stats {
                     continue;
                 }
                 let (mut total, mut free) = (0u64, 0u64);
-                if GetDiskFreeSpaceExW(PCWSTR(root.as_ptr()), None, Some(&mut total), Some(&mut free)).is_ok() && total > 0 {
+                if GetDiskFreeSpaceExW(PCWSTR(root.as_ptr()), None, Some(&mut total), Some(&mut free)).is_ok()
+                    && total > 0
+                {
                     self.disks.push(Disk {
                         name: format!("{letter}:"),
                         used: 1.0 - free as f64 / total as f64,

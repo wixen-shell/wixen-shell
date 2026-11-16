@@ -67,7 +67,10 @@ pub enum AddPlace {
     Ws(WsId),
     /// Window rule: `index`-th workspace of `monitor`'s channel (appended if past the end),
     /// or its active workspace when `index` is None.
-    Channel { monitor: usize, index: Option<i32> },
+    Channel {
+        monitor: usize,
+        index: Option<i32>,
+    },
 }
 
 /// What the platform must do after an event or dispatcher.
@@ -133,8 +136,11 @@ enum Resolved {
 impl Wm {
     /// `monitors`: (work area, full rect) per monitor.
     pub fn new(monitors: &[(Rect, Rect)], gaps: Gaps) -> Self {
-        let keyed: Vec<(String, Rect, Rect)> =
-            monitors.iter().enumerate().map(|(i, (w, f))| (format!("m{i}"), *w, *f)).collect();
+        let keyed: Vec<(String, Rect, Rect)> = monitors
+            .iter()
+            .enumerate()
+            .map(|(i, (w, f))| (format!("m{i}"), *w, *f))
+            .collect();
         Self::new_keyed(&keyed, gaps)
     }
 
@@ -158,7 +164,13 @@ impl Wm {
             next_ws: 1,
         };
         for (i, (key, work, full)) in monitors.iter().enumerate() {
-            wm.monitors.push(MonitorState { work: *work, full: *full, active_ws: 0, channel: Vec::new(), key: key.clone() });
+            wm.monitors.push(MonitorState {
+                work: *work,
+                full: *full,
+                active_ws: 0,
+                channel: Vec::new(),
+                key: key.clone(),
+            });
             let id = wm.create_ws(i);
             wm.monitors[i].active_ws = id;
         }
@@ -173,7 +185,17 @@ impl Wm {
         tree.preserve_split = self.preserve_split;
         tree.split_width_multiplier = self.split_width_multiplier;
         let home = self.monitors[monitor].key.clone();
-        self.workspaces.insert(id, Workspace { id, monitor, home, tree, floating: Vec::new(), fullscreen: None });
+        self.workspaces.insert(
+            id,
+            Workspace {
+                id,
+                monitor,
+                home,
+                tree,
+                floating: Vec::new(),
+                fullscreen: None,
+            },
+        );
         self.monitors[monitor].channel.push(id);
         id
     }
@@ -215,7 +237,13 @@ impl Wm {
         let old_focused_key = old.get(self.focused_monitor).map(|m| m.key.clone());
         self.monitors = new
             .iter()
-            .map(|(k, w, f)| MonitorState { work: *w, full: *f, active_ws: 0, channel: Vec::new(), key: k.clone() })
+            .map(|(k, w, f)| MonitorState {
+                work: *w,
+                full: *f,
+                active_ws: 0,
+                channel: Vec::new(),
+                key: k.clone(),
+            })
             .collect();
         let mut orphans = Vec::new();
         for om in old {
@@ -242,8 +270,12 @@ impl Wm {
         // A monitor that came back gets its own workspaces back.
         for ni in 0..self.monitors.len() {
             let key = self.monitors[ni].key.clone();
-            let homed: Vec<WsId> =
-                self.workspaces.values().filter(|w| w.home == key && w.monitor != ni).map(|w| w.id).collect();
+            let homed: Vec<WsId> = self
+                .workspaces
+                .values()
+                .filter(|w| w.home == key && w.monitor != ni)
+                .map(|w| w.id)
+                .collect();
             for ws in homed {
                 let from = self.workspaces[&ws].monitor;
                 self.monitors[from].channel.retain(|x| *x != ws);
@@ -265,16 +297,24 @@ impl Wm {
                 m.active_ws = m.channel[0];
             }
         }
-        self.focused_monitor =
-            old_focused_key.and_then(|k| self.monitors.iter().position(|m| m.key == k)).unwrap_or(primary);
-        if !self.focused.is_some_and(|f| self.windows.get(&f).is_some_and(|s| self.is_ws_visible(s.ws))) {
+        self.focused_monitor = old_focused_key
+            .and_then(|k| self.monitors.iter().position(|m| m.key == k))
+            .unwrap_or(primary);
+        if !self
+            .focused
+            .is_some_and(|f| self.windows.get(&f).is_some_and(|s| self.is_ws_visible(s.ws)))
+        {
             self.focused = self.mru_on(self.current_ws(), false, None);
         }
         let ids: Vec<WsId> = self.workspaces.keys().copied().collect();
         for id in ids {
             self.gc_ws(id);
         }
-        Effects { relayout: true, focus: self.focused, ..Default::default() }
+        Effects {
+            relayout: true,
+            focus: self.focused,
+            ..Default::default()
+        }
     }
 
     fn is_ws_empty(&self, ws: WsId) -> bool {
@@ -293,7 +333,9 @@ impl Wm {
     }
 
     pub fn is_ws_visible(&self, ws: WsId) -> bool {
-        self.workspaces.get(&ws).is_some_and(|w| self.monitors.get(w.monitor).is_some_and(|m| m.active_ws == ws))
+        self.workspaces
+            .get(&ws)
+            .is_some_and(|w| self.monitors.get(w.monitor).is_some_and(|m| m.active_ws == ws))
     }
 
     pub fn is_managed(&self, w: WinId) -> bool {
@@ -337,7 +379,9 @@ impl Wm {
             .copied()
             .filter(|w| Some(*w) != except)
             .find(|w| {
-                self.windows.get(w).is_some_and(|s| s.ws == ws && !s.minimized && (!tiled_only || !s.floating))
+                self.windows
+                    .get(w)
+                    .is_some_and(|s| s.ws == ws && !s.minimized && (!tiled_only || !s.floating))
             })
             .or_else(|| {
                 let wsr = self.workspaces.get(&ws)?;
@@ -350,13 +394,19 @@ impl Wm {
     }
 
     fn attach(&mut self, w: WinId) {
-        let Some(st) = self.windows.get(&w).cloned() else { return };
+        let Some(st) = self.windows.get(&w).cloned() else {
+            return;
+        };
         if st.minimized {
             return;
         }
-        let target = self.focused.filter(|f| *f != w && self.windows.get(f).is_some_and(|s| s.ws == st.ws && !s.floating));
+        let target = self
+            .focused
+            .filter(|f| *f != w && self.windows.get(f).is_some_and(|s| s.ws == st.ws && !s.floating));
         let target = target.or_else(|| self.mru_on(st.ws, true, Some(w)));
-        let Some(ws) = self.workspaces.get_mut(&st.ws) else { return };
+        let Some(ws) = self.workspaces.get_mut(&st.ws) else {
+            return;
+        };
         if st.floating {
             if !ws.floating.contains(&w) {
                 ws.floating.push(w);
@@ -410,14 +460,26 @@ impl Wm {
                 }
             }
         };
-        self.windows.insert(w, WindowState { ws, floating, float_rect: rect, minimized: false, pinned: false, pin_floated: false });
+        self.windows.insert(
+            w,
+            WindowState {
+                ws,
+                floating,
+                float_rect: rect,
+                minimized: false,
+                pinned: false,
+                pin_floated: false,
+            },
+        );
         self.attach(w);
         true
     }
 
     pub fn remove_window(&mut self, w: WinId) -> Effects {
         let mut fx = Effects::default();
-        let Some(st) = self.windows.get(&w).cloned() else { return fx };
+        let Some(st) = self.windows.get(&w).cloned() else {
+            return fx;
+        };
         if self.lift.as_ref().is_some_and(|(l, _, _)| *l == w) {
             self.lift = None;
         }
@@ -436,11 +498,16 @@ impl Wm {
     }
 
     pub fn set_minimized(&mut self, w: WinId, minimized: bool) -> Effects {
-        let Some(st) = self.windows.get(&w).cloned() else { return Effects::default() };
+        let Some(st) = self.windows.get(&w).cloned() else {
+            return Effects::default();
+        };
         if st.minimized == minimized {
             return Effects::default();
         }
-        let mut fx = Effects { relayout: true, ..Default::default() };
+        let mut fx = Effects {
+            relayout: true,
+            ..Default::default()
+        };
         if minimized {
             self.detach(w);
             self.windows.get_mut(&w).unwrap().minimized = true;
@@ -493,7 +560,9 @@ impl Wm {
 
     /// Show `ws` on its monitor (records the slide direction). Returns true if anything changed.
     fn activate(&mut self, ws: WsId, slides: &mut Vec<(usize, i32)>) -> bool {
-        let Some(m) = self.workspaces.get(&ws).map(|x| x.monitor) else { return false };
+        let Some(m) = self.workspaces.get(&ws).map(|x| x.monitor) else {
+            return false;
+        };
         let old = self.monitors[m].active_ws;
         if old == ws {
             return false;
@@ -626,7 +695,11 @@ impl Wm {
         self.focused_monitor = self.workspaces[&id].monitor;
         self.activate(id, &mut fx.slides);
         // The window held with the mouse came along: it keeps the focus.
-        let held = self.lift.as_ref().map(|l| l.0).filter(|l| self.windows.get(l).is_some_and(|s| s.ws == id));
+        let held = self
+            .lift
+            .as_ref()
+            .map(|l| l.0)
+            .filter(|l| self.windows.get(l).is_some_and(|s| s.ws == id));
         self.focused = held.or_else(|| self.mru_on(id, false, None));
         fx.focus = self.focused;
         fx.relayout = true;
@@ -634,7 +707,9 @@ impl Wm {
 
     fn move_to_workspace(&mut self, t: &WsTarget, silent: bool) -> Effects {
         let mut fx = Effects::default();
-        let Some(w) = self.focused.filter(|f| self.windows.contains_key(f)) else { return fx };
+        let Some(w) = self.focused.filter(|f| self.windows.contains_key(f)) else {
+            return fx;
+        };
         let id = match self.resolve_ws(t, true) {
             Resolved::Ws(id) => id,
             Resolved::New => self.create_ws(self.focused_monitor),
@@ -674,7 +749,11 @@ impl Wm {
     fn visible_rects(&self) -> Vec<(WinId, Rect)> {
         self.last_rects
             .iter()
-            .filter(|(w, _)| self.windows.get(w).is_some_and(|s| self.is_ws_visible(s.ws) && !s.minimized))
+            .filter(|(w, _)| {
+                self.windows
+                    .get(w)
+                    .is_some_and(|s| self.is_ws_visible(s.ws) && !s.minimized)
+            })
             .map(|(w, r)| (*w, *r))
             .collect()
     }
@@ -690,7 +769,10 @@ impl Wm {
         }
         self.focused_monitor = m;
         self.focused = self.mru_on(self.monitors[m].active_ws, false, None);
-        Effects { focus: self.focused, ..Default::default() }
+        Effects {
+            focus: self.focused,
+            ..Default::default()
+        }
     }
 
     fn move_focus(&mut self, dir: Direction) -> Effects {
@@ -701,7 +783,10 @@ impl Wm {
         let rects = self.visible_rects();
         let cands: Vec<(WinId, Rect)> = rects.into_iter().filter(|(w, _)| Some(*w) != self.focused).collect();
         if let Some(n) = pick_neighbor(&cur, &cands, dir) {
-            return Effects { focus: Some(n), ..Default::default() };
+            return Effects {
+                focus: Some(n),
+                ..Default::default()
+            };
         }
         match self.monitor_in_dir(self.focused_monitor, dir) {
             Some(m) => self.focus_monitor(m),
@@ -770,7 +855,11 @@ impl Wm {
             }
             Action::Fullscreen(mode) => {
                 let Some(w) = focused else { return fx };
-                let mode = if *mode == 1 { FullscreenMode::Maximize } else { FullscreenMode::Full };
+                let mode = if *mode == 1 {
+                    FullscreenMode::Maximize
+                } else {
+                    FullscreenMode::Full
+                };
                 let ws = self.workspaces.get_mut(&self.windows[&w].ws).unwrap();
                 ws.fullscreen = match ws.fullscreen {
                     Some((f, m)) if f == w && m == mode => None,
@@ -811,7 +900,12 @@ impl Wm {
             Action::CycleNext { prev } => {
                 let ws = self.current_ws();
                 let Some(wsr) = self.workspaces.get(&ws) else { return fx };
-                let order: Vec<WinId> = wsr.tree.windows().into_iter().chain(wsr.floating.iter().copied()).collect();
+                let order: Vec<WinId> = wsr
+                    .tree
+                    .windows()
+                    .into_iter()
+                    .chain(wsr.floating.iter().copied())
+                    .collect();
                 if order.is_empty() {
                     return fx;
                 }
@@ -828,7 +922,11 @@ impl Wm {
                 fx.focus = Some(w);
             }
             // Done by the platform layer (Windows reports the minimize back as an event).
-            Action::Launcher(_) | Action::ToggleTaskbar | Action::ToggleClassic | Action::Minimize | Action::Overview => {}
+            Action::Launcher(_)
+            | Action::ToggleTaskbar
+            | Action::ToggleClassic
+            | Action::Minimize
+            | Action::Overview => {}
         }
         fx
     }
@@ -840,10 +938,13 @@ impl Wm {
         for m in 0..self.monitors.len() {
             let (work, full, active) = (self.monitors[m].work, self.monitors[m].full, self.monitors[m].active_ws);
             let gaps = self.gaps;
-            let Some(ws) = self.workspaces.get_mut(&active) else { continue };
+            let Some(ws) = self.workspaces.get_mut(&active) else {
+                continue;
+            };
             let mins = &self.min_sizes;
-            let mut vis: Vec<(WinId, Rect)> =
-                ws.tree.layout_min(work, gaps, &|w| mins.get(&w).copied().unwrap_or((0, 0)));
+            let mut vis: Vec<(WinId, Rect)> = ws
+                .tree
+                .layout_min(work, gaps, &|w| mins.get(&w).copied().unwrap_or((0, 0)));
             vis.extend(ws.floating.iter().map(|f| (*f, self.windows[f].float_rect)));
             if let Some((fw, mode)) = ws.fullscreen {
                 let r = match mode {
@@ -870,8 +971,12 @@ impl Wm {
     /// Where the windows of `ws` are, or would be if it were shown (visible frames, bottom to
     /// top: tiled, floating, then the fullscreen one), without changing anything (overview).
     pub fn ws_layout(&self, ws: WsId) -> Vec<(WinId, Rect)> {
-        let Some(wsr) = self.workspaces.get(&ws) else { return Vec::new() };
-        let Some(m) = self.monitors.get(wsr.monitor) else { return Vec::new() };
+        let Some(wsr) = self.workspaces.get(&ws) else {
+            return Vec::new();
+        };
+        let Some(m) = self.monitors.get(wsr.monitor) else {
+            return Vec::new();
+        };
         let mins = &self.min_sizes;
         let mut tree = wsr.tree.clone();
         let mut v = tree.layout_min(m.work, self.gaps, &|w| mins.get(&w).copied().unwrap_or((0, 0)));
@@ -930,11 +1035,15 @@ impl Wm {
     /// The user starts moving a tiled window with the mouse: lift it out of the layout so
     /// its neighbours fill the space while it follows the cursor (Hyprland behaviour).
     pub fn begin_move(&mut self, w: WinId) -> Effects {
-        let Some(st) = self.windows.get(&w).cloned() else { return Effects::default() };
+        let Some(st) = self.windows.get(&w).cloned() else {
+            return Effects::default();
+        };
         if st.floating || st.minimized || self.lift.is_some() {
             return Effects::default();
         }
-        let Some(ws) = self.workspaces.get_mut(&st.ws) else { return Effects::default() };
+        let Some(ws) = self.workspaces.get_mut(&st.ws) else {
+            return Effects::default();
+        };
         let saved = ws.tree.clone();
         ws.tree.remove(w);
         if ws.fullscreen.is_some_and(|(f, _)| f == w) {
@@ -942,7 +1051,10 @@ impl Wm {
         }
         self.lift = Some((w, st.ws, saved));
         self.last_rects.remove(&w);
-        Effects { relayout: true, ..Default::default() }
+        Effects {
+            relayout: true,
+            ..Default::default()
+        }
     }
 
     pub fn is_lifted(&self, w: WinId) -> bool {
@@ -958,7 +1070,11 @@ impl Wm {
                     if let Some(wsr) = self.workspaces.get_mut(&ws) {
                         wsr.tree = saved;
                     }
-                    return Effects { relayout: true, focus: Some(w), ..Default::default() };
+                    return Effects {
+                        relayout: true,
+                        focus: Some(w),
+                        ..Default::default()
+                    };
                 }
                 self.drop_tiled(w, x, y)
             }
@@ -992,8 +1108,14 @@ impl Wm {
     /// it is re-inserted next to the window under the cursor, on the side the cursor is
     /// closest to (Hyprland behaviour), or onto the monitor under the cursor.
     pub fn drop_tiled(&mut self, w: WinId, x: i32, y: i32) -> Effects {
-        let fx = Effects { relayout: true, focus: Some(w), ..Default::default() };
-        let Some(st) = self.windows.get(&w).cloned() else { return Effects::default() };
+        let fx = Effects {
+            relayout: true,
+            focus: Some(w),
+            ..Default::default()
+        };
+        let Some(st) = self.windows.get(&w).cloned() else {
+            return Effects::default();
+        };
         if st.floating {
             return fx;
         }
@@ -1023,7 +1145,11 @@ impl Wm {
             let dx = (x - cx) as f64 / (r.w.max(2) as f64 / 2.0);
             let dy = (y - cy) as f64 / (r.h.max(2) as f64 / 2.0);
             let side = if dx.abs() >= dy.abs() {
-                if dx < 0.0 { Direction::Left } else { Direction::Right }
+                if dx < 0.0 {
+                    Direction::Left
+                } else {
+                    Direction::Right
+                }
             } else if dy < 0.0 {
                 Direction::Up
             } else {
@@ -1058,7 +1184,9 @@ impl Wm {
 
     /// The user dragged the borders of a tiled window from `old` to `new` (frame rects).
     pub fn resize_tiled(&mut self, w: WinId, old: Rect, new: Rect) -> Effects {
-        let Some(st) = self.windows.get(&w).cloned() else { return Effects::default() };
+        let Some(st) = self.windows.get(&w).cloned() else {
+            return Effects::default();
+        };
         if !st.floating {
             let tree = &mut self.workspaces.get_mut(&st.ws).unwrap().tree;
             tree.resize_edge(w, Direction::Left, new.x - old.x);
@@ -1066,12 +1194,17 @@ impl Wm {
             tree.resize_edge(w, Direction::Up, new.y - old.y);
             tree.resize_edge(w, Direction::Down, new.bottom() - old.bottom());
         }
-        Effects { relayout: true, ..Default::default() }
+        Effects {
+            relayout: true,
+            ..Default::default()
+        }
     }
 
     /// A floating window was moved/resized to `r`; follow it to another monitor if needed.
     pub fn drop_floating(&mut self, w: WinId, r: Rect) -> Effects {
-        let Some(st) = self.windows.get(&w).cloned() else { return Effects::default() };
+        let Some(st) = self.windows.get(&w).cloned() else {
+            return Effects::default();
+        };
         if !st.floating {
             return Effects::default();
         }
@@ -1085,7 +1218,10 @@ impl Wm {
             self.focused_monitor = m;
             self.gc_ws(st.ws);
         }
-        Effects { relayout: true, ..Default::default() }
+        Effects {
+            relayout: true,
+            ..Default::default()
+        }
     }
 
     pub fn swap_tiled(&mut self, a: WinId, b: WinId) -> Effects {
@@ -1103,7 +1239,10 @@ impl Wm {
             self.attach(a);
             self.attach(b);
         }
-        Effects { relayout: true, ..Default::default() }
+        Effects {
+            relayout: true,
+            ..Default::default()
+        }
     }
 }
 
@@ -1337,13 +1476,24 @@ mod tests {
         assert_eq!(wm.monitors[0].channel.len(), 1);
         // Resolution change of A: same workspace, new geometry.
         let a2 = Rect::new(0, 0, 2560, 1440);
-        let moved = vec![("A".to_string(), a2, a2), ("B".to_string(), Rect::new(2560, 0, 1920, 1080), Rect::new(2560, 0, 1920, 1080))];
+        let moved = vec![
+            ("A".to_string(), a2, a2),
+            (
+                "B".to_string(),
+                Rect::new(2560, 0, 1920, 1080),
+                Rect::new(2560, 0, 1920, 1080),
+            ),
+        ];
         wm.set_monitors(&moved, 0);
         let p = wm.placements();
         assert_eq!(vis(&p, 1), Some(a2));
         // A brand-new monitor gets a fresh empty workspace.
         let mut three = moved.clone();
-        three.push(("C".to_string(), Rect::new(4480, 0, 800, 600), Rect::new(4480, 0, 800, 600)));
+        three.push((
+            "C".to_string(),
+            Rect::new(4480, 0, 800, 600),
+            Rect::new(4480, 0, 800, 600),
+        ));
         wm.set_monitors(&three, 0);
         assert_eq!(wm.monitors[2].channel.len(), 1);
         assert!(wm.is_ws_empty(wm.monitors[2].active_ws));
@@ -1360,7 +1510,10 @@ mod tests {
         let ws2 = wm.current_ws();
         wm.set_minimized(2, true);
         d(&mut wm, "workspace", "m-1");
-        assert!(wm.workspaces.contains_key(&ws2), "minimized windows keep their workspace alive");
+        assert!(
+            wm.workspaces.contains_key(&ws2),
+            "minimized windows keep their workspace alive"
+        );
         assert_eq!(wm.monitors[0].channel.len(), 2);
         // Restoring it brings it back into its own workspace's layout.
         wm.set_minimized(2, false);

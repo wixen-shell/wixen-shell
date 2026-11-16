@@ -42,7 +42,9 @@ fn word_start(chars: &[char], i: usize) -> bool {
         return true;
     }
     let (p, c) = (chars[i - 1], chars[i]);
-    (!p.is_alphanumeric() && c.is_alphanumeric()) || (p.is_lowercase() && c.is_uppercase()) || (!p.is_ascii_digit() && c.is_ascii_digit())
+    (!p.is_alphanumeric() && c.is_alphanumeric())
+        || (p.is_lowercase() && c.is_uppercase())
+        || (!p.is_ascii_digit() && c.is_ascii_digit())
 }
 
 /// Fuzzy-match `query` (spaces ignored) against `text`: every query character must appear in
@@ -51,7 +53,10 @@ fn word_start(chars: &[char], i: usize) -> bool {
 pub fn fuzzy(query: &str, text: &str) -> Option<Match> {
     let q: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).map(fold).collect();
     if q.is_empty() {
-        return Some(Match { score: 0, positions: vec![] });
+        return Some(Match {
+            score: 0,
+            positions: vec![],
+        });
     }
     let orig: Vec<char> = text.chars().collect();
     let t: Vec<char> = orig.iter().map(|c| fold(*c)).collect();
@@ -73,9 +78,7 @@ pub fn fuzzy(query: &str, text: &str) -> Option<Match> {
             if t[j] != q[i] {
                 continue;
             }
-            let bonus = BASE
-                + if j == 0 { BONUS_FIRST } else { 0 }
-                + if word_start(&orig, j) { BONUS_WORD } else { 0 };
+            let bonus = BASE + if j == 0 { BONUS_FIRST } else { 0 } + if word_start(&orig, j) { BONUS_WORD } else { 0 };
             if i == 0 {
                 // Unmatched leading characters cost a little (prefer early matches).
                 score[0][j] = bonus - (j as i32).min(10);
@@ -86,7 +89,11 @@ pub fn fuzzy(query: &str, text: &str) -> Option<Match> {
             } else {
                 NONE
             };
-            let gap = if best_prev.0 > NONE { best_prev.0 - PENALTY_GAP } else { NONE };
+            let gap = if best_prev.0 > NONE {
+                best_prev.0 - PENALTY_GAP
+            } else {
+                NONE
+            };
             if consecutive >= gap && consecutive > NONE {
                 score[i][j] = consecutive + bonus;
                 from[i][j] = j - 1;
@@ -96,7 +103,9 @@ pub fn fuzzy(query: &str, text: &str) -> Option<Match> {
             }
         }
     }
-    let (mut j, best) = (0..m).map(|j| (j, score[n - 1][j])).max_by_key(|x| (x.1, std::cmp::Reverse(x.0)))?;
+    let (mut j, best) = (0..m)
+        .map(|j| (j, score[n - 1][j]))
+        .max_by_key(|x| (x.1, std::cmp::Reverse(x.0)))?;
     if best <= NONE {
         return None;
     }
@@ -127,7 +136,13 @@ pub fn fuzzy(query: &str, text: &str) -> Option<Match> {
 /// separator, `pi`, `e`, and sqrt, abs, sin, cos, tan, asin, acos, atan, ln, log, exp, round,
 /// floor, ceil (angles in radians). None if it is not a valid expression.
 pub fn calc(expr: &str) -> Option<f64> {
-    let mut p = Calc { s: expr.chars().filter(|c| !c.is_whitespace() && *c != '\u{202f}' && *c != '\u{a0}').collect(), i: 0 };
+    let mut p = Calc {
+        s: expr
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '\u{202f}' && *c != '\u{a0}')
+            .collect(),
+        i: 0,
+    };
     let v = p.expr()?;
     (p.i == p.s.len() && v.is_finite()).then_some(v)
 }
@@ -139,7 +154,9 @@ pub fn looks_like_math(input: &str) -> bool {
         return false;
     }
     let has_op = s.chars().skip(1).any(|c| "+-*/%^×÷".contains(c)) || s.contains('(');
-    has_op && s.chars().all(|c| c.is_ascii_alphanumeric() || " .,+-*/%^()×÷π".contains(c))
+    has_op
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || " .,+-*/%^()×÷π".contains(c))
 }
 
 struct Calc {
@@ -241,7 +258,10 @@ impl Calc {
             while self.peek().is_some_and(|c| c.is_ascii_digit() || c == '.' || c == ',') {
                 self.i += 1;
             }
-            let num: String = self.s[start..self.i].iter().map(|c| if *c == ',' { '.' } else { *c }).collect();
+            let num: String = self.s[start..self.i]
+                .iter()
+                .map(|c| if *c == ',' { '.' } else { *c })
+                .collect();
             return num.parse().ok();
         }
         if c == 'π' {
@@ -286,7 +306,10 @@ impl Calc {
 /// French display of a number: `1 234 567,89` (narrow no-break spaces), up to 10 decimals.
 pub fn format_number(v: f64) -> String {
     let raw = format_plain(v);
-    let (int, frac) = raw.split_once(',').map(|(a, b)| (a.to_string(), Some(b.to_string()))).unwrap_or((raw.clone(), None));
+    let (int, frac) = raw
+        .split_once(',')
+        .map(|(a, b)| (a.to_string(), Some(b.to_string())))
+        .unwrap_or((raw.clone(), None));
     let (sign, digits) = int.strip_prefix('-').map(|d| ("-", d)).unwrap_or(("", &int));
     let mut grouped = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -337,8 +360,12 @@ impl History {
 
     pub fn serialize(&self) -> String {
         let mut v: Vec<_> = self.entries.iter().collect();
-        v.sort_by(|a, b| b.1 .1.cmp(&a.1 .1));
-        v.iter().take(500).map(|(k, (c, l))| format!("{c}\t{l}\t{k}\n")).collect()
+        // Most recently used first.
+        v.sort_by_key(|(_, (_, last_used))| std::cmp::Reverse(*last_used));
+        v.iter()
+            .take(500)
+            .map(|(k, (c, l))| format!("{c}\t{l}\t{k}\n"))
+            .collect()
     }
 
     pub fn record(&mut self, key: &str, now: u64) {
@@ -350,7 +377,9 @@ impl History {
 
     /// Ranking bonus: grows with use, fades with time.
     pub fn bonus(&self, key: &str, now: u64) -> i32 {
-        let Some((count, last)) = self.entries.get(key) else { return 0 };
+        let Some((count, last)) = self.entries.get(key) else {
+            return 0;
+        };
         let age = now.saturating_sub(*last);
         let recency = match age {
             0..=3_600 => 1.0,
@@ -406,8 +435,12 @@ pub fn looks_like_url(s: &str) -> bool {
         return false;
     }
     labels.len() >= 2
-        && labels.iter().all(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-        && labels.last().is_some_and(|tld| (2..=6).contains(&tld.len()) && tld.chars().all(|c| c.is_ascii_alphabetic()))
+        && labels
+            .iter()
+            .all(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        && labels
+            .last()
+            .is_some_and(|tld| (2..=6).contains(&tld.len()) && tld.chars().all(|c| c.is_ascii_alphabetic()))
         && !s.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
 

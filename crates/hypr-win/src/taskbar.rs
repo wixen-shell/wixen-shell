@@ -8,14 +8,16 @@ use std::sync::Mutex;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD};
+use windows::Win32::System::Registry::{
+    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, SendMessageTimeoutW, ShowWindow, HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW,
-    SW_SHOWNA, WM_SETTINGCHANGE,
+    FindWindowExW, SendMessageTimeoutW, ShowWindow, HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW, SW_SHOWNA,
+    WM_SETTINGCHANGE,
 };
 
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
-use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, APPBARDATA, ITaskbarList, TaskbarList};
+use windows::Win32::UI::Shell::{ITaskbarList, SHAppBarMessage, TaskbarList, ABM_GETSTATE, ABM_SETSTATE, APPBARDATA};
 
 use crate::win::Win;
 
@@ -91,7 +93,14 @@ fn write_dword(name: PCWSTR, v: Option<u32>) {
     unsafe {
         match v {
             Some(v) => {
-                let _ = RegSetKeyValueW(HKEY_CURRENT_USER, ADVANCED, name, REG_DWORD.0, Some(&v as *const _ as *const c_void), 4);
+                let _ = RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    ADVANCED,
+                    name,
+                    REG_DWORD.0,
+                    Some(&v as *const _ as *const c_void),
+                    4,
+                );
             }
             None => {
                 let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, ADVANCED, name);
@@ -162,13 +171,22 @@ fn main_taskbar() -> Option<HWND> {
 
 fn appbar_state() -> Option<u32> {
     let h = main_taskbar()?;
-    let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: h, ..Default::default() };
+    let mut abd = APPBARDATA {
+        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+        hWnd: h,
+        ..Default::default()
+    };
     Some(unsafe { SHAppBarMessage(ABM_GETSTATE, &mut abd) } as u32)
 }
 
 fn set_appbar_state(state: u32) {
     let Some(h) = main_taskbar() else { return };
-    let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: h, lParam: LPARAM(state as isize), ..Default::default() };
+    let mut abd = APPBARDATA {
+        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+        hWnd: h,
+        lParam: LPARAM(state as isize),
+        ..Default::default()
+    };
     unsafe {
         SHAppBarMessage(ABM_SETSTATE, &mut abd);
     }

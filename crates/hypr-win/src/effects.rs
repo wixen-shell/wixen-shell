@@ -18,22 +18,41 @@ use windows::Win32::System::Registry::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// A boolean system parameter: (get, set, name for the log).
-struct Spi(SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_ACTION, &'static str);
+struct Spi(
+    SYSTEM_PARAMETERS_INFO_ACTION,
+    SYSTEM_PARAMETERS_INFO_ACTION,
+    &'static str,
+);
 
 /// Turned off by `minimal` (animations inside applications, window shadows).
 const MINIMAL: [Spi; 7] = [
-    Spi(SPI_GETCLIENTAREAANIMATION, SPI_SETCLIENTAREAANIMATION, "controls animation"),
+    Spi(
+        SPI_GETCLIENTAREAANIMATION,
+        SPI_SETCLIENTAREAANIMATION,
+        "controls animation",
+    ),
     Spi(SPI_GETMENUANIMATION, SPI_SETMENUANIMATION, "menu animation"),
     Spi(SPI_GETSELECTIONFADE, SPI_SETSELECTIONFADE, "menu selection fade"),
     Spi(SPI_GETTOOLTIPANIMATION, SPI_SETTOOLTIPANIMATION, "tooltip animation"),
-    Spi(SPI_GETCOMBOBOXANIMATION, SPI_SETCOMBOBOXANIMATION, "combo box animation"),
-    Spi(SPI_GETLISTBOXSMOOTHSCROLLING, SPI_SETLISTBOXSMOOTHSCROLLING, "list smooth scrolling"),
+    Spi(
+        SPI_GETCOMBOBOXANIMATION,
+        SPI_SETCOMBOBOXANIMATION,
+        "combo box animation",
+    ),
+    Spi(
+        SPI_GETLISTBOXSMOOTHSCROLLING,
+        SPI_SETLISTBOXSMOOTHSCROLLING,
+        "list smooth scrolling",
+    ),
     Spi(SPI_GETDROPSHADOW, SPI_SETDROPSHADOW, "window shadows"),
 ];
 
 /// Registry values about the taskbar (hidden by hyprwin): (key, value).
 const TASKBAR: [(PCWSTR, PCWSTR); 2] = [
-    (w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"), w!("TaskbarAnimations")),
+    (
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"),
+        w!("TaskbarAnimations"),
+    ),
     (w!("Software\\Microsoft\\Windows\\DWM"), w!("EnableAeroPeek")),
 ];
 
@@ -55,9 +74,16 @@ fn saved_file() -> PathBuf {
 
 fn get_bool(get: SYSTEM_PARAMETERS_INFO_ACTION) -> Option<bool> {
     let mut v = BOOL(0);
-    unsafe { SystemParametersInfoW(get, 0, Some(&mut v as *mut _ as *mut c_void), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) }
-        .ok()
-        .map(|_| v.as_bool())
+    unsafe {
+        SystemParametersInfoW(
+            get,
+            0,
+            Some(&mut v as *mut _ as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    }
+    .ok()
+    .map(|_| v.as_bool())
 }
 
 /// Session only (no SPIF_UPDATEINIFILE), but announced to the running applications.
@@ -68,18 +94,34 @@ fn set_bool(set: SYSTEM_PARAMETERS_INFO_ACTION, on: bool) {
 }
 
 fn get_min_anim() -> Option<bool> {
-    let mut ai = ANIMATIONINFO { cbSize: std::mem::size_of::<ANIMATIONINFO>() as u32, iMinAnimate: 0 };
+    let mut ai = ANIMATIONINFO {
+        cbSize: std::mem::size_of::<ANIMATIONINFO>() as u32,
+        iMinAnimate: 0,
+    };
     unsafe {
-        SystemParametersInfoW(SPI_GETANIMATION, ai.cbSize, Some(&mut ai as *mut _ as *mut c_void), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0))
+        SystemParametersInfoW(
+            SPI_GETANIMATION,
+            ai.cbSize,
+            Some(&mut ai as *mut _ as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
     }
     .ok()
     .map(|_| ai.iMinAnimate != 0)
 }
 
 fn set_min_anim(on: bool) {
-    let mut ai = ANIMATIONINFO { cbSize: std::mem::size_of::<ANIMATIONINFO>() as u32, iMinAnimate: on as i32 };
+    let mut ai = ANIMATIONINFO {
+        cbSize: std::mem::size_of::<ANIMATIONINFO>() as u32,
+        iMinAnimate: on as i32,
+    };
     unsafe {
-        let _ = SystemParametersInfoW(SPI_SETANIMATION, ai.cbSize, Some(&mut ai as *mut _ as *mut c_void), SPIF_SENDCHANGE);
+        let _ = SystemParametersInfoW(
+            SPI_SETANIMATION,
+            ai.cbSize,
+            Some(&mut ai as *mut _ as *mut c_void),
+            SPIF_SENDCHANGE,
+        );
     }
 }
 
@@ -88,7 +130,15 @@ fn reg_get(i: usize) -> Option<u32> {
     let mut data = 0u32;
     let mut size = 4u32;
     let r = unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, key, value, RRF_RT_REG_DWORD, None, Some(&mut data as *mut _ as *mut c_void), Some(&mut size))
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key,
+            value,
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut data as *mut _ as *mut c_void),
+            Some(&mut size),
+        )
     };
     r.is_ok().then_some(data)
 }
@@ -97,7 +147,14 @@ fn reg_set(i: usize, v: Option<u32>) {
     let (key, value) = TASKBAR[i];
     unsafe {
         let _ = match v {
-            Some(d) => RegSetKeyValueW(HKEY_CURRENT_USER, key, value, REG_DWORD.0, Some(&d as *const _ as *const c_void), 4),
+            Some(d) => RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key,
+                value,
+                REG_DWORD.0,
+                Some(&d as *const _ as *const c_void),
+                4,
+            ),
             None => RegDeleteKeyValueW(HKEY_CURRENT_USER, key, value),
         };
     }
@@ -122,7 +179,13 @@ fn broadcast_tray() {
 fn write_saved_file(reg: &[(usize, Option<u32>)]) {
     let text: String = reg
         .iter()
-        .map(|(i, v)| format!("{}={}\n", i, v.map(|d| d.to_string()).unwrap_or_else(|| "absent".into())))
+        .map(|(i, v)| {
+            format!(
+                "{}={}\n",
+                i,
+                v.map(|d| d.to_string()).unwrap_or_else(|| "absent".into())
+            )
+        })
         .collect();
     if let Err(e) = std::fs::write(saved_file(), text) {
         tracing::warn!("windows effects: cannot save the original taskbar settings: {e}");
@@ -131,7 +194,9 @@ fn write_saved_file(reg: &[(usize, Option<u32>)]) {
 
 /// Taskbar registry values left changed by a hyprwin that did not exit cleanly: put them back.
 pub fn recover() {
-    let Ok(text) = std::fs::read_to_string(saved_file()) else { return };
+    let Ok(text) = std::fs::read_to_string(saved_file()) else {
+        return;
+    };
     for line in text.lines() {
         let Some((i, v)) = line.split_once('=') else { continue };
         let Ok(i) = i.trim().parse::<usize>() else { continue };

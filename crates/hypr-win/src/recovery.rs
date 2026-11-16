@@ -97,7 +97,11 @@ pub fn restore_focus_tracking() {
 static HIDDEN_TABS: Mutex<Option<std::collections::HashSet<Win>>> = Mutex::new(None);
 
 pub fn tab_hidden(w: Win) {
-    HIDDEN_TABS.lock().unwrap().get_or_insert_with(Default::default).insert(w);
+    HIDDEN_TABS
+        .lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .insert(w);
 }
 
 pub fn tab_shown(w: Win) {
@@ -118,7 +122,10 @@ pub fn restore_tabs() {
 }
 
 pub fn has_hidden_tab(w: Win) -> bool {
-    HIDDEN_TABS.lock().ok().is_some_and(|g| g.as_ref().is_some_and(|s| s.contains(&w)))
+    HIDDEN_TABS
+        .lock()
+        .ok()
+        .is_some_and(|g| g.as_ref().is_some_and(|s| s.contains(&w)))
 }
 
 /// Floating windows we made always-on-top (cleared on exit or crash).
@@ -174,7 +181,11 @@ pub fn restore_snap() {
 }
 
 pub fn park(w: Win, restore: Rect) {
-    PARKED.lock().unwrap().get_or_insert_with(HashMap::new).insert(w, restore);
+    PARKED
+        .lock()
+        .unwrap()
+        .get_or_insert_with(HashMap::new)
+        .insert(w, restore);
 }
 
 pub fn unpark(w: Win) {
@@ -196,7 +207,11 @@ pub fn restore_all() {
     restore_decorations();
     let items: Vec<(Win, Rect)> = match PARKED.lock() {
         Ok(mut g) => g.take().map(|m| m.into_iter().collect()).unwrap_or_default(),
-        Err(p) => p.into_inner().take().map(|m| m.into_iter().collect()).unwrap_or_default(),
+        Err(p) => p
+            .into_inner()
+            .take()
+            .map(|m| m.into_iter().collect())
+            .unwrap_or_default(),
     };
     let items: Vec<(Win, Rect)> = items.into_iter().filter(|(w, _)| w.exists()).collect();
     set_window_rects(&items, false);
@@ -220,7 +235,9 @@ pub fn install() {
 
 /// Bring back app windows lying completely outside every monitor (left over by a crash).
 pub fn rescue_offscreen(mons: &[Monitor]) {
-    let Some(primary) = mons.iter().find(|m| m.primary).or(mons.first()) else { return };
+    let Some(primary) = mons.iter().find(|m| m.primary).or(mons.first()) else {
+        return;
+    };
     let items: Vec<(Win, Rect)> = enum_windows()
         .into_iter()
         .filter(|w| w.is_manageable())

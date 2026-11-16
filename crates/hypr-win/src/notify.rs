@@ -36,7 +36,14 @@ struct Style {
 impl Default for Style {
     fn default() -> Self {
         let b = BarConfig::default();
-        Self { font: b.font, size: b.font_size, background: b.background, text: b.text, accent: b.accent, warning: b.warning }
+        Self {
+            font: b.font,
+            size: b.font_size,
+            background: b.background,
+            text: b.text,
+            accent: b.accent,
+            warning: b.warning,
+        }
     }
 }
 
@@ -154,12 +161,25 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let _ = GetClientRect(h, &mut rc);
             let (text, kind, style, font) = with(|st| (st.text.clone(), st.kind, st.style.clone(), st.font));
             let s = scale(h);
-            let accent = if kind == Kind::Error { style.warning } else { style.accent };
+            let accent = if kind == Kind::Error {
+                style.warning
+            } else {
+                style.accent
+            };
             let br = CreateSolidBrush(colorref(style.background));
             FillRect(hdc, &rc, br);
             let _ = DeleteObject(br.into());
             let acc = CreateSolidBrush(colorref(accent));
-            FillRect(hdc, &RECT { left: 0, top: 0, right: (ACCENT_W as f32 * s).round() as i32, bottom: rc.bottom }, acc);
+            FillRect(
+                hdc,
+                &RECT {
+                    left: 0,
+                    top: 0,
+                    right: (ACCENT_W as f32 * s).round() as i32,
+                    bottom: rc.bottom,
+                },
+                acc,
+            );
             let _ = DeleteObject(acc.into());
             SetBkMode(hdc, TRANSPARENT);
             SetTextColor(hdc, colorref(style.text));

@@ -3,8 +3,7 @@ use windows::core::{BOOL, PCWSTR};
 use windows::Win32::Foundation::{LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayDevicesW, EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW, DEVMODEW, DISPLAY_DEVICEW,
-    ENUM_CURRENT_SETTINGS, HDC, HMONITOR,
-    MONITORINFO, MONITORINFOEXW,
+    ENUM_CURRENT_SETTINGS, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 
@@ -45,7 +44,10 @@ pub fn enumerate() -> Vec<Monitor> {
 /// Device interface path of the (first) monitor attached to display adapter output `device`,
 /// e.g. `\\?\DISPLAY#GSM5B7F#...`: stable across reconnects, unlike `\\.\DISPLAYn`.
 fn monitor_key(device: &[u16; 32]) -> Option<String> {
-    let mut dd = DISPLAY_DEVICEW { cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+    let mut dd = DISPLAY_DEVICEW {
+        cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
+        ..Default::default()
+    };
     const EDD_GET_DEVICE_INTERFACE_NAME: u32 = 1;
     let ok = unsafe { EnumDisplayDevicesW(PCWSTR(device.as_ptr()), 0, &mut dd, EDD_GET_DEVICE_INTERFACE_NAME) };
     if !ok.as_bool() {
@@ -68,7 +70,10 @@ fn info(h: HMONITOR) -> Option<Monitor> {
         let key = monitor_key(&mi.szDevice).unwrap_or_else(|| device.clone());
         let (mut dx, mut dy) = (96u32, 96u32);
         let _ = GetDpiForMonitor(h, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-        let mut dm = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+        let mut dm = DEVMODEW {
+            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
         let refresh = if EnumDisplaySettingsW(PCWSTR(mi.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut dm).as_bool() {
             dm.dmDisplayFrequency.max(1)
         } else {

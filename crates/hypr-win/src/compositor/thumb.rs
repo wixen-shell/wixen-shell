@@ -105,7 +105,14 @@ impl ThumbOverlay {
         unsafe {
             let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
         }
-        Ok(Self { hwnd, area, bg: None, thumbs: Vec::new(), wins: Vec::new(), visible: false })
+        Ok(Self {
+            hwnd,
+            area,
+            bg: None,
+            thumbs: Vec::new(),
+            wins: Vec::new(),
+            visible: false,
+        })
     }
 
     pub fn hwnd(&self) -> Win {
@@ -120,7 +127,15 @@ impl ThumbOverlay {
     pub fn set_area(&mut self, area: Rect) {
         self.area = area;
         unsafe {
-            let _ = SetWindowPos(self.hwnd, None, area.x, area.y, area.w, area.h, SWP_NOACTIVATE | SWP_NOZORDER);
+            let _ = SetWindowPos(
+                self.hwnd,
+                None,
+                area.x,
+                area.y,
+                area.w,
+                area.h,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
         }
     }
 
@@ -128,8 +143,11 @@ impl ThumbOverlay {
     /// `veils[i]` is the dim veil window drawn over item i. Safe to call while visible: new
     /// thumbnails are registered before old ones are dropped, and an unchanged list only updates rects.
     pub fn begin(&mut self, scene: &[(Win, Rect)], veils: &[Option<Win>]) -> Result<()> {
-        let list: Vec<(Win, Option<Win>)> =
-            scene.iter().enumerate().map(|(i, (w, _))| (*w, veils.get(i).copied().flatten())).collect();
+        let list: Vec<(Win, Option<Win>)> = scene
+            .iter()
+            .enumerate()
+            .map(|(i, (w, _))| (*w, veils.get(i).copied().flatten()))
+            .collect();
         if list == self.wins && self.bg.is_some() {
             return Ok(());
         }
@@ -158,7 +176,13 @@ impl ThumbOverlay {
                     Ok(id) => {
                         if tracing::enabled!(tracing::Level::TRACE) {
                             if let Ok(sz) = DwmQueryThumbnailSourceSize(id) {
-                                tracing::trace!("thumb src {}x{} window={:?} '{}'", sz.cx, sz.cy, w.window_rect(), w.title());
+                                tracing::trace!(
+                                    "thumb src {}x{} window={:?} '{}'",
+                                    sz.cx,
+                                    sz.cy,
+                                    w.window_rect(),
+                                    w.title()
+                                );
                             }
                         }
                         id
@@ -173,7 +197,13 @@ impl ThumbOverlay {
                     Some(v) => DwmRegisterThumbnail(self.hwnd, v.hwnd()).unwrap_or(0),
                     None => 0,
                 };
-                self.thumbs.push(Thumb { id, veil, last: Rect::default(), last_opacity: (0, 0), inset: w.invisible_borders() });
+                self.thumbs.push(Thumb {
+                    id,
+                    veil,
+                    last: Rect::default(),
+                    last_opacity: (0, 0),
+                    inset: w.invisible_borders(),
+                });
             }
             if let Some(id) = old_bg {
                 let _ = DwmUnregisterThumbnail(id);
@@ -240,7 +270,15 @@ impl ThumbOverlay {
 
     pub fn raise(&mut self) {
         unsafe {
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            );
         }
     }
 

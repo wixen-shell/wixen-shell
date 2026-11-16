@@ -10,8 +10,8 @@ use std::sync::{Mutex, OnceLock};
 use anyhow::{anyhow, Result};
 use hypr_core::actions::Action;
 use hypr_core::keys::{
-    Bind, ClickBind, MouseAction, MouseBind, BTN_LEFT, BTN_RIGHT, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER, VK_WHEEL_DOWN,
-    VK_WHEEL_UP,
+    Bind, ClickBind, MouseAction, MouseBind, BTN_LEFT, BTN_RIGHT, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER,
+    VK_WHEEL_DOWN, VK_WHEEL_UP,
 };
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -94,7 +94,10 @@ fn close_hot_at(x: i32, y: i32) -> Option<isize> {
 }
 
 fn is_managed(h: isize) -> bool {
-    MANAGED.lock().ok().is_some_and(|g| g.as_ref().is_some_and(|s| s.contains(&h)))
+    MANAGED
+        .lock()
+        .ok()
+        .is_some_and(|g| g.as_ref().is_some_and(|s| s.contains(&h)))
 }
 
 const VK_LWIN: u32 = 0x5B;
@@ -209,10 +212,19 @@ fn mark_win_used(mods: u8) {
 fn send_mask_key() {
     let key = |flags| INPUT {
         r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(MASK_KEY), dwFlags: flags, ..Default::default() } },
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(MASK_KEY),
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
     };
     unsafe {
-        SendInput(&[key(Default::default()), key(KEYEVENTF_KEYUP)], std::mem::size_of::<INPUT>() as i32);
+        SendInput(
+            &[key(Default::default()), key(KEYEVENTF_KEYUP)],
+            std::mem::size_of::<INPUT>() as i32,
+        );
     }
 }
 
@@ -333,7 +345,10 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
     // Classic Windows: the mouse is Windows' alone (a grab started before still ends here).
     // (The wheel still goes through `find_bind`, which only keeps the binds switching back.)
     if classic() && GRAB.with(|g| g.get()).is_none() && !SWALLOW_LUP.with(|s| s.get()) && wp.0 as u32 != WM_MOUSEWHEEL {
-        if matches!(wp.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
+        if matches!(
+            wp.0 as u32,
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
+        ) {
             cancel_win_tap();
         }
         return CallNextHookEx(None, code, wp, lp);
@@ -344,8 +359,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
             // keeps its own bookkeeping.)
             if GRAB.with(|g| g.get()).is_some() {
                 grab_moved(x, y);
-            } else if !any_button_down()
-                && (FOLLOW.load(Ordering::Relaxed) || CLOSE_INTERCEPT.load(Ordering::Relaxed))
+            } else if !any_button_down() && (FOLLOW.load(Ordering::Relaxed) || CLOSE_INTERCEPT.load(Ordering::Relaxed))
             {
                 emit(InputEvent::Hover(x, y));
             }
@@ -364,14 +378,16 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
                 }
             }
             if mods != 0 && GRAB.with(|g| g.get()).is_none() {
-                let drag = MOUSE_BINDS
-                    .lock()
-                    .ok()
-                    .and_then(|b| b.iter().find(|b| b.button == button && b.mods == mods).map(|b| b.action));
-                let click = CLICK_BINDS
-                    .lock()
-                    .ok()
-                    .and_then(|b| b.iter().find(|b| b.button == button && b.mods == mods).map(|b| b.action.clone()));
+                let drag = MOUSE_BINDS.lock().ok().and_then(|b| {
+                    b.iter()
+                        .find(|b| b.button == button && b.mods == mods)
+                        .map(|b| b.action)
+                });
+                let click = CLICK_BINDS.lock().ok().and_then(|b| {
+                    b.iter()
+                        .find(|b| b.button == button && b.mods == mods)
+                        .map(|b| b.action.clone())
+                });
                 if drag.is_some() || click.is_some() {
                     GRAB.with(|g| g.set(Some(button)));
                     mark_win_used(mods);
@@ -421,26 +437,29 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
 
 /// Install both hooks on their own thread. `sink` receives events (keep it fast).
 pub fn start(sink: impl Fn(InputEvent) + Send + Sync + 'static) -> Result<()> {
-    SINK.set(Box::new(sink)).map_err(|_| anyhow!("input hooks already started"))?;
+    SINK.set(Box::new(sink))
+        .map_err(|_| anyhow!("input hooks already started"))?;
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new().name("hyprwin-input".into()).spawn(move || unsafe {
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
-        let hinst = GetModuleHandleW(None).ok().map(|h| h.into());
-        let kb = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_hook), hinst, 0);
-        let ms = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), hinst, 0);
-        let ok = kb.is_ok() && ms.is_ok();
-        let _ = tx.send(ok);
-        if ok {
-            let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
-        }
-        if let Ok(h) = kb {
-            let _ = UnhookWindowsHookEx(h);
-        }
-        if let Ok(h) = ms {
-            let _ = UnhookWindowsHookEx(h);
-        }
-    })?;
+    std::thread::Builder::new()
+        .name("hyprwin-input".into())
+        .spawn(move || unsafe {
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+            let hinst = GetModuleHandleW(None).ok().map(|h| h.into());
+            let kb = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_hook), hinst, 0);
+            let ms = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), hinst, 0);
+            let ok = kb.is_ok() && ms.is_ok();
+            let _ = tx.send(ok);
+            if ok {
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
+            }
+            if let Ok(h) = kb {
+                let _ = UnhookWindowsHookEx(h);
+            }
+            if let Ok(h) = ms {
+                let _ = UnhookWindowsHookEx(h);
+            }
+        })?;
     match rx.recv() {
         Ok(true) => Ok(()),
         _ => Err(anyhow!("SetWindowsHookExW(WH_KEYBOARD_LL / WH_MOUSE_LL) failed")),

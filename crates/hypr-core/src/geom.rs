@@ -77,7 +77,12 @@ impl Rect {
     }
     /// Shrink uniformly on every side.
     pub fn shrink(&self, by: i32) -> Rect {
-        self.inset(Insets { l: by, t: by, r: by, b: by })
+        self.inset(Insets {
+            l: by,
+            t: by,
+            r: by,
+            b: by,
+        })
     }
     pub fn inset(&self, i: Insets) -> Rect {
         Rect::new(
@@ -122,10 +127,26 @@ pub fn pick_neighbor<T: Copy>(cur: &Rect, candidates: &[(T, Rect)], dir: Directi
             continue;
         }
         let (on_side, dist, overlap) = match dir {
-            Direction::Left => (r.right() <= cur.x + TOL, cur.x - r.right(), overlap_1d(cur.y, cur.bottom(), r.y, r.bottom())),
-            Direction::Right => (r.x >= cur.right() - TOL, r.x - cur.right(), overlap_1d(cur.y, cur.bottom(), r.y, r.bottom())),
-            Direction::Up => (r.bottom() <= cur.y + TOL, cur.y - r.bottom(), overlap_1d(cur.x, cur.right(), r.x, r.right())),
-            Direction::Down => (r.y >= cur.bottom() - TOL, r.y - cur.bottom(), overlap_1d(cur.x, cur.right(), r.x, r.right())),
+            Direction::Left => (
+                r.right() <= cur.x + TOL,
+                cur.x - r.right(),
+                overlap_1d(cur.y, cur.bottom(), r.y, r.bottom()),
+            ),
+            Direction::Right => (
+                r.x >= cur.right() - TOL,
+                r.x - cur.right(),
+                overlap_1d(cur.y, cur.bottom(), r.y, r.bottom()),
+            ),
+            Direction::Up => (
+                r.bottom() <= cur.y + TOL,
+                cur.y - r.bottom(),
+                overlap_1d(cur.x, cur.right(), r.x, r.right()),
+            ),
+            Direction::Down => (
+                r.y >= cur.bottom() - TOL,
+                r.y - cur.bottom(),
+                overlap_1d(cur.x, cur.right(), r.x, r.right()),
+            ),
         };
         if !on_side {
             continue;
@@ -161,7 +182,11 @@ mod tests {
     #[test]
     fn neighbor_prefers_overlap() {
         let cur = Rect::new(0, 0, 100, 100);
-        let c = [(1, Rect::new(110, 0, 100, 50)), (2, Rect::new(110, 200, 100, 50)), (3, Rect::new(0, 110, 100, 100))];
+        let c = [
+            (1, Rect::new(110, 0, 100, 50)),
+            (2, Rect::new(110, 200, 100, 50)),
+            (3, Rect::new(0, 110, 100, 100)),
+        ];
         assert_eq!(pick_neighbor(&cur, &c, Direction::Right), Some(1));
         assert_eq!(pick_neighbor(&cur, &c, Direction::Down), Some(3));
         assert_eq!(pick_neighbor(&cur, &c, Direction::Left), None);

@@ -78,7 +78,15 @@ fn shades(base: u32) -> [u32; 7] {
         };
         ch(16) | ch(8) | ch(0)
     };
-    [mix(0xFFFFFF, 0.6), mix(0xFFFFFF, 0.4), mix(0xFFFFFF, 0.2), base, mix(0, 0.2), mix(0, 0.4), mix(0, 0.6)]
+    [
+        mix(0xFFFFFF, 0.6),
+        mix(0xFFFFFF, 0.4),
+        mix(0xFFFFFF, 0.2),
+        base,
+        mix(0, 0.2),
+        mix(0, 0.4),
+        mix(0, 0.6),
+    ]
 }
 
 pub fn read() -> Source {
@@ -89,7 +97,11 @@ pub fn read() -> Source {
         let abgr = dword(DWM, "AccentColor").unwrap_or(0xFFD77800);
         shades(((abgr & 0xFF) << 16) | (abgr & 0xFF00) | ((abgr >> 16) & 0xFF))
     });
-    Source { light, accent_taskbar, palette }
+    Source {
+        light,
+        accent_taskbar,
+        palette,
+    }
 }
 
 /// The bar's (and launcher's, panels', banner's) colours for this Windows look.

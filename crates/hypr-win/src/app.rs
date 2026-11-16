@@ -24,7 +24,10 @@ use crate::input::InputEvent;
 use crate::monitor::{self, Monitor};
 use crate::notify;
 use crate::win::{self, BorderColor, Win};
-use crate::{autostart, bar, capture, conf, dim, events, input, ipc, launcher, overview, recovery, session, taskbar, testwin, tray};
+use crate::{
+    autostart, bar, capture, conf, dim, events, input, ipc, launcher, overview, recovery, session, taskbar, testwin,
+    tray,
+};
 
 pub struct Opts {
     /// Spawn N synthetic windows and manage only those.
@@ -175,7 +178,6 @@ struct App {
 /// application windows only a moment later (Visual Studio 2026's main window), with no event.
 const CANDIDATE_WAIT: Duration = Duration::from_secs(10);
 
-
 fn waker(tid: u32) -> impl Fn() + Send + Sync + Clone {
     move || unsafe {
         let _ = PostThreadMessageW(tid, WM_APP, WPARAM(0), LPARAM(0));
@@ -194,7 +196,12 @@ pub fn run(o: Opts) -> Result<()> {
                     return Ok(());
                 }
                 unsafe {
-                    MessageBoxW(None, windows::core::w!("hyprwin est déjà lancé (icône dans la zone de notification)."), windows::core::w!("hyprwin"), MB_OK | MB_ICONINFORMATION);
+                    MessageBoxW(
+                        None,
+                        windows::core::w!("hyprwin est déjà lancé (icône dans la zone de notification)."),
+                        windows::core::w!("hyprwin"),
+                        MB_OK | MB_ICONINFORMATION,
+                    );
                 }
                 return Ok(());
             }
@@ -213,10 +220,20 @@ pub fn run(o: Opts) -> Result<()> {
             info!("started through the '{}' task (administrator)", autostart::TASK);
             return Ok(());
         }
-        warn!("could not start the '{}' task: running with normal rights", autostart::TASK);
+        warn!(
+            "could not start the '{}' task: running with normal rights",
+            autostart::TASK
+        );
         return run(Opts { from_task: true, ..o });
     }
-    info!("hyprwin {} rights", if autostart::is_elevated() { "running with administrator" } else { "running with normal" });
+    info!(
+        "hyprwin {} rights",
+        if autostart::is_elevated() {
+            "running with administrator"
+        } else {
+            "running with normal"
+        }
+    );
     if o.test == 0 {
         if o.from_task {
             // The task replaces the former Run entry: make sure it cannot start a second hyprwin.
@@ -230,14 +247,26 @@ pub fn run(o: Opts) -> Result<()> {
         anyhow::bail!("no monitor found");
     }
     for m in &mons {
-        info!("monitor {} work={:?} {}Hz dpi={}{} [{}]", m.device, m.work, m.refresh_hz, m.dpi, if m.primary { " (primary)" } else { "" }, m.key);
+        info!(
+            "monitor {} work={:?} {}Hz dpi={}{} [{}]",
+            m.device,
+            m.work,
+            m.refresh_hz,
+            m.dpi,
+            if m.primary { " (primary)" } else { "" },
+            m.key
+        );
     }
     // (Not in test mode: windows off-screen may be parked by the real hyprwin session.)
     if o.test == 0 {
         recovery::rescue_offscreen(&mons);
     }
     let primary = mons.iter().find(|m| m.primary).unwrap_or(&mons[0]).clone();
-    let _test = if o.test > 0 { Some(testwin::spawn(o.test, o.heavy, primary.work)?) } else { None };
+    let _test = if o.test > 0 {
+        Some(testwin::spawn(o.test, o.heavy, primary.work)?)
+    } else {
+        None
+    };
 
     let (tx, rx) = mpsc::channel::<Cmd>();
     let wake = waker(unsafe { GetCurrentThreadId() });
@@ -260,13 +289,21 @@ pub fn run(o: Opts) -> Result<()> {
     }
     if let Some(s) = o.script.clone() {
         let all = mons.iter().skip(1).fold(mons[0].rect, |a, m| {
-            Rect::from_ltrb(a.x.min(m.rect.x), a.y.min(m.rect.y), a.right().max(m.rect.right()), a.bottom().max(m.rect.bottom()))
+            Rect::from_ltrb(
+                a.x.min(m.rect.x),
+                a.y.min(m.rect.y),
+                a.right().max(m.rect.right()),
+                a.bottom().max(m.rect.bottom()),
+            )
         });
         spawn_script(s, tx.clone(), wake.clone(), all);
     }
 
     let anim = Animator::new(&mons.iter().map(|m| m.work).collect::<Vec<_>>(), AnimSpec::default())?;
-    let wm = Wm::new_keyed(&mons.iter().map(|m| (m.key.clone(), m.work, m.rect)).collect::<Vec<_>>(), Default::default());
+    let wm = Wm::new_keyed(
+        &mons.iter().map(|m| (m.key.clone(), m.work, m.rect)).collect::<Vec<_>>(),
+        Default::default(),
+    );
     let park_x = mons.iter().map(|m| m.rect.right()).max().unwrap_or(0) + 200;
     // Test mode never touches the user's config unless one is given explicitly.
     let config_path = o.config.clone().or_else(|| (o.test == 0).then(conf::default_path));
@@ -334,7 +371,11 @@ pub fn run(o: Opts) -> Result<()> {
     }
     let _hooks = events::install();
     // No tray icon for test runs.
-    let _tray = if o.test == 0 || std::env::var_os("HYPRWIN_TEST_TRAY").is_some() { tray::Tray::create() } else { None };
+    let _tray = if o.test == 0 || std::env::var_os("HYPRWIN_TEST_TRAY").is_some() {
+        tray::Tray::create()
+    } else {
+        None
+    };
     app.startup();
     app.prewarm_overview();
     app.run_loop(&rx);
@@ -358,8 +399,17 @@ impl App {
             .windows
             .iter()
             .map(|(id, s)| {
-                let pos = self.wm.ws_position(s.ws).map(|(m, p, _)| format!("m{m}#{p}")).unwrap_or_default();
-                format!("{}@{}{}", Win::from_id(*id).title().replace("hyprwin test ", "t"), pos, if s.floating { "f" } else { "" })
+                let pos = self
+                    .wm
+                    .ws_position(s.ws)
+                    .map(|(m, p, _)| format!("m{m}#{p}"))
+                    .unwrap_or_default();
+                format!(
+                    "{}@{}{}",
+                    Win::from_id(*id).title().replace("hyprwin test ", "t"),
+                    pos,
+                    if s.floating { "f" } else { "" }
+                )
             })
             .collect();
         wins.sort();
@@ -391,12 +441,21 @@ impl App {
         // The monitor `manage` will pick: a `monitor` rule, else the one under the mouse
         // (follow_mouse) or the focused one.
         let exe = w.exe();
-        let class = exe.strip_suffix(".exe").or_else(|| exe.strip_suffix(".EXE")).unwrap_or(&exe).to_string();
+        let class = exe
+            .strip_suffix(".exe")
+            .or_else(|| exe.strip_suffix(".EXE"))
+            .unwrap_or(&exe)
+            .to_string();
         let (title, wclass) = (w.title(), w.class());
         let floating = !w.style().contains(WS_THICKFRAME);
         let rule_mon = self
             .cfg
-            .rules_for(&WinInfo { class: &class, title: &title, wclass: &wclass, floating })
+            .rules_for(&WinInfo {
+                class: &class,
+                title: &title,
+                wclass: &wclass,
+                floating,
+            })
             .iter()
             .rev()
             .find_map(|e| match e {
@@ -406,14 +465,20 @@ impl App {
         let target = rule_mon.unwrap_or_else(|| {
             if self.cfg.follow_mouse {
                 let (cx, cy) = win::cursor_pos();
-                self.wm.monitors.iter().position(|m| m.full.contains(cx, cy)).unwrap_or(self.wm.focused_monitor)
+                self.wm
+                    .monitors
+                    .iter()
+                    .position(|m| m.full.contains(cx, cy))
+                    .unwrap_or(self.wm.focused_monitor)
             } else {
                 self.wm.focused_monitor
             }
         });
         let r = w.window_rect();
-        let (Some(dest), Some(from)) = (self.wm.monitors.get(target).map(|m| m.work), self.wm.monitors.get(self.wm.monitor_at(r)))
-        else {
+        let (Some(dest), Some(from)) = (
+            self.wm.monitors.get(target).map(|m| m.work),
+            self.wm.monitors.get(self.wm.monitor_at(r)),
+        ) else {
             return;
         };
         if from.work == dest {
@@ -455,7 +520,13 @@ impl App {
         } else {
             w.not_app_window_because().unwrap_or("not a dialog")
         };
-        debug!("not managed yet {:?} '{}' [{}]: {why}; looking again for {}s", w, w.title(), w.class(), CANDIDATE_WAIT.as_secs());
+        debug!(
+            "not managed yet {:?} '{}' [{}]: {why}; looking again for {}s",
+            w,
+            w.title(),
+            w.class(),
+            CANDIDATE_WAIT.as_secs()
+        );
         self.candidates.insert(w, Instant::now() + CANDIDATE_WAIT);
         unsafe {
             if self.candidates_timer == 0 {
@@ -485,13 +556,17 @@ impl App {
             .filter(|w| w.exists() && !self.wm.is_managed(w.id()) && self.should_manage(*w))
             .collect();
         let wm = &self.wm;
-        self.candidates.retain(|w, until| *until > now && w.exists() && !wm.is_managed(w.id()) && !ready.contains(w));
+        self.candidates
+            .retain(|w, until| *until > now && w.exists() && !wm.is_managed(w.id()) && !ready.contains(w));
         for w in ready {
             if self.manage(w, AddPlace::Focused) {
                 debug!("managed late {:?} '{}'", w, w.title());
                 self.preplaced.remove(&w);
                 self.opening.insert(w);
-                let mut fx = Effects { relayout: true, ..Default::default() };
+                let mut fx = Effects {
+                    relayout: true,
+                    ..Default::default()
+                };
                 if fg == Some(w) && !self.silent_new.contains(&w) {
                     fx.merge(self.wm.on_focus(w.id()));
                 }
@@ -512,15 +587,27 @@ impl App {
     fn load_config(&mut self, first: bool) {
         let loaded = conf::load(self.config_path.as_deref());
         let errors: Vec<String> = loaded.parsed.errors().map(|d| d.to_string()).collect();
-        let ignored = loaded.parsed.diags.iter().filter(|d| d.severity == Severity::Ignored).count();
+        let ignored = loaded
+            .parsed
+            .diags
+            .iter()
+            .filter(|d| d.severity == Severity::Ignored)
+            .count();
         for d in &loaded.parsed.diags {
             match d.severity {
                 Severity::Error => warn!("config: {d}"),
                 Severity::Ignored => debug!("config: {d} (ignored)"),
             }
         }
-        let where_ = self.config_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "built-in".into());
-        info!("config loaded from {where_}: {} error(s), {ignored} ignored option(s)", errors.len());
+        let where_ = self
+            .config_path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "built-in".into());
+        info!(
+            "config loaded from {where_}: {} error(s), {ignored} ignored option(s)",
+            errors.len()
+        );
         let banner_area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
         // Colours follow Windows (accent colour, light / dark mode).
         let theme = crate::theme::read();
@@ -545,15 +632,26 @@ impl App {
         }
 
         if let Some(s) = self.speed_override {
-            for a in [&mut cfg.move_anim, &mut cfg.open_anim, &mut cfg.close_anim, &mut cfg.ws_anim] {
+            for a in [
+                &mut cfg.move_anim,
+                &mut cfg.open_anim,
+                &mut cfg.close_anim,
+                &mut cfg.ws_anim,
+            ] {
                 a.duration_ms = s * 100.0;
             }
         }
         self.wm.gaps = cfg.gaps;
-        self.wm.set_layout_options(cfg.preserve_split, cfg.split_width_multiplier);
+        self.wm
+            .set_layout_options(cfg.preserve_split, cfg.split_width_multiplier);
         self.anim.spec = cfg.move_anim;
         if self.keys {
-            input::set_binds(cfg.binds.clone(), cfg.mouse_binds.clone(), cfg.click_binds.clone(), cfg.drag_threshold);
+            input::set_binds(
+                cfg.binds.clone(),
+                cfg.mouse_binds.clone(),
+                cfg.click_binds.clone(),
+                cfg.drag_threshold,
+            );
             input::set_follow(cfg.follow_mouse);
             input::set_close_intercept(cfg.animate_system_close);
         }
@@ -652,7 +750,10 @@ impl App {
     /// back where they were, bars go, Windows gets its taskbar and settings back. Where each
     /// window was is saved (session) for `leave_classic`.
     fn enter_classic(&mut self) {
-        info!("classic Windows mode: hyprwin lets go of {} window(s)", self.wm.windows.len());
+        info!(
+            "classic Windows mode: hyprwin lets go of {} window(s)",
+            self.wm.windows.len()
+        );
         if !self.only_test {
             session::save(&self.wm);
         }
@@ -693,7 +794,12 @@ impl App {
         self.raise_pending = false;
         self.refresh_dims();
         let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
-        notify::show(&["hyprwin en pause : Windows classique".into()], notify::Kind::Info, area, 2);
+        notify::show(
+            &["hyprwin en pause : Windows classique".into()],
+            notify::Kind::Info,
+            area,
+            2,
+        );
     }
 
     /// Take everything back, as on start: settings, bars, then every window, on the workspace
@@ -725,7 +831,8 @@ impl App {
         let keyed: Vec<(String, Rect, Rect)> = mons.iter().map(|m| (m.key.clone(), m.work, m.rect)).collect();
         self.wm = Wm::new_keyed(&keyed, Default::default());
         self.wm.gaps = self.cfg.gaps;
-        self.wm.set_layout_options(self.cfg.preserve_split, self.cfg.split_width_multiplier);
+        self.wm
+            .set_layout_options(self.cfg.preserve_split, self.cfg.split_width_multiplier);
         if mons.iter().map(|m| m.work).ne(self.mons.iter().map(|m| m.work)) {
             if let Err(e) = self.anim.set_areas(&mons.iter().map(|m| m.work).collect::<Vec<_>>()) {
                 warn!("overlays: {e:#}");
@@ -741,12 +848,23 @@ impl App {
 
     fn client_json(&self, id: u64) -> serde_json::Value {
         let w = Win::from_id(id);
-        let Some(s) = self.wm.windows.get(&id) else { return serde_json::json!({}) };
+        let Some(s) = self.wm.windows.get(&id) else {
+            return serde_json::json!({});
+        };
         let pos = self.wm.ws_position(s.ws);
         let r = self.wm.last_rect(id).unwrap_or_else(|| w.frame_rect());
         let exe = w.exe();
-        let class = exe.strip_suffix(".exe").or_else(|| exe.strip_suffix(".EXE")).unwrap_or(&exe).to_string();
-        let fullscreen = self.wm.workspaces.get(&s.ws).and_then(|x| x.fullscreen).is_some_and(|(f, _)| f == id);
+        let class = exe
+            .strip_suffix(".exe")
+            .or_else(|| exe.strip_suffix(".EXE"))
+            .unwrap_or(&exe)
+            .to_string();
+        let fullscreen = self
+            .wm
+            .workspaces
+            .get(&s.ws)
+            .and_then(|x| x.fullscreen)
+            .is_some_and(|(f, _)| f == id);
         serde_json::json!({
             "address": format!("0x{id:x}"),
             "class": class,
@@ -780,7 +898,9 @@ impl App {
     }
 
     fn monitor_json(&self, i: usize) -> serde_json::Value {
-        let (Some(st), Some(m)) = (self.wm.monitors.get(i), self.mons.get(i)) else { return serde_json::json!({}) };
+        let (Some(st), Some(m)) = (self.wm.monitors.get(i), self.mons.get(i)) else {
+            return serde_json::json!({});
+        };
         let pos = self.wm.ws_position(st.active_ws);
         serde_json::json!({
             "id": i,
@@ -826,9 +946,18 @@ impl App {
                 ids.sort();
                 serde_json::Value::Array(ids.into_iter().map(|id| self.client_json(id)).collect())
             }
-            "activewindow" => self.wm.focused.map(|f| self.client_json(f)).unwrap_or_else(|| serde_json::json!({})),
+            "activewindow" => self
+                .wm
+                .focused
+                .map(|f| self.client_json(f))
+                .unwrap_or_else(|| serde_json::json!({})),
             "workspaces" => serde_json::Value::Array(
-                self.wm.monitors.iter().flat_map(|m| m.channel.clone()).map(|ws| self.workspace_json(ws)).collect(),
+                self.wm
+                    .monitors
+                    .iter()
+                    .flat_map(|m| m.channel.clone())
+                    .map(|ws| self.workspace_json(ws))
+                    .collect(),
             ),
             "activeworkspace" => self.workspace_json(self.wm.current_ws()),
             "monitors" => serde_json::Value::Array((0..self.wm.monitors.len()).map(|i| self.monitor_json(i)).collect()),
@@ -877,8 +1006,18 @@ impl App {
                     });
                 };
                 let (mi, idx, _) = self.wm.ws_position(s.ws)?;
-                let place = if several { format!("Écran {} · Espace {idx}", mi + 1) } else { format!("Espace {idx}") };
-                Some(launcher::items::WinInfo { id: w.id(), title: w.title(), exe_path: w.exe_path(), place, minimized: s.minimized })
+                let place = if several {
+                    format!("Écran {} · Espace {idx}", mi + 1)
+                } else {
+                    format!("Espace {idx}")
+                };
+                Some(launcher::items::WinInfo {
+                    id: w.id(),
+                    title: w.title(),
+                    exe_path: w.exe_path(),
+                    place,
+                    minimized: s.minimized,
+                })
             })
             .collect();
         let workspaces = self.wm.monitors.get(m).map(|x| x.channel.len()).unwrap_or(1);
@@ -905,7 +1044,10 @@ impl App {
         // only once it is no longer the active window.
         if let Do::Window(id) = l.act {
             if self.wm.is_managed(id) {
-                self.handle(Effects { focus: Some(id), ..Default::default() });
+                self.handle(Effects {
+                    focus: Some(id),
+                    ..Default::default()
+                });
                 if let Some(t) = ws {
                     self.dispatch(Action::MoveToWorkspace(t), None);
                 }
@@ -955,7 +1097,13 @@ impl App {
             }
             Do::Action(a) => self.dispatch(a, None),
             Do::OpenConfig => tray::open_file(&self.config_path.clone().unwrap_or_else(conf::default_path)),
-            Do::OpenLog => tray::open_file(&self.config_path.clone().unwrap_or_else(conf::default_path).with_file_name("hyprwin.log")),
+            Do::OpenLog => tray::open_file(
+                &self
+                    .config_path
+                    .clone()
+                    .unwrap_or_else(conf::default_path)
+                    .with_file_name("hyprwin.log"),
+            ),
             Do::System(s) => match s {
                 Sys::Lock => unsafe {
                     let _ = windows::Win32::System::Shutdown::LockWorkStation();
@@ -1008,7 +1156,11 @@ impl App {
     }
 
     fn overview_style(&self) -> overview::Style {
-        overview::Style { bar: self.cfg.bar.clone(), blur: self.cfg.launcher.blur, spec: self.cfg.ws_anim }
+        overview::Style {
+            bar: self.cfg.bar.clone(),
+            blur: self.cfg.launcher.blur,
+            spec: self.cfg.ws_anim,
+        }
     }
 
     /// Set the overview up ahead of its first use (on the main monitor).
@@ -1034,13 +1186,18 @@ impl App {
         launcher::hide(false);
         // Whatever is still animating lands now: the overview starts from the real screen.
         self.anim.finish_now();
-        let Some(model) = self.overview_model(self.wm.focused_monitor) else { return };
+        let Some(model) = self.overview_model(self.wm.focused_monitor) else {
+            return;
+        };
         overview::open(model, self.overview_style());
     }
 
     /// Window to focus once the overview is gone: the focused one, or the desktop.
     fn overview_focus_after(&self) {
-        let shown = self.wm.focused.filter(|f| self.wm.windows.get(f).is_some_and(|s| self.wm.is_ws_visible(s.ws)));
+        let shown = self
+            .wm
+            .focused
+            .filter(|f| self.wm.windows.get(f).is_some_and(|s| self.wm.is_ws_visible(s.ws)));
         let w = match shown {
             Some(f) => Win::from_id(f),
             None => Win::from_hwnd(unsafe { GetShellWindow() }),
@@ -1076,7 +1233,10 @@ impl App {
             }
             overview::Event::Send { win, ws, monitor } => {
                 if self.wm.send_to_ws(win, ws, monitor).is_some() {
-                    self.handle(Effects { relayout: true, ..Default::default() });
+                    self.handle(Effects {
+                        relayout: true,
+                        ..Default::default()
+                    });
                 }
             }
             overview::Event::Close(id) => win::close_window(Win::from_id(id)),
@@ -1098,7 +1258,11 @@ impl App {
                 match tray::set_autostart(on) {
                     Ok(()) => {
                         let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
-                        let msg = if on { "hyprwin démarrera avec Windows" } else { "démarrage automatique désactivé" };
+                        let msg = if on {
+                            "hyprwin démarrera avec Windows"
+                        } else {
+                            "démarrage automatique désactivé"
+                        };
                         notify::show(&[format!("hyprwin: {msg}")], notify::Kind::Info, area, 3);
                     }
                     Err(e) => warn!("autostart: {e:#}"),
@@ -1140,11 +1304,28 @@ impl App {
         }
         overview::hide_now();
         for m in &mons {
-            info!("monitor {} work={:?} dpi={}{} [{}]", m.device, m.work, m.dpi, if m.primary { " (primary)" } else { "" }, m.key);
+            info!(
+                "monitor {} work={:?} dpi={}{} [{}]",
+                m.device,
+                m.work,
+                m.dpi,
+                if m.primary { " (primary)" } else { "" },
+                m.key
+            );
         }
-        let added = mons.iter().filter(|m| !self.mons.iter().any(|o| o.key == m.key)).count();
-        let removed = self.mons.iter().filter(|o| !mons.iter().any(|m| m.key == o.key)).count();
-        info!("monitors changed: {} now ({added} added, {removed} removed)", mons.len());
+        let added = mons
+            .iter()
+            .filter(|m| !self.mons.iter().any(|o| o.key == m.key))
+            .count();
+        let removed = self
+            .mons
+            .iter()
+            .filter(|o| !mons.iter().any(|m| m.key == o.key))
+            .count();
+        info!(
+            "monitors changed: {} now ({added} added, {removed} removed)",
+            mons.len()
+        );
         self.anim.finish_now();
         let primary = mons.iter().position(|m| m.primary).unwrap_or(0);
         let keyed: Vec<(String, Rect, Rect)> = mons.iter().map(|m| (m.key.clone(), m.work, m.rect)).collect();
@@ -1160,12 +1341,19 @@ impl App {
         }
         // Parked windows must stay outside every monitor, including a new one on the right.
         self.park_x = self.mons.iter().map(|m| m.rect.right()).max().unwrap_or(0) + 200;
-        let reparks: Vec<(Win, i32, i32)> =
-            self.parked.iter().filter(|(w, _)| w.exists()).map(|(w, r)| (*w, self.park_x, r.y)).collect();
+        let reparks: Vec<(Win, i32, i32)> = self
+            .parked
+            .iter()
+            .filter(|(w, _)| w.exists())
+            .map(|(w, r)| (*w, self.park_x, r.y))
+            .collect();
         win::move_windows(&reparks);
         if added + removed > 0 {
             let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
-            let msg = format!("hyprwin: {} écran(s) ({added} ajouté(s), {removed} retiré(s))", self.mons.len());
+            let msg = format!(
+                "hyprwin: {} écran(s) ({added} ajouté(s), {removed} retiré(s))",
+                self.mons.len()
+            );
             notify::show(&[msg], notify::Kind::Info, area, 3);
         }
         // Geometry changed under everyone's feet: place the windows directly, no animation.
@@ -1224,7 +1412,11 @@ impl App {
         if !self.cfg.border {
             return BorderColor::Hidden;
         }
-        match if active { self.cfg.active_border } else { self.cfg.inactive_border } {
+        match if active {
+            self.cfg.active_border
+        } else {
+            self.cfg.inactive_border
+        } {
             Some(c) => BorderColor::Rgb(c),
             None => BorderColor::Default,
         }
@@ -1240,7 +1432,12 @@ impl App {
             return;
         };
         let to = *to;
-        let from = self.border_colors.get(&w).copied().or(self.cfg.inactive_border).unwrap_or(to);
+        let from = self
+            .border_colors
+            .get(&w)
+            .copied()
+            .or(self.cfg.inactive_border)
+            .unwrap_or(to);
         self.border_fades.retain(|f| f.0 != w);
         if from != to {
             self.border_fades.push((w, from, to, Instant::now()));
@@ -1332,7 +1529,9 @@ impl App {
     /// front of the other windows: those of a workspace shown meanwhile come back with their
     /// old place in the z-order, or get activated.
     fn raise_held(&mut self) {
-        let Some(d) = self.drag.filter(|d| d.mode == DragMode::Move) else { return };
+        let Some(d) = self.drag.filter(|d| d.mode == DragMode::Move) else {
+            return;
+        };
         if self.is_floating(d.win) || !self.wm.is_lifted(d.win.id()) {
             return;
         }
@@ -1380,19 +1579,30 @@ impl App {
         let mut want: Vec<u64> = Vec::new();
         let mut fullscreen = Vec::new();
         for m in &self.wm.monitors {
-            let Some(ws) = self.wm.workspaces.get(&m.active_ws) else { continue };
+            let Some(ws) = self.wm.workspaces.get(&m.active_ws) else {
+                continue;
+            };
             if let Some((fw, _)) = ws.fullscreen {
                 fullscreen.push(fw);
                 continue;
             }
-            want.extend(ws.floating.iter().filter(|f| self.wm.windows.get(f).is_some_and(|s| !s.minimized)));
+            want.extend(
+                ws.floating
+                    .iter()
+                    .filter(|f| self.wm.windows.get(f).is_some_and(|s| !s.minimized)),
+            );
         }
         // The focused floating window ends up on top of the other floating ones.
         if let Some(f) = focused.filter(|f| want.contains(f)) {
             want.retain(|x| *x != f);
             want.push(f);
         }
-        let stale: Vec<Win> = self.topmost.iter().filter(|w| !want.contains(&w.id())).copied().collect();
+        let stale: Vec<Win> = self
+            .topmost
+            .iter()
+            .filter(|w| !want.contains(&w.id()))
+            .copied()
+            .collect();
         for w in &stale {
             if w.exists() {
                 win::set_topmost(*w, false);
@@ -1448,9 +1658,18 @@ impl App {
         // Fixed-size windows (dialogs, some utilities) cannot be tiled sensibly.
         let mut floating = !w.style().contains(WS_THICKFRAME);
         let exe = w.exe();
-        let class = exe.strip_suffix(".exe").or_else(|| exe.strip_suffix(".EXE")).unwrap_or(&exe).to_string();
+        let class = exe
+            .strip_suffix(".exe")
+            .or_else(|| exe.strip_suffix(".EXE"))
+            .unwrap_or(&exe)
+            .to_string();
         let (title, wclass) = (w.title(), w.class());
-        let effects = self.cfg.rules_for(&WinInfo { class: &class, title: &title, wclass: &wclass, floating });
+        let effects = self.cfg.rules_for(&WinInfo {
+            class: &class,
+            title: &title,
+            wclass: &wclass,
+            floating,
+        });
         let mut place = place;
         let mut rect = w.frame_rect();
         let mut silent = false;
@@ -1466,7 +1685,10 @@ impl App {
             _ => self.wm.focused_monitor,
         };
         if place == AddPlace::Focused && target_mon != self.wm.focused_monitor {
-            place = AddPlace::Channel { monitor: target_mon, index: None };
+            place = AddPlace::Channel {
+                monitor: target_mon,
+                index: None,
+            };
         }
         // A dialog floats, on its owner's workspace (it goes with it).
         let dialog = w.owner().is_some();
@@ -1495,15 +1717,24 @@ impl App {
             }
         }
         if ws_index.is_some() || effects.iter().any(|e| matches!(e, RuleEffect::Monitor(_))) {
-            place = AddPlace::Channel { monitor: target_mon, index: ws_index };
+            place = AddPlace::Channel {
+                monitor: target_mon,
+                index: ws_index,
+            };
         }
         // Geometry rules (floating windows), relative to the target monitor's work area.
         let wk = self.mons.get(target_mon).map(|m| m.work).unwrap_or(rect);
         for e in &effects {
             match e {
-                RuleEffect::Size(sw, sh) => rect = Rect::new(rect.x, rect.y, sw.resolve(wk.w).max(MIN_W), sh.resolve(wk.h).max(MIN_H)),
-                RuleEffect::Move(x, y) => rect = Rect::new(wk.x + x.resolve(wk.w), wk.y + y.resolve(wk.h), rect.w, rect.h),
-                RuleEffect::Center => rect = Rect::new(wk.x + (wk.w - rect.w) / 2, wk.y + (wk.h - rect.h) / 2, rect.w, rect.h),
+                RuleEffect::Size(sw, sh) => {
+                    rect = Rect::new(rect.x, rect.y, sw.resolve(wk.w).max(MIN_W), sh.resolve(wk.h).max(MIN_H))
+                }
+                RuleEffect::Move(x, y) => {
+                    rect = Rect::new(wk.x + x.resolve(wk.w), wk.y + y.resolve(wk.h), rect.w, rect.h)
+                }
+                RuleEffect::Center => {
+                    rect = Rect::new(wk.x + (wk.w - rect.w) / 2, wk.y + (wk.h - rect.h) / 2, rect.w, rect.h)
+                }
                 _ => {}
             }
         }
@@ -1512,7 +1743,10 @@ impl App {
         }
         let added = self.wm.add_window(w.id(), floating, rect, place);
         if added {
-            debug!("manage {:?} '{}' [{}] class={class} floating={floating} rules={effects:?}", w, title, wclass);
+            debug!(
+                "manage {:?} '{}' [{}] class={class} floating={floating} rules={effects:?}",
+                w, title, wclass
+            );
             // Its minimum size if it tells: the layout never gives it less.
             if let Some((mw, mh)) = win::min_frame_size(w) {
                 self.wm.note_min_size(w.id(), mw, mh);
@@ -1535,36 +1769,55 @@ impl App {
 
     fn startup(&mut self) {
         // Where the windows were when hyprwin last stopped (test runs start from scratch).
-        let saved = if self.only_test { session::Session::default() } else { session::load() };
+        let saved = if self.only_test {
+            session::Session::default()
+        } else {
+            session::load()
+        };
         let keys: Vec<String> = self.wm.monitors.iter().map(|m| m.key.clone()).collect();
         let mon_of = |key: &str| keys.iter().position(|k| k == key);
-        let mut wins: Vec<(Win, Option<(usize, i32, usize)>)> = win::enum_windows()
+        /// Where a window was in the saved session (field order = restore order).
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+        struct SavedPlace {
+            monitor: usize,
+            workspace: i32,
+            order: usize,
+        }
+        let mut wins: Vec<(Win, Option<SavedPlace>)> = win::enum_windows()
             .into_iter()
             .rev()
             .filter(|w| self.should_manage(*w))
             .map(|w| {
-                let place = saved
-                    .windows
-                    .get(&w.id())
-                    .filter(|e| e.pid == w.pid())
-                    .and_then(|e| Some((mon_of(&e.monitor)?, e.ws, e.order)));
+                let place = saved.windows.get(&w.id()).filter(|e| e.pid == w.pid()).and_then(|e| {
+                    Some(SavedPlace {
+                        monitor: mon_of(&e.monitor)?,
+                        workspace: e.ws,
+                        order: e.order,
+                    })
+                });
                 (w, place)
             })
             .collect();
         // By monitor, workspace and rank (workspaces are created in order), the others after.
-        wins.sort_by_key(|(_, p)| p.map(|(m, ws, o)| (0, m, ws, o)).unwrap_or((1, 0, 0, 0)));
+        wins.sort_by_key(|(_, place)| (place.is_none(), *place));
         let mut restored = 0;
         for (w, place) in wins {
             let at = match place {
-                Some((monitor, ws, _)) => {
+                Some(SavedPlace { monitor, workspace, .. }) => {
                     restored += 1;
-                    AddPlace::Channel { monitor, index: Some(ws) }
+                    AddPlace::Channel {
+                        monitor,
+                        index: Some(workspace),
+                    }
                 }
                 None => AddPlace::ByRect,
             };
             self.manage(w, at);
         }
-        info!("managing {} window(s), {restored} back on their workspace", self.wm.windows.len());
+        info!(
+            "managing {} window(s), {restored} back on their workspace",
+            self.wm.windows.len()
+        );
         // Each monitor shows the workspace it showed.
         for (key, n) in &saved.active {
             let Some(m) = mon_of(key) else { continue };
@@ -1579,7 +1832,10 @@ impl App {
         // The window in front keeps the focus, unless it is on a workspace no longer shown: the
         // workspaces restored above win (focusing it would switch back to its workspace).
         let fg = win::foreground().filter(|w| {
-            self.wm.windows.get(&w.id()).is_some_and(|s| saved.active.is_empty() || self.wm.is_ws_visible(s.ws))
+            self.wm
+                .windows
+                .get(&w.id())
+                .is_some_and(|s| saved.active.is_empty() || self.wm.is_ws_visible(s.ws))
         });
         match fg {
             Some(fg) => {
@@ -1589,7 +1845,11 @@ impl App {
                 self.wm.focused_monitor = self.mons.iter().position(|m| m.primary).unwrap_or(0);
                 // Something to type into on the main monitor's workspace, if anything is there.
                 let ws = self.wm.monitors[self.wm.focused_monitor].active_ws;
-                let first = self.wm.workspaces.get(&ws).and_then(|w| w.tree.windows().first().copied());
+                let first = self
+                    .wm
+                    .workspaces
+                    .get(&ws)
+                    .and_then(|w| w.tree.windows().first().copied());
                 if let Some(id) = first {
                     self.wm.on_focus(id);
                     win::focus_window(Win::from_id(id));
@@ -1653,7 +1913,10 @@ impl App {
                         // Restoring makes Windows report the end of the minimize (and the
                         // foreground), which brings it back into the layout.
                         if self.wm.is_managed(id) {
-                            self.handle(Effects { focus: Some(id), ..Default::default() });
+                            self.handle(Effects {
+                                focus: Some(id),
+                                ..Default::default()
+                            });
                         } else {
                             win::focus_window(Win::from_id(id));
                         }
@@ -1731,8 +1994,19 @@ impl App {
     fn on_anim_end(&mut self) {
         const SLACK: i32 = 2;
         let confirm = Instant::now() + Duration::from_millis(300);
-        let fullscreen: HashSet<u64> = self.wm.workspaces.values().filter_map(|ws| ws.fullscreen.map(|f| f.0)).collect();
-        let ids: Vec<u64> = self.wm.windows.iter().filter(|(_, s)| !s.floating && !s.minimized).map(|(id, _)| *id).collect();
+        let fullscreen: HashSet<u64> = self
+            .wm
+            .workspaces
+            .values()
+            .filter_map(|ws| ws.fullscreen.map(|f| f.0))
+            .collect();
+        let ids: Vec<u64> = self
+            .wm
+            .windows
+            .iter()
+            .filter(|(_, s)| !s.floating && !s.minimized)
+            .map(|(id, _)| *id)
+            .collect();
         for id in ids {
             let w = Win::from_id(id);
             let Some(t) = self.wm.last_rect(id) else { continue };
@@ -1765,10 +2039,16 @@ impl App {
         for (w, seen, _) in due {
             let id = w.id();
             // Not while anything moves; a hung application has not refused anything.
-            if self.anim.active() || self.drag.is_some() || !w.exists() || unsafe { IsHungAppWindow(w.hwnd()) }.as_bool() {
+            if self.anim.active()
+                || self.drag.is_some()
+                || !w.exists()
+                || unsafe { IsHungAppWindow(w.hwnd()) }.as_bool()
+            {
                 continue;
             }
-            let (Some(t), f) = (self.wm.last_rect(id), w.frame_rect()) else { continue };
+            let (Some(t), f) = (self.wm.last_rect(id), w.frame_rect()) else {
+                continue;
+            };
             if f != seen {
                 continue;
             }
@@ -1854,7 +2134,10 @@ impl App {
                 let id = Win(h).id();
                 if self.wm.is_managed(id) {
                     debug!("animated close of {:?} (title-bar X / Alt+F4)", Win(h));
-                    self.handle(Effects { close: Some(id), ..Default::default() });
+                    self.handle(Effects {
+                        close: Some(id),
+                        ..Default::default()
+                    });
                 } else {
                     win::close_window(Win(h));
                 }
@@ -1949,7 +2232,12 @@ impl App {
         let before = self.wm.monitors.iter().map(|m| m.active_ws).collect::<Vec<_>>();
         self.on_event_inner(ev, w);
         if before != self.wm.monitors.iter().map(|m| m.active_ws).collect::<Vec<_>>() {
-            debug!("event {ev:#x} on {:?} '{}' switched workspace -> {}", w, w.title(), self.summary());
+            debug!(
+                "event {ev:#x} on {:?} '{}' switched workspace -> {}",
+                w,
+                w.title(),
+                self.summary()
+            );
         }
     }
 
@@ -1974,7 +2262,10 @@ impl App {
                 if !managed && self.should_manage(w) && self.manage(w, AddPlace::Focused) {
                     self.preplaced.remove(&w);
                     self.opening.insert(w);
-                    let mut fx = Effects { relayout: true, ..Default::default() };
+                    let mut fx = Effects {
+                        relayout: true,
+                        ..Default::default()
+                    };
                     if !self.silent_new.contains(&w) {
                         fx.merge(self.wm.on_focus(id));
                     }
@@ -1990,7 +2281,7 @@ impl App {
                     self.drop_preview.hide();
                     self.drag = None;
                     self.anim.live = None;
-                self.anim.live_from = None;
+                    self.anim.live_from = None;
                 }
                 if managed {
                     let fx = self.remove_managed(id);
@@ -2046,7 +2337,10 @@ impl App {
                 let user_choice = !was_silent && (from_shell || self.cfg.focus_on_activate);
                 // The last window of a monitor just closed: Windows activates one on another
                 // monitor. With the mouse still on the emptied monitor, the focus stays there.
-                let emptied = self.emptied.take().filter(|(_, t)| t.elapsed() < Duration::from_millis(1500));
+                let emptied = self
+                    .emptied
+                    .take()
+                    .filter(|(_, t)| t.elapsed() < Duration::from_millis(1500));
                 let elsewhere = emptied.filter(|(m, _)| {
                     let (x, y) = win::cursor_pos();
                     managed
@@ -2055,14 +2349,22 @@ impl App {
                         && self.wm.monitors.get(*m).is_some_and(|mon| mon.full.contains(x, y))
                 });
                 if let Some((m, _)) = elsewhere {
-                    debug!("ignoring activation of {:?} on another monitor: monitor {m} was just emptied", w);
+                    debug!(
+                        "ignoring activation of {:?} on another monitor: monitor {m} was just emptied",
+                        w
+                    );
                     self.wm.focused_monitor = m;
                     win::focus_desktop();
                 } else if managed && hidden_ws && !user_choice {
                     // Stay on this workspace (even if it is empty) and give focus back to what is shown.
                     debug!("ignoring activation of hidden {:?} (not from the taskbar / Alt+Tab)", w);
                     // (Never a minimized window: focusing it would restore it.)
-                    match self.wm.focused.filter(|f| self.wm.windows.get(f).is_some_and(|s| !s.minimized && self.wm.is_ws_visible(s.ws))) {
+                    match self.wm.focused.filter(|f| {
+                        self.wm
+                            .windows
+                            .get(f)
+                            .is_some_and(|s| !s.minimized && self.wm.is_ws_visible(s.ws))
+                    }) {
                         Some(f) => win::focus_window(Win::from_id(f)),
                         None => win::focus_desktop(),
                     }
@@ -2117,7 +2419,11 @@ impl App {
 
     fn test_window(&self, i: usize) -> Option<Win> {
         let title = format!("hyprwin test {i}");
-        self.wm.windows.keys().map(|id| Win::from_id(*id)).find(|w| w.title() == title)
+        self.wm
+            .windows
+            .keys()
+            .map(|id| Win::from_id(*id))
+            .find(|w| w.title() == title)
     }
 
     fn is_floating(&self, w: Win) -> bool {
@@ -2208,15 +2514,22 @@ impl App {
         if new_session {
             // Only the monitor being resized gets the overlay.
             let mon = drag_win.and_then(|w| self.win_monitor(w));
-            let wins: Vec<Win> =
-                targets.iter().map(|(w, _)| *w).filter(|w| mon.is_none() || self.win_monitor(*w) == mon).collect();
+            let wins: Vec<Win> = targets
+                .iter()
+                .map(|(w, _)| *w)
+                .filter(|w| mon.is_none() || self.win_monitor(*w) == mon)
+                .collect();
             self.anim.spec = self.cfg.move_anim;
             if let Err(e) = self.anim.manual_begin(&wins) {
                 warn!("live resize overlay: {e:#}");
             }
         }
         // The OS-dragged window is drawn live by the animator: don't override its rect.
-        let shown: Vec<(Win, Rect)> = targets.iter().filter(|(w, _)| Some(*w) != self.anim.live).copied().collect();
+        let shown: Vec<(Win, Rect)> = targets
+            .iter()
+            .filter(|(w, _)| Some(*w) != self.anim.live)
+            .copied()
+            .collect();
         self.anim.manual_set(&shown);
         if commit_due {
             self.last_live_commit = Instant::now();
@@ -2253,7 +2566,13 @@ impl App {
                 let mw = if f.w > t.w + SLACK { f.w } else { 0 };
                 let mh = if f.h > t.h + SLACK { f.h } else { 0 };
                 if self.wm.note_min_size(w.id(), mw, mh) {
-                    debug!("min size {:?} '{}': {mw}x{mh} (refused {}x{} while resizing)", w, w.title(), t.w, t.h);
+                    debug!(
+                        "min size {:?} '{}': {mw}x{mh} (refused {}x{} while resizing)",
+                        w,
+                        w.title(),
+                        t.w,
+                        t.h
+                    );
                 }
             }
         }
@@ -2270,14 +2589,17 @@ impl App {
         };
         self.drag = None;
         self.anim.live = None;
-                self.anim.live_from = None;
+        self.anim.live_from = None;
         if w.is_maximized() {
             unsafe {
                 let _ = ShowWindow(w.hwnd(), SW_RESTORE);
             }
         }
         let end = w.frame_rect();
-        debug!("drag end {:?} mode={:?} start={:?} end={end:?} cursor=({x},{y})", w, d.mode, d.start);
+        debug!(
+            "drag end {:?} mode={:?} start={:?} end={end:?} cursor=({x},{y})",
+            w, d.mode, d.start
+        );
         let mut fx = if self.is_floating(w) {
             self.wm.drop_floating(id, end)
         } else {
@@ -2329,7 +2651,10 @@ impl App {
                     let wk = self.mons.get(self.wm.monitor_at(f)).map(|m| m.work).unwrap_or(f);
                     let dw = self.cfg.drag_size.0.resolve(wk.w).clamp(MIN_W, f.w.max(MIN_W));
                     let dh = self.cfg.drag_size.1.resolve(wk.h).clamp(MIN_H, f.h.max(MIN_H));
-                    let (rx, ry) = ((x - f.x) as f64 / f.w.max(1) as f64, (y - f.y) as f64 / f.h.max(1) as f64);
+                    let (rx, ry) = (
+                        (x - f.x) as f64 / f.w.max(1) as f64,
+                        (y - f.y) as f64 / f.h.max(1) as f64,
+                    );
                     let small = Rect::new(x - (rx * dw as f64) as i32, y - (ry * dh as f64) as i32, dw, dh);
                     d.start = small;
                     d.last = small;
@@ -2338,7 +2663,10 @@ impl App {
                     self.anim.live = Some(w);
                     self.anim.live_from = Some((from, Instant::now()));
                     let shrink = vec![Move::new(w, from, to)];
-                    if let Err(e) = self.anim.start(shrink, &HashSet::new(), || win::set_window_rects(&[(w, to)], true)) {
+                    if let Err(e) = self
+                        .anim
+                        .start(shrink, &HashSet::new(), || win::set_window_rects(&[(w, to)], true))
+                    {
                         warn!("animation failed: {e:#}");
                     }
                     self.drag = Some(d);
@@ -2357,7 +2685,9 @@ impl App {
     }
 
     fn on_mouse_move(&mut self, (x, y): (i32, i32)) {
-        let Some(mut d) = self.drag.filter(|d| d.by_bind) else { return };
+        let Some(mut d) = self.drag.filter(|d| d.by_bind) else {
+            return;
+        };
         let (w, id) = (d.win, d.win.id());
         let (dx, dy) = (x - d.grab.0, y - d.grab.1);
         let floating = self.is_floating(w);
@@ -2412,12 +2742,14 @@ impl App {
     }
 
     fn on_mouse_up(&mut self, (x, y): (i32, i32)) {
-        let Some(d) = self.drag.filter(|d| d.by_bind) else { return };
+        let Some(d) = self.drag.filter(|d| d.by_bind) else {
+            return;
+        };
         self.drag = None;
         self.drop_preview.hide();
         self.anim.manual_end();
         self.anim.live = None;
-                self.anim.live_from = None;
+        self.anim.live_from = None;
         let (w, id) = (d.win, d.win.id());
         let mut fx = if self.is_floating(w) {
             self.wm.drop_floating(id, w.frame_rect())
@@ -2463,7 +2795,11 @@ impl App {
                 continue;
             }
             let managed = self.wm.windows.get(&w.id());
-            let r = if managed.is_some() { w.frame_rect() } else { w.window_rect() };
+            let r = if managed.is_some() {
+                w.frame_rect()
+            } else {
+                w.window_rect()
+            };
             if !r.contains(x, y) {
                 continue;
             }
@@ -2486,7 +2822,10 @@ impl App {
     }
 
     fn not_in_menu(fg: Win) -> bool {
-        let mut gi = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        let mut gi = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
         let tid = unsafe { GetWindowThreadProcessId(fg.hwnd(), None) };
         if unsafe { GetGUIThreadInfo(tid, &mut gi) }.is_err() {
             return true;
@@ -2591,7 +2930,12 @@ impl App {
     /// remember that monitor for a moment: Windows then activates some window elsewhere, and
     /// the focus must stay on the (now empty) monitor under the mouse.
     fn remove_managed(&mut self, id: u64) -> Effects {
-        let before = self.wm.windows.get(&id).map(|s| s.ws).filter(|ws| self.wm.is_ws_visible(*ws));
+        let before = self
+            .wm
+            .windows
+            .get(&id)
+            .map(|s| s.ws)
+            .filter(|ws| self.wm.is_ws_visible(*ws));
         let fx = self.wm.remove_window(id);
         if let Some(ws) = before {
             let empty = !self.wm.windows.values().any(|s| s.ws == ws && !s.minimized);
@@ -2620,7 +2964,11 @@ impl App {
         }
         if let Some(c) = fx.close {
             let w = Win::from_id(c);
-            let shown_ws = self.wm.windows.get(&c).is_some_and(|s| self.wm.is_ws_visible(s.ws) && !s.minimized);
+            let shown_ws = self
+                .wm
+                .windows
+                .get(&c)
+                .is_some_and(|s| self.wm.is_ws_visible(s.ws) && !s.minimized);
             if self.cfg.close_anim.enabled && shown_ws && w.is_visible() {
                 // Pop out through the overlay, then WM_CLOSE (sent by the animator at the end);
                 // the neighbours fill the space at the same time.
@@ -2632,7 +2980,12 @@ impl App {
                 }
                 fx.relayout = true;
                 self.closing.insert(w);
-                self.extra_moves.push(Move { win: w, from: shown, to, alpha: (255, 0) });
+                self.extra_moves.push(Move {
+                    win: w,
+                    from: shown,
+                    to,
+                    alpha: (255, 0),
+                });
                 self.anim.close_at_end.push(w);
             } else {
                 win::close_window(w);
@@ -2658,7 +3011,10 @@ impl App {
         // now-hidden window (typing would go to it, and Windows would bring it back later).
         if switched && fx.focus.is_none() && self.wm.focused.is_none() {
             let fg_hidden = win::foreground().is_some_and(|f| {
-                self.wm.windows.get(&f.id()).is_some_and(|s| !self.wm.is_ws_visible(s.ws))
+                self.wm
+                    .windows
+                    .get(&f.id())
+                    .is_some_and(|s| !self.wm.is_ws_visible(s.ws))
             });
             if fg_hidden {
                 debug!("empty workspace: focus goes to the desktop");
@@ -2710,7 +3066,9 @@ impl App {
                         .collect(),
                     title,
                     focused: self.wm.focused_monitor == i,
-                    fullscreen: ws.and_then(|w| w.fullscreen).is_some_and(|(_, mode)| mode == FullscreenMode::Full),
+                    fullscreen: ws
+                        .and_then(|w| w.fullscreen)
+                        .is_some_and(|(_, mode)| mode == FullscreenMode::Full),
                     primary: i == primary,
                     minimized: {
                         // The shown workspace's minimized windows, in a stable order.
@@ -2801,7 +3159,12 @@ impl App {
                         has_open = true;
                         if self.cfg.open_anim.enabled {
                             let from = to.scale_center(popin_scale(&self.cfg.open_anim));
-                            moves.push(Move { win: w, from, to, alpha: (0, 255) });
+                            moves.push(Move {
+                                win: w,
+                                from,
+                                to,
+                                alpha: (0, 255),
+                            });
                         } else {
                             moves.push(Move::new(w, to, to));
                         }
@@ -2981,7 +3344,11 @@ fn shell_runas(file: &str, params: &str) {
             windows::core::PCWSTR(f.as_ptr()),
             windows::core::PCWSTR(p.as_ptr()),
             None,
-            if file.eq_ignore_ascii_case("cmd.exe") { SW_HIDE } else { SW_SHOWNORMAL },
+            if file.eq_ignore_ascii_case("cmd.exe") {
+                SW_HIDE
+            } else {
+                SW_SHOWNORMAL
+            },
         )
     };
     if (r.0 as isize) <= 32 {
@@ -3000,9 +3367,14 @@ fn exec(cmd: &str) {
 fn find_test_window(i: usize) -> Option<Win> {
     let title: Vec<u16> = format!("hyprwin test {i}\0").encode_utf16().collect();
     let class: Vec<u16> = format!("{TEST_CLASS}\0").encode_utf16().collect();
-    unsafe { FindWindowW(windows::core::PCWSTR(class.as_ptr()), windows::core::PCWSTR(title.as_ptr())) }
-        .ok()
-        .map(Win::from_hwnd)
+    unsafe {
+        FindWindowW(
+            windows::core::PCWSTR(class.as_ptr()),
+            windows::core::PCWSTR(title.as_ptr()),
+        )
+    }
+    .ok()
+    .map(Win::from_hwnd)
 }
 
 /// Test driver: `dispatcher arg; sleep MS; snap FILE.bmp; quit`, plus mouse simulation.
@@ -3088,12 +3460,19 @@ fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Send + 'stati
                 "wheel" if a.len() == 2 => {
                     info!("script: {item}");
                     let d = if words.get(2) == Some(&"up") { -1 } else { 1 };
-                    send(Cmd::Input(InputEvent::Action(Action::Workspace(WsTarget::Relative(d)), Some((a[0], a[1])))));
+                    send(Cmd::Input(InputEvent::Action(
+                        Action::Workspace(WsTarget::Relative(d)),
+                        Some((a[0], a[1])),
+                    )));
                 }
                 // bindm simulation: `mousedown move|resize X Y`, `mousemove X Y`, `mouseup X Y`.
                 "mousedown" if a.len() == 2 => {
                     info!("script: {item}");
-                    let act = if words.first() == Some(&"resize") { MouseAction::Resize } else { MouseAction::Move };
+                    let act = if words.first() == Some(&"resize") {
+                        MouseAction::Resize
+                    } else {
+                        MouseAction::Move
+                    };
                     send(Cmd::Input(InputEvent::MouseDown(act, a[0], a[1])));
                 }
                 "mousemove" if a.len() == 2 => send(Cmd::Input(InputEvent::MouseMove(a[0], a[1]))),

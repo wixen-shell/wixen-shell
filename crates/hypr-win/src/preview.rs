@@ -47,7 +47,9 @@ unsafe fn fade(h: HWND, from: Option<f32>, to: f32, ms: f32) {
 /// One fade step; at the end of a fade out the window is hidden.
 unsafe fn fade_step(h: HWND) {
     let (from, to, start, ms) = FADE.with(|f| f.get());
-    let t = start.map(|s| (s.elapsed().as_secs_f32() * 1000.0 / ms.max(1.0)).min(1.0)).unwrap_or(1.0);
+    let t = start
+        .map(|s| (s.elapsed().as_secs_f32() * 1000.0 / ms.max(1.0)).min(1.0))
+        .unwrap_or(1.0);
     // Ease out.
     let e = 1.0 - (1.0 - t) * (1.0 - t);
     let a = from + (to - from) * e;
@@ -88,10 +90,30 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let _ = DeleteObject(br.into());
             let edge = CreateSolidBrush(colorref(rgb));
             for r in [
-                RECT { left: 0, top: 0, right: rc.right, bottom: BORDER },
-                RECT { left: 0, top: rc.bottom - BORDER, right: rc.right, bottom: rc.bottom },
-                RECT { left: 0, top: 0, right: BORDER, bottom: rc.bottom },
-                RECT { left: rc.right - BORDER, top: 0, right: rc.right, bottom: rc.bottom },
+                RECT {
+                    left: 0,
+                    top: 0,
+                    right: rc.right,
+                    bottom: BORDER,
+                },
+                RECT {
+                    left: 0,
+                    top: rc.bottom - BORDER,
+                    right: rc.right,
+                    bottom: rc.bottom,
+                },
+                RECT {
+                    left: 0,
+                    top: 0,
+                    right: BORDER,
+                    bottom: rc.bottom,
+                },
+                RECT {
+                    left: rc.right - BORDER,
+                    top: 0,
+                    right: rc.right,
+                    bottom: rc.bottom,
+                },
             ] {
                 FillRect(dc, &r, edge);
             }
@@ -172,7 +194,15 @@ impl DropPreview {
             // Fade in from where it is (0, or part-way through a fade out); a new slot dips first.
             let from = if appearing { None } else { Some(ALPHA as f32 * DIP) };
             fade(h, from, ALPHA as f32, FADE_IN_MS);
-            let _ = SetWindowPos(h, Some(moved.hwnd()), r.x, r.y, r.w, r.h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            let _ = SetWindowPos(
+                h,
+                Some(moved.hwnd()),
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
             if resized {
                 let _ = InvalidateRect(Some(h), None, false);
             }

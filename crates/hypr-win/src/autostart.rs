@@ -14,7 +14,7 @@ use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
@@ -154,7 +154,12 @@ pub fn spawn_unelevated(cmdline: &str, no_window: bool) -> Result<()> {
                 si.lpAttributeList = list;
                 let mut pi = PROCESS_INFORMATION::default();
                 let mut cmd = wide(cmdline);
-                let flags = EXTENDED_STARTUPINFO_PRESENT | if no_window { CREATE_NO_WINDOW } else { Default::default() };
+                let flags = EXTENDED_STARTUPINFO_PRESENT
+                    | if no_window {
+                        CREATE_NO_WINDOW
+                    } else {
+                        Default::default()
+                    };
                 CreateProcessW(
                     None,
                     Some(PWSTR(cmd.as_mut_ptr())),
@@ -192,13 +197,21 @@ pub fn launch(cmd: &str) -> Result<()> {
 }
 
 fn schtasks(args: &[&str]) -> Result<std::process::Output> {
-    Ok(Command::new("schtasks.exe").args(args).creation_flags(NO_WINDOW).output()?)
+    Ok(Command::new("schtasks.exe")
+        .args(args)
+        .creation_flags(NO_WINDOW)
+        .output()?)
 }
 
 /// schtasks writes its XML in UTF-16 when redirected, its messages in the OEM code page.
 fn decode(b: &[u8]) -> String {
     if b.len() >= 2 && (b[..2] == [0xFF, 0xFE] || b.iter().skip(1).step_by(2).take(16).all(|&c| c == 0)) {
-        let u: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let u: Vec<u16> = b
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
         String::from_utf16_lossy(&u).trim_start_matches('\u{feff}').to_string()
     } else {
         String::from_utf8_lossy(b).into_owned()
@@ -228,11 +241,18 @@ pub fn enabled() -> bool {
 }
 
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 fn xml_unescape(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
 }
 
 fn task_xml(exe: &Path, sid: &str, admin: bool) -> String {
@@ -378,8 +398,15 @@ pub fn session_starting(secs: u64) -> bool {
         if pid == 0 {
             return true;
         }
-        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
-        let (mut created, mut a, mut b, mut c) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let (mut created, mut a, mut b, mut c) = (
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+        );
         let ok = GetProcessTimes(p, &mut created, &mut a, &mut b, &mut c).is_ok();
         let _ = CloseHandle(p);
         let ft = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
@@ -408,11 +435,19 @@ pub fn instance_running() -> bool {
 /// The former autostart (`HKCU\...\Run` value), replaced by the task.
 pub fn remove_run_key() {
     use windows::core::w;
-    use windows::Win32::System::Registry::{RegCloseKey, RegDeleteValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE};
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
+    };
     unsafe {
         let mut key = HKEY::default();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"), Some(0), KEY_SET_VALUE, &mut key)
-            .is_ok()
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            Some(0),
+            KEY_SET_VALUE,
+            &mut key,
+        )
+        .is_ok()
         {
             let _ = RegDeleteValueW(key, w!("hyprwin"));
             let _ = RegCloseKey(key);
@@ -431,7 +466,11 @@ pub fn cli(arg: Option<&str>) -> Result<()> {
     }
     match task() {
         Some((admin, exe)) => {
-            println!("autostart: scheduled task '{TASK}' ({}) -> {}", if admin { "administrator" } else { "normal rights" }, exe.display())
+            println!(
+                "autostart: scheduled task '{TASK}' ({}) -> {}",
+                if admin { "administrator" } else { "normal rights" },
+                exe.display()
+            )
         }
         None => println!("autostart: off"),
     }

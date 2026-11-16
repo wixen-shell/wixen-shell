@@ -41,11 +41,23 @@ struct Move {
 pub fn run(o: Opts) -> Result<()> {
     let mons = monitor::enumerate();
     for m in &mons {
-        info!("monitor {} rect={:?} work={:?} dpi={} {}Hz primary={}", m.device, m.rect, m.work, m.dpi, m.refresh_hz, m.primary);
+        info!(
+            "monitor {} rect={:?} work={:?} dpi={} {}Hz primary={}",
+            m.device, m.rect, m.work, m.dpi, m.refresh_hz, m.primary
+        );
     }
-    let mon = mons.iter().find(|m| m.primary).or(mons.first()).cloned().context("no monitor")?;
+    let mon = mons
+        .iter()
+        .find(|m| m.primary)
+        .or(mons.first())
+        .cloned()
+        .context("no monitor")?;
 
-    let test = if o.spawn > 0 { Some(testwin::spawn(o.spawn, o.heavy, mon.work)?) } else { None };
+    let test = if o.spawn > 0 {
+        Some(testwin::spawn(o.spawn, o.heavy, mon.work)?)
+    } else {
+        None
+    };
     let wins: Vec<Win> = match &test {
         Some(t) => t.wins.clone(),
         None => enum_windows()
@@ -77,10 +89,16 @@ pub fn run(o: Opts) -> Result<()> {
         prev = Some(w.id());
     }
     let layout = tree.layout(mon.work, Gaps::default());
-    let slots: Vec<Rect> = wins.iter().map(|w| layout.iter().find(|(id, _)| *id == w.id()).unwrap().1).collect();
+    let slots: Vec<Rect> = wins
+        .iter()
+        .map(|w| layout.iter().find(|(id, _)| *id == w.id()).unwrap().1)
+        .collect();
     let mut assign: Vec<usize> = (0..wins.len()).collect();
     let target = |assign: &[usize]| -> Vec<(Win, Rect)> {
-        wins.iter().enumerate().map(|(i, w)| (*w, w.window_rect_for(slots[assign[i]]))).collect()
+        wins.iter()
+            .enumerate()
+            .map(|(i, w)| (*w, w.window_rect_for(slots[assign[i]])))
+            .collect()
     };
     set_window_rects(&target(&assign), false);
     std::thread::sleep(Duration::from_millis(400));
@@ -94,8 +112,14 @@ pub fn run(o: Opts) -> Result<()> {
         for a in assign.iter_mut() {
             *a = (*a + 1) % wins.len();
         }
-        let moves: Vec<Move> =
-            target(assign).into_iter().map(|(win, to)| Move { win, from: win.window_rect(), to }).collect();
+        let moves: Vec<Move> = target(assign)
+            .into_iter()
+            .map(|(win, to)| Move {
+                win,
+                from: win.window_rect(),
+                to,
+            })
+            .collect();
         animate(mode, overlay, &moves, &spec, snap)
     };
 
@@ -103,7 +127,11 @@ pub fn run(o: Opts) -> Result<()> {
         for mode in [Mode::Raw, Mode::Thumb] {
             let mut all = Vec::new();
             for k in 0..o.bench {
-                let snap = if mode == Mode::Thumb && k == 0 { o.snap.as_ref() } else { None };
+                let snap = if mode == Mode::Thumb && k == 0 {
+                    o.snap.as_ref()
+                } else {
+                    None
+                };
                 all.extend(rotate(&mut assign, mode, &mut overlay, snap)?);
                 std::thread::sleep(Duration::from_millis(200));
             }
@@ -153,7 +181,13 @@ fn ms_since(t: Instant) -> f64 {
 }
 
 /// Animate `moves`, returning frame intervals in ms.
-fn animate(mode: Mode, overlay: &mut ThumbOverlay, moves: &[Move], spec: &AnimSpec, snap: Option<&PathBuf>) -> Result<Vec<f64>> {
+fn animate(
+    mode: Mode,
+    overlay: &mut ThumbOverlay,
+    moves: &[Move],
+    spec: &AnimSpec,
+    snap: Option<&PathBuf>,
+) -> Result<Vec<f64>> {
     let mut iv = Vec::new();
     match mode {
         Mode::Raw => {

@@ -16,7 +16,12 @@ pub fn rect_from(r: RECT) -> Rect {
 }
 
 pub fn to_rect(r: Rect) -> RECT {
-    RECT { left: r.x, top: r.y, right: r.right(), bottom: r.bottom() }
+    RECT {
+        left: r.x,
+        top: r.y,
+        right: r.right(),
+        bottom: r.bottom(),
+    }
 }
 
 /// `HWND` wrapper that is `Send`, `Hash` and cheap to copy.
@@ -97,7 +102,10 @@ impl Win {
         WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE) } as u32)
     }
     pub fn owner(self) -> Option<Win> {
-        unsafe { GetWindow(self.hwnd(), GW_OWNER) }.ok().filter(|h| !h.is_invalid()).map(Win::from_hwnd)
+        unsafe { GetWindow(self.hwnd(), GW_OWNER) }
+            .ok()
+            .filter(|h| !h.is_invalid())
+            .map(Win::from_hwnd)
     }
 
     /// Cloaked by DWM: on another virtual desktop, suspended UWP app, etc.
@@ -138,7 +146,12 @@ impl Win {
     pub fn invisible_borders(self) -> Insets {
         let w = self.window_rect();
         let f = self.frame_rect();
-        Insets { l: f.x - w.x, t: f.y - w.y, r: w.right() - f.right(), b: w.bottom() - f.bottom() }
+        Insets {
+            l: f.x - w.x,
+            t: f.y - w.y,
+            r: w.right() - f.right(),
+            b: w.bottom() - f.bottom(),
+        }
     }
 
     /// Convert a desired visible rect to the window rect to pass to `SetWindowPos`.
@@ -288,7 +301,13 @@ pub fn focus_window(w: Win) {
         // which allows SetForegroundWindow. 0xE8 is an unassigned virtual key.
         let key = |flags| INPUT {
             r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xE8), dwFlags: flags, ..Default::default() } },
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0xE8),
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
         };
         let inputs = [key(Default::default()), key(KEYEVENTF_KEYUP)];
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
@@ -320,7 +339,12 @@ pub fn set_border_color(w: Win, c: BorderColor) {
 pub fn set_corner_preference(w: Win, pref: u32) {
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE};
     unsafe {
-        let _ = DwmSetWindowAttribute(w.hwnd(), DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as *const c_void, 4);
+        let _ = DwmSetWindowAttribute(
+            w.hwnd(),
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &pref as *const _ as *const c_void,
+            4,
+        );
     }
 }
 
@@ -329,7 +353,12 @@ pub fn set_transitions_disabled(w: Win, disabled: bool) {
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
     let v = BOOL(disabled as i32);
     unsafe {
-        let _ = DwmSetWindowAttribute(w.hwnd(), DWMWA_TRANSITIONS_FORCEDISABLED, &v as *const _ as *const c_void, 4);
+        let _ = DwmSetWindowAttribute(
+            w.hwnd(),
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            &v as *const _ as *const c_void,
+            4,
+        );
     }
 }
 
@@ -347,7 +376,15 @@ pub fn hit_test(w: Win, x: i32, y: i32) -> i64 {
     let lp = ((y as u32 & 0xFFFF) << 16 | (x as u32 & 0xFFFF)) as isize;
     let mut res = 0usize;
     let ok = unsafe {
-        SendMessageTimeoutW(w.hwnd(), WM_NCHITTEST, WPARAM(0), LPARAM(lp), SMTO_ABORTIFHUNG, 30, Some(&mut res))
+        SendMessageTimeoutW(
+            w.hwnd(),
+            WM_NCHITTEST,
+            WPARAM(0),
+            LPARAM(lp),
+            SMTO_ABORTIFHUNG,
+            30,
+            Some(&mut res),
+        )
     };
     if ok.0 == 0 {
         -999
@@ -386,14 +423,30 @@ pub fn min_frame_size(w: Win) -> Option<(i32, i32)> {
 pub fn set_topmost(w: Win, on: bool) {
     let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
     unsafe {
-        let _ = SetWindowPos(w.hwnd(), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        let _ = SetWindowPos(
+            w.hwnd(),
+            Some(after),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        );
     }
 }
 
 /// Put `w` on top of the (non-topmost) z-order without activating it.
 pub fn raise_window(w: Win) {
     unsafe {
-        let _ = SetWindowPos(w.hwnd(), Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        let _ = SetWindowPos(
+            w.hwnd(),
+            Some(HWND_TOP),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        );
     }
 }
 
@@ -451,7 +504,9 @@ pub fn set_window_rects(items: &[(Win, Rect)], async_pos: bool) {
             }
             return;
         }
-        let Ok(mut hdwp) = BeginDeferWindowPos(items.len() as i32) else { return };
+        let Ok(mut hdwp) = BeginDeferWindowPos(items.len() as i32) else {
+            return;
+        };
         for (w, r) in items {
             match DeferWindowPos(hdwp, w.hwnd(), None, r.x, r.y, r.w, r.h, flags) {
                 Ok(h) => hdwp = h,

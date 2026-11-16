@@ -58,7 +58,12 @@ fn push(c: TrayCmd) {
     QUEUE.with(|q| q.borrow_mut().push_back(c));
     unsafe {
         // Wake the main loop (it blocks in GetMessageW).
-        let _ = PostThreadMessageW(windows::Win32::System::Threading::GetCurrentThreadId(), WM_APP, WPARAM(0), LPARAM(0));
+        let _ = PostThreadMessageW(
+            windows::Win32::System::Threading::GetCurrentThreadId(),
+            WM_APP,
+            WPARAM(0),
+            LPARAM(0),
+        );
     }
 }
 
@@ -76,16 +81,40 @@ unsafe fn show_menu(h: HWND) {
     item(ID_CONFIG, "Ouvrir la configuration", MF_ENABLED);
     item(ID_LOG, "Ouvrir le journal", MF_ENABLED);
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-    item(ID_CLASSIC, "Windows classique (hyprwin en pause)", if CLASSIC.load(Ordering::Relaxed) { MF_CHECKED } else { MF_UNCHECKED });
-    let label = if crate::autostart::is_elevated() { "Démarrer avec Windows (administrateur)" } else { "Démarrer avec Windows" };
-    item(ID_AUTOSTART, label, if autostart_enabled() { MF_CHECKED } else { MF_UNCHECKED });
+    item(
+        ID_CLASSIC,
+        "Windows classique (hyprwin en pause)",
+        if CLASSIC.load(Ordering::Relaxed) {
+            MF_CHECKED
+        } else {
+            MF_UNCHECKED
+        },
+    );
+    let label = if crate::autostart::is_elevated() {
+        "Démarrer avec Windows (administrateur)"
+    } else {
+        "Démarrer avec Windows"
+    };
+    item(
+        ID_AUTOSTART,
+        label,
+        if autostart_enabled() { MF_CHECKED } else { MF_UNCHECKED },
+    );
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
     item(ID_QUIT, "Quitter hyprwin", MF_ENABLED);
     let mut pt = POINT::default();
     let _ = GetCursorPos(&mut pt);
     // Required so the menu closes when clicking elsewhere.
     let _ = SetForegroundWindow(h);
-    let cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, Some(0), h, None);
+    let cmd = TrackPopupMenu(
+        menu,
+        TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+        pt.x,
+        pt.y,
+        Some(0),
+        h,
+        None,
+    );
     let _ = PostMessageW(Some(h), WM_NULL, WPARAM(0), LPARAM(0));
     let _ = DestroyMenu(menu);
     match cmd.0 as usize {
@@ -141,7 +170,11 @@ fn make_icon() -> Option<HICON> {
         let color = CreateDIBSection(None, &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
         let px = std::slice::from_raw_parts_mut(bits as *mut u32, (S * S) as usize);
         // (x0, y0, x1, y1, ARGB)
-        let tiles = [(2, 3, 14, 29, 0xFF33_CCFFu32), (17, 3, 29, 14, 0xFF8A_5CF6), (17, 17, 29, 29, 0xFF2A_9FD6)];
+        let tiles = [
+            (2, 3, 14, 29, 0xFF33_CCFFu32),
+            (17, 3, 29, 14, 0xFF8A_5CF6),
+            (17, 17, 29, 29, 0xFF2A_9FD6),
+        ];
         for y in 0..S {
             for x in 0..S {
                 px[(y * S + x) as usize] = tiles
@@ -152,7 +185,13 @@ fn make_icon() -> Option<HICON> {
             }
         }
         let mask = CreateBitmap(S, S, 1, 1, None);
-        let ii = ICONINFO { fIcon: BOOL(1), xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color };
+        let ii = ICONINFO {
+            fIcon: BOOL(1),
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: mask,
+            hbmColor: color,
+        };
         let icon = CreateIconIndirect(&ii).ok();
         let _ = DeleteObject(color.into());
         let _ = DeleteObject(mask.into());
@@ -193,7 +232,12 @@ impl Tray {
             )
             .ok()?;
             // Elevated, Windows (UIPI) drops messages from Explorer unless they are allowed.
-            for m in [WM_TRAY, TASKBAR_CREATED.load(Ordering::Relaxed), WM_COMMAND, WM_CONTEXTMENU] {
+            for m in [
+                WM_TRAY,
+                TASKBAR_CREATED.load(Ordering::Relaxed),
+                WM_COMMAND,
+                WM_CONTEXTMENU,
+            ] {
                 let _ = ChangeWindowMessageFilterEx(hwnd, m, MSGFLT_ALLOW, None);
             }
             let mut nid = NOTIFYICONDATAW {
@@ -261,8 +305,15 @@ fn has_association(path: &Path) -> bool {
     let mut buf = [0u16; 520];
     let mut len = buf.len() as u32;
     unsafe {
-        AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, PCWSTR(ext.as_ptr()), w!("open"), Some(PWSTR(buf.as_mut_ptr())), &mut len)
-            .is_ok()
+        AssocQueryStringW(
+            ASSOCF_NONE,
+            ASSOCSTR_EXECUTABLE,
+            PCWSTR(ext.as_ptr()),
+            w!("open"),
+            Some(PWSTR(buf.as_mut_ptr())),
+            &mut len,
+        )
+        .is_ok()
     }
 }
 

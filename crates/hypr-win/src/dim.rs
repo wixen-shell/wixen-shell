@@ -84,7 +84,9 @@ impl Dimmer {
                 }
                 entry.1 = *r;
                 // Right above the target: "insert after" the window currently above it.
-                let above = GetWindow(w.hwnd(), GW_HWNDPREV).ok().filter(|p| *p != h && !p.is_invalid());
+                let above = GetWindow(w.hwnd(), GW_HWNDPREV)
+                    .ok()
+                    .filter(|p| *p != h && !p.is_invalid());
                 let after = above.unwrap_or(HWND_TOP);
                 let _ = SetWindowPos(h, Some(after), r.x, r.y, r.w, r.h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             }
@@ -93,7 +95,11 @@ impl Dimmer {
 
     /// target window -> veil window, for the overlay to draw the veils during animations.
     pub fn veils(&self) -> HashMap<Win, Win> {
-        self.veils.iter().filter(|(_, v)| !v.0.is_invalid()).map(|(w, v)| (*w, Win::from_hwnd(v.0))).collect()
+        self.veils
+            .iter()
+            .filter(|(_, v)| !v.0.is_invalid())
+            .map(|(w, v)| (*w, Win::from_hwnd(v.0)))
+            .collect()
     }
 
     pub fn clear(&mut self) {

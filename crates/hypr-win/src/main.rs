@@ -54,8 +54,12 @@ const USAGE: &str = "usage:
 fn attach_parent_console() {
     use windows::core::w;
     use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
-    use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
-    use windows::Win32::System::Console::{AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE};
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    use windows::Win32::System::Console::{
+        AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
+    };
     unsafe {
         let redirected = GetStdHandle(STD_ERROR_HANDLE).is_ok_and(|h| !h.is_invalid() && !h.0.is_null());
         if redirected || AttachConsole(ATTACH_PARENT_PROCESS).is_err() {
@@ -80,22 +84,29 @@ fn attach_parent_console() {
 /// (debug, recreated at each start) to diagnose issues after the fact.
 fn init_logging() {
     use tracing_subscriber::prelude::*;
-    let console = tracing_subscriber::fmt::layer().with_target(false).with_filter(
-        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-    );
+    let console = tracing_subscriber::fmt::layer()
+        .with_target(false)
+        .with_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()));
     // Test runs must not overwrite the log of the real session.
-    let name = if std::env::args().any(|a| a == "--test" || a == "proto") { "hyprwin-test.log" } else { "hyprwin.log" };
+    let name = if std::env::args().any(|a| a == "--test" || a == "proto") {
+        "hyprwin-test.log"
+    } else {
+        "hyprwin.log"
+    };
     let path = conf::default_path().with_file_name(name);
     let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
     // A second hyprwin (which will stop) must not wipe the log of the one running.
     let duplicate = name == "hyprwin.log" && autostart::instance_running();
-    let file = (!duplicate).then(|| std::fs::File::create(&path).ok()).flatten().map(|f| {
-        tracing_subscriber::fmt::layer()
-            .with_target(false)
-            .with_ansi(false)
-            .with_writer(std::sync::Mutex::new(f))
-            .with_filter(tracing_subscriber::filter::LevelFilter::DEBUG)
-    });
+    let file = (!duplicate)
+        .then(|| std::fs::File::create(&path).ok())
+        .flatten()
+        .map(|f| {
+            tracing_subscriber::fmt::layer()
+                .with_target(false)
+                .with_ansi(false)
+                .with_writer(std::sync::Mutex::new(f))
+                .with_filter(tracing_subscriber::filter::LevelFilter::DEBUG)
+        });
     tracing_subscriber::registry().with(console).with(file).init();
 }
 
@@ -140,12 +151,24 @@ fn main() -> Result<()> {
                     codes.insert(win::hit_test(w, x, y));
                 }
             }
-            println!("{:>4} HTCLOSE hits  codes={:?}  {} | {}", hits, codes, w.exe(), w.title().chars().take(50).collect::<String>());
+            println!(
+                "{:>4} HTCLOSE hits  codes={:?}  {} | {}",
+                hits,
+                codes,
+                w.exe(),
+                w.title().chars().take(50).collect::<String>()
+            );
         }
         return Ok(());
     }
     if args.first().map(String::as_str) == Some("proto") {
-        let mut o = proto::Opts { spawn: 0, heavy: false, bench: 0, snap: None, speed: 4.0 };
+        let mut o = proto::Opts {
+            spawn: 0,
+            heavy: false,
+            bench: 0,
+            snap: None,
+            speed: 4.0,
+        };
         let mut it = args[1..].iter();
         while let Some(a) = it.next() {
             match a.as_str() {
@@ -160,7 +183,15 @@ fn main() -> Result<()> {
         return proto::run(o);
     }
 
-    let mut o = app::Opts { test: 0, heavy: false, keys: true, script: None, speed: None, config: None, from_task: false };
+    let mut o = app::Opts {
+        test: 0,
+        heavy: false,
+        keys: true,
+        script: None,
+        speed: None,
+        config: None,
+        from_task: false,
+    };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {

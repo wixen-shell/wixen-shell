@@ -7,7 +7,9 @@ use hypr_core::config::{self, Parsed, DEFAULT_CONFIG};
 
 /// `%APPDATA%\hyprwin\hyprwin.conf`
 pub fn default_path() -> PathBuf {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
     base.join("hyprwin").join("hyprwin.conf")
 }
 
@@ -55,7 +57,12 @@ pub fn load(path: Option<&Path>) -> Loaded {
             }
         }
     };
-    let stamps = parsed.files.iter().filter(|f| f.exists()).map(|f| (f.clone(), mtime(f))).collect();
+    let stamps = parsed
+        .files
+        .iter()
+        .filter(|f| f.exists())
+        .map(|f| (f.clone(), mtime(f)))
+        .collect();
     Loaded { parsed, stamps }
 }
 

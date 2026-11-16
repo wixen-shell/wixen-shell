@@ -27,10 +27,9 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, ID2D1SolidColorBrush,
-    D2D1_BITMAP_PROPERTIES,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES,
-    D2D1_PRESENT_OPTIONS_IMMEDIATELY, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
-    D2D1_ROUNDED_RECT,
+    D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_IMMEDIATELY, D2D1_RENDER_TARGET_PROPERTIES,
+    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED,
@@ -44,9 +43,7 @@ use windows::Win32::Graphics::Dwm::{
     DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
-use windows::Win32::Graphics::Gdi::{
-    BeginPaint, EndPaint, UpdateWindow, PAINTSTRUCT,
-};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, UpdateWindow, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, VK_SHIFT};
@@ -87,11 +84,18 @@ pub struct Style {
 #[derive(Debug)]
 pub enum Event {
     /// Show the `index`-th (1-based) workspace of `monitor`; past the end: a new one.
-    Workspace { monitor: usize, index: usize },
+    Workspace {
+        monitor: usize,
+        index: usize,
+    },
     /// Focus this window (showing its workspace).
     Focus(u64),
     /// `win` dropped on workspace `ws` of `monitor` (None: a new workspace).
-    Send { win: u64, ws: Option<i32>, monitor: usize },
+    Send {
+        win: u64,
+        ws: Option<i32>,
+        monitor: usize,
+    },
     Close(u64),
     /// Left without choosing (Escape, the bind again, a click on the background).
     Dismissed,
@@ -128,11 +132,19 @@ struct Anim {
 impl Anim {
     /// (rect, opacity, eased progress, finished) at `t`.
     fn at(&self, spec: &AnimSpec, t: Instant) -> (Rect, f32, f64, bool) {
-        let quick = AnimSpec { duration_ms: spec.duration_ms.min(QUICK_MS), ..*spec };
+        let quick = AnimSpec {
+            duration_ms: spec.duration_ms.min(QUICK_MS),
+            ..*spec
+        };
         let spec = if self.quick { &quick } else { spec };
         let (e, done) = spec.progress(t.saturating_duration_since(self.start).as_secs_f64() * 1000.0);
         let ea = e.clamp(0.0, 1.0) as f32;
-        (Rect::lerp(&self.from, &self.to, e), self.af + (self.at - self.af) * ea, e, done)
+        (
+            Rect::lerp(&self.from, &self.to, e),
+            self.af + (self.at - self.af) * ea,
+            e,
+            done,
+        )
     }
 }
 
@@ -264,7 +276,12 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
 fn emit(e: Event) {
     OUT.with(|o| o.borrow_mut().push_back(e));
     unsafe {
-        let _ = PostThreadMessageW(windows::Win32::System::Threading::GetCurrentThreadId(), WM_APP, WPARAM(0), LPARAM(0));
+        let _ = PostThreadMessageW(
+            windows::Win32::System::Threading::GetCurrentThreadId(),
+            WM_APP,
+            WPARAM(0),
+            LPARAM(0),
+        );
     }
 }
 
@@ -310,7 +327,15 @@ pub fn focus_on_close(w: Win) {
 pub fn raise() {
     if let Some(h) = with(|st| st.shown.then_some(st.hwnd)).flatten() {
         unsafe {
-            let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            let _ = SetWindowPos(
+                h,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
         }
     }
 }
@@ -342,11 +367,19 @@ pub fn update(model: Model) {
             return;
         }
         st.model = model;
-        if st.hover.is_some_and(|h| !st.model.workspaces.iter().any(|w| w.windows.iter().any(|x| x.0 == h))) {
+        if st
+            .hover
+            .is_some_and(|h| !st.model.workspaces.iter().any(|w| w.windows.iter().any(|x| x.0 == h)))
+        {
             st.hover = None;
         }
         if let Some(d) = &st.drag {
-            if !st.model.workspaces.iter().any(|w| w.windows.iter().any(|x| x.0 == d.win)) {
+            if !st
+                .model
+                .workspaces
+                .iter()
+                .any(|w| w.windows.iter().any(|x| x.0 == d.win))
+            {
                 st.drag = None;
                 unsafe {
                     let _ = ReleaseCapture();
@@ -392,7 +425,15 @@ pub fn open(model: Model, style: Style) {
                 style_window(st.hwnd, st.style.blur);
             }
             // Placed (hidden) first: the thumbnails are laid out in its client area.
-            let _ = SetWindowPos(st.hwnd, Some(HWND_TOPMOST), full.x, full.y, full.w, full.h, SWP_NOACTIVATE | SWP_HIDEWINDOW);
+            let _ = SetWindowPos(
+                st.hwnd,
+                Some(HWND_TOPMOST),
+                full.x,
+                full.y,
+                full.w,
+                full.h,
+                SWP_NOACTIVATE | SWP_HIDEWINDOW,
+            );
         }
         let now = Instant::now();
         retarget(st, now, true, false);
@@ -403,7 +444,15 @@ pub fn open(model: Model, style: Style) {
     let Some(h) = shown else { return };
     let t_prep = t0.elapsed();
     unsafe {
-        let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        let _ = SetWindowPos(
+            h,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
         // Painted now, not at the next turn of the loop: no frame without the miniatures' backdrop.
         let _ = UpdateWindow(h);
         crate::win::focus_window(Win::from_hwnd(h));
@@ -435,7 +484,15 @@ pub fn prewarm(model: Model, style: Style) {
         st.size = (model.area.w, model.area.h);
         unsafe {
             style_window(st.hwnd, st.style.blur);
-            let _ = SetWindowPos(st.hwnd, None, model.area.x, model.area.y, model.area.w, model.area.h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_HIDEWINDOW);
+            let _ = SetWindowPos(
+                st.hwnd,
+                None,
+                model.area.x,
+                model.area.y,
+                model.area.w,
+                model.area.h,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_HIDEWINDOW,
+            );
         }
         refresh_desk(st);
         if let Some(t) = ensure_target(st) {
@@ -457,7 +514,11 @@ fn init(model: &Model, style: &Style) {
                 hwnd: h,
                 shown: false,
                 model: model.clone(),
-                style: Style { bar: style.bar.clone(), blur: style.blur, spec: style.spec },
+                style: Style {
+                    bar: style.bar.clone(),
+                    blur: style.blur,
+                    spec: style.spec,
+                },
                 cards: Vec::new(),
                 cols: 1,
                 card_anim: HashMap::new(),
@@ -489,7 +550,10 @@ fn init(model: &Model, style: &Style) {
 fn refresh_desk(st: &mut State) {
     let progman = unsafe { FindWindowW(w!("Progman"), None) }.ok();
     let rect = progman.map(|p| Win::from_hwnd(p).window_rect()).unwrap_or_default();
-    let fresh = st.desk.as_ref().is_some_and(|d| d.rect == rect && d.at.elapsed() < DESK_MAX_AGE);
+    let fresh = st
+        .desk
+        .as_ref()
+        .is_some_and(|d| d.rect == rect && d.at.elapsed() < DESK_MAX_AGE);
     if fresh && !st.desk_stale {
         return;
     }
@@ -498,7 +562,11 @@ fn refresh_desk(st: &mut State) {
     st.desk = progman.and_then(|p| capture_desk(p, rect));
     tracing::debug!(
         "overview: desktop {} in {:.1} ms",
-        if st.desk.is_some() { "captured" } else { "not captured (wallpaper thumbnail instead)" },
+        if st.desk.is_some() {
+            "captured"
+        } else {
+            "not captured (wallpaper thumbnail instead)"
+        },
         t0.elapsed().as_secs_f32() * 1000.0
     );
 }
@@ -507,8 +575,18 @@ fn refresh_desk(st: &mut State) {
 fn capture_desk(progman: HWND, rect: Rect) -> Option<Desk> {
     let px = print_window(progman, rect.w, rect.h)?;
     // All black: nothing was drawn.
-    let drawn = px.chunks_exact(4).step_by(997).any(|p| p[0] | p[1] | p[2] != 0);
-    drawn.then(|| Desk { rect, pixels: Some(px), bitmap: None, at: Instant::now() })
+    let drawn = px
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .step_by(997)
+        .any(|p| p[0] | p[1] | p[2] != 0);
+    drawn.then(|| Desk {
+        rect,
+        pixels: Some(px),
+        bitmap: None,
+        at: Instant::now(),
+    })
 }
 
 /// The captured desktop as a bitmap of this render target (made once, the pixels then go).
@@ -517,12 +595,19 @@ fn desk_bitmap(st: &mut State, rt: &ID2D1RenderTarget) -> Option<ID2D1Bitmap> {
     if d.bitmap.is_none() {
         let px = d.pixels.take()?;
         let props = D2D1_BITMAP_PROPERTIES {
-            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_IGNORE,
+            },
             dpiX: 96.0,
             dpiY: 96.0,
         };
-        let size = D2D_SIZE_U { width: d.rect.w as u32, height: d.rect.h as u32 };
-        d.bitmap = unsafe { rt.CreateBitmap(size, Some(px.as_ptr() as *const c_void), d.rect.w as u32 * 4, &props) }.ok();
+        let size = D2D_SIZE_U {
+            width: d.rect.w as u32,
+            height: d.rect.h as u32,
+        };
+        d.bitmap =
+            unsafe { rt.CreateBitmap(size, Some(px.as_ptr() as *const c_void), d.rect.w as u32 * 4, &props) }.ok();
         if d.bitmap.is_none() {
             st.desk = None;
             return None;
@@ -611,7 +696,12 @@ fn grid(full: Rect, n: usize, s: f32) -> (Vec<Rect>, usize) {
             let row_w = in_row as f32 * cw + (in_row - 1) as f32 * gap;
             let x = (fw - row_w) / 2.0 + c as f32 * (cw + gap);
             let y = y0 + r as f32 * (ch + label + gap);
-            Rect::new(full.x + x.round() as i32, full.y + y.round() as i32, cw.round() as i32, ch.round() as i32)
+            Rect::new(
+                full.x + x.round() as i32,
+                full.y + y.round() as i32,
+                cw.round() as i32,
+                ch.round() as i32,
+            )
         })
         .collect();
     (rects, cols)
@@ -693,13 +783,37 @@ fn retarget(st: &mut State, now: Instant, opening: bool, quick: bool) {
             Some(an) if an.to == *r && an.at == *a => {}
             Some(an) => {
                 let (cur, ca, _, _) = an.at(&spec, t);
-                st.card_anim.insert(*k, Anim { from: cur, to: *r, af: ca, at: *a, start: now, quick: false });
+                st.card_anim.insert(
+                    *k,
+                    Anim {
+                        from: cur,
+                        to: *r,
+                        af: ca,
+                        at: *a,
+                        start: now,
+                        quick: false,
+                    },
+                );
             }
             None => {
                 let an = if opening && *k == active {
-                    Anim { from: full, to: *r, af: 1.0, at: *a, start: now, quick: false }
+                    Anim {
+                        from: full,
+                        to: *r,
+                        af: 1.0,
+                        at: *a,
+                        start: now,
+                        quick: false,
+                    }
                 } else {
-                    Anim { from: *r, to: *r, af: 0.0, at: *a, start: now, quick: false }
+                    Anim {
+                        from: *r,
+                        to: *r,
+                        af: 0.0,
+                        at: *a,
+                        start: now,
+                        quick: false,
+                    }
                 };
                 st.card_anim.insert(*k, an);
             }
@@ -723,15 +837,45 @@ fn retarget(st: &mut State, now: Instant, opening: bool, quick: bool) {
                         (cur, ca)
                     }
                 };
-                st.win_anim.insert(*k, Anim { from: cur, to: *r, af: ca, at: *a, start: now, quick });
+                st.win_anim.insert(
+                    *k,
+                    Anim {
+                        from: cur,
+                        to: *r,
+                        af: ca,
+                        at: *a,
+                        start: now,
+                        quick,
+                    },
+                );
             }
             None => {
                 let an = if opening && *card == active {
                     // Exactly where the real window is.
-                    let real = st.model.workspaces.iter().flat_map(|w| w.windows.iter()).find(|x| x.0 == *k).map(|x| x.1);
-                    Anim { from: real.unwrap_or(*r), to: *r, af: 1.0, at: *a, start: now, quick: false }
+                    let real = st
+                        .model
+                        .workspaces
+                        .iter()
+                        .flat_map(|w| w.windows.iter())
+                        .find(|x| x.0 == *k)
+                        .map(|x| x.1);
+                    Anim {
+                        from: real.unwrap_or(*r),
+                        to: *r,
+                        af: 1.0,
+                        at: *a,
+                        start: now,
+                        quick: false,
+                    }
                 } else {
-                    Anim { from: *r, to: *r, af: 0.0, at: *a, start: now, quick: false }
+                    Anim {
+                        from: *r,
+                        to: *r,
+                        af: 0.0,
+                        at: *a,
+                        start: now,
+                        quick: false,
+                    }
                 };
                 st.win_anim.insert(*k, an);
             }
@@ -757,7 +901,13 @@ fn wanted_keys(st: &State) -> Vec<Key> {
         Phase::Open => active_ws(st),
     };
     let dragged = st.drag.as_ref().map(|d| d.win);
-    let above: Vec<u64> = st.flying.iter().copied().filter(|w| Some(*w) != dragged).chain(dragged).collect();
+    let above: Vec<u64> = st
+        .flying
+        .iter()
+        .copied()
+        .filter(|w| Some(*w) != dragged)
+        .chain(dragged)
+        .collect();
     let lifted = lifted(st);
     let mut order: Vec<i32> = st.cards.iter().map(|c| c.ws).filter(|c| *c != top).collect();
     if st.cards.iter().any(|c| c.ws == top) {
@@ -769,7 +919,9 @@ fn wanted_keys(st: &State) -> Vec<Key> {
         if st.desk.is_none() {
             keys.push(Key::Wall(c));
         }
-        let Some(ws) = st.model.workspaces.iter().find(|w| w.id == c) else { continue };
+        let Some(ws) = st.model.workspaces.iter().find(|w| w.id == c) else {
+            continue;
+        };
         for (w, _) in &ws.windows {
             if !above.contains(w) && lifted != Some(*w) {
                 keys.push(Key::Win(*w));
@@ -802,8 +954,17 @@ fn sync_thumbs(st: &mut State) {
             Key::Wall(_) => (progman, wall_src),
             Key::Win(w) => (Some(Win::from_id(w).hwnd()), None),
         };
-        let id = src.and_then(|s| unsafe { DwmRegisterThumbnail(st.hwnd, s) }.ok()).unwrap_or(0);
-        st.thumbs.push(Thumb { key, id, src: rect, last: Rect::default(), last_src: None, alpha: 0 });
+        let id = src
+            .and_then(|s| unsafe { DwmRegisterThumbnail(st.hwnd, s) }.ok())
+            .unwrap_or(0);
+        st.thumbs.push(Thumb {
+            key,
+            id,
+            src: rect,
+            last: Rect::default(),
+            last_src: None,
+            alpha: 0,
+        });
     }
     // Give the new ones their place before the old ones disappear.
     place_thumbs(st, present_time());
@@ -853,7 +1014,9 @@ fn place_thumbs(st: &mut State, t: Instant) {
         let (r, a, src) = match th.key {
             Key::Wall(ws) => match card(ws) {
                 // The new-workspace card has no wallpaper until it is chosen.
-                Some((_, r, a, e, _)) if ws == NEW => (r, if closing_new { a * e.clamp(0.0, 1.0) as f32 } else { 0.0 }, th.src),
+                Some((_, r, a, e, _)) if ws == NEW => {
+                    (r, if closing_new { a * e.clamp(0.0, 1.0) as f32 } else { 0.0 }, th.src)
+                }
                 Some((_, r, a, _, _)) => (r, a, th.src),
                 None => (Rect::default(), 0.0, th.src),
             },
@@ -899,7 +1062,12 @@ fn render(st: &mut State) {
     place_thumbs(st, t);
     let spec = st.style.spec;
     let cards_done = st.card_anim.values().all(|a| a.at(&spec, t).3);
-    let wins_done: HashSet<u64> = st.win_anim.iter().filter(|(_, a)| a.at(&spec, t).3).map(|(w, _)| *w).collect();
+    let wins_done: HashSet<u64> = st
+        .win_anim
+        .iter()
+        .filter(|(_, a)| a.at(&spec, t).3)
+        .map(|(w, _)| *w)
+        .collect();
     let all_done = cards_done && wins_done.len() == st.win_anim.len();
     // Landed: back in their card's place in the z-order.
     let before = st.flying.len();
@@ -966,7 +1134,10 @@ fn choose(st: &mut State, i: usize) {
     if c.ws == active_ws(st) {
         emit(Event::Dismissed);
     } else {
-        emit(Event::Workspace { monitor: st.model.monitor, index: i + 1 });
+        emit(Event::Workspace {
+            monitor: st.model.monitor,
+            index: i + 1,
+        });
     }
     close(st, c.ws);
 }
@@ -977,13 +1148,19 @@ fn card_at(st: &State, x: i32, y: i32) -> Option<usize> {
     let s = scale(st);
     // The label below a card belongs to it too.
     let below = (34.0 * s) as i32;
-    st.cards.iter().position(|c| Rect::new(c.rect.x, c.rect.y, c.rect.w, c.rect.h + below).contains(x, y))
+    st.cards
+        .iter()
+        .position(|c| Rect::new(c.rect.x, c.rect.y, c.rect.w, c.rect.h + below).contains(x, y))
 }
 
 fn window_at(st: &State, x: i32, y: i32) -> Option<u64> {
     let c = st.cards.get(card_at(st, x, y)?)?;
     let ws = st.model.workspaces.iter().find(|w| w.id == c.ws)?;
-    ws.windows.iter().rev().find(|(_, r)| map(*r, c.rect, st.model.area).contains(x, y)).map(|(w, _)| *w)
+    ws.windows
+        .iter()
+        .rev()
+        .find(|(_, r)| map(*r, c.rect, st.model.area).contains(x, y))
+        .map(|(w, _)| *w)
 }
 
 fn on_mouse_move(st: &mut State, x: i32, y: i32) {
@@ -996,7 +1173,11 @@ fn on_mouse_move(st: &mut State, x: i32, y: i32) {
             let thr = (6.0 * s) as i32;
             if let (Some(w), true) = (p.win, (x - p.at.0).abs() > thr || (y - p.at.1).abs() > thr) {
                 if let Some((r, _)) = shown_window(st, w, Instant::now()) {
-                    st.drag = Some(Drag { win: w, grab: (p.at.0 - r.x, p.at.1 - r.y), rect: r });
+                    st.drag = Some(Drag {
+                        win: w,
+                        grab: (p.at.0 - r.x, p.at.1 - r.y),
+                        rect: r,
+                    });
                     st.hover = None;
                     unsafe {
                         SetCapture(st.hwnd);
@@ -1043,10 +1224,21 @@ fn on_left_up(st: &mut State, x: i32, y: i32) {
         let target = card_at(st, x, y).and_then(|i| st.cards.get(i).copied());
         // Flies from where it was dropped: to its new card once the app moved it, else back.
         if let Some(a) = st.win_anim.get_mut(&d.win) {
-            *a = Anim { from: d.rect, to: a.to, af: 1.0, at: a.at, start: Instant::now(), quick: false };
+            *a = Anim {
+                from: d.rect,
+                to: a.to,
+                af: 1.0,
+                at: a.at,
+                start: Instant::now(),
+                quick: false,
+            };
         }
         if let Some(c) = target.filter(|c| Some(c.ws) != from) {
-            emit(Event::Send { win: d.win, ws: (c.ws != NEW).then_some(c.ws), monitor: st.model.monitor });
+            emit(Event::Send {
+                win: d.win,
+                ws: (c.ws != NEW).then_some(c.ws),
+                monitor: st.model.monitor,
+            });
         }
         st.hover = None;
         retarget(st, Instant::now(), false, false);
@@ -1185,7 +1377,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let (x, y) = screen(lp);
             with(|st| {
                 if st.phase == Phase::Open {
-                    st.press = Some(Press { at: (x, y), win: window_at(st, x, y), card: card_at(st, x, y) });
+                    st.press = Some(Press {
+                        at: (x, y),
+                        win: window_at(st, x, y),
+                        card: card_at(st, x, y),
+                    });
                 }
             });
             LRESULT(0)
@@ -1211,7 +1407,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             with(|st| {
                 if let Some(d) = st.drag.take() {
                     if let Some(a) = st.win_anim.get_mut(&d.win) {
-                        *a = Anim { from: d.rect, to: a.to, af: 1.0, at: a.at, start: Instant::now(), quick: false };
+                        *a = Anim {
+                            from: d.rect,
+                            to: a.to,
+                            af: 1.0,
+                            at: a.at,
+                            start: Instant::now(),
+                            quick: false,
+                        };
                     }
                     retarget(st, Instant::now(), false, false);
                     render(st);
@@ -1293,7 +1496,12 @@ fn create_window() -> Option<HWND> {
 }
 
 unsafe fn dwm_set<T>(h: HWND, attr: i32, v: &T) {
-    let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(attr), v as *const T as *const c_void, std::mem::size_of::<T>() as u32);
+    let _ = DwmSetWindowAttribute(
+        h,
+        DWMWINDOWATTRIBUTE(attr),
+        v as *const T as *const c_void,
+        std::mem::size_of::<T>() as u32,
+    );
 }
 
 /// Dark, square, borderless; acrylic behind (or a plain backdrop).
@@ -1307,7 +1515,16 @@ unsafe fn style_window(h: HWND, blur: bool) {
     dwm_set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &1u32);
     dwm_set(h, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE);
     dwm_set(h, DWMWA_SYSTEMBACKDROP_TYPE, &(if blur { 3u32 } else { 1u32 }));
-    let m = if blur { MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 } } else { MARGINS::default() };
+    let m = if blur {
+        MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        }
+    } else {
+        MARGINS::default()
+    };
     let _ = DwmExtendFrameIntoClientArea(h, &m);
 }
 
@@ -1333,12 +1550,24 @@ fn make_gfx(font: &str, scale: f32) -> Option<Gfx> {
         let fmt = |family: &str, weight: DWRITE_FONT_WEIGHT, size: f32| -> Option<IDWriteTextFormat> {
             let fam = wide(family);
             let f = dw
-                .CreateTextFormat(PCWSTR(fam.as_ptr()), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size * scale, w!(""))
+                .CreateTextFormat(
+                    PCWSTR(fam.as_ptr()),
+                    None,
+                    weight,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size * scale,
+                    w!(""),
+                )
                 .ok()?;
             let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
             let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
             if let Ok(sign) = dw.CreateEllipsisTrimmingSign(&f) {
-                let t = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 };
+                let t = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    delimiter: 0,
+                    delimiterCount: 0,
+                };
                 let _ = f.SetTrimming(&t, &sign);
             }
             Some(f)
@@ -1357,21 +1586,35 @@ fn make_gfx(font: &str, scale: f32) -> Option<Gfx> {
 
 fn ensure_target(st: &mut State) -> Option<ID2D1HwndRenderTarget> {
     let scale = scale(st);
-    if st.gfx.as_ref().is_none_or(|g| g.scale != scale || g.font != st.style.bar.font) {
+    if st
+        .gfx
+        .as_ref()
+        .is_none_or(|g| g.scale != scale || g.font != st.style.bar.font)
+    {
         st.gfx = make_gfx(&st.style.bar.font, scale);
         st.target = None;
     }
     let g = st.gfx.as_ref()?;
-    let size = D2D_SIZE_U { width: st.size.0.max(1) as u32, height: st.size.1.max(1) as u32 };
+    let size = D2D_SIZE_U {
+        width: st.size.0.max(1) as u32,
+        height: st.size.1.max(1) as u32,
+    };
     if st.target.is_none() {
         let props = D2D1_RENDER_TARGET_PROPERTIES {
             r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
-            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
             dpiX: 96.0,
             dpiY: 96.0,
             ..Default::default()
         };
-        let hprops = D2D1_HWND_RENDER_TARGET_PROPERTIES { hwnd: st.hwnd, pixelSize: size, presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY };
+        let hprops = D2D1_HWND_RENDER_TARGET_PROPERTIES {
+            hwnd: st.hwnd,
+            pixelSize: size,
+            presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
+        };
         st.target = unsafe { g.d2d.CreateHwndRenderTarget(&props, &hprops).ok() };
         // The desktop bitmap belonged to the old target: captured again.
         if st.desk.as_ref().is_some_and(|d| d.pixels.is_none()) {
@@ -1402,7 +1645,16 @@ impl Painter<'_> {
             return;
         }
         if let Some(b) = self.brush(rgb, a) {
-            unsafe { self.rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: radius, radiusY: radius }, &b) };
+            unsafe {
+                self.rt.FillRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: r,
+                        radiusX: radius,
+                        radiusY: radius,
+                    },
+                    &b,
+                )
+            };
         }
     }
 
@@ -1411,7 +1663,18 @@ impl Painter<'_> {
             return;
         }
         if let Some(b) = self.brush(rgb, a) {
-            unsafe { self.rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: radius, radiusY: radius }, &b, width, None) };
+            unsafe {
+                self.rt.DrawRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: r,
+                        radiusX: radius,
+                        radiusY: radius,
+                    },
+                    &b,
+                    width,
+                    None,
+                )
+            };
         }
     }
 
@@ -1430,7 +1693,17 @@ impl Painter<'_> {
             return;
         }
         if let Some(b) = self.brush(rgb, a) {
-            unsafe { self.rt.DrawTextLayout(Vector2 { X: x.round(), Y: y.round() }, l, &b, D2D1_DRAW_TEXT_OPTIONS_CLIP) };
+            unsafe {
+                self.rt.DrawTextLayout(
+                    Vector2 {
+                        X: x.round(),
+                        Y: y.round(),
+                    },
+                    l,
+                    &b,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                )
+            };
         }
     }
 }
@@ -1445,7 +1718,12 @@ fn rf(r: Rect, full: Rect) -> D2D_RECT_F {
 }
 
 fn grow(r: D2D_RECT_F, by: f32) -> D2D_RECT_F {
-    D2D_RECT_F { left: r.left - by, top: r.top - by, right: r.right + by, bottom: r.bottom + by }
+    D2D_RECT_F {
+        left: r.left - by,
+        top: r.top - by,
+        right: r.right + by,
+        bottom: r.bottom + by,
+    }
 }
 
 fn paint(st: &mut State, t: Instant) {
@@ -1475,13 +1753,32 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
         Phase::Closing(c) => c,
         Phase::Open => active_ws(st),
     };
-    let e = cards.iter().find(|x| x.0.ws == top).map(|x| x.3.clamp(0.0, 1.0) as f32).unwrap_or(1.0);
+    let e = cards
+        .iter()
+        .find(|x| x.0.ws == top)
+        .map(|x| x.3.clamp(0.0, 1.0) as f32)
+        .unwrap_or(1.0);
     let ui = if st.phase == Phase::Open { e } else { 1.0 - e };
     let active = active_ws(st);
 
     rt.BeginDraw();
-    rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
-    p.fill(D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: h }, 0.0, c.background, if st.style.blur { 0.55 } else { 0.97 });
+    rt.Clear(Some(&D2D1_COLOR_F {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 0.0,
+    }));
+    p.fill(
+        D2D_RECT_F {
+            left: 0.0,
+            top: 0.0,
+            right: w,
+            bottom: h,
+        },
+        0.0,
+        c.background,
+        if st.style.blur { 0.55 } else { 0.97 },
+    );
 
     // The card zooming in (or out) is drawn last, above the others.
     let mut order: Vec<usize> = (0..cards.len()).filter(|i| cards[*i].0.ws != top).collect();
@@ -1498,13 +1795,22 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
         // Soft shadow (only its edge shows around the miniature).
         if !zooming {
             for k in 1..=4 {
-                p.fill(grow(rr, k as f32 * 3.0 * s), cr + k as f32 * 3.0 * s, 0x000000, 0.07 * a * fill);
+                p.fill(
+                    grow(rr, k as f32 * 3.0 * s),
+                    cr + k as f32 * 3.0 * s,
+                    0x000000,
+                    0.07 * a * fill,
+                );
             }
         }
         let la = a * if zooming { ui } else { 1.0 };
         // Wallpaper opacity: the new-workspace card gets one only when it is chosen.
         let wall = if card.ws == NEW {
-            if zooming { a * e.clamp(0.0, 1.0) as f32 } else { 0.0 }
+            if zooming {
+                a * e.clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            }
         } else {
             a
         };
@@ -1513,7 +1819,13 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
             p.fill(rr, radius, c.text, 0.05 * a);
             p.stroke(grow(rr, -0.5 * s), radius, 1.5 * s, c.text, 0.22 * a);
             if let Some((l, m)) = p.layout("\u{E710}", &g.glyph, r.w as f32) {
-                p.text(&l, rr.left + (rr.right - rr.left - m.width) / 2.0, rr.top + (rr.bottom - rr.top - m.height) / 2.0, c.dim, la);
+                p.text(
+                    &l,
+                    rr.left + (rr.right - rr.left - m.width) / 2.0,
+                    rr.top + (rr.bottom - rr.top - m.height) / 2.0,
+                    c.dim,
+                    la,
+                );
             }
         } else if desk.is_none() {
             p.fill(rr, radius, 0x000000, 0.5 * a);
@@ -1522,7 +1834,10 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
             if wall > 0.0 {
                 // The monitor's part of the captured desktop, scaled into the card.
                 if let Ok(brush) = rt.CreateBitmapBrush(bmp, None, None) {
-                    let (sx, sy) = ((rr.right - rr.left) / full.w as f32, (rr.bottom - rr.top) / full.h as f32);
+                    let (sx, sy) = (
+                        (rr.right - rr.left) / full.w as f32,
+                        (rr.bottom - rr.top) / full.h as f32,
+                    );
                     let (ox, oy) = ((full.x - d.rect.x) as f32, (full.y - d.rect.y) as f32);
                     brush.SetTransform(&windows_numerics::Matrix3x2 {
                         M11: sx,
@@ -1533,7 +1848,14 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
                         M32: rr.top - oy * sy,
                     });
                     brush.SetOpacity(wall);
-                    rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rr, radiusX: cr, radiusY: cr }, &brush);
+                    rt.FillRoundedRectangle(
+                        &D2D1_ROUNDED_RECT {
+                            rect: rr,
+                            radiusX: cr,
+                            radiusY: cr,
+                        },
+                        &brush,
+                    );
                 }
             }
         }
@@ -1549,7 +1871,13 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
         let (title, sub) = if card.ws == NEW {
             ("Nouvel espace".to_string(), String::new())
         } else {
-            let n = st.model.workspaces.iter().find(|x| x.id == card.ws).map(|x| x.windows.len()).unwrap_or(0);
+            let n = st
+                .model
+                .workspaces
+                .iter()
+                .find(|x| x.id == card.ws)
+                .map(|x| x.windows.len())
+                .unwrap_or(0);
             let sub = match n {
                 0 => "vide".to_string(),
                 1 => "1 fenêtre".to_string(),
@@ -1560,7 +1888,9 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
         let ly = rr.bottom + 12.0 * s;
         let max_w = (rr.right - rr.left).max(40.0 * s);
         let tl = p.layout(&title, &g.label, max_w);
-        let sl = (!sub.is_empty()).then(|| p.layout(&format!("  ·  {sub}"), &g.sub, max_w)).flatten();
+        let sl = (!sub.is_empty())
+            .then(|| p.layout(&format!("  ·  {sub}"), &g.sub, max_w))
+            .flatten();
         let tw = tl.as_ref().map(|x| x.1.width).unwrap_or(0.0) + sl.as_ref().map(|x| x.1.width).unwrap_or(0.0);
         let mut x = rr.left + ((rr.right - rr.left) - tw) / 2.0;
         if let Some((l, m)) = &tl {
@@ -1574,7 +1904,8 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
     }
 
     // Hints at the bottom.
-    let hint = "Clic : afficher  ·  Glisser une fenêtre : la déplacer  ·  Clic molette / Suppr : fermer  ·  Échap : revenir";
+    let hint =
+        "Clic : afficher  ·  Glisser une fenêtre : la déplacer  ·  Clic molette / Suppr : fermer  ·  Échap : revenir";
     if let Some((l, m)) = p.layout(hint, &g.sub, w - 40.0 * s) {
         p.text(&l, (w - m.width) / 2.0, h - 26.0 * s - m.height, c.dim, ui);
     }
@@ -1593,7 +1924,10 @@ mod tests {
             assert_eq!(rects.len(), n);
             assert!(cols >= 1 && cols <= n);
             for (i, r) in rects.iter().enumerate() {
-                assert!(r.x >= full.x && r.right() <= full.right() && r.y >= full.y && r.bottom() <= full.bottom(), "n={n} {r:?}");
+                assert!(
+                    r.x >= full.x && r.right() <= full.right() && r.y >= full.y && r.bottom() <= full.bottom(),
+                    "n={n} {r:?}"
+                );
                 assert!(((r.w as f32 / r.h as f32) - 16.0 / 9.0).abs() < 0.05, "n={n} {r:?}");
                 for o in &rects[i + 1..] {
                     assert!(!r.intersects(o), "n={n} {r:?} {o:?}");
@@ -1607,6 +1941,9 @@ mod tests {
         let full = Rect::new(1920, 0, 1920, 1080);
         let card = Rect::new(2000, 100, 480, 270);
         assert_eq!(map(full, card, full), card);
-        assert_eq!(map(Rect::new(1920 + 960, 540, 960, 540), card, full), Rect::new(2240, 235, 240, 135));
+        assert_eq!(
+            map(Rect::new(1920 + 960, 540, 960, 540), card, full),
+            Rect::new(2240, 235, 240, 135)
+        );
     }
 }
