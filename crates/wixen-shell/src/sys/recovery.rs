@@ -13,8 +13,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use wixen_core::geom::Rect;
 
-use crate::monitor::Monitor;
-use crate::win::{enum_windows, set_window_rects, Win};
+use crate::sys::monitor::Monitor;
+use crate::sys::win::{enum_windows, set_window_rects, Win};
 
 static PARKED: Mutex<Option<HashMap<Win, Rect>>> = Mutex::new(None);
 /// Original "window arranging" (Snap) setting to put back, if we changed it.
@@ -117,7 +117,7 @@ pub fn restore_tabs() {
         Err(p) => p.into_inner().take(),
     };
     for w in set.into_iter().flatten().filter(|w| w.exists()) {
-        crate::taskbar::show_tab(w);
+        crate::sys::taskbar::show_tab(w);
     }
 }
 
@@ -147,7 +147,7 @@ fn restore_topmost() {
         Err(p) => p.into_inner().take(),
     };
     for w in set.into_iter().flatten().filter(|w| w.exists()) {
-        crate::win::set_topmost(w, false);
+        crate::sys::win::set_topmost(w, false);
     }
 }
 
@@ -164,9 +164,9 @@ fn restore_decorations() {
         Err(p) => p.into_inner().take(),
     };
     for w in set.into_iter().flatten().filter(|w| w.exists()) {
-        crate::win::set_border_color(w, crate::win::BorderColor::Default);
-        crate::win::set_corner_preference(w, 0);
-        crate::win::set_transitions_disabled(w, false);
+        crate::sys::win::set_border_color(w, crate::sys::win::BorderColor::Default);
+        crate::sys::win::set_corner_preference(w, 0);
+        crate::sys::win::set_transitions_disabled(w, false);
     }
 }
 
@@ -197,13 +197,13 @@ pub fn unpark(w: Win) {
 /// Put every parked window back where it was before being parked, and restore Snap.
 pub fn restore_all() {
     restore_topmost();
-    crate::bar::remove_all_appbars();
+    crate::ui::bar::remove_all_appbars();
     restore_tabs();
-    crate::taskbar::restore_where_window_open();
-    crate::taskbar::restore_taskbars();
+    crate::sys::taskbar::restore_where_window_open();
+    crate::sys::taskbar::restore_taskbars();
     restore_snap();
     restore_focus_tracking();
-    crate::effects::restore();
+    crate::sys::effects::restore();
     restore_decorations();
     let items: Vec<(Win, Rect)> = match PARKED.lock() {
         Ok(mut g) => g.take().map(|m| m.into_iter().collect()).unwrap_or_default(),
@@ -256,7 +256,7 @@ pub fn rescue_offscreen(mons: &[Monitor]) {
         set_window_rects(&items, false);
         // Left parked by a crash: their taskbar button may have been removed too.
         for (w, _) in &items {
-            crate::taskbar::show_tab(*w);
+            crate::sys::taskbar::show_tab(*w);
         }
     }
 }

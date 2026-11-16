@@ -9,7 +9,7 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::win::Win;
+use crate::sys::win::Win;
 
 thread_local! {
     static QUEUE: RefCell<VecDeque<(u32, Win)>> = const { RefCell::new(VecDeque::new()) };

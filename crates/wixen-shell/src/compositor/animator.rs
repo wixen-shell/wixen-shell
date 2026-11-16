@@ -12,7 +12,7 @@ use wixen_core::anim::AnimSpec;
 use wixen_core::geom::Rect;
 
 use super::{wait_vblank, ThumbOverlay};
-use crate::win::{close_window, enum_windows, is_shell_class, Win};
+use crate::sys::win::{close_window, enum_windows, is_shell_class, Win};
 
 pub struct Move {
     pub win: Win,
@@ -241,7 +241,7 @@ impl Animator {
             .filter(|w| {
                 !excluded.contains(w) && w.is_drawable() && {
                     let class = w.class();
-                    !is_shell_class(&class) && !crate::preview::is_preview(&class)
+                    !is_shell_class(&class) && !crate::ui::preview::is_preview(&class)
                 }
             })
             .collect();

@@ -21,7 +21,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::geom::{Insets, Rect};
 
-use crate::win::{to_rect, Win};
+use crate::sys::win::{to_rect, Win};
 
 const CLASS: windows::core::PCWSTR = w!("WixenOverlay");
 

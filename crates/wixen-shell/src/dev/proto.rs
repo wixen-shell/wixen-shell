@@ -15,8 +15,8 @@ use wixen_core::geom::Rect;
 use wixen_core::layout::{Dwindle, Gaps};
 
 use crate::compositor::{wait_vblank, ThumbOverlay};
-use crate::win::{enum_windows, is_shell_class, set_window_rects, Win};
-use crate::{capture, monitor, testwin};
+use crate::sys::win::{enum_windows, is_shell_class, set_window_rects, Win};
+use crate::{dev::testwin, sys::capture, sys::monitor};
 
 pub struct Opts {
     pub spawn: usize,

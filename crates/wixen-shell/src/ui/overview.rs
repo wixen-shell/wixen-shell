@@ -39,10 +39,10 @@ use wixen_core::anim::AnimSpec;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
 
-use crate::gfx::{self, Canvas};
 use crate::i18n::tr;
-use crate::win::{to_rect, Win};
-use crate::win32;
+use crate::sys::win::{to_rect, Win};
+use crate::sys::win32;
+use crate::ui::gfx::{self, Canvas};
 
 // ── What the app gives and gets ──────────────────────────────────────────────────────────────
 
@@ -447,7 +447,7 @@ pub fn open(model: Model, style: Style) {
         );
         // Painted now, not at the next turn of the loop: no frame without the miniatures' backdrop.
         let _ = UpdateWindow(h);
-        crate::win::focus_window(Win::from_hwnd(h));
+        crate::sys::win::focus_window(Win::from_hwnd(h));
     }
     tracing::debug!(
         "overview: open in {:.1} ms (prepare {:.1} ms)",
@@ -1090,7 +1090,7 @@ fn teardown(st: &mut State, focus: bool) {
         // Focused while the overview still covers everything: Windows never activates another
         // window in between.
         if let Some(w) = after.filter(|_| focus) {
-            crate::win::focus_window(w);
+            crate::sys::win::focus_window(w);
         }
         let _ = ShowWindow(st.hwnd, SW_HIDE);
     }
@@ -1456,7 +1456,7 @@ fn create_window() -> Option<HWND> {
     win32::register_class(CLASS, Some(wndproc));
     let h = win32::create_tool_popup(CLASS, w!("Wixen-Shell overview"))?;
     // Shown and hidden at once: no Windows fade.
-    crate::win::set_transitions_disabled(Win::from_hwnd(h), true);
+    crate::sys::win::set_transitions_disabled(Win::from_hwnd(h), true);
     Some(h)
 }
 

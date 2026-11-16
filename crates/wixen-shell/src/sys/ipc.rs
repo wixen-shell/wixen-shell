@@ -25,7 +25,7 @@ pub fn start(name: &str, deliver: impl Fn(Request) + Send + 'static) {
     let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
     let _ = std::thread::Builder::new().name("wixen-ipc".into()).spawn(move || {
         // This user only, reachable from a normal terminal when Wixen-Shell runs elevated.
-        let security = crate::autostart::PipeSecurity::new();
+        let security = crate::sys::autostart::PipeSecurity::new();
         if security.is_none() {
             tracing::warn!("ipc: default pipe security (wxm may not reach an elevated Wixen-Shell)");
         }

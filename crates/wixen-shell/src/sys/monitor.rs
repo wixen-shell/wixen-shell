@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use wixen_core::geom::Rect;
 
-use crate::win::rect_from;
+use crate::sys::win::rect_from;
 
 #[derive(Clone, Debug)]
 pub struct Monitor {

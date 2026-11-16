@@ -15,7 +15,7 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::geom::Rect;
 
-use crate::win::Win;
+use crate::sys::win::Win;
 
 static HEAVY: AtomicBool = AtomicBool::new(false);
 static TEST_TID: AtomicU32 = AtomicU32::new(0);
@@ -79,7 +79,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_ERASEBKGND => LRESULT(1),
         WM_TIMER if wp.0 == TIMER_UNCLOAK => {
             let _ = KillTimer(Some(h), TIMER_UNCLOAK);
-            let r = crate::win::Win::from_hwnd(h).frame_rect();
+            let r = crate::sys::win::Win::from_hwnd(h).frame_rect();
             tracing::info!("test window uncloaked at {r:?}");
             set_cloak(h, false);
             LRESULT(0)
@@ -257,7 +257,7 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
                 });
                 if msg.wParam.0 != 0 {
                     let _ = ShowWindow(h, SW_SHOW);
-                    crate::win::focus_window(crate::win::Win::from_hwnd(h));
+                    crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(h));
                 } else {
                     let _ = ShowWindow(h, SW_HIDE);
                 }

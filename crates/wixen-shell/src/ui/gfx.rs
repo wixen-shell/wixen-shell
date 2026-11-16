@@ -23,7 +23,7 @@ use windows::Win32::Graphics::DirectWrite::{
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows_numerics::Vector2;
 
-use crate::win32::wide;
+use crate::sys::win32::wide;
 
 /// The icon font of Windows 11 (glyphs of the bar, panels, launcher and overview).
 pub const ICON_FONT: &str = "Segoe Fluent Icons";

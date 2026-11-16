@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::{ITaskbarList, SHAppBarMessage, TaskbarList, ABM_GETSTATE, ABM_SETSTATE, APPBARDATA};
 
-use crate::win::Win;
+use crate::sys::win::Win;
 
 thread_local! {
     static TASKBAR: RefCell<Option<ITaskbarList>> = const { RefCell::new(None) };
@@ -166,7 +166,7 @@ fn taskbars() -> Vec<HWND> {
 }
 
 fn main_taskbar() -> Option<HWND> {
-    crate::systray::real_taskbar()
+    crate::sys::systray::real_taskbar()
 }
 
 fn appbar_state() -> Option<u32> {
@@ -250,7 +250,7 @@ pub fn toggle_peek() {
             let _ = ShowWindow(h, SW_SHOW);
         }
         // An auto-hidden taskbar slides in while it has the focus.
-        crate::win::focus_window(crate::win::Win::from_hwnd(h));
+        crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(h));
     }
 }
 

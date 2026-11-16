@@ -13,9 +13,9 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::gfx::{self, Canvas};
 use crate::i18n::tr;
-use crate::win32;
+use crate::sys::win32;
+use crate::ui::gfx::{self, Canvas};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
@@ -293,7 +293,7 @@ pub fn open(ctx: OpenCtx) {
             ch,
             SWP_SHOWWINDOW | SWP_NOACTIVATE,
         );
-        crate::win::focus_window(crate::win::Win::from_hwnd(h));
+        crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(h));
         let _ = SetTimer(Some(h), TIMER_CARET, 530, None);
         let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
         let _ = InvalidateRect(Some(h), None, false);
@@ -323,7 +323,7 @@ pub fn hide(restore: bool) {
         let _ = KillTimer(Some(h), TIMER_ANIM);
         let _ = ShowWindow(h, SW_HIDE);
         if restore && !prev.is_invalid() && IsWindow(Some(prev)).as_bool() {
-            crate::win::focus_window(crate::win::Win::from_hwnd(prev));
+            crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(prev));
         }
     }
 }

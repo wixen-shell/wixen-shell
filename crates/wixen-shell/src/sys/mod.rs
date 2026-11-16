@@ -1,0 +1,20 @@
+//! Windows itself: windows and monitors, keyboard and mouse hooks, events, the taskbar,
+//! system settings Wixen-Shell changes, audio, network, autostart and session files.
+
+pub mod audio;
+pub mod autostart;
+pub mod capture;
+pub mod effects;
+pub mod events;
+pub mod input;
+pub mod ipc;
+pub mod monitor;
+pub mod net;
+pub mod recovery;
+pub mod session;
+pub mod stats;
+pub mod systray;
+pub mod taskbar;
+pub mod theme;
+pub mod win;
+pub mod win32;

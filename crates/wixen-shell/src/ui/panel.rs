@@ -21,10 +21,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
 
-use crate::gfx::{self, Canvas};
 use crate::i18n::tr;
-use crate::net::Link;
-use crate::win32;
+use crate::sys::net::Link;
+use crate::sys::win32;
+use crate::ui::gfx::{self, Canvas};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -147,7 +147,7 @@ fn build(kind: Kind) -> Vec<Row> {
     let t = tr();
     match kind {
         Kind::Network => {
-            let st = crate::net::state().unwrap_or_default();
+            let st = crate::sys::net::state().unwrap_or_default();
             let mut rows = vec![Row::Header(t.network.into())];
             let (glyph, back, right) = match st.link {
                 Link::None => (glyph::OFFLINE, None, String::new()),
@@ -223,9 +223,9 @@ fn build(kind: Kind) -> Vec<Row> {
             rows
         }
         Kind::Volume => {
-            let (level, muted) = crate::audio::state().unwrap_or((0.0, true));
+            let (level, muted) = crate::sys::audio::state().unwrap_or((0.0, true));
             let mut rows = vec![Row::Header(t.sound.into()), Row::Slider { level, muted }];
-            let devices = crate::audio::devices();
+            let devices = crate::sys::audio::devices();
             if !devices.is_empty() {
                 rows.push(Row::Sep);
                 rows.push(Row::Label(t.output.into()));
@@ -286,16 +286,16 @@ pub fn toggle(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig
                 opened: Instant::now(),
             })
         });
-        crate::launcher::style_window(h, bar, true);
+        crate::ui::launcher::style_window(h, bar, true);
     }
     if kind == Kind::Network {
-        crate::net::refresh_now();
+        crate::sys::net::refresh_now();
     }
     let rows = build(kind);
     let Some((h, x, y, w, hgt)) = with(|st| {
         if st.bar != *bar {
             st.bar = bar.clone();
-            crate::launcher::style_window(st.hwnd, bar, true);
+            crate::ui::launcher::style_window(st.hwnd, bar, true);
         }
         let scale = dpi as f32 / 96.0;
         if st.scale != scale {
@@ -318,7 +318,7 @@ pub fn toggle(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig
     };
     unsafe {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, w, hgt, SWP_SHOWWINDOW | SWP_NOACTIVATE);
-        crate::win::focus_window(crate::win::Win::from_hwnd(h));
+        crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(h));
         let _ = SetTimer(Some(h), TIMER_REFRESH, 1000, None);
         let _ = InvalidateRect(Some(h), None, false);
     }
@@ -367,7 +367,7 @@ fn refresh() {
         }
         let _ = InvalidateRect(Some(h), None, false);
     }
-    crate::bar::refresh_soon();
+    crate::ui::bar::refresh_soon();
 }
 
 fn hit_at(x: f32, y: f32) -> Option<Hit> {
@@ -383,14 +383,14 @@ fn hit_at(x: f32, y: f32) -> Option<Hit> {
 fn set_from_x(x: f32) {
     if let Some((x0, x1)) = with(|st| st.track) {
         if x1 > x0 {
-            crate::audio::set((x - x0) / (x1 - x0));
+            crate::sys::audio::set((x - x0) / (x1 - x0));
             refresh();
         }
     }
 }
 
 fn open_uri(uri: &str) {
-    if let Err(e) = crate::autostart::launch(&format!("\"{uri}\"")) {
+    if let Err(e) = crate::sys::autostart::launch(&format!("\"{uri}\"")) {
         tracing::warn!("panel: cannot open {uri}: {e:#}");
     }
 }
@@ -418,11 +418,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     set_from_x(x);
                 }
                 Some(Hit::Mute) => {
-                    crate::audio::toggle_mute();
+                    crate::sys::audio::toggle_mute();
                     refresh();
                 }
                 Some(Hit::Device(id)) => {
-                    if !crate::audio::set_default(&id) {
+                    if !crate::sys::audio::set_default(&id) {
                         tracing::warn!("panel: cannot switch the output device");
                     }
                     refresh();
@@ -456,7 +456,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_MOUSEWHEEL => {
             if open_kind() == Some(Kind::Volume) {
                 let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16;
-                crate::audio::step(if delta > 0 { 0.02 } else { -0.02 });
+                crate::sys::audio::step(if delta > 0 { 0.02 } else { -0.02 });
                 refresh();
             }
             LRESULT(0)
@@ -470,7 +470,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             match wp.0 {
                 VK_ESCAPE => hide(),
                 VK_UP | VK_RIGHT | VK_DOWN | VK_LEFT if open_kind() == Some(Kind::Volume) => {
-                    crate::audio::step(if matches!(wp.0, VK_UP | VK_RIGHT) { 0.02 } else { -0.02 });
+                    crate::sys::audio::step(if matches!(wp.0, VK_UP | VK_RIGHT) { 0.02 } else { -0.02 });
                     refresh();
                 }
                 _ => {}

@@ -13,7 +13,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::geom::Rect;
 
-use crate::win::Win;
+use crate::sys::win::Win;
 
 /// Opacity of the whole preview (0-255).
 const ALPHA: u8 = 70;

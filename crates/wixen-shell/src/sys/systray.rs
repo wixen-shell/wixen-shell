@@ -453,7 +453,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let data = std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize);
             if let Some((m, n)) = parse_notify(data) {
                 with(|st| apply(st, m, n));
-                crate::bar::refresh_soon();
+                crate::ui::bar::refresh_soon();
             }
         }
         return forward(msg, wp, lp);
@@ -637,7 +637,7 @@ unsafe extern "system" fn band_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                     "taskband: badge {} on {win:x}",
                     if lp.0 != 0 { "set" } else { "removed" }
                 );
-                crate::bar::refresh_soon();
+                crate::ui::bar::refresh_soon();
             }
             TB_OVERLAY_DESC => {
                 let mut buf = [0u16; 256];
@@ -741,7 +741,7 @@ unsafe fn icon_pixels(icon: HICON, size: u32) -> Option<Vec<u8>> {
             *c = ((*c as u32 * a + 127) / 255) as u8;
         }
     }
-    Some(crate::launcher::downscale(&px, w, h, size as usize))
+    Some(crate::ui::launcher::downscale(&px, w, h, size as usize))
 }
 
 #[cfg(test)]

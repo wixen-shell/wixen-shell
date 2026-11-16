@@ -30,7 +30,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
 
-use crate::win32::wide;
+use crate::sys::win32::wide;
 
 /// Task name (root folder of the Task Scheduler).
 pub const TASK: &str = "Wixen-Shell";

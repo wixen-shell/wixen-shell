@@ -1,0 +1,333 @@
+//! The launcher, the overview and the tray menu, as seen by the window manager: what they show and what they ask for.
+
+use super::*;
+
+impl App {
+    pub(super) fn open_launcher(&mut self, initial: String) {
+        // On the monitor under the mouse (follow_mouse), which becomes the focused one: what is
+        // launched opens there, Tab lists its workspaces.
+        if self.cfg.follow_mouse {
+            let (x, y) = win::cursor_pos();
+            if let Some(m) = self.wm.monitors.iter().position(|m| m.full.contains(x, y)) {
+                self.wm.focused_monitor = m;
+            }
+        }
+        let m = self.wm.focused_monitor.min(self.mons.len().saturating_sub(1));
+        let Some(mon) = self.mons.get(m) else { return };
+        let several = self.mons.len() > 1;
+        // Most recently used first (z-order). Also the windows minimized before Wixen-Shell started,
+        // which it does not manage until they are restored: with the taskbar hidden, the
+        // launcher is the way back to them.
+        let windows = win::enum_windows()
+            .into_iter()
+            .filter_map(|w| {
+                let Some(s) = self.wm.windows.get(&w.id()) else {
+                    let unmanaged_minimized = w.is_minimized() && w.is_app_window() && !self.only_test;
+                    return unmanaged_minimized.then(|| launcher::items::WinInfo {
+                        id: w.id(),
+                        title: w.title(),
+                        exe_path: w.exe_path(),
+                        place: tr().minimized.into(),
+                        minimized: true,
+                        managed: false,
+                    });
+                };
+                let (mi, idx, _) = self.wm.ws_position(s.ws)?;
+                let place = if several {
+                    (tr().monitor_workspace)(mi + 1, idx)
+                } else {
+                    (tr().workspace_n)(idx)
+                };
+                Some(launcher::items::WinInfo {
+                    id: w.id(),
+                    title: w.title(),
+                    exe_path: w.exe_path(),
+                    place,
+                    minimized: s.minimized,
+                    managed: true,
+                })
+            })
+            .collect();
+        let workspaces = self.wm.monitors.get(m).map(|x| x.channel.len()).unwrap_or(1);
+        launcher::open(launcher::OpenCtx {
+            initial,
+            windows,
+            work: mon.work,
+            dpi: mon.dpi,
+            bar: self.cfg.bar.clone(),
+            cfg: self.cfg.launcher.clone(),
+            workspaces,
+        });
+    }
+
+    /// Carry out what was chosen in the launcher.
+    pub(super) fn on_launch(&mut self, l: launcher::Launch) {
+        use launcher::items::{Do, Sys};
+        debug!("launcher: {l:?}");
+        let ws = l.ws.map(|c| match c {
+            launcher::WsChoice::Index(i) => WsTarget::Id(i),
+            launcher::WsChoice::New => WsTarget::Empty,
+        });
+        // A window is focused first, then sent to the chosen workspace; the launcher hides
+        // only once it is no longer the active window.
+        if let Do::Window(id) = l.act {
+            if self.wm.is_managed(id) {
+                self.handle(Effects {
+                    focus: Some(id),
+                    ..Default::default()
+                });
+                if let Some(t) = ws {
+                    self.dispatch(Action::MoveToWorkspace(t), None);
+                }
+                self.warp_cursor_to(id);
+            } else {
+                win::focus_window(Win::from_id(id));
+            }
+            launcher::hide(false);
+            return;
+        }
+        // Anything launched opens on the chosen workspace: show it first.
+        if let Some(t) = ws {
+            self.dispatch(Action::Workspace(t), None);
+        }
+        let run = |cmd: &str| {
+            if let Err(e) = autostart::launch(cmd) {
+                warn!("launcher: '{cmd}' failed: {e:#}");
+            }
+        };
+        let quote = |s: &str| format!("\"{}\"", s.trim_matches('"'));
+        match l.act {
+            Do::App { id, target } => {
+                if l.reveal {
+                    if let Some(t) = &target {
+                        run(&format!("explorer.exe /select,{}", quote(t)));
+                        return;
+                    }
+                }
+                match (&target, l.admin) {
+                    (Some(t), true) => shell_runas(t, ""),
+                    _ => run(&quote(&format!("shell:AppsFolder\\{id}"))),
+                }
+            }
+            Do::Shell(cmd) => {
+                if l.admin {
+                    shell_runas("cmd.exe", &format!("/C start \"\" {cmd}"));
+                } else {
+                    run(&cmd);
+                }
+            }
+            Do::Open(target) => {
+                if l.reveal && std::path::Path::new(&target).exists() {
+                    run(&format!("explorer.exe /select,{}", quote(&target)));
+                } else {
+                    run(&quote(&target));
+                }
+            }
+            Do::Action(a) => self.dispatch(a, None),
+            Do::OpenConfig => tray::open_file(&self.config_path.clone().unwrap_or_else(conf::default_path)),
+            Do::OpenLog => tray::open_file(
+                &self
+                    .config_path
+                    .clone()
+                    .unwrap_or_else(conf::default_path)
+                    .with_file_name("wixen-shell.log"),
+            ),
+            Do::System(s) => match s {
+                Sys::Lock => unsafe {
+                    let _ = windows::Win32::System::Shutdown::LockWorkStation();
+                },
+                Sys::Sleep => unsafe {
+                    let _ = windows::Win32::System::Power::SetSuspendState(false, false, false);
+                },
+                Sys::Restart => run("shutdown.exe /r /t 0"),
+                Sys::Shutdown => run("shutdown.exe /s /t 0"),
+                Sys::Logoff => run("shutdown.exe /l"),
+            },
+            Do::Window(_) | Do::Copy(_) | Do::Complete(_) => {}
+        }
+    }
+
+    // ── Overview ─────────────────────────────────────────────────────────────────────────────
+
+    /// The workspaces of monitor `m` as the overview shows them.
+    pub(super) fn overview_model(&self, m: usize) -> Option<overview::Model> {
+        let mon = self.mons.get(m)?;
+        let ms = self.wm.monitors.get(m)?;
+        // The overview covers the work area: the bar and the taskbar stay on screen. A fullscreen
+        // window (over the bar) is shown within it.
+        let area = mon.work;
+        let workspaces = ms
+            .channel
+            .iter()
+            .map(|ws| overview::WsModel {
+                id: *ws,
+                windows: self
+                    .wm
+                    .ws_layout(*ws)
+                    .into_iter()
+                    .filter(|(w, _)| Win::from_id(*w).exists())
+                    .map(|(w, r)| {
+                        let inside = r.intersection(&area);
+                        (w, if inside.is_empty() { r } else { inside })
+                    })
+                    .collect(),
+                empty: !self.wm.windows.values().any(|s| s.ws == *ws),
+            })
+            .collect();
+        Some(overview::Model {
+            monitor: m,
+            area,
+            dpi: mon.dpi,
+            active: ms.channel.iter().position(|x| *x == ms.active_ws).unwrap_or(0),
+            workspaces,
+        })
+    }
+
+    pub(super) fn overview_style(&self) -> overview::Style {
+        overview::Style {
+            bar: self.cfg.bar.clone(),
+            blur: self.cfg.launcher.blur,
+            spec: self.cfg.ws_anim,
+        }
+    }
+
+    /// Set the overview up ahead of its first use (on the main monitor).
+    pub(super) fn prewarm_overview(&self) {
+        let primary = self.mons.iter().position(|m| m.primary).unwrap_or(0);
+        if let Some(model) = self.overview_model(primary) {
+            overview::prewarm(model, self.overview_style());
+        }
+    }
+
+    pub(super) fn open_overview(&mut self) {
+        if overview::is_open() {
+            overview::dismiss();
+            return;
+        }
+        // On the monitor under the mouse, like the launcher.
+        if self.cfg.follow_mouse {
+            let (x, y) = win::cursor_pos();
+            if let Some(m) = self.wm.monitors.iter().position(|m| m.full.contains(x, y)) {
+                self.wm.focused_monitor = m;
+            }
+        }
+        launcher::hide(false);
+        // Whatever is still animating lands now: the overview starts from the real screen.
+        self.anim.finish_now();
+        let Some(model) = self.overview_model(self.wm.focused_monitor) else {
+            return;
+        };
+        overview::open(model, self.overview_style());
+    }
+
+    /// Window to focus once the overview is gone: the focused one, or the desktop.
+    pub(super) fn overview_focus_after(&self) {
+        let shown = self
+            .wm
+            .focused
+            .filter(|f| self.wm.windows.get(f).is_some_and(|s| self.wm.is_ws_visible(s.ws)));
+        let w = match shown {
+            Some(f) => Win::from_id(f),
+            None => Win::from_hwnd(unsafe { GetShellWindow() }),
+        };
+        overview::focus_on_close(w);
+    }
+
+    /// Carry out what was done in the overview. The OS focus moves only when it hides (it keeps
+    /// the keyboard, and its backdrop, until then); the workspace changes now, under it.
+    pub(super) fn on_overview(&mut self, e: overview::Event) {
+        debug!("overview: {e:?}");
+        match e {
+            overview::Event::Workspace { monitor, index } => {
+                if monitor < self.wm.monitors.len() {
+                    self.wm.focused_monitor = monitor;
+                }
+                let mut fx = self.wm.dispatch(&Action::Workspace(WsTarget::Id(index as i32)));
+                fx.focus = None;
+                self.handle(fx);
+                self.overview_focus_after();
+                if let Some(f) = self.wm.focused {
+                    self.warp_cursor_to(f);
+                }
+            }
+            overview::Event::Focus(id) => {
+                if !self.wm.is_managed(id) {
+                    return;
+                }
+                let fx = self.wm.on_focus(id);
+                self.handle(Effects { focus: None, ..fx });
+                overview::focus_on_close(Win::from_id(id));
+                self.warp_cursor_to(id);
+            }
+            overview::Event::Send { win, ws, monitor } => {
+                if self.wm.send_to_ws(win, ws, monitor).is_some() {
+                    self.handle(Effects {
+                        relayout: true,
+                        ..Default::default()
+                    });
+                }
+            }
+            overview::Event::Close(id) => win::close_window(Win::from_id(id)),
+            overview::Event::Dismissed => self.overview_focus_after(),
+        }
+        overview::raise();
+    }
+
+    // ── Tray ─────────────────────────────────────────────────────────────────────────────────
+
+    pub(super) fn on_tray(&mut self, t: tray::TrayCmd) {
+        let config = self.config_path.clone().unwrap_or_else(conf::default_path);
+        match t {
+            tray::TrayCmd::Reload => self.load_config(false),
+            tray::TrayCmd::OpenConfig => tray::open_file(&config),
+            tray::TrayCmd::OpenLog => tray::open_file(&config.with_file_name("wixen-shell.log")),
+            tray::TrayCmd::ToggleAutostart => {
+                let on = !tray::autostart_enabled();
+                match tray::set_autostart(on) {
+                    Ok(()) => {
+                        let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
+                        let msg = if on { tr().autostart_on } else { tr().autostart_off };
+                        notify::show(&[msg.into()], notify::Kind::Info, area, 3);
+                    }
+                    Err(e) => warn!("autostart: {e:#}"),
+                }
+            }
+            tray::TrayCmd::ToggleClassic => self.toggle_classic(),
+            tray::TrayCmd::Quit => self.exit = true,
+        }
+    }
+}
+
+/// Start a program as administrator (UAC prompt unless Wixen-Shell is elevated).
+pub(super) fn shell_runas(file: &str, params: &str) {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    let (f, p) = (
+        file.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>(),
+        params.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>(),
+    );
+    let r = unsafe {
+        ShellExecuteW(
+            None,
+            windows::core::w!("runas"),
+            windows::core::PCWSTR(f.as_ptr()),
+            windows::core::PCWSTR(p.as_ptr()),
+            None,
+            if file.eq_ignore_ascii_case("cmd.exe") {
+                SW_HIDE
+            } else {
+                SW_SHOWNORMAL
+            },
+        )
+    };
+    if (r.0 as isize) <= 32 {
+        warn!("launcher: cannot start '{file}' as administrator ({})", r.0 as isize);
+    }
+}
+
+/// Run a command (never elevated, even when Wixen-Shell is).
+pub(super) fn exec(cmd: &str) {
+    info!("exec {cmd}");
+    if let Err(e) = autostart::launch(cmd) {
+        warn!("exec '{cmd}' failed: {e:#}");
+    }
+}

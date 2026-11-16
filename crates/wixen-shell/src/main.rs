@@ -2,37 +2,15 @@
 #![windows_subsystem = "windows"]
 
 mod app;
-mod audio;
-mod autostart;
-mod bar;
-mod capture;
 mod compositor;
 mod conf;
-mod dim;
-mod effects;
-mod events;
-mod gfx;
+mod dev;
 mod i18n;
-mod input;
-mod ipc;
-mod launcher;
-mod monitor;
-mod net;
-mod notify;
-mod overview;
-mod panel;
-mod preview;
-mod proto;
-mod recovery;
-mod session;
-mod stats;
-mod systray;
-mod taskbar;
-mod testwin;
-mod theme;
-mod tray;
-mod win;
-mod win32;
+mod sys;
+mod ui;
+
+use dev::proto;
+use sys::{autostart, taskbar, win};
 
 use anyhow::{bail, Result};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};

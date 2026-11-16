@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 use wixen_core::wm::Wm;
 
-use crate::win::Win;
+use crate::sys::win::Win;
 
 /// One window: its monitor (stable key), workspace number on that monitor (1-based) and its
 /// rank there (tiling order).

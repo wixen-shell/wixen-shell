@@ -15,7 +15,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::win32::wide;
+use crate::sys::win32::wide;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayCmd {
@@ -86,7 +86,7 @@ unsafe fn show_menu(h: HWND) {
             MF_UNCHECKED
         },
     );
-    let label = if crate::autostart::is_elevated() {
+    let label = if crate::sys::autostart::is_elevated() {
         t.start_with_windows_admin
     } else {
         t.start_with_windows
@@ -248,12 +248,12 @@ impl Drop for Tray {
 /// Open a file with its associated application, Notepad if it has none (`.conf`, `.log`).
 /// Never elevated, even from an elevated Wixen-Shell.
 pub fn open_file(path: &Path) {
-    if crate::autostart::is_elevated() {
+    if crate::sys::autostart::is_elevated() {
         let quoted = format!("\"{}\"", path.display());
         let r = if has_association(path) {
-            crate::autostart::launch(&quoted)
+            crate::sys::autostart::launch(&quoted)
         } else {
-            crate::autostart::spawn_unelevated(&format!("notepad.exe {quoted}"), false)
+            crate::sys::autostart::spawn_unelevated(&format!("notepad.exe {quoted}"), false)
         };
         if let Err(e) = r {
             tracing::warn!("open {}: {e:#}", path.display());
@@ -293,7 +293,7 @@ static AUTOSTART: AtomicU32 = AtomicU32::new(0);
 pub fn autostart_enabled() -> bool {
     match AUTOSTART.load(Ordering::Relaxed) {
         0 => {
-            let on = crate::autostart::enabled();
+            let on = crate::sys::autostart::enabled();
             AUTOSTART.store(if on { 2 } else { 1 }, Ordering::Relaxed);
             on
         }
@@ -304,5 +304,5 @@ pub fn autostart_enabled() -> bool {
 /// Create/delete the logon task, elevated if this Wixen-Shell is.
 pub fn set_autostart(on: bool) -> Result<()> {
     AUTOSTART.store(0, Ordering::Relaxed);
-    crate::autostart::set(on, crate::autostart::is_elevated())
+    crate::sys::autostart::set(on, crate::sys::autostart::is_elevated())
 }

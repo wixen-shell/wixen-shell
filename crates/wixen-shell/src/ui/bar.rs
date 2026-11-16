@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use crate::gfx::{self, color};
-use crate::win32::{self, wide};
+use crate::sys::win32::{self, wide};
+use crate::ui::gfx::{self, color};
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_FORMAT_FLAGS};
@@ -33,9 +33,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
 
-use crate::monitor::Monitor;
-use crate::stats::Stats;
-use crate::win::Win;
+use crate::sys::monitor::Monitor;
+use crate::sys::stats::Stats;
+use crate::sys::win::Win;
 
 /// What the bar of one monitor shows.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -268,7 +268,7 @@ enum Item {
     /// Start of a clickable module (zero width).
     Mark(&'static str),
     /// A minimized window: its application icon (executable path), its badge, clickable.
-    WinIcon(u64, String, Option<crate::systray::Overlay>),
+    WinIcon(u64, String, Option<crate::sys::systray::Overlay>),
     /// A notification-area icon: (key, picture stamp, premultiplied BGRA pixels).
     TrayIcon(String, u64, Vec<u8>),
 }
@@ -363,7 +363,7 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
         "volume" | "network" | "notifications" | "tray" if !st.primary => vec![],
         "tray" => {
             // Accordion: a chevron that unfolds the icons to its left.
-            let icons = crate::systray::icons();
+            let icons = crate::sys::systray::icons();
             if icons.is_empty() {
                 return vec![];
             }
@@ -395,7 +395,11 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
                 if i > 0 {
                     v.push(Item::Space(WIN_ICON_GAP));
                 }
-                v.push(Item::WinIcon(*id, path.clone(), crate::systray::overlay(*id as isize)));
+                v.push(Item::WinIcon(
+                    *id,
+                    path.clone(),
+                    crate::sys::systray::overlay(*id as isize),
+                ));
             }
             v
         }
@@ -437,20 +441,20 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
         }
         "network" => {
             let mut v = Vec::new();
-            let st = crate::net::state().unwrap_or_default();
+            let st = crate::sys::net::state().unwrap_or_default();
             let color = if st.internet { c.text } else { c.warning };
             match st.link {
-                crate::net::Link::None => v.push(Item::Glyph {
+                crate::sys::net::Link::None => v.push(Item::Glyph {
                     front: glyph::OFFLINE,
                     back: None,
                     color: c.warning,
                 }),
-                crate::net::Link::Ethernet => v.push(Item::Glyph {
+                crate::sys::net::Link::Ethernet => v.push(Item::Glyph {
                     front: glyph::ETHERNET,
                     back: None,
                     color,
                 }),
-                crate::net::Link::Wifi(q) => {
+                crate::sys::net::Link::Wifi(q) => {
                     let i = match q {
                         0..=24 => 0,
                         25..=49 => 1,
@@ -546,7 +550,7 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
                 .max(back.map(|b| glyph_metrics(sh, b).0).unwrap_or(0.0)),
             Item::Mark(_) => 0.0,
             Item::WinIcon(..) => WIN_ICON,
-            Item::TrayIcon(..) => crate::systray::ICON as f32,
+            Item::TrayIcon(..) => crate::sys::systray::ICON as f32,
             Item::Pills(p) => {
                 let n = p.len();
                 p.iter()
@@ -572,7 +576,7 @@ unsafe fn win_icon(
     if let Some(b) = icons.get(path) {
         return b.clone();
     }
-    let bmp = crate::launcher::icon(path, WIN_ICON as u32).and_then(|ic| {
+    let bmp = crate::ui::launcher::icon(path, WIN_ICON as u32).and_then(|ic| {
         let props = D2D1_BITMAP_PROPERTIES {
             pixelFormat: D2D1_PIXEL_FORMAT {
                 format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -740,7 +744,7 @@ unsafe fn draw_items(
                 // The application's badge (unread count...), on the bottom-right corner, cut out
                 // of the icon by a ring of the bar's colour, like the taskbar.
                 if let Some(o) = badge {
-                    let s = crate::systray::BADGE;
+                    let s = crate::sys::systray::BADGE;
                     if let Some(b) = cached_bitmap(rt, icons, &format!("badge:{id}:"), o.stamp, s, &o.pixels) {
                         let s = s as f32;
                         let (bx, by) = (r.right - s + 4.0, r.bottom - s + 4.0);
@@ -796,7 +800,7 @@ unsafe fn draw_items(
                 x += shown;
             }
             Item::TrayIcon(key, stamp, px) => {
-                let s = crate::systray::ICON;
+                let s = crate::sys::systray::ICON;
                 let bmp = cached_bitmap(rt, icons, &format!("tray:{key}:"), *stamp, s, px);
                 let top = ((h - s as f32) / 2.0).round();
                 let r = D2D_RECT_F {
@@ -1072,7 +1076,7 @@ fn hit_span(h: HWND, x: f32) -> Option<(usize, Hit, (i32, i32))> {
 }
 
 /// Open (or close) a panel under the module at screen span `span` of bar `h`.
-fn toggle_panel_under(h: HWND, kind: crate::panel::Kind, span: (i32, i32)) {
+fn toggle_panel_under(h: HWND, kind: crate::ui::panel::Kind, span: (i32, i32)) {
     let Some(rect) = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect)) else {
         return;
     };
@@ -1080,7 +1084,7 @@ fn toggle_panel_under(h: HWND, kind: crate::panel::Kind, span: (i32, i32)) {
         return;
     };
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(h) }.max(96);
-    crate::panel::toggle(kind, span, rect, &cfg, dpi);
+    crate::ui::panel::toggle(kind, span, rect, &cfg, dpi);
 }
 
 fn uses_module(name: &str) -> bool {
@@ -1095,7 +1099,7 @@ fn uses_module(name: &str) -> bool {
 
 /// Open a Windows settings / shell page (never elevated).
 fn open_uri(uri: &str) {
-    if let Err(e) = crate::autostart::launch(&format!("\"{uri}\"")) {
+    if let Err(e) = crate::sys::autostart::launch(&format!("\"{uri}\"")) {
         tracing::warn!("bar: cannot open {uri}: {e:#}");
     }
 }
@@ -1162,7 +1166,7 @@ fn module_click(module: &str, msg: u32) {
     let right = msg == WM_RBUTTONUP;
     match module {
         "volume" if msg == WM_MBUTTONUP => {
-            crate::audio::toggle_mute();
+            crate::sys::audio::toggle_mute();
             refresh_soon();
         }
         "volume" => open_uri("ms-settings:sound"),
@@ -1248,7 +1252,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             let wants_volume = uses_module("volume");
             if uses_module("tray") || uses_module("minimized") {
-                crate::systray::keep_in_front();
+                crate::sys::systray::keep_in_front();
             }
             SHARED.with(|s| {
                 if let Some(sh) = s.borrow_mut().as_mut() {
@@ -1257,7 +1261,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         sh.last_sample = Some(Instant::now());
                     }
                     if wants_volume {
-                        sh.volume = crate::audio::state();
+                        sh.volume = crate::sys::audio::state();
                     }
                 }
             });
@@ -1270,12 +1274,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let hit = hit_span(h, x);
             // A click elsewhere on the bar closes an open panel.
             let panel = match &hit {
-                Some((_, Hit::Module("network"), _)) => Some(crate::panel::Kind::Network),
-                Some((_, Hit::Module("volume"), _)) => Some(crate::panel::Kind::Volume),
+                Some((_, Hit::Module("network"), _)) => Some(crate::ui::panel::Kind::Network),
+                Some((_, Hit::Module("volume"), _)) => Some(crate::ui::panel::Kind::Volume),
                 _ => None,
             };
             if msg != WM_LBUTTONUP || panel.is_none() {
-                crate::panel::hide();
+                crate::ui::panel::hide();
             }
             match hit {
                 Some((monitor, Hit::Workspace(index), _)) if msg == WM_LBUTTONUP => {
@@ -1289,14 +1293,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some((_, Hit::Module(m), _)) => module_click(m, msg),
                 Some((_, Hit::Tray(key), span)) => {
                     let button = match msg {
-                        WM_LBUTTONUP => crate::systray::Button::Left,
-                        WM_RBUTTONUP => crate::systray::Button::Right,
-                        _ => crate::systray::Button::Middle,
+                        WM_LBUTTONUP => crate::sys::systray::Button::Left,
+                        WM_RBUTTONUP => crate::sys::systray::Button::Right,
+                        _ => crate::sys::systray::Button::Middle,
                     };
                     let bottom = BARS
                         .with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect.bottom()))
                         .unwrap_or(0);
-                    crate::systray::click(&key, button, (span.0 + span.1) / 2, bottom);
+                    crate::sys::systray::click(&key, button, (span.0 + span.1) / 2, bottom);
                 }
                 _ => {}
             }
@@ -1312,7 +1316,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt);
             match hit_at(h, pt.x as f32) {
                 Some((_, Hit::Module("volume"))) => {
-                    crate::audio::step(if delta > 0 { 0.02 } else { -0.02 });
+                    crate::sys::audio::step(if delta > 0 { 0.02 } else { -0.02 });
                     refresh_soon();
                 }
                 _ => {
@@ -1471,10 +1475,10 @@ fn make_shared(cfg: &BarConfig) -> Option<Shared> {
         let glyph = gfx::text_format(&dw, gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, size * 0.95, false);
         let mods = [&cfg.modules_left, &cfg.modules_center, &cfg.modules_right];
         if mods.iter().any(|v| v.iter().any(|m| m == "network")) {
-            crate::net::start();
+            crate::sys::net::start();
         }
         let volume = if mods.iter().any(|v| v.iter().any(|m| m == "volume")) {
-            crate::audio::state()
+            crate::sys::audio::state()
         } else {
             None
         };
@@ -1518,14 +1522,14 @@ impl Bars {
         });
         let mods = [&cfg.modules_left, &cfg.modules_center, &cfg.modules_right];
         if mods.iter().any(|v| v.iter().any(|m| m == "network")) {
-            crate::net::start();
+            crate::sys::net::start();
         }
         // Capture the notification-area icons only while the module is shown.
         // (also for the badges of the minimized windows' icons, which come the same way)
         if cfg.enabled && mods.iter().any(|v| v.iter().any(|m| m == "tray" || m == "minimized")) {
-            crate::systray::start();
+            crate::sys::systray::start();
         } else {
-            crate::systray::stop();
+            crate::sys::systray::stop();
         }
         if !cfg.enabled {
             let had = !self.bars.is_empty();
