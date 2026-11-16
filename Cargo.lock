@@ -24,30 +24,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
-name = "hypr-core"
-version = "0.1.0"
-dependencies = [
- "regex",
-]
-
-[[package]]
-name = "hypr-win"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "hypr-core",
- "serde_json",
- "tracing",
- "tracing-subscriber",
- "windows",
- "windows-numerics",
-]
-
-[[package]]
-name = "hyprctl"
-version = "0.1.0"
-
-[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -427,6 +403,30 @@ checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
 dependencies = [
  "windows-link",
 ]
+
+[[package]]
+name = "wixen-core"
+version = "0.1.0"
+dependencies = [
+ "regex",
+]
+
+[[package]]
+name = "wixen-shell"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+ "windows",
+ "windows-numerics",
+ "wixen-core",
+]
+
+[[package]]
+name = "wxm"
+version = "0.1.0"
 
 [[package]]
 name = "zmij"

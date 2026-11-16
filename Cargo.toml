@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/hypr-core", "crates/hypr-win", "crates/hyprctl"]
+members = ["crates/wixen-core", "crates/wixen-shell", "crates/wxm"]
 
 [workspace.package]
 version = "0.1.0"

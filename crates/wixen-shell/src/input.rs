@@ -1,0 +1,467 @@
+//! Global binds through low-level keyboard and mouse hooks on a dedicated high-priority thread.
+//! Matched keys/buttons are swallowed; when Win was part of a bind, a mask key is injected
+//! before Win is released so the Start menu does not open.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use anyhow::{anyhow, Result};
+use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use wixen_core::actions::Action;
+use wixen_core::keys::{
+    Bind, ClickBind, MouseAction, MouseBind, BTN_LEFT, BTN_RIGHT, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER,
+    VK_WHEEL_DOWN, VK_WHEEL_UP,
+};
+
+#[derive(Clone, Debug)]
+pub enum InputEvent {
+    /// A bind fired; mouse binds (wheel) carry the cursor position.
+    Action(Action, Option<(i32, i32)>),
+    MouseDown(MouseAction, i32, i32),
+    MouseMove(i32, i32),
+    MouseUp(i32, i32),
+    /// A `bindc` click (button pressed and released without dragging) at the press point.
+    Click(Action, i32, i32),
+    /// Cursor moved with no button held (focus follows mouse, close-button tracking).
+    Hover(i32, i32),
+    /// The title-bar X was clicked or Alt+F4 pressed on a managed window (animated close).
+    CloseRequest(isize),
+    /// A volume key (up / down / mute) was pressed: the bar shows the new level.
+    VolumeKey,
+}
+
+type Sink = Box<dyn Fn(InputEvent) + Send + Sync>;
+
+static BINDS: Mutex<Vec<Bind>> = Mutex::new(Vec::new());
+static MOUSE_BINDS: Mutex<Vec<MouseBind>> = Mutex::new(Vec::new());
+static CLICK_BINDS: Mutex<Vec<ClickBind>> = Mutex::new(Vec::new());
+/// `binds:drag_threshold` (pixels).
+static DRAG_THRESHOLD: AtomicI32 = AtomicI32::new(5);
+static SINK: OnceLock<Sink> = OnceLock::new();
+/// Emit Hover events (input:follow_mouse).
+static FOLLOW: AtomicBool = AtomicBool::new(false);
+
+pub fn set_follow(on: bool) {
+    FOLLOW.store(on, Ordering::Relaxed);
+}
+
+/// Intercept title-bar X clicks and Alt+F4 on managed windows (wixen:animate_system_close).
+static CLOSE_INTERCEPT: AtomicBool = AtomicBool::new(false);
+/// Managed windows (Alt+F4 is only intercepted for those).
+static MANAGED: Mutex<Option<HashSet<isize>>> = Mutex::new(None);
+/// Window whose close button is under the cursor, with the point where that was checked.
+static CLOSE_HOT: Mutex<Option<(isize, i32, i32, std::time::Instant)>> = Mutex::new(None);
+
+/// Classic Windows mode (`toggleclassic`): every key and button goes to Windows, except the
+/// binds that switch back.
+static CLASSIC: AtomicBool = AtomicBool::new(false);
+
+pub fn set_classic(on: bool) {
+    CLASSIC.store(on, Ordering::Relaxed);
+}
+
+fn classic() -> bool {
+    CLASSIC.load(Ordering::Relaxed)
+}
+
+pub fn set_close_intercept(on: bool) {
+    CLOSE_INTERCEPT.store(on, Ordering::Relaxed);
+}
+
+pub fn set_managed(set: HashSet<isize>) {
+    *MANAGED.lock().unwrap() = Some(set);
+}
+
+/// Set by the main thread after hit-testing the window under the cursor.
+pub fn set_close_hot(hot: Option<(isize, i32, i32)>) {
+    *CLOSE_HOT.lock().unwrap() = hot.map(|(h, x, y)| (h, x, y, std::time::Instant::now()));
+}
+
+fn close_hot_at(x: i32, y: i32) -> Option<isize> {
+    let g = CLOSE_HOT.lock().ok()?;
+    let (h, hx, hy, t) = (*g)?;
+    // No expiry: every hover recomputes it, and users often pause on the X (tooltip) before clicking.
+    let _ = t;
+    ((x - hx).abs() <= 6 && (y - hy).abs() <= 6).then_some(h)
+}
+
+fn is_managed(h: isize) -> bool {
+    MANAGED
+        .lock()
+        .ok()
+        .is_some_and(|g| g.as_ref().is_some_and(|s| s.contains(&h)))
+}
+
+const VK_LWIN: u32 = 0x5B;
+const VK_RWIN: u32 = 0x5C;
+const MASK_KEY: u16 = 0xE8;
+const LLMHF_INJECTED: u32 = 1;
+
+thread_local! {
+    static WIN_USED: Cell<bool> = const { Cell::new(false) };
+    /// A Win key is down and nothing else was pressed or clicked since: releasing it is a
+    /// "Win tap".
+    static WIN_ALONE: Cell<bool> = const { Cell::new(false) };
+    /// Keys whose key-down we swallowed (their key-up must be swallowed too).
+    static HELD: RefCell<HashSet<u32>> = RefCell::new(HashSet::new());
+    /// Mouse button currently grabbed by a bindm / bindc.
+    static GRAB: Cell<Option<u32>> = const { Cell::new(None) };
+    /// The grabbed button has a bindc and has not moved past the drag threshold yet.
+    static PENDING: RefCell<Option<PendingPress>> = const { RefCell::new(None) };
+    /// The grab is a drag the app was told about (MouseDown sent): moves and the release follow.
+    static DRAG_LIVE: Cell<bool> = const { Cell::new(false) };
+    /// We swallowed a left-button down on a close button: swallow its up too.
+    static SWALLOW_LUP: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A press on a button with a bindc: a click if released before moving past the threshold,
+/// else the start of the bindm drag on that button (if any).
+struct PendingPress {
+    x: i32,
+    y: i32,
+    drag: Option<MouseAction>,
+    click: Action,
+}
+
+pub fn set_binds(b: Vec<Bind>, m: Vec<MouseBind>, c: Vec<ClickBind>, drag_threshold: i32) {
+    *BINDS.lock().unwrap() = b;
+    *MOUSE_BINDS.lock().unwrap() = m;
+    *CLICK_BINDS.lock().unwrap() = c;
+    DRAG_THRESHOLD.store(drag_threshold, Ordering::Relaxed);
+}
+
+/// Grabbed button moved to (x, y): past the threshold, a pending click becomes a drag.
+fn grab_moved(x: i32, y: i32) {
+    let t = DRAG_THRESHOLD.load(Ordering::Relaxed);
+    let started = PENDING.with(|p| {
+        let mut p = p.borrow_mut();
+        let far = p.as_ref().is_some_and(|pd| {
+            let (dx, dy) = ((x - pd.x) as i64, (y - pd.y) as i64);
+            dx * dx + dy * dy > (t as i64) * (t as i64)
+        });
+        if far {
+            p.take()
+        } else {
+            None
+        }
+    });
+    if let Some(pd) = started {
+        // No bindm on this button: the click is cancelled and the grab does nothing more.
+        if let Some(a) = pd.drag {
+            DRAG_LIVE.with(|l| l.set(true));
+            emit(InputEvent::MouseDown(a, pd.x, pd.y));
+        }
+    }
+    if DRAG_LIVE.with(|l| l.get()) {
+        emit(InputEvent::MouseMove(x, y));
+    }
+}
+
+fn emit(e: InputEvent) {
+    if let Some(sink) = SINK.get() {
+        sink(e);
+    }
+}
+
+fn is_modifier(vk: u32) -> bool {
+    matches!(vk, 0x5B | 0x5C | 0x10 | 0x11 | 0x12 | 0xA0..=0xA5)
+}
+
+/// Is the key/button down right now, according to Windows (not to our own bookkeeping, which
+/// misses releases that happen on the secure desktop: Win+L, Ctrl+Alt+Del, UAC prompts...).
+fn is_down(vk: i32) -> bool {
+    unsafe { (GetAsyncKeyState(vk) as u16) & 0x8000 != 0 }
+}
+
+fn current_mods() -> u8 {
+    let mut out = 0;
+    if is_down(0x5B) || is_down(0x5C) {
+        out |= MOD_SUPER;
+    }
+    if is_down(0x10) {
+        out |= MOD_SHIFT;
+    }
+    if is_down(0x11) {
+        out |= MOD_CTRL;
+    }
+    if is_down(0x12) {
+        out |= MOD_ALT;
+    }
+    out
+}
+
+/// Any mouse button physically down (left, right, middle, X1, X2).
+fn any_button_down() -> bool {
+    [0x01, 0x02, 0x04, 0x05, 0x06].iter().any(|vk| is_down(*vk))
+}
+
+fn mark_win_used(mods: u8) {
+    if mods & MOD_SUPER != 0 {
+        WIN_USED.with(|w| w.set(true));
+    }
+}
+
+fn send_mask_key() {
+    let key = |flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(MASK_KEY),
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    unsafe {
+        SendInput(
+            &[key(Default::default()), key(KEYEVENTF_KEYUP)],
+            std::mem::size_of::<INPUT>() as i32,
+        );
+    }
+}
+
+fn find_bind(vk: u32, mods: u8) -> Option<Bind> {
+    let classic = classic();
+    BINDS.lock().ok().and_then(|b| {
+        b.iter()
+            .find(|b| !b.release && b.vk == vk && b.mods == mods && (!classic || b.action == Action::ToggleClassic))
+            .cloned()
+    })
+}
+
+/// `bindr = SUPER, SUPER_L, ...` matching the other modifiers held (Shift / Ctrl / Alt).
+fn find_win_tap(other_mods: u8) -> Option<Bind> {
+    let classic = classic();
+    BINDS.lock().ok().and_then(|b| {
+        b.iter()
+            .find(|b| {
+                b.is_win_tap() && (b.mods & !MOD_SUPER) == other_mods && (!classic || b.action == Action::ToggleClassic)
+            })
+            .cloned()
+    })
+}
+
+/// Something other than the Win key happened while it is held: not a tap any more.
+fn cancel_win_tap() {
+    WIN_ALONE.with(|a| a.set(false));
+}
+
+unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code < 0 {
+        return CallNextHookEx(None, code, wp, lp);
+    }
+    let kb = &*(lp.0 as *const KBDLLHOOKSTRUCT);
+    if kb.flags.contains(LLKHF_INJECTED) {
+        return CallNextHookEx(None, code, wp, lp);
+    }
+    let msg = wp.0 as u32;
+    let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+    let vk = kb.vkCode;
+
+    if is_modifier(vk) {
+        if vk == VK_LWIN || vk == VK_RWIN {
+            if down {
+                // Auto-repeat sends more key-downs: only a real press starts a tap (asked to
+                // Windows, which is right even after a release missed on the secure desktop).
+                if !is_down(vk as i32) {
+                    WIN_ALONE.with(|a| a.set(true));
+                }
+            } else {
+                if WIN_ALONE.with(|a| a.replace(false)) {
+                    if let Some(b) = find_win_tap(current_mods() & !MOD_SUPER) {
+                        emit(InputEvent::Action(b.action, None));
+                        // The Start menu must not open as well.
+                        WIN_USED.with(|w| w.set(true));
+                    }
+                }
+                if WIN_USED.with(|w| w.replace(false)) {
+                    send_mask_key();
+                }
+            }
+        }
+        return CallNextHookEx(None, code, wp, lp);
+    }
+
+    if down {
+        cancel_win_tap();
+        // VK_VOLUME_MUTE / DOWN / UP: Windows handles them, the bar shows the new level.
+        if (0xAD..=0xAF).contains(&vk) {
+            emit(InputEvent::VolumeKey);
+        }
+        let mods = current_mods();
+        // Alt+F4 on a managed window: animated close instead of the app closing at once.
+        const VK_F4: u32 = 0x73;
+        if vk == VK_F4 && mods == MOD_ALT && CLOSE_INTERCEPT.load(Ordering::Relaxed) && !classic() {
+            let fg = GetForegroundWindow().0 as isize;
+            if is_managed(fg) {
+                if HELD.with(|h| h.borrow_mut().insert(vk)) {
+                    emit(InputEvent::CloseRequest(fg));
+                }
+                // Alt pressed and released alone would open the window's menu bar.
+                send_mask_key();
+                return LRESULT(1);
+            }
+        }
+        if let Some(b) = find_bind(vk, mods) {
+            // Auto-repeat only if Windows says the key was already down (a release we missed
+            // must not turn the next real press into a "repeat").
+            let was_down = is_down(vk as i32);
+            let repeat = HELD.with(|h| {
+                let mut h = h.borrow_mut();
+                if !was_down {
+                    h.remove(&vk);
+                }
+                !h.insert(vk)
+            });
+            if !repeat || b.repeat {
+                emit(InputEvent::Action(b.action, None));
+            }
+            mark_win_used(mods);
+            return LRESULT(1);
+        }
+    } else if HELD.with(|h| h.borrow_mut().remove(&vk)) {
+        return LRESULT(1);
+    }
+    CallNextHookEx(None, code, wp, lp)
+}
+
+unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code < 0 {
+        return CallNextHookEx(None, code, wp, lp);
+    }
+    let ms = &*(lp.0 as *const MSLLHOOKSTRUCT);
+    if ms.flags & LLMHF_INJECTED != 0 {
+        return CallNextHookEx(None, code, wp, lp);
+    }
+    let (x, y) = (ms.pt.x, ms.pt.y);
+    // Classic Windows: the mouse is Windows' alone (a grab started before still ends here).
+    // (The wheel still goes through `find_bind`, which only keeps the binds switching back.)
+    if classic() && GRAB.with(|g| g.get()).is_none() && !SWALLOW_LUP.with(|s| s.get()) && wp.0 as u32 != WM_MOUSEWHEEL {
+        if matches!(
+            wp.0 as u32,
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
+        ) {
+            cancel_win_tap();
+        }
+        return CallNextHookEx(None, code, wp, lp);
+    }
+    match wp.0 as u32 {
+        WM_MOUSEMOVE => {
+            // (A bindm-grabbed button was swallowed, so Windows does not see it as down: the grab
+            // keeps its own bookkeeping.)
+            if GRAB.with(|g| g.get()).is_some() {
+                grab_moved(x, y);
+            } else if !any_button_down() && (FOLLOW.load(Ordering::Relaxed) || CLOSE_INTERCEPT.load(Ordering::Relaxed))
+            {
+                emit(InputEvent::Hover(x, y));
+            }
+        }
+        WM_MBUTTONDOWN | WM_XBUTTONDOWN => cancel_win_tap(),
+        m @ (WM_LBUTTONDOWN | WM_RBUTTONDOWN) => {
+            cancel_win_tap();
+            let button = if m == WM_LBUTTONDOWN { BTN_LEFT } else { BTN_RIGHT };
+            let mods = current_mods();
+            // Plain click on a managed window's title-bar X: animated close.
+            if m == WM_LBUTTONDOWN && mods == 0 && CLOSE_INTERCEPT.load(Ordering::Relaxed) {
+                if let Some(h) = close_hot_at(x, y) {
+                    SWALLOW_LUP.with(|s| s.set(true));
+                    emit(InputEvent::CloseRequest(h));
+                    return LRESULT(1);
+                }
+            }
+            if mods != 0 && GRAB.with(|g| g.get()).is_none() {
+                let drag = MOUSE_BINDS.lock().ok().and_then(|b| {
+                    b.iter()
+                        .find(|b| b.button == button && b.mods == mods)
+                        .map(|b| b.action)
+                });
+                let click = CLICK_BINDS.lock().ok().and_then(|b| {
+                    b.iter()
+                        .find(|b| b.button == button && b.mods == mods)
+                        .map(|b| b.action.clone())
+                });
+                if drag.is_some() || click.is_some() {
+                    GRAB.with(|g| g.set(Some(button)));
+                    mark_win_used(mods);
+                    match click {
+                        // Click or drag: decided by how far the cursor goes before the release.
+                        Some(click) => PENDING.with(|p| *p.borrow_mut() = Some(PendingPress { x, y, drag, click })),
+                        // Only a drag on this button: it starts at once (no threshold to wait for).
+                        None => {
+                            DRAG_LIVE.with(|l| l.set(true));
+                            emit(InputEvent::MouseDown(drag.unwrap(), x, y));
+                        }
+                    }
+                    return LRESULT(1);
+                }
+            }
+        }
+        m @ (WM_LBUTTONUP | WM_RBUTTONUP) => {
+            let button = if m == WM_LBUTTONUP { BTN_LEFT } else { BTN_RIGHT };
+            if m == WM_LBUTTONUP && SWALLOW_LUP.with(|s| s.replace(false)) {
+                return LRESULT(1);
+            }
+            if GRAB.with(|g| g.get()) == Some(button) {
+                GRAB.with(|g| g.set(None));
+                if let Some(pd) = PENDING.with(|p| p.borrow_mut().take()) {
+                    emit(InputEvent::Click(pd.click, pd.x, pd.y));
+                } else if DRAG_LIVE.with(|l| l.replace(false)) {
+                    emit(InputEvent::MouseUp(x, y));
+                }
+                return LRESULT(1);
+            }
+        }
+        WM_MOUSEWHEEL => {
+            cancel_win_tap();
+            let delta = (ms.mouseData >> 16) as u16 as i16;
+            let vk = if delta < 0 { VK_WHEEL_DOWN } else { VK_WHEEL_UP };
+            let mods = current_mods();
+            if let Some(b) = find_bind(vk, mods) {
+                mark_win_used(mods);
+                emit(InputEvent::Action(b.action, Some((x, y))));
+                return LRESULT(1);
+            }
+        }
+        _ => {}
+    }
+    CallNextHookEx(None, code, wp, lp)
+}
+
+/// Install both hooks on their own thread. `sink` receives events (keep it fast).
+pub fn start(sink: impl Fn(InputEvent) + Send + Sync + 'static) -> Result<()> {
+    SINK.set(Box::new(sink))
+        .map_err(|_| anyhow!("input hooks already started"))?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("wixen-input".into())
+        .spawn(move || unsafe {
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+            let hinst = GetModuleHandleW(None).ok().map(|h| h.into());
+            let kb = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_hook), hinst, 0);
+            let ms = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), hinst, 0);
+            let ok = kb.is_ok() && ms.is_ok();
+            let _ = tx.send(ok);
+            if ok {
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
+            }
+            if let Ok(h) = kb {
+                let _ = UnhookWindowsHookEx(h);
+            }
+            if let Ok(h) = ms {
+                let _ = UnhookWindowsHookEx(h);
+            }
+        })?;
+    match rx.recv() {
+        Ok(true) => Ok(()),
+        _ => Err(anyhow!("SetWindowsHookExW(WH_KEYBOARD_LL / WH_MOUSE_LL) failed")),
+    }
+}
