@@ -5,6 +5,7 @@ use wixen_core::actions::{self, Action, WsTarget};
 use wixen_core::launcher::{self as core, History};
 
 use super::apps;
+use crate::i18n::tr;
 
 /// Segoe Fluent Icons glyphs.
 pub mod glyph {
@@ -108,9 +109,11 @@ pub struct WinInfo {
     pub id: u64,
     pub title: String,
     pub exe_path: String,
-    /// "Espace 2", "Écran 2 · Espace 1"...
+    /// "Workspace 2", "Monitor 2 · Workspace 1"...
     pub place: String,
     pub minimized: bool,
+    /// False for a window minimized before Wixen-Shell started: its badge already says so.
+    pub managed: bool,
 }
 
 pub struct Ctx<'a> {
@@ -121,6 +124,7 @@ pub struct Ctx<'a> {
 }
 
 fn commands() -> Vec<Item> {
+    let t = tr();
     let g = IconSrc::Glyph(glyph::SETTINGS);
     let a = |key: &str, title: &str, act: Action| {
         Item::new(
@@ -131,96 +135,54 @@ fn commands() -> Vec<Item> {
             Do::Action(act),
         )
     };
-    let mut quit = a("exit", "Quitter Wixen-Shell", Action::Exit);
+    let mut quit = a("exit", t.quit, Action::Exit);
     quit.confirm = true;
     vec![
-        a("reload", "Recharger la configuration", Action::Reload),
+        a("reload", t.reload_config, Action::Reload),
         Item::new(
             "cmd:config",
-            "Ouvrir la configuration",
+            t.open_config,
             "Wixen-Shell · wixen-shell.conf",
             IconSrc::Glyph(glyph::DOC),
             Do::OpenConfig,
         ),
         Item::new(
             "cmd:log",
-            "Ouvrir le journal",
+            t.open_log,
             "Wixen-Shell · wixen-shell.log",
             IconSrc::Glyph(glyph::DOC),
             Do::OpenLog,
         ),
-        a("togglefloating", "Basculer flottant / tuilé", Action::ToggleFloating),
-        a("fullscreen 0", "Plein écran", Action::Fullscreen(0)),
-        a("fullscreen 1", "Maximiser (garde les marges)", Action::Fullscreen(1)),
-        a("togglesplit", "Inverser la division", Action::ToggleSplit),
-        a("killactive", "Fermer la fenêtre active", Action::KillActive),
-        a(
-            "workspace empty",
-            "Nouvel espace de travail",
-            Action::Workspace(WsTarget::Empty),
-        ),
+        a("togglefloating", t.toggle_floating, Action::ToggleFloating),
+        a("fullscreen 0", t.fullscreen, Action::Fullscreen(0)),
+        a("fullscreen 1", t.maximize, Action::Fullscreen(1)),
+        a("togglesplit", t.toggle_split, Action::ToggleSplit),
+        a("killactive", t.close_window, Action::KillActive),
+        a("workspace empty", t.new_workspace, Action::Workspace(WsTarget::Empty)),
         a(
             "workspace previous",
-            "Espace de travail précédent",
+            t.previous_workspace,
             Action::Workspace(WsTarget::Previous),
         ),
-        a("overview", "Vue d'ensemble des espaces de travail", Action::Overview),
-        a(
-            "toggleclassic",
-            "Windows classique (Wixen-Shell en pause)",
-            Action::ToggleClassic,
-        ),
+        a("overview", t.workspace_overview, Action::Overview),
+        a("toggleclassic", t.classic_windows, Action::ToggleClassic),
         quit,
     ]
 }
 
 fn system() -> Vec<Item> {
-    let s = |key: &str, title: &str, sub: &str, g: char, sys: Sys, confirm: bool| {
+    let t = tr();
+    let s = |key: &str, (title, sub): (&str, &str), g: char, sys: Sys, confirm: bool| {
         let mut it = Item::new(format!("sys:{key}"), title, sub, IconSrc::Glyph(g), Do::System(sys));
         it.confirm = confirm;
         it
     };
     vec![
-        s(
-            "lock",
-            "Verrouiller",
-            "Système · verrouiller la session",
-            glyph::LOCK,
-            Sys::Lock,
-            false,
-        ),
-        s(
-            "sleep",
-            "Mettre en veille",
-            "Système · veille",
-            glyph::SLEEP,
-            Sys::Sleep,
-            false,
-        ),
-        s(
-            "restart",
-            "Redémarrer",
-            "Système · redémarrer l'ordinateur",
-            glyph::RESTART,
-            Sys::Restart,
-            true,
-        ),
-        s(
-            "shutdown",
-            "Éteindre",
-            "Système · arrêter l'ordinateur",
-            glyph::POWER,
-            Sys::Shutdown,
-            true,
-        ),
-        s(
-            "logoff",
-            "Se déconnecter",
-            "Système · fermer la session",
-            glyph::SIGNOUT,
-            Sys::Logoff,
-            true,
-        ),
+        s("lock", t.lock, glyph::LOCK, Sys::Lock, false),
+        s("sleep", t.sleep, glyph::SLEEP, Sys::Sleep, false),
+        s("restart", t.restart, glyph::RESTART, Sys::Restart, true),
+        s("shutdown", t.shut_down, glyph::POWER, Sys::Shutdown, true),
+        s("logoff", t.sign_out, glyph::SIGNOUT, Sys::Logoff, true),
     ]
 }
 
@@ -230,8 +192,8 @@ fn app_items() -> Vec<Item> {
         .map(|a| {
             let sub = match &a.target {
                 Some(t) => t.clone(),
-                None if a.id.contains('!') => "Application du Store".to_string(),
-                None => "Application".to_string(),
+                None if a.id.contains('!') => tr().store_application.to_string(),
+                None => tr().application.to_string(),
             };
             let icon = IconSrc::Shell(format!("shell:AppsFolder\\{}", a.id));
             Item::new(
@@ -258,11 +220,7 @@ fn window_items(ws: &[WinInfo]) -> Vec<Item> {
                 IconSrc::Shell(w.exe_path.clone())
             };
             // (Windows minimized before Wixen-Shell started already say so in their badge.)
-            let sub = if w.minimized && w.place != "Réduite" {
-                format!("Fenêtre · {exe} · réduite")
-            } else {
-                format!("Fenêtre · {exe}")
-            };
+            let sub = (tr().window_subtitle)(&exe, w.minimized && w.managed);
             let mut it = Item::new(
                 format!("win:{}", exe.to_lowercase()),
                 w.title.clone(),
@@ -324,7 +282,7 @@ fn web(engine: &str, q: &str) -> Option<(String, String)> {
     let (name, url) = match engine {
         "g" | "google" => ("Google", "https://www.google.com/search?q="),
         "yt" => ("YouTube", "https://www.youtube.com/results?search_query="),
-        "w" | "wiki" => ("Wikipédia", "https://fr.wikipedia.org/w/index.php?search="),
+        "w" | "wiki" => (tr().wikipedia, tr().wikipedia_search_url),
         "gh" => ("GitHub", "https://github.com/search?q="),
         "ddg" => ("DuckDuckGo", "https://duckduckgo.com/?q="),
         "maps" => ("Google Maps", "https://www.google.com/maps/search/"),
@@ -336,7 +294,7 @@ fn web(engine: &str, q: &str) -> Option<(String, String)> {
 fn web_item(name: &str, url: String, q: &str) -> Item {
     Item::new(
         format!("web:{name}"),
-        format!("Rechercher « {q} » sur {name}"),
+        (tr().search_on)(q, name),
         url.clone(),
         IconSrc::Glyph(glyph::GLOBE),
         Do::Open(url),
@@ -381,11 +339,11 @@ fn looks_like_path(s: &str) -> bool {
 /// The mode a prefix selects, shown as a chip next to the input.
 pub fn mode_label(input: &str) -> Option<&'static str> {
     match input.chars().next()? {
-        '=' => Some("Calcul"),
-        '>' => Some("Commande"),
+        '=' => Some(tr().mode_calculator),
+        '>' => Some(tr().mode_command),
         ':' => Some("Wixen-Shell"),
-        '!' => Some("Système"),
-        '@' => Some("Fenêtres"),
+        '!' => Some(tr().mode_system),
+        '@' => Some(tr().mode_windows),
         '?' => Some("Web"),
         _ => None,
     }
@@ -393,6 +351,7 @@ pub fn mode_label(input: &str) -> Option<&'static str> {
 
 /// Everything matching `input`, best first.
 pub fn search(input: &str, ctx: &Ctx) -> Vec<Item> {
+    let t = tr();
     let trimmed = input.trim_start();
     let first = trimmed.chars().next();
     let rest = trimmed.get(first.map_or(0, char::len_utf8)..).unwrap_or("").trim();
@@ -402,8 +361,8 @@ pub fn search(input: &str, ctx: &Ctx) -> Vec<Item> {
             if rest.is_empty() {
                 v.push(Item::new(
                     "",
-                    "Tapez un calcul",
-                    "+ − × ÷ ^ %, parenthèses, sqrt, sin, ln, pi…",
+                    t.type_calculation,
+                    t.calculation_help,
                     IconSrc::Glyph(glyph::CALC),
                     Do::Complete("=".into()),
                 ));
@@ -413,7 +372,7 @@ pub fn search(input: &str, ctx: &Ctx) -> Vec<Item> {
                 v.push(Item::new(
                     "",
                     "…",
-                    "Expression incomplète",
+                    t.incomplete_expression,
                     IconSrc::Glyph(glyph::CALC),
                     Do::Complete(input.into()),
                 ));
@@ -424,16 +383,16 @@ pub fn search(input: &str, ctx: &Ctx) -> Vec<Item> {
             if rest.is_empty() {
                 return vec![Item::new(
                     "",
-                    "Tapez une commande",
-                    "Lancée comme Win+R · Ctrl+Entrée : en administrateur",
+                    t.type_command,
+                    t.command_help,
                     IconSrc::Glyph(glyph::TERMINAL),
                     Do::Complete(">".into()),
                 )];
             }
             vec![Item::new(
                 format!("shell:{rest}"),
-                format!("Exécuter « {rest} »"),
-                "Commande · Ctrl+Entrée : en administrateur",
+                (t.run_quoted)(rest),
+                t.command_subtitle,
                 IconSrc::Glyph(glyph::TERMINAL),
                 Do::Shell(rest.to_string()),
             )]
@@ -445,8 +404,8 @@ pub fn search(input: &str, ctx: &Ctx) -> Vec<Item> {
                     if !matches!(act, Action::Launcher(_)) {
                         let mut it = Item::new(
                             format!("dispatch:{rest}"),
-                            format!("Exécuter « {rest} »"),
-                            "Dispatcher Wixen-Shell",
+                            (t.run_quoted)(rest),
+                            t.dispatcher_subtitle,
                             IconSrc::Glyph(glyph::SETTINGS),
                             Do::Action(act),
                         );
@@ -488,8 +447,8 @@ pub fn search(input: &str, ctx: &Ctx) -> Vec<Item> {
             if rest.is_empty() {
                 return vec![Item::new(
                     "",
-                    "Tapez une recherche web",
-                    "Ou : g, yt, w, gh, ddg, maps suivis d'un espace",
+                    t.type_web_search,
+                    t.web_search_help,
                     IconSrc::Glyph(glyph::GLOBE),
                     Do::Complete("?".into()),
                 )];
@@ -507,7 +466,7 @@ fn calc_item(r: f64) -> Item {
     Item::new(
         "",
         format!("= {shown}"),
-        "Calcul · Entrée : copier le résultat",
+        tr().calculation_subtitle,
         IconSrc::Glyph(glyph::CALC),
         Do::Copy(core::format_plain(r)),
     )
@@ -550,7 +509,7 @@ fn everything(q: &str, ctx: &Ctx) -> Vec<Item> {
         };
         top.push(Item::new(
             format!("url:{q}"),
-            format!("Ouvrir {q}"),
+            (tr().open_target)(q),
             url.clone(),
             IconSrc::Glyph(glyph::LINK),
             Do::Open(url),
@@ -563,8 +522,8 @@ fn everything(q: &str, ctx: &Ctx) -> Vec<Item> {
             let icon = IconSrc::Shell(p.clone());
             let mut it = Item::new(
                 format!("path:{p}"),
-                format!("Ouvrir {p}"),
-                if dir { "Dossier" } else { "Fichier" },
+                (tr().open_target)(&p),
+                if dir { tr().folder } else { tr().file },
                 icon,
                 Do::Open(p),
             );
@@ -617,7 +576,8 @@ mod tests {
         assert_eq!(sh[0].act, Do::Shell("notepad".into()));
         let d = search(":workspace 3", &ctx);
         assert_eq!(d[0].act, Do::Action(Action::Workspace(WsTarget::Id(3))));
-        let sys = search("!verr", &ctx);
+        // (Tests run in English, the default language.)
+        let sys = search("!lock", &ctx);
         assert_eq!(sys[0].act, Do::System(Sys::Lock));
         let w = search("g rust lang", &ctx);
         assert!(matches!(&w[0].act, Do::Open(u) if u.ends_with("rust+lang")));

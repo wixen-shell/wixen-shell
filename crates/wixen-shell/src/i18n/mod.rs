@@ -1,0 +1,173 @@
+//! The texts Wixen-Shell shows, in the language of Windows (English, or French when Windows is
+//! in French), or the one forced by `wixen:language`.
+//!
+//! Every language fills the whole [`Texts`] table, so a missing translation does not compile.
+//! The log and the configuration diagnostics stay in English.
+
+mod en;
+mod fr;
+
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use wixen_core::config::Language;
+
+const ENGLISH: u8 = 0;
+const FRENCH: u8 = 1;
+
+static CURRENT: AtomicU8 = AtomicU8::new(ENGLISH);
+
+/// The texts of the current language.
+pub fn tr() -> &'static Texts {
+    match CURRENT.load(Ordering::Relaxed) {
+        FRENCH => &fr::TEXTS,
+        _ => &en::TEXTS,
+    }
+}
+
+/// Use `language`; `Auto` follows the display language of Windows.
+pub fn set_language(language: Language) {
+    let french = match language {
+        Language::English => false,
+        Language::French => true,
+        Language::Auto => windows_is_french(),
+    };
+    CURRENT.store(if french { FRENCH } else { ENGLISH }, Ordering::Relaxed);
+}
+
+fn windows_is_french() -> bool {
+    const LANG_FRENCH: u16 = 0x0C;
+    // SAFETY: no arguments, returns a language id.
+    let lang_id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
+    // The primary language is in the low 10 bits of a LANGID.
+    lang_id & 0x3FF == LANG_FRENCH
+}
+
+/// Every text of the user interface. Texts with values are functions.
+pub struct Texts {
+    // ── Notifications ──
+    pub already_running: &'static str,
+    pub config_errors: fn(usize) -> String,
+    pub more_errors: fn(usize) -> String,
+    pub config_reloaded: &'static str,
+    pub hyprland_options_ignored: fn(usize) -> String,
+    pub taskbar_on_top: &'static [&'static str],
+    pub classic_paused: &'static str,
+    pub active_again: &'static str,
+    pub autostart_on: &'static str,
+    pub autostart_off: &'static str,
+    /// (monitors, added, removed)
+    pub monitors_changed: fn(usize, usize, usize) -> String,
+
+    // ── Tray menu (also launcher commands) ──
+    pub reload_config: &'static str,
+    pub open_config: &'static str,
+    pub open_log: &'static str,
+    pub classic_windows: &'static str,
+    pub start_with_windows: &'static str,
+    pub start_with_windows_admin: &'static str,
+    pub quit: &'static str,
+
+    // ── Launcher: Wixen-Shell commands ──
+    pub toggle_floating: &'static str,
+    pub fullscreen: &'static str,
+    pub maximize: &'static str,
+    pub toggle_split: &'static str,
+    pub close_window: &'static str,
+    pub new_workspace: &'static str,
+    pub previous_workspace: &'static str,
+    pub workspace_overview: &'static str,
+
+    // ── Launcher: system actions (title, subtitle) ──
+    pub lock: (&'static str, &'static str),
+    pub sleep: (&'static str, &'static str),
+    pub restart: (&'static str, &'static str),
+    pub shut_down: (&'static str, &'static str),
+    pub sign_out: (&'static str, &'static str),
+
+    // ── Launcher: items ──
+    pub application: &'static str,
+    pub store_application: &'static str,
+    /// Subtitle of an open window: (executable, minimized).
+    pub window_subtitle: fn(&str, bool) -> String,
+    /// Badge of a window minimized before Wixen-Shell started.
+    pub minimized: &'static str,
+    pub workspace_n: fn(usize) -> String,
+    /// (monitor, workspace)
+    pub monitor_workspace: fn(usize, usize) -> String,
+    pub wikipedia: &'static str,
+    pub wikipedia_search_url: &'static str,
+    /// (query, site)
+    pub search_on: fn(&str, &str) -> String,
+    pub run_quoted: fn(&str) -> String,
+    pub open_target: fn(&str) -> String,
+    pub folder: &'static str,
+    pub file: &'static str,
+    pub type_calculation: &'static str,
+    pub calculation_help: &'static str,
+    pub incomplete_expression: &'static str,
+    pub calculation_subtitle: &'static str,
+    pub type_command: &'static str,
+    pub command_help: &'static str,
+    pub command_subtitle: &'static str,
+    pub dispatcher_subtitle: &'static str,
+    pub type_web_search: &'static str,
+    pub web_search_help: &'static str,
+
+    // ── Launcher: window ──
+    pub search_placeholder: &'static str,
+    pub press_enter_to_confirm: &'static str,
+    pub results: fn(usize) -> String,
+    pub to_workspace: fn(usize) -> String,
+    pub to_new_workspace: &'static str,
+    /// Chip of a prefix mode: calculator, command, system, windows.
+    pub mode_calculator: &'static str,
+    pub mode_command: &'static str,
+    pub mode_system: &'static str,
+    pub mode_windows: &'static str,
+    /// Footer hints of the prefixes (lower case).
+    pub hint_calculator: &'static str,
+    pub hint_command: &'static str,
+    pub hint_system: &'static str,
+    pub hint_windows: &'static str,
+    /// Footer hints of the keys: (key, what it does).
+    pub key_hints: &'static [(&'static str, &'static str)],
+
+    // ── Overview ──
+    pub new_workspace_short: &'static str,
+    pub empty: &'static str,
+    pub windows_count: fn(usize) -> String,
+    pub overview_help: &'static str,
+
+    // ── Bar panels ──
+    pub network: &'static str,
+    pub not_connected: &'static str,
+    pub no_network_connection: &'static str,
+    pub internet_access: &'static str,
+    pub no_internet_access: &'static str,
+    pub connected: &'static str,
+    pub vpn_connected: &'static str,
+    pub wifi_networks: &'static str,
+    pub network_settings: &'static str,
+    pub sound: &'static str,
+    pub output: &'static str,
+    pub volume_mixer: &'static str,
+    pub sound_settings: &'static str,
+    pub audio_device: &'static str,
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn plurals() {
+        let (en, fr) = (&super::en::TEXTS, &super::fr::TEXTS);
+        assert_eq!((en.windows_count)(1), "1 window");
+        assert_eq!((en.windows_count)(3), "3 windows");
+        assert_eq!((fr.windows_count)(1), "1 fenêtre");
+        assert_eq!((fr.windows_count)(3), "3 fenêtres");
+        assert_eq!(
+            (fr.monitors_changed)(2, 1, 0),
+            "Wixen-Shell : 2 écrans (1 ajouté, 0 retiré)"
+        );
+        assert_eq!((en.config_errors)(2), "Wixen-Shell: 2 configuration errors");
+    }
+}

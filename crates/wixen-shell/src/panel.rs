@@ -35,6 +35,7 @@ use windows_numerics::Vector2;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
 
+use crate::i18n::tr;
 use crate::net::Link;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,10 +169,11 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 fn build(kind: Kind) -> Vec<Row> {
+    let t = tr();
     match kind {
         Kind::Network => {
             let st = crate::net::state().unwrap_or_default();
-            let mut rows = vec![Row::Header("Réseau".into())];
+            let mut rows = vec![Row::Header(t.network.into())];
             let (glyph, back, right) = match st.link {
                 Link::None => (glyph::OFFLINE, None, String::new()),
                 Link::Ethernet => (glyph::ETHERNET, None, String::new()),
@@ -182,15 +184,15 @@ fn build(kind: Kind) -> Vec<Row> {
                 ),
             };
             let (title, sub) = if st.link == Link::None {
-                ("Non connecté".to_string(), "Aucune connexion réseau".to_string())
+                (t.not_connected.to_string(), t.no_network_connection.to_string())
             } else {
                 let net = if st.internet {
-                    "Accès Internet"
+                    t.internet_access
                 } else {
-                    "Pas d'accès Internet"
+                    t.no_internet_access
                 };
                 let name = if st.name.is_empty() {
-                    "Connecté".to_string()
+                    t.connected.to_string()
                 } else {
                     st.name.clone()
                 };
@@ -223,14 +225,14 @@ fn build(kind: Kind) -> Vec<Row> {
                     } else {
                         st.vpn_name.clone()
                     },
-                    sub: "VPN connecté".into(),
+                    sub: t.vpn_connected.into(),
                     right: String::new(),
                 });
             }
             rows.push(Row::Sep);
             rows.push(Row::Button {
                 glyph: glyph::WIFI[3],
-                label: "Réseaux Wi-Fi".into(),
+                label: t.wifi_networks.into(),
                 uri: "ms-availablenetworks:",
             });
             rows.push(Row::Button {
@@ -240,18 +242,18 @@ fn build(kind: Kind) -> Vec<Row> {
             });
             rows.push(Row::Button {
                 glyph: glyph::SETTINGS,
-                label: "Paramètres réseau et Internet".into(),
+                label: t.network_settings.into(),
                 uri: "ms-settings:network-status",
             });
             rows
         }
         Kind::Volume => {
             let (level, muted) = crate::audio::state().unwrap_or((0.0, true));
-            let mut rows = vec![Row::Header("Son".into()), Row::Slider { level, muted }];
+            let mut rows = vec![Row::Header(t.sound.into()), Row::Slider { level, muted }];
             let devices = crate::audio::devices();
             if !devices.is_empty() {
                 rows.push(Row::Sep);
-                rows.push(Row::Label("Sortie".into()));
+                rows.push(Row::Label(t.output.into()));
                 rows.extend(devices.into_iter().map(|d| Row::Device {
                     id: d.id,
                     name: d.name,
@@ -261,12 +263,12 @@ fn build(kind: Kind) -> Vec<Row> {
             rows.push(Row::Sep);
             rows.push(Row::Button {
                 glyph: glyph::MIXER,
-                label: "Mélangeur de volume".into(),
+                label: t.volume_mixer.into(),
                 uri: "ms-settings:apps-volume",
             });
             rows.push(Row::Button {
                 glyph: glyph::SETTINGS,
-                label: "Paramètres son".into(),
+                label: t.sound_settings.into(),
                 uri: "ms-settings:sound",
             });
             rows

@@ -43,6 +43,15 @@ pub enum WsAnimStyle {
     None,
 }
 
+/// `wixen:language`: language of the user interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language {
+    /// The display language of Windows (French if it is French, English otherwise).
+    Auto,
+    English,
+    French,
+}
+
 /// `wixen:windows_effects`: Windows visual effects Wixen-Shell turns off while it runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowsEffects {
@@ -260,8 +269,10 @@ pub struct Config {
     pub preserve_split: bool,
     pub split_width_multiplier: f64,
     pub disable_windows_snap: bool,
-    /// `wixen:windows_effects = keep | Wixen-Shell | minimal`.
+    /// `wixen:windows_effects = keep | standard | minimal`.
     pub windows_effects: WindowsEffects,
+    /// `wixen:language = auto | en | fr`.
+    pub language: Language,
     /// `input:follow_mouse = 1`: the window under the cursor gets the focus.
     pub follow_mouse: bool,
     /// `cursor:no_warps`: do not move the cursor to a window focused with the keyboard.
@@ -321,6 +332,7 @@ impl Default for Config {
             split_width_multiplier: 1.0,
             disable_windows_snap: true,
             windows_effects: WindowsEffects::Standard,
+            language: Language::Auto,
             // Hyprland's default.
             follow_mouse: true,
             follow_mouse_delay_ms: 0,
@@ -739,6 +751,12 @@ impl Parser<'_> {
                 "standard" => self.cfg.windows_effects = WindowsEffects::Standard,
                 "minimal" => self.cfg.windows_effects = WindowsEffects::Minimal,
                 other => self.error(format!("{key}: expected keep, standard or minimal, got '{other}'")),
+            },
+            "wixen:language" => match v.trim() {
+                "auto" => self.cfg.language = Language::Auto,
+                "en" => self.cfg.language = Language::English,
+                "fr" => self.cfg.language = Language::French,
+                other => self.error(format!("{key}: expected auto, en or fr, got '{other}'")),
             },
             "input:follow_mouse" => match int!() {
                 0 => self.cfg.follow_mouse = false,
@@ -1356,6 +1374,16 @@ mod tests {
         };
         assert_eq!(r.config.rules_for(&a), vec![RuleEffect::Move(Dim::Px(10), Dim::Px(20))]);
         assert_eq!(Dim::Pct(50.0).resolve(1000), 500);
+    }
+
+    #[test]
+    fn language_option() {
+        assert_eq!(p("").config.language, Language::Auto);
+        assert_eq!(p("wixen:language = fr\n").config.language, Language::French);
+        assert_eq!(p("wixen {\n language = en\n}\n").config.language, Language::English);
+        let bad = p("wixen:language = de\n");
+        assert_eq!(bad.errors().count(), 1);
+        assert_eq!(bad.config.language, Language::Auto);
     }
 
     #[test]

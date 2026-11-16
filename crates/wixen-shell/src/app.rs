@@ -20,6 +20,7 @@ use wixen_core::keys::MouseAction;
 use wixen_core::wm::{AddPlace, Effects, FullscreenMode, Placement, Wm};
 
 use crate::compositor::{self, Animator, Move};
+use crate::i18n::{self, tr};
 use crate::input::InputEvent;
 use crate::monitor::{self, Monitor};
 use crate::notify;
@@ -229,10 +230,11 @@ pub fn run(o: Opts) -> Result<()> {
                     // A leftover startup entry while the session starts: nothing to tell.
                     return Ok(());
                 }
+                let text = windows::core::HSTRING::from(tr().already_running);
                 unsafe {
                     MessageBoxW(
                         None,
-                        windows::core::w!("Wixen-Shell est déjà lancé (icône dans la zone de notification)."),
+                        &text,
                         windows::core::w!("Wixen-Shell"),
                         MB_OK | MB_ICONINFORMATION,
                     );
@@ -638,17 +640,19 @@ impl App {
         crate::theme::apply(&mut cfg, &theme);
         // The banner looks like the bar (font, colours).
         notify::set_style(&cfg.bar);
+        i18n::set_language(cfg.language);
+        let t = tr();
         if !errors.is_empty() {
-            let mut lines: Vec<String> = vec![format!("Wixen-Shell: {} erreur(s) de configuration", errors.len())];
+            let mut lines: Vec<String> = vec![(t.config_errors)(errors.len())];
             lines.extend(errors.iter().take(6).cloned());
             if errors.len() > 6 {
-                lines.push(format!("… et {} autre(s) (voir le journal)", errors.len() - 6));
+                lines.push((t.more_errors)(errors.len() - 6));
             }
             notify::show(&lines, notify::Kind::Error, banner_area, 12);
         } else if !first {
-            let mut msg = "Wixen-Shell: configuration rechargée".to_string();
+            let mut msg = t.config_reloaded.to_string();
             if ignored > 0 {
-                msg += &format!(" ({ignored} option(s) Hyprland ignorée(s) sous Windows)");
+                msg += &(t.hyprland_options_ignored)(ignored);
             }
             notify::show(&[msg], notify::Kind::Info, banner_area, 3);
         }
@@ -769,15 +773,8 @@ impl App {
             taskbar::hide_taskbars();
             if taskbar::is_on_top() {
                 let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
-                notify::show(
-                    &[
-                        "Wixen-Shell: la barre des tâches Windows est en haut, où Windows refuse le masquage automatique".into(),
-                        "(sa place reste réservée). Mettez-la en bas : Paramètres > Personnalisation > Barre des tâches.".into(),
-                    ],
-                    notify::Kind::Error,
-                    area,
-                    10,
-                );
+                let lines: Vec<String> = tr().taskbar_on_top.iter().map(|l| l.to_string()).collect();
+                notify::show(&lines, notify::Kind::Error, area, 10);
             }
         } else {
             if cfg.taskbar_where_window_open {
@@ -860,12 +857,7 @@ impl App {
         self.raise_pending = false;
         self.refresh_dims();
         let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
-        notify::show(
-            &["Wixen-Shell en pause : Windows classique".into()],
-            notify::Kind::Info,
-            area,
-            2,
-        );
+        notify::show(&[tr().classic_paused.into()], notify::Kind::Info, area, 2);
     }
 
     /// Take everything back, as on start: settings, bars, then every window, on the workspace
@@ -886,7 +878,7 @@ impl App {
         self.last_session_save = Instant::now();
         self.startup();
         let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
-        notify::show(&["Wixen-Shell actif".into()], notify::Kind::Info, area, 2);
+        notify::show(&[tr().active_again.into()], notify::Kind::Info, area, 2);
     }
 
     /// An empty window manager for these monitors (the config's layout options kept).
@@ -1067,15 +1059,16 @@ impl App {
                         id: w.id(),
                         title: w.title(),
                         exe_path: w.exe_path(),
-                        place: "Réduite".into(),
+                        place: tr().minimized.into(),
                         minimized: true,
+                        managed: false,
                     });
                 };
                 let (mi, idx, _) = self.wm.ws_position(s.ws)?;
                 let place = if several {
-                    format!("Écran {} · Espace {idx}", mi + 1)
+                    (tr().monitor_workspace)(mi + 1, idx)
                 } else {
-                    format!("Espace {idx}")
+                    (tr().workspace_n)(idx)
                 };
                 Some(launcher::items::WinInfo {
                     id: w.id(),
@@ -1083,6 +1076,7 @@ impl App {
                     exe_path: w.exe_path(),
                     place,
                     minimized: s.minimized,
+                    managed: true,
                 })
             })
             .collect();
@@ -1324,12 +1318,8 @@ impl App {
                 match tray::set_autostart(on) {
                     Ok(()) => {
                         let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
-                        let msg = if on {
-                            "Wixen-Shell démarrera avec Windows"
-                        } else {
-                            "démarrage automatique désactivé"
-                        };
-                        notify::show(&[format!("Wixen-Shell: {msg}")], notify::Kind::Info, area, 3);
+                        let msg = if on { tr().autostart_on } else { tr().autostart_off };
+                        notify::show(&[msg.into()], notify::Kind::Info, area, 3);
                     }
                     Err(e) => warn!("autostart: {e:#}"),
                 }
@@ -1416,10 +1406,7 @@ impl App {
         win::move_windows(&reparks);
         if added + removed > 0 {
             let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
-            let msg = format!(
-                "Wixen-Shell: {} écran(s) ({added} ajouté(s), {removed} retiré(s))",
-                self.mons.len()
-            );
+            let msg = (tr().monitors_changed)(self.mons.len(), added, removed);
             notify::show(&[msg], notify::Kind::Info, area, 3);
         }
         // Geometry changed under everyone's feet: place the windows directly, no animation.

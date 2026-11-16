@@ -50,6 +50,7 @@ use wixen_core::anim::AnimSpec;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
 
+use crate::i18n::tr;
 use crate::win::{to_rect, Win};
 
 // ── What the app gives and gets ──────────────────────────────────────────────────────────────
@@ -1867,9 +1868,10 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
                 p.stroke(grow(rr, 4.0 * s), radius + 3.0 * s, 1.5 * s, c.accent, 0.55 * a);
             }
         }
-        // Label below: "Espace N · n fenêtres".
+        // Label below: "Workspace N · n windows".
+        let t = tr();
         let (title, sub) = if card.ws == NEW {
-            ("Nouvel espace".to_string(), String::new())
+            (t.new_workspace_short.to_string(), String::new())
         } else {
             let n = st
                 .model
@@ -1879,11 +1881,10 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
                 .map(|x| x.windows.len())
                 .unwrap_or(0);
             let sub = match n {
-                0 => "vide".to_string(),
-                1 => "1 fenêtre".to_string(),
-                n => format!("{n} fenêtres"),
+                0 => t.empty.to_string(),
+                n => (t.windows_count)(n),
             };
-            (format!("Espace {}", i + 1), sub)
+            ((t.workspace_n)(i + 1), sub)
         };
         let ly = rr.bottom + 12.0 * s;
         let max_w = (rr.right - rr.left).max(40.0 * s);
@@ -1904,8 +1905,7 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
     }
 
     // Hints at the bottom.
-    let hint =
-        "Clic : afficher  ·  Glisser une fenêtre : la déplacer  ·  Clic molette / Suppr : fermer  ·  Échap : revenir";
+    let hint = tr().overview_help;
     if let Some((l, m)) = p.layout(hint, &g.sub, w - 40.0 * s) {
         p.text(&l, (w - m.width) / 2.0, h - 26.0 * s - m.height, c.dim, ui);
     }

@@ -11,6 +11,7 @@ mod conf;
 mod dim;
 mod effects;
 mod events;
+mod i18n;
 mod input;
 mod ipc;
 mod launcher;
@@ -121,6 +122,8 @@ fn main() -> Result<()> {
         return autostart::cli(std::env::args().nth(2).as_deref());
     }
     init_logging();
+    // The language of Windows until the config says otherwise.
+    i18n::set_language(wixen_core::config::Language::Auto);
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }

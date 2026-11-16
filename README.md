@@ -39,6 +39,8 @@ cargo build --release
 - Config: `%APPDATA%\Wixen-Shell\wixen-shell.conf` (Hyprland syntax, created on first run, applied on save).
   Default: [`config/wixen-shell.conf`](config/wixen-shell.conf).
 - Log: `%APPDATA%\Wixen-Shell\wixen-shell.log` (debug level, recreated at each start).
+- Language: menus, launcher and messages follow the display language of Windows (English, or
+  French when Windows is in French); `wixen:language = auto | en | fr` forces one.
 - Top bar on each monitor (`bar { ... }` in the config): workspaces (click / scroll), focused window
   title, clock, date, CPU, RAM and disk usage, network (Ethernet / Wi-Fi / VPN), volume and
   notifications. Network and volume open Wixen-Shell panels under the icon (connection details;

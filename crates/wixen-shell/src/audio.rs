@@ -118,7 +118,7 @@ pub fn devices() -> Vec<Device> {
                 .and_then(|ps| ps.GetValue(&PKEY_FRIENDLY_NAME).ok())
                 .map(|v| v.to_string())
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "Périphérique audio".into());
+                .unwrap_or_else(|| crate::i18n::tr().audio_device.into());
             out.push(Device {
                 default: def.as_deref() == Some(id.as_str()),
                 id,

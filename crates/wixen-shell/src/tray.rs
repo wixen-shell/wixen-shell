@@ -74,13 +74,14 @@ unsafe fn show_menu(h: HWND) {
         let t = wide(text);
         let _ = AppendMenuW(menu, MF_STRING | flags, id, PCWSTR(t.as_ptr()));
     };
-    item(ID_RELOAD, "Recharger la configuration", MF_ENABLED);
-    item(ID_CONFIG, "Ouvrir la configuration", MF_ENABLED);
-    item(ID_LOG, "Ouvrir le journal", MF_ENABLED);
+    let t = crate::i18n::tr();
+    item(ID_RELOAD, t.reload_config, MF_ENABLED);
+    item(ID_CONFIG, t.open_config, MF_ENABLED);
+    item(ID_LOG, t.open_log, MF_ENABLED);
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
     item(
         ID_CLASSIC,
-        "Windows classique (Wixen-Shell en pause)",
+        t.classic_windows,
         if CLASSIC.load(Ordering::Relaxed) {
             MF_CHECKED
         } else {
@@ -88,9 +89,9 @@ unsafe fn show_menu(h: HWND) {
         },
     );
     let label = if crate::autostart::is_elevated() {
-        "Démarrer avec Windows (administrateur)"
+        t.start_with_windows_admin
     } else {
-        "Démarrer avec Windows"
+        t.start_with_windows
     };
     item(
         ID_AUTOSTART,
@@ -98,7 +99,7 @@ unsafe fn show_menu(h: HWND) {
         if autostart_enabled() { MF_CHECKED } else { MF_UNCHECKED },
     );
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-    item(ID_QUIT, "Quitter Wixen-Shell", MF_ENABLED);
+    item(ID_QUIT, t.quit, MF_ENABLED);
     let mut pt = POINT::default();
     let _ = GetCursorPos(&mut pt);
     // Required so the menu closes when clicking elsewhere.

@@ -14,6 +14,8 @@ use std::ffi::c_void;
 use std::sync::Once;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::i18n::tr;
+
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -1139,8 +1141,8 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
         chips.push(m.to_string());
     }
     match st.ws {
-        Some(WsChoice::Index(i)) => chips.push(format!("→ Espace {i}")),
-        Some(WsChoice::New) => chips.push("→ Nouvel espace".into()),
+        Some(WsChoice::Index(i)) => chips.push((tr().to_workspace)(i as usize)),
+        Some(WsChoice::New) => chips.push(tr().to_new_workspace.into()),
         None => {}
     }
     let mut right = w - pad;
@@ -1162,15 +1164,7 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
     }
     let input_w = right - tx - 8.0 * s;
     if text.is_empty() {
-        p.text_centered(
-            "Rechercher des applications, des fenêtres, des commandes…",
-            &g.input,
-            tx,
-            cy,
-            input_w,
-            c.dim,
-            0.9,
-        );
+        p.text_centered(tr().search_placeholder, &g.input, tx, cy, input_w, c.dim, 0.9);
         if st.caret_on {
             p.fill(
                 D2D_RECT_F {
@@ -1374,7 +1368,7 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
                 p.text(&l, text_x, y + 7.0 * s, c.text, 1.0);
             }
             let (sub, sub_col) = if st.confirm.as_deref() == Some(it.key.as_str()) && !it.key.is_empty() {
-                ("Appuyez de nouveau sur Entrée pour confirmer".to_string(), c.warning)
+                (tr().press_enter_to_confirm.to_string(), c.warning)
             } else {
                 (it.subtitle.clone(), c.dim)
             };
@@ -1399,31 +1393,23 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
         0.08,
     );
     let fy = y + FOOTER_H * s / 2.0;
-    let hints: &[(&str, &str)] = if text.is_empty() {
-        &[
-            ("=", "calcul"),
-            (">", "commande"),
-            (":", "Wixen-Shell"),
-            ("!", "système"),
-            ("@", "fenêtres"),
-            ("?", "web"),
-        ]
-    } else {
-        &[
-            ("Entrée", "ouvrir"),
-            ("Ctrl+Entrée", "admin"),
-            ("Maj+Entrée", "nouvel espace"),
-            ("Tab", "espace"),
-            ("Alt+Entrée", "dossier"),
-        ]
-    };
+    let t = tr();
+    let prefix_hints = [
+        ("=", t.hint_calculator),
+        (">", t.hint_command),
+        (":", "Wixen-Shell"),
+        ("!", t.hint_system),
+        ("@", t.hint_windows),
+        ("?", "web"),
+    ];
+    let hints: &[(&str, &str)] = if text.is_empty() { &prefix_hints } else { t.key_hints };
     let mut x = pad + 4.0 * s;
     for (k, label) in hints {
         x += p.text_centered(k, &g.chip, x, fy, 200.0 * s, c.text, 0.85) + 5.0 * s;
         x += p.text_centered(label, &g.small, x, fy, 200.0 * s, c.dim, 1.0) + 16.0 * s;
     }
     if !text.is_empty() && st.items.len() > rows {
-        let n = format!("{} résultats", st.items.len());
+        let n = (t.results)(st.items.len());
         if let Some(l) = layout(g, &n, &g.small, 200.0 * s) {
             let m = metrics(&l);
             p.text(
