@@ -169,7 +169,28 @@ struct Thumb {
     /// Source rect (wallpaper: the monitor's part of it).
     src: Option<Rect>,
     last: Rect,
+    last_src: Option<Rect>,
     alpha: u8,
+}
+
+/// The part of window `w` its miniature shows in `dest`: its visible frame, or when `dest` has
+/// other proportions (its slot changed while it is hidden: off-screen, it neither repaints nor
+/// takes its new size), the frame's top-left part with `dest`'s proportions, so the picture is
+/// cropped instead of stretched. In source coordinates (from the window rect's corner).
+fn window_source(w: Win, dest: Rect) -> Option<Rect> {
+    let (wr, fr) = (w.window_rect(), w.frame_rect());
+    if fr.is_empty() || dest.is_empty() {
+        return None;
+    }
+    let (fa, da) = (fr.w as f64 / fr.h as f64, dest.w as f64 / dest.h as f64);
+    let (cw, ch) = if (da / fa - 1.0).abs() < 0.02 {
+        (fr.w, fr.h)
+    } else if da > fa {
+        (fr.w, ((fr.w as f64 / da).round() as i32).max(1))
+    } else {
+        (((fr.h as f64 * da).round() as i32).max(1), fr.h)
+    };
+    Some(Rect::new(fr.x - wr.x, fr.y - wr.y, cw, ch))
 }
 
 struct Gfx {
@@ -782,7 +803,7 @@ fn sync_thumbs(st: &mut State) {
             Key::Win(w) => (Some(Win::from_id(w).hwnd()), None),
         };
         let id = src.and_then(|s| unsafe { DwmRegisterThumbnail(st.hwnd, s) }.ok()).unwrap_or(0);
-        st.thumbs.push(Thumb { key, id, src: rect, last: Rect::default(), alpha: 0 });
+        st.thumbs.push(Thumb { key, id, src: rect, last: Rect::default(), last_src: None, alpha: 0 });
     }
     // Give the new ones their place before the old ones disappear.
     place_thumbs(st, present_time());
@@ -827,36 +848,40 @@ fn place_thumbs(st: &mut State, t: Instant) {
     let cards = shown_cards(st, t);
     let card = |ws: i32| cards.iter().find(|c| c.0.ws == ws).copied();
     let closing_new = st.phase == Phase::Closing(NEW);
-    let mut sets: Vec<(usize, Rect, u8)> = Vec::new();
+    let mut sets: Vec<(usize, Rect, Option<Rect>, u8)> = Vec::new();
     for (i, th) in st.thumbs.iter().enumerate() {
-        let (r, a) = match th.key {
+        let (r, a, src) = match th.key {
             Key::Wall(ws) => match card(ws) {
                 // The new-workspace card has no wallpaper until it is chosen.
-                Some((_, r, a, e, _)) if ws == NEW => (r, if closing_new { a * e.clamp(0.0, 1.0) as f32 } else { 0.0 }),
-                Some((_, r, a, _, _)) => (r, a),
-                None => (Rect::default(), 0.0),
+                Some((_, r, a, e, _)) if ws == NEW => (r, if closing_new { a * e.clamp(0.0, 1.0) as f32 } else { 0.0 }, th.src),
+                Some((_, r, a, _, _)) => (r, a, th.src),
+                None => (Rect::default(), 0.0, th.src),
             },
-            Key::Win(w) => shown_window(st, w, t).unwrap_or_default(),
+            Key::Win(w) => {
+                let (r, a) = shown_window(st, w, t).unwrap_or_default();
+                (r, a, window_source(Win::from_id(w), r))
+            }
         };
         let alpha = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
-        sets.push((i, r, alpha));
+        sets.push((i, r, src, alpha));
     }
-    for (i, r, alpha) in sets {
+    for (i, r, src, alpha) in sets {
         let th = &mut st.thumbs[i];
-        if th.id == 0 || (th.last == r && th.alpha == alpha) {
+        if th.id == 0 || (th.last == r && th.alpha == alpha && th.last_src == src) {
             continue;
         }
         th.last = r;
         th.alpha = alpha;
+        th.last_src = src;
         let dest = r.translate(-full.x, -full.y);
         let mut flags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY;
-        if th.src.is_some() {
+        if src.is_some() {
             flags |= DWM_TNP_RECTSOURCE;
         }
         let p = DWM_THUMBNAIL_PROPERTIES {
             dwFlags: flags,
             rcDestination: to_rect(dest),
-            rcSource: th.src.map(to_rect).unwrap_or_default(),
+            rcSource: src.map(to_rect).unwrap_or_default(),
             opacity: alpha,
             fVisible: BOOL((alpha > 0 && !r.is_empty()) as i32),
             fSourceClientAreaOnly: BOOL(0),
