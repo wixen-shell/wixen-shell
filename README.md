@@ -5,7 +5,7 @@
 <h1 align="center">Wixen-Shell</h1>
 
 <p align="center">
-  A Hyprland-style tiling window manager and desktop shell for Windows 11, written in Rust.
+  A tiling window manager and desktop shell for Windows 11, written in Rust.
 </p>
 
 <p align="center">
@@ -14,11 +14,18 @@
 </p>
 
 Wixen-Shell tiles your windows automatically (dwindle layout), gives each monitor its own
-workspaces, and adds a top bar, a launcher and a workspace overview. It is configured with the
-[Hyprland](https://hyprland.org) syntax, so a Hyprland user feels at home.
+workspaces, and adds a top bar, a launcher and a workspace overview.
 
-Animations are drawn by a GPU overlay made of live DWM thumbnails: applications are moved and
-resized only once per transition, so there is no stutter and no relayout on every frame.
+It is inspired by [Hyprland](https://hyprland.org), and above all by its fluidity: every change of
+layout, workspace or window is animated, smoothly, at the refresh rate of the screen. On Windows,
+moving and resizing real applications on every frame stutters, so Wixen-Shell animates live images
+of the windows instead (a GPU overlay made of DWM thumbnails) and moves the real windows only once
+per transition.
+
+The configuration uses the Hyprland syntax: keywords, sections, variables, binds, dispatchers,
+animations and window rules, so a Hyprland user feels at home. The compatibility is partial: the
+options that make no sense on Windows are accepted and ignored, and there are no plugins, layers or
+`hyprctl` (its counterpart is `wxm`).
 
 > Wixen-Shell is an independent project. It is not affiliated with, nor endorsed by, Hyprland or
 > Microsoft.
