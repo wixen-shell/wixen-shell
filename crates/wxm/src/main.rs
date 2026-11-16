@@ -1,4 +1,4 @@
-//! wxm for Wixen-Shell: talks to the running Wixen-Shell through its named pipe.
+//! wxm (Wixen Manager): talks to the running Wixen-Shell through its named pipe.
 //!
 //!   wxm [-j] [--test] <request> [args...]
 //!   wxm dispatch workspace 2

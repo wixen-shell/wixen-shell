@@ -5,7 +5,13 @@ members = ["crates/wixen-core", "crates/wixen-shell", "crates/wxm"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+# Oldest Rust release that builds the workspace.
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+authors = ["Noha PONCELET"]
+repository = "https://github.com/wixen-shell/wixen-shell"
+# Not meant for crates.io: the crates are built and installed together.
+publish = false
 
 [profile.release]
 lto = true

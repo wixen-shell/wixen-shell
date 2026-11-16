@@ -2,7 +2,12 @@
 name = "wixen-shell"
 version.workspace = true
 edition.workspace = true
+description = "A Hyprland-style tiling window manager and desktop shell for Windows 11."
 license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
 
 [dependencies]
 wixen-core = { path = "../wixen-core" }
