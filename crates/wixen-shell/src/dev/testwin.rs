@@ -60,9 +60,11 @@ fn test_min_w(h: HWND) -> Option<(i32, bool)> {
 const TIMER_UNCLOAK: usize = 7;
 
 unsafe fn set_cloak(h: HWND, on: bool) {
-    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
-    let v = windows::core::BOOL(on as i32);
-    let _ = DwmSetWindowAttribute(h, DWMWA_CLOAK, &v as *const _ as *const std::ffi::c_void, 4);
+    crate::sys::win32::dwm_set(
+        h,
+        windows::Win32::Graphics::Dwm::DWMWA_CLOAK,
+        &windows::core::BOOL(on as i32),
+    );
 }
 
 const COLORS: [u32; 6] = [

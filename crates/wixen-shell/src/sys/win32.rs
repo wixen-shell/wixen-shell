@@ -5,7 +5,9 @@ use std::ffi::c_void;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+use windows::Win32::Graphics::Dwm::{
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWINDOWATTRIBUTE,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -59,11 +61,6 @@ pub fn create_tool_popup(class: PCWSTR, title: PCWSTR) -> Option<HWND> {
     }
 }
 
-pub const DWMWA_USE_IMMERSIVE_DARK_MODE: i32 = 20;
-pub const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
-pub const DWMWA_BORDER_COLOR: i32 = 34;
-pub const DWMWA_SYSTEMBACKDROP_TYPE: i32 = 38;
-
 /// Behind the window: acrylic (the desktop blurred, `blur`) or nothing. The client area must
 /// then be drawn with premultiplied alpha.
 pub fn set_backdrop(h: HWND, blur: bool) {
@@ -87,12 +84,12 @@ pub fn set_backdrop(h: HWND, blur: bool) {
 }
 
 /// Set the DWM attribute `attr` of `h` to `value` (dark mode, corners, border colour, backdrop).
-pub fn dwm_set<T>(h: HWND, attr: i32, value: &T) {
+pub fn dwm_set<T>(h: HWND, attr: DWMWINDOWATTRIBUTE, value: &T) {
     // SAFETY: the pointer and size describe `value`, which outlives the call.
     unsafe {
         let _ = DwmSetWindowAttribute(
             h,
-            DWMWINDOWATTRIBUTE(attr),
+            attr,
             value as *const T as *const c_void,
             std::mem::size_of::<T>() as u32,
         );

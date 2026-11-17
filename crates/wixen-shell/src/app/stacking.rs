@@ -43,6 +43,7 @@ impl App {
             self.raise_floating();
         }
         if self.stacking.raise_at.is_empty() {
+            stop_timer(&mut self.stacking.timer);
             return;
         }
         let now = Instant::now();
@@ -52,11 +53,8 @@ impl App {
             self.raise_floating();
             self.raise_held();
         }
-        if self.stacking.raise_at.is_empty() && self.stacking.timer != 0 {
-            unsafe {
-                let _ = KillTimer(None, self.stacking.timer);
-            }
-            self.stacking.timer = 0;
+        if self.stacking.raise_at.is_empty() {
+            stop_timer(&mut self.stacking.timer);
         }
     }
 

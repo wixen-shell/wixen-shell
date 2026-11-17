@@ -301,10 +301,7 @@ impl App {
 /// Start a program as administrator (UAC prompt unless Wixen-Shell is elevated).
 pub(super) fn shell_runas(file: &str, params: &str) {
     use windows::Win32::UI::Shell::ShellExecuteW;
-    let (f, p) = (
-        file.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>(),
-        params.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>(),
-    );
+    let (f, p) = (crate::sys::win32::wide(file), crate::sys::win32::wide(params));
     let r = unsafe {
         ShellExecuteW(
             None,

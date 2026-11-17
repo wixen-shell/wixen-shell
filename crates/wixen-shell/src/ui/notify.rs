@@ -105,7 +105,7 @@ fn scale(h: HWND) -> f32 {
 }
 
 unsafe fn make_font(style: &Style, scale: f32) -> HFONT {
-    let face: Vec<u16> = style.font.encode_utf16().chain(std::iter::once(0)).collect();
+    let face = crate::sys::win32::wide(&style.font);
     // Points -> pixels at this scale (negative: character height).
     let px = -(style.size * 96.0 / 72.0 * scale).round() as i32;
     CreateFontW(

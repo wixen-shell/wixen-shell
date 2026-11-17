@@ -22,12 +22,7 @@ struct RuleSubject {
 
 impl RuleSubject {
     fn of(w: Win) -> Self {
-        let exe = w.exe();
-        let class = exe
-            .strip_suffix(".exe")
-            .or_else(|| exe.strip_suffix(".EXE"))
-            .unwrap_or(&exe)
-            .to_string();
+        let class = w.exe_stem();
         RuleSubject {
             class,
             title: w.title(),
@@ -149,12 +144,7 @@ impl App {
     /// as if they had just opened.
     pub(super) fn check_candidates(&mut self) {
         if self.candidates.waiting.is_empty() {
-            if self.candidates.timer != 0 {
-                unsafe {
-                    let _ = KillTimer(None, self.candidates.timer);
-                }
-                self.candidates.timer = 0;
-            }
+            stop_timer(&mut self.candidates.timer);
             return;
         }
         let now = Instant::now();
@@ -173,18 +163,24 @@ impl App {
         for w in ready {
             if self.manage(w, AddPlace::Focused) {
                 debug!("managed late {:?} '{}'", w, w.title());
-                self.candidates.preplaced.remove(&w);
-                self.opening.insert(w);
-                let mut fx = Effects {
-                    relayout: true,
-                    ..Default::default()
-                };
-                if fg == Some(w) && !self.silent_new.contains(&w) {
-                    fx.merge(self.wm.on_focus(w.id()));
-                }
-                self.handle(fx);
+                self.adopt(w, fg == Some(w));
             }
         }
+    }
+
+    /// A window just managed as new: it pops in, and gets the focus when `focus` unless a
+    /// `silent` rule placed it.
+    pub(super) fn adopt(&mut self, w: Win, focus: bool) {
+        self.candidates.preplaced.remove(&w);
+        self.opening.insert(w);
+        let mut fx = Effects {
+            relayout: true,
+            ..Default::default()
+        };
+        if focus && !self.silent_new.contains(&w) {
+            fx.merge(self.wm.on_focus(w.id()));
+        }
+        self.handle(fx);
     }
 
     pub(super) fn should_manage(&self, w: Win) -> bool {

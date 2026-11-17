@@ -10,12 +10,7 @@ impl App {
         };
         let pos = self.wm.ws_position(s.ws);
         let r = self.wm.last_rect(id).unwrap_or_else(|| w.frame_rect());
-        let exe = w.exe();
-        let class = exe
-            .strip_suffix(".exe")
-            .or_else(|| exe.strip_suffix(".EXE"))
-            .unwrap_or(&exe)
-            .to_string();
+        let class = w.exe_stem();
         let fullscreen = self
             .wm
             .workspaces

@@ -167,7 +167,6 @@ impl App {
     /// refusing to be that small: Teams, Outlook, Settings...). Confirmed a moment later (a slow
     /// application may still be resizing), they become their minimum and the layout adapts.
     pub(super) fn on_anim_end(&mut self) {
-        const SLACK: i32 = 2;
         let confirm = Instant::now() + Duration::from_millis(300);
         let fullscreen: HashSet<u64> = self
             .wm
@@ -208,9 +207,9 @@ impl App {
 
     pub(super) fn check_min_sizes(&mut self) {
         if self.min_sizes.pending.is_empty() {
+            stop_timer(&mut self.min_sizes.timer);
             return;
         }
-        const SLACK: i32 = 2;
         let now = Instant::now();
         let (due, later): (Vec<MinSizeCheck>, Vec<MinSizeCheck>) =
             self.min_sizes.pending.iter().partition(|check| check.confirm_at <= now);
@@ -246,11 +245,8 @@ impl App {
                 changed = true;
             }
         }
-        if self.min_sizes.pending.is_empty() && self.min_sizes.timer != 0 {
-            unsafe {
-                let _ = KillTimer(None, self.min_sizes.timer);
-            }
-            self.min_sizes.timer = 0;
+        if self.min_sizes.pending.is_empty() {
+            stop_timer(&mut self.min_sizes.timer);
         }
         if changed {
             self.apply(true);
@@ -261,6 +257,7 @@ impl App {
     /// so the button lands on that monitor's taskbar.
     pub(super) fn check_pending_tabs(&mut self) {
         if self.tabs.pending.is_empty() {
+            stop_timer(&mut self.tabs.timer);
             return;
         }
         let monitors: Vec<Rect> = self.mons.iter().map(|m| m.rect).collect();
@@ -282,16 +279,11 @@ impl App {
             }
             true
         });
-        unsafe {
-            if self.tabs.pending.is_empty() {
-                if self.tabs.timer != 0 {
-                    let _ = KillTimer(None, self.tabs.timer);
-                    self.tabs.timer = 0;
-                }
-            } else if self.tabs.timer == 0 {
-                // Keep the loop ticking until they are all back.
-                self.tabs.timer = SetTimer(None, 0, 50, None);
-            }
+        if self.tabs.pending.is_empty() {
+            stop_timer(&mut self.tabs.timer);
+        } else if self.tabs.timer == 0 {
+            // Keep the loop ticking until they are all back.
+            self.tabs.timer = unsafe { SetTimer(None, 0, 50, None) };
         }
     }
 

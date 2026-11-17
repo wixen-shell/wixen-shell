@@ -22,7 +22,7 @@ pub struct Request {
 }
 
 pub fn start(name: &str, deliver: impl Fn(Request) + Send + 'static) {
-    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide = crate::sys::win32::wide(name);
     let _ = std::thread::Builder::new().name("wixen-ipc".into()).spawn(move || {
         // This user only, reachable from a normal terminal when Wixen-Shell runs elevated.
         let security = crate::sys::autostart::PipeSecurity::new();

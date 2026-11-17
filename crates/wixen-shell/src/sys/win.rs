@@ -1,6 +1,10 @@
 //! Thin, safe-ish helpers around top-level Win32 windows.
 
+use crate::sys::win32::dwm_set;
 use std::ffi::c_void;
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_BORDER_COLOR, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE,
+};
 
 use windows::core::{BOOL, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
@@ -43,7 +47,8 @@ impl Win {
     }
 
     pub fn title(self) -> String {
-        let mut buf = [0u16; 512];
+        let len = unsafe { GetWindowTextLengthW(self.hwnd()) };
+        let mut buf = vec![0u16; len.max(0) as usize + 1];
         let n = unsafe { GetWindowTextW(self.hwnd(), &mut buf) };
         String::from_utf16_lossy(&buf[..n.max(0) as usize])
     }
@@ -64,6 +69,15 @@ impl Win {
     pub fn exe(self) -> String {
         let path = self.exe_path();
         path.rsplit('\\').next().unwrap_or_default().to_string()
+    }
+
+    /// Executable name without its extension, e.g. `Code` (empty if access is denied).
+    pub fn exe_stem(self) -> String {
+        let path = self.exe_path();
+        std::path::Path::new(&path)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 
     /// Full path of the executable (empty if access is denied).
@@ -323,43 +337,23 @@ pub enum BorderColor {
 }
 
 pub fn set_border_color(w: Win, c: BorderColor) {
-    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR};
     let v: u32 = match c {
         // COLORREF is 0x00BBGGRR.
         BorderColor::Rgb(rgb) => ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF),
         BorderColor::Hidden => 0xFFFF_FFFE,
         BorderColor::Default => 0xFFFF_FFFF,
     };
-    unsafe {
-        let _ = DwmSetWindowAttribute(w.hwnd(), DWMWA_BORDER_COLOR, &v as *const _ as *const c_void, 4);
-    }
+    dwm_set(w.hwnd(), DWMWA_BORDER_COLOR, &v);
 }
 
 /// 0 = system default, 1 = square, 2 = round, 3 = small round (DWM_WINDOW_CORNER_PREFERENCE).
 pub fn set_corner_preference(w: Win, pref: u32) {
-    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE};
-    unsafe {
-        let _ = DwmSetWindowAttribute(
-            w.hwnd(),
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            &pref as *const _ as *const c_void,
-            4,
-        );
-    }
+    dwm_set(w.hwnd(), DWMWA_WINDOW_CORNER_PREFERENCE, &pref);
 }
 
 /// Turn Windows' own open/close/minimize animations of `w` off (Wixen-Shell animates instead).
 pub fn set_transitions_disabled(w: Win, disabled: bool) {
-    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
-    let v = BOOL(disabled as i32);
-    unsafe {
-        let _ = DwmSetWindowAttribute(
-            w.hwnd(),
-            DWMWA_TRANSITIONS_FORCEDISABLED,
-            &v as *const _ as *const c_void,
-            4,
-        );
-    }
+    dwm_set(w.hwnd(), DWMWA_TRANSITIONS_FORCEDISABLED, &BOOL(disabled as i32));
 }
 
 /// Is (x, y) over the title-bar close button of `w`? Asks the window (WM_NCHITTEST) with a short

@@ -25,6 +25,9 @@ use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD,
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_TEXT_RANGE,
 };
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -171,11 +174,11 @@ pub(crate) fn style_window(h: HWND, bar: &BarConfig, blur: bool) {
     let luminance =
         |c: u32| 0.2126 * ((c >> 16) & 0xFF) as f32 + 0.7152 * ((c >> 8) & 0xFF) as f32 + 0.0722 * (c & 0xFF) as f32;
     let dark: u32 = (luminance(bar.background) < 128.0) as u32;
-    win32::dwm_set(h, win32::DWMWA_USE_IMMERSIVE_DARK_MODE, &dark);
+    win32::dwm_set(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark);
     // 2 = rounded corners.
-    win32::dwm_set(h, win32::DWMWA_WINDOW_CORNER_PREFERENCE, &2u32);
+    win32::dwm_set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &2u32);
     let border = mix(bar.background, bar.text, 0.18);
-    win32::dwm_set(h, win32::DWMWA_BORDER_COLOR, &gfx::colorref(border));
+    win32::dwm_set(h, DWMWA_BORDER_COLOR, &gfx::colorref(border));
     win32::set_backdrop(h, blur);
 }
 

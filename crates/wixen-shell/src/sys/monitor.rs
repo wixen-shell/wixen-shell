@@ -12,8 +12,6 @@ use crate::sys::win::rect_from;
 
 #[derive(Clone, Debug)]
 pub struct Monitor {
-    #[allow(dead_code)]
-    pub handle: isize,
     /// GDI device name, e.g. `\\.\DISPLAY1`.
     pub device: String,
     /// Stable identity of the physical monitor (device interface path), for unplug/replug.
@@ -83,13 +81,13 @@ fn info(h: HMONITOR) -> Option<Monitor> {
             dmSize: std::mem::size_of::<DEVMODEW>() as u16,
             ..Default::default()
         };
-        let refresh = if EnumDisplaySettingsW(PCWSTR(mi.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut dm).as_bool() {
-            dm.dmDisplayFrequency.max(1)
-        } else {
-            60
+        let ok = EnumDisplaySettingsW(PCWSTR(mi.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut dm).as_bool();
+        // 0 and 1 mean "the hardware default" (some virtual displays).
+        let refresh = match dm.dmDisplayFrequency {
+            f if ok && f > 1 => f,
+            _ => 60,
         };
         Some(Monitor {
-            handle: h.0 as isize,
             device,
             key,
             rect: rect_from(mi.monitorInfo.rcMonitor),

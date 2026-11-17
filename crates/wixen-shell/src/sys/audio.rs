@@ -139,7 +139,7 @@ pub fn set_default(id: &str) -> bool {
     // GetProcessingPeriod, SetProcessingPeriod, GetShareMode, SetShareMode, GetPropertyValue,
     // SetPropertyValue (10), then SetDefaultEndpoint.
     const SET_DEFAULT_ENDPOINT: usize = 13;
-    let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide = crate::sys::win32::wide(id);
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let Ok(unk) = CoCreateInstance::<_, windows::core::IUnknown>(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL) else {

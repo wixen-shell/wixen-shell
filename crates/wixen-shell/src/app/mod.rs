@@ -166,6 +166,10 @@ struct App {
     bars: bar::Bars,
     bars_allowed: bool,
     last_bar_refresh: Instant,
+    /// Minimized windows Wixen-Shell does not manage, and when they were listed (each listing
+    /// opens their processes: at most once a second, not at every focus change).
+    unmanaged_min: Vec<(u64, String)>,
+    unmanaged_min_at: Option<Instant>,
     tabs: event_loop::TaskbarTabs,
 
     // ── Monitors and session ──
@@ -182,6 +186,19 @@ struct App {
 const CANDIDATE_WAIT: Duration = Duration::from_secs(10);
 
 /// Wakes the main loop (a message to its thread `tid`).
+/// Pixels a window may differ from its slot without counting as resized by the application.
+const SLACK: i32 = 2;
+
+/// Kill a thread timer of the main loop, if it runs.
+fn stop_timer(timer: &mut usize) {
+    if *timer != 0 {
+        // SAFETY: a thread timer we created; killing a dead one is harmless.
+        unsafe {
+            let _ = KillTimer(None, std::mem::take(timer));
+        }
+    }
+}
+
 fn waker(tid: u32) -> impl Fn() + Send + Sync + Clone + 'static {
     move || unsafe {
         let _ = PostThreadMessageW(tid, WM_APP, WPARAM(0), LPARAM(0));
@@ -389,6 +406,8 @@ impl App {
             bars: bar::Bars::default(),
             bars_allowed: !test || std::env::var_os("WIXEN_TEST_BAR").is_some(),
             last_bar_refresh: Instant::now(),
+            unmanaged_min: Vec::new(),
+            unmanaged_min_at: None,
             tabs: Default::default(),
             monitor_watch: monitors::MonitorWatch::new(mons.clone()),
             mons,

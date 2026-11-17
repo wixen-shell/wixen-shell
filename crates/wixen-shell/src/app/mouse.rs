@@ -150,7 +150,6 @@ impl App {
     /// the layout stops squeezing it instead of letting it spill over the next monitor until the
     /// button is released.
     pub(super) fn learn_live_refusals(&mut self) {
-        const SLACK: i32 = 2;
         let sent: Vec<(Win, Rect)> = self.live.sent.iter().map(|(w, r)| (*w, *r)).collect();
         for (w, t) in sent {
             if !w.exists() || unsafe { IsHungAppWindow(w.hwnd()) }.as_bool() {
@@ -217,19 +216,12 @@ impl App {
         self.handle(fx);
     }
 
-    /// Topmost managed window under the cursor (ignores our own overlays).
-    pub(super) fn window_at(&self, x: i32, y: i32) -> Option<Win> {
-        win::enum_windows()
-            .into_iter()
-            .find(|w| self.wm.is_managed(w.id()) && w.is_drawable() && w.frame_rect().contains(x, y))
-    }
-
     /// Win + left/right button pressed (bindm movewindow / resizewindow).
     pub(super) fn on_mouse_down(&mut self, act: MouseAction, x: i32, y: i32) {
         if self.drag.is_some() {
             return;
         }
-        let Some(w) = self.window_at(x, y) else { return };
+        let Some(w) = self.hover_target(x, y) else { return };
         let id = w.id();
         let f = w.frame_rect();
         win::focus_window(w);
@@ -448,11 +440,11 @@ impl App {
     }
 
     /// Tell the input hook whether the cursor is over a managed window's close button.
-    pub(super) fn track_close_button(&self, x: i32, y: i32) {
+    fn track_close_button(&self, target: Option<Win>, x: i32, y: i32) {
         if !self.cfg.animate_system_close {
             return;
         }
-        let hot = self.hover_target(x, y).filter(|w| {
+        let hot = target.filter(|w| {
             // Caption buttons live in the top-right corner: only ask the window there.
             let f = w.frame_rect();
             y < f.y + 80 && x > f.right() - 320 && win::is_close_button(*w, x, y)
@@ -464,11 +456,17 @@ impl App {
     }
 
     pub(super) fn on_hover(&mut self, (x, y): (i32, i32)) {
-        self.track_close_button(x, y);
+        let follow = self.cfg.follow_mouse && self.drag.is_none();
+        if !follow && !self.cfg.animate_system_close {
+            return;
+        }
+        // One walk of the z-order for both.
+        let target = self.hover_target(x, y);
+        self.track_close_button(target, x, y);
         if !self.cfg.follow_mouse || self.drag.is_some() {
             return;
         }
-        let Some(t) = self.hover_target(x, y) else {
+        let Some(t) = target else {
             self.hover.pending = None;
             // Over an empty area: that monitor becomes the focused one anyway (Hyprland), so a
             // window opened now (launcher, Win+E...) lands where the mouse is.
@@ -498,17 +496,15 @@ impl App {
     }
 
     pub(super) fn check_hover_pending(&mut self) {
-        let Some((t, since)) = self.hover.pending else { return };
+        let Some((t, since)) = self.hover.pending else {
+            stop_timer(&mut self.hover.timer);
+            return;
+        };
         if since.elapsed() < Duration::from_millis(self.cfg.follow_mouse_delay_ms as u64) {
             return;
         }
         self.hover.pending = None;
-        unsafe {
-            if self.hover.timer != 0 {
-                let _ = KillTimer(None, self.hover.timer);
-                self.hover.timer = 0;
-            }
-        }
+        stop_timer(&mut self.hover.timer);
         // Still under the cursor?
         let (x, y) = win::cursor_pos();
         if self.hover_target(x, y) == Some(t) || self.only_test {

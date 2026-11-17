@@ -187,7 +187,7 @@ pub fn icon(parsing: &str, size: u32) -> Option<Icon> {
 }
 
 unsafe fn load_icon(parsing: &str, size: u32) -> Option<Icon> {
-    let wide: Vec<u16> = parsing.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide = crate::sys::win32::wide(parsing);
     let f: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
     let hbm = f
         .GetImage(

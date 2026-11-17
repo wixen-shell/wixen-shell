@@ -86,11 +86,7 @@ impl App {
     pub(super) fn bar_states(&self) -> Vec<bar::BarState> {
         // Minimized windows Wixen-Shell does not manage (minimized before it started): on the main
         // monitor's bar, whatever its workspace.
-        let unmanaged: Vec<(u64, String)> = win::enum_windows()
-            .into_iter()
-            .filter(|w| !self.only_test && !self.wm.is_managed(w.id()) && w.is_minimized() && w.is_app_window())
-            .map(|w| (w.id(), w.exe_path()))
-            .collect();
+        let unmanaged = &self.unmanaged_min;
         let primary = self.mons.iter().position(|m| m.primary).unwrap_or(0);
         self.wm
             .monitors
@@ -138,6 +134,17 @@ impl App {
 
     pub(super) fn update_bars(&mut self) {
         if self.bars_allowed && self.cfg.bar.enabled {
+            if self
+                .unmanaged_min_at
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
+            {
+                self.unmanaged_min = win::enum_windows()
+                    .into_iter()
+                    .filter(|w| !self.only_test && !self.wm.is_managed(w.id()) && w.is_minimized() && w.is_app_window())
+                    .map(|w| (w.id(), w.exe_path()))
+                    .collect();
+                self.unmanaged_min_at = Some(Instant::now());
+            }
             self.bars.update(&self.bar_states());
             self.last_bar_refresh = Instant::now();
         }

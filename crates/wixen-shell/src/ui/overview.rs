@@ -26,8 +26,9 @@ use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
 };
 use windows::Win32::Graphics::Dwm::{
-    DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties, DWM_THUMBNAIL_PROPERTIES,
-    DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
+    DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties, DWMWA_BORDER_COLOR,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY,
+    DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, UpdateWindow, PAINTSTRUCT};
@@ -1524,10 +1525,10 @@ fn create_window() -> Option<HWND> {
 /// Dark, square, borderless; acrylic behind (or a plain backdrop).
 fn style_window(h: HWND, blur: bool) {
     const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
-    win32::dwm_set(h, win32::DWMWA_USE_IMMERSIVE_DARK_MODE, &1u32);
+    win32::dwm_set(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &1u32);
     // 1 = square corners.
-    win32::dwm_set(h, win32::DWMWA_WINDOW_CORNER_PREFERENCE, &1u32);
-    win32::dwm_set(h, win32::DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE);
+    win32::dwm_set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &1u32);
+    win32::dwm_set(h, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE);
     win32::set_backdrop(h, blur);
 }
 

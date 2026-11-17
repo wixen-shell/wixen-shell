@@ -24,7 +24,7 @@ pub struct Source {
 }
 
 fn dword(key: PCWSTR, value: &str) -> Option<u32> {
-    let name: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
+    let name = crate::sys::win32::wide(value);
     let mut data = 0u32;
     let mut size = 4u32;
     unsafe {

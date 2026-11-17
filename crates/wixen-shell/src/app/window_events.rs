@@ -67,16 +67,7 @@ impl App {
             self.preplace_cloaked(w);
         }
         if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
-            self.candidates.preplaced.remove(&w);
-            self.opening.insert(w);
-            let mut fx = Effects {
-                relayout: true,
-                ..Default::default()
-            };
-            if !self.silent_new.contains(&w) {
-                fx.merge(self.wm.on_focus(w.id()));
-            }
-            self.handle(fx);
+            self.adopt(w, true);
         } else {
             self.consider_later(w);
         }
@@ -173,11 +164,7 @@ impl App {
             self.raise_floating();
             self.schedule_raise();
         } else if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
-            self.candidates.preplaced.remove(&w);
-            self.opening.insert(w);
-            let mut fx = self.wm.on_focus(id);
-            fx.relayout = true;
-            self.handle(fx);
+            self.adopt(w, true);
         } else {
             self.preplace_cloaked(w);
             self.consider_later(w);
