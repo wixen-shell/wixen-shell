@@ -690,9 +690,10 @@ impl Parser<'_> {
             }
             return;
         }
-        if let Some(name) = line.strip_suffix('{') {
+        // A section header has no '=': `exec = cmd {` is a value that happens to end with '{'.
+        if let Some(name) = line.strip_suffix('{').filter(|n| !n.contains('=')) {
             let name = name.trim();
-            if name.is_empty() || name.contains('=') {
+            if name.is_empty() {
                 self.error(format!("bad section header '{line}'"));
             }
             self.sections.push(name.to_string());
@@ -1366,6 +1367,14 @@ mod tests {
         assert!(p("cursor {\n no_warps = true\n}\n").config.no_warps);
         // On the Win key, only a release bind makes sense.
         assert_eq!(p("bind = SUPER, SUPER_L, launcher").errors().count(), 1);
+    }
+
+    #[test]
+    fn a_value_ending_with_a_brace_opens_no_section() {
+        let r = p("exec-once = foo {\ngeneral {\n gaps_in = 7\n}\n");
+        assert_eq!(r.errors().count(), 0);
+        assert_eq!(r.config.exec_once, vec!["foo {".to_string()]);
+        assert_eq!(r.config.gaps.inner, 7);
     }
 
     #[test]
