@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 
 use crate::anim::{AnimSpec, AnimStyle, CubicBezier};
-use crate::keys::{parse_mods, Bind, ClickBind, MouseBind, VK_LWIN, VK_RWIN};
+use crate::keys::{parse_mods, Bind, ClickBind, MouseBind, MOD_SUPER, VK_LWIN, VK_RWIN};
 use crate::layout::Gaps;
 
 /// The configuration shipped with Wixen-Shell (written to disk on first run).
@@ -939,7 +939,13 @@ impl Parser<'_> {
             return self.error("bindm expects 'MODS, mouse:272, movewindow'");
         }
         match parse_mods(parts[0]).and_then(|mods| MouseBind::new(mods, parts[1], parts[2])) {
-            Ok(bind) => self.cfg.mouse_binds.push(bind),
+            Ok(bind) => {
+                // A later bind on the same button replaces the earlier one.
+                self.cfg
+                    .mouse_binds
+                    .retain(|b| !(b.mods == bind.mods && b.button == bind.button));
+                self.cfg.mouse_binds.push(bind);
+            }
             Err(e) => self.error(e),
         }
     }
@@ -1060,8 +1066,17 @@ impl Parser<'_> {
                         "bind flags '{other}' are not supported, treated as a plain bind"
                     ));
                 }
-                // A later bind on the same key replaces the earlier one.
-                self.cfg.binds.retain(|x| !(x.mods == b.mods && x.vk == b.vk));
+                // A later bind on the same key replaces the earlier one. A Win tap fires on
+                // either Win key, with or without SUPER among its modifiers (see input.rs).
+                let others = |x: &Bind| x.mods & !MOD_SUPER;
+                let same = |x: &Bind| {
+                    if b.is_win_tap() {
+                        x.is_win_tap() && others(x) == others(&b)
+                    } else {
+                        x.mods == b.mods && x.vk == b.vk
+                    }
+                };
+                self.cfg.binds.retain(|x| !same(x));
                 self.cfg.binds.push(b);
             }
             Err(e) => self.error(e),
@@ -1317,7 +1332,7 @@ impl Parser<'_> {
 mod tests {
     use super::*;
     use crate::actions::{Action, WsTarget};
-    use crate::keys::{MouseAction, MOD_SHIFT, MOD_SUPER};
+    use crate::keys::{MouseAction, MOD_SHIFT};
 
     fn p(text: &str) -> Parsed {
         parse(text, Path::new("test.conf"), &|_| {
@@ -1351,6 +1366,17 @@ mod tests {
         assert!(p("cursor {\n no_warps = true\n}\n").config.no_warps);
         // On the Win key, only a release bind makes sense.
         assert_eq!(p("bind = SUPER, SUPER_L, launcher").errors().count(), 1);
+    }
+
+    #[test]
+    fn later_binds_replace_earlier_ones() {
+        let m = p("bindm = SUPER, mouse:272, movewindow\nbindm = SUPER, mouse:272, resizewindow");
+        assert_eq!(m.config.mouse_binds.len(), 1);
+        assert_eq!(m.config.mouse_binds[0].action, MouseAction::Resize);
+        // Win taps: SUPER among the modifiers or not, left or right Win, it is the same tap.
+        let t = p("bindr = SUPER, SUPER_L, launcher\nbindr = , SUPER_R, overview");
+        assert_eq!(t.config.binds.len(), 1);
+        assert_eq!(t.config.binds[0].action, Action::Overview);
     }
 
     #[test]
