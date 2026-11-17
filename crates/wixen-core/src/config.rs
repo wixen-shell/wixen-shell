@@ -82,7 +82,7 @@ impl Dim {
     fn parse(s: &str) -> Option<Dim> {
         let s = s.trim();
         if let Some(p) = s.strip_suffix('%') {
-            p.trim().parse::<f64>().ok().map(Dim::Pct)
+            p.trim().parse::<f64>().ok().filter(|p| p.is_finite()).map(Dim::Pct)
         } else {
             s.parse::<i32>().ok().map(Dim::Px)
         }
@@ -799,7 +799,9 @@ impl Parser<'_> {
         match name {
             "preserve_split" => self.cfg.preserve_split = boolean!(self, key, v),
             "split_width_multiplier" => match v.trim().parse::<f64>() {
-                Ok(multiplier) if multiplier > 0.0 => self.cfg.split_width_multiplier = multiplier,
+                Ok(multiplier) if multiplier > 0.0 && multiplier.is_finite() => {
+                    self.cfg.split_width_multiplier = multiplier
+                }
                 _ => self.error(format!("{key}: expected a positive number, got '{v}'")),
             },
             _ => return false,
@@ -1073,11 +1075,11 @@ impl Parser<'_> {
         }
         let n: Result<Vec<f64>, _> = p[1..].iter().map(|s| s.parse::<f64>()).collect();
         match n {
-            Ok(n) => {
+            Ok(n) if n.iter().all(|x| x.is_finite()) => {
                 self.beziers
                     .insert(p[0].to_string(), CubicBezier::new(n[0], n[1], n[2], n[3]));
             }
-            Err(_) => self.error(format!("bezier '{}': bad numbers", p[0])),
+            _ => self.error(format!("bezier '{}': bad numbers", p[0])),
         }
     }
 
@@ -1091,7 +1093,7 @@ impl Parser<'_> {
         };
         let speed = match p.get(2) {
             Some(s) => match s.parse::<f64>() {
-                Ok(f) if f > 0.0 => f,
+                Ok(f) if f > 0.0 && f.is_finite() => f,
                 _ => return self.error(format!("animation {}: bad speed '{s}'", p[0])),
             },
             None if !on => 1.0,
@@ -1270,6 +1272,7 @@ impl Parser<'_> {
                 let pct = it
                     .next()
                     .and_then(|p| p.trim_end_matches('%').parse::<f64>().ok())
+                    .filter(|p| p.is_finite())
                     .unwrap_or(80.0);
                 spec.style = AnimStyle::Popin(pct / 100.0);
             }
@@ -1348,6 +1351,20 @@ mod tests {
         assert!(p("cursor {\n no_warps = true\n}\n").config.no_warps);
         // On the Win key, only a release bind makes sense.
         assert_eq!(p("bind = SUPER, SUPER_L, launcher").errors().count(), 1);
+    }
+
+    #[test]
+    fn infinite_numbers_are_refused() {
+        for line in [
+            "animation = windows, 1, inf, default",
+            "bezier = b, 0, NaN, 1, 1",
+            "dwindle:split_width_multiplier = inf",
+        ] {
+            assert_eq!(p(line).errors().count(), 1, "{line}");
+        }
+        assert!(Dim::parse("inf%").is_none());
+        let popin = p("animation = windowsIn, 1, 4, default, popin inf%");
+        assert_eq!(popin.config.open_anim.style, crate::anim::AnimStyle::Popin(0.8));
     }
 
     #[test]
