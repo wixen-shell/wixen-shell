@@ -639,7 +639,8 @@ impl Parser<'_> {
             self.line = i + 1;
             self.parse_line(raw);
         }
-        if !self.sections.is_empty() && self.depth == 0 {
+        // Sections are per file (`source` starts the file it reads with none).
+        if !self.sections.is_empty() {
             self.error(format!("missing '}}' to close '{}'", self.sections.join(":")));
             self.sections.clear();
         }
@@ -1297,9 +1298,6 @@ impl Parser<'_> {
     }
 
     fn finish(&mut self) {
-        if !self.sections.is_empty() {
-            self.error(format!("missing '}}' to close '{}'", self.sections.join(":")));
-        }
         self.cfg.bar.animate &= self.animations_enabled;
         self.cfg.move_anim = self.anim_spec("windowsMove");
         self.cfg.open_anim = self.anim_spec("windowsIn");
@@ -1367,6 +1365,20 @@ mod tests {
         assert!(p("cursor {\n no_warps = true\n}\n").config.no_warps);
         // On the Win key, only a release bind makes sense.
         assert_eq!(p("bind = SUPER, SUPER_L, launcher").errors().count(), 1);
+    }
+
+    #[test]
+    fn unclosed_section_in_a_sourced_file_is_reported() {
+        let r = parse(
+            "source = extra.conf\ngeneral:gaps_out = 4\n",
+            Path::new("main.conf"),
+            &|_| Ok("general {\n gaps_in = 3\n".to_string()),
+        );
+        let errors: Vec<&Diag> = r.errors().collect();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].file, Path::new("extra.conf"));
+        // The including file goes on outside any section.
+        assert_eq!((r.config.gaps.inner, r.config.gaps.outer), (3, 4));
     }
 
     #[test]
