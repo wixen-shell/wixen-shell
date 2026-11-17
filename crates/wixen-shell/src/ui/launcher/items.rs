@@ -336,6 +336,22 @@ fn looks_like_path(s: &str) -> bool {
         || s.starts_with('~')
 }
 
+/// A network path: UNC, or a drive mapped to a share (asking Windows the drive type does not
+/// reach the server).
+fn is_remote(p: &str) -> bool {
+    const DRIVE_REMOTE: u32 = 4;
+    let b = p.as_bytes();
+    if p.starts_with("\\\\") {
+        return true;
+    }
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        let root = crate::sys::win32::wide(&format!("{}:\\", b[0] as char));
+        return unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(windows::core::PCWSTR(root.as_ptr())) }
+            == DRIVE_REMOTE;
+    }
+    false
+}
+
 /// The mode a prefix selects, shown as a chip next to the input.
 pub fn mode_label(input: &str) -> Option<&'static str> {
     match input.chars().next()? {
@@ -517,18 +533,28 @@ fn everything(q: &str, ctx: &Ctx) -> Vec<Item> {
     }
     if looks_like_path(q) {
         let p = expand_path(q);
-        if std::path::Path::new(&p).exists() {
-            let dir = std::path::Path::new(&p).is_dir();
-            let icon = IconSrc::Shell(p.clone());
-            let mut it = Item::new(
+        let path = std::path::Path::new(&p);
+        // A network path is never touched while typing (this runs on the main thread): an
+        // offline server blocks for seconds. Offered as is, folder unless it has an extension.
+        let remote = is_remote(&p);
+        let found = if remote {
+            Some(path.extension().is_none())
+        } else {
+            path.exists().then(|| path.is_dir())
+        };
+        if let Some(dir) = found {
+            let icon = match (dir, remote) {
+                (true, _) => IconSrc::Glyph(glyph::FOLDER),
+                (false, true) => IconSrc::Glyph(glyph::DOC),
+                (false, false) => IconSrc::Shell(p.clone()),
+            };
+            top.push(Item::new(
                 format!("path:{p}"),
                 (tr().open_target)(&p),
                 if dir { tr().folder } else { tr().file },
                 icon,
                 Do::Open(p),
-            );
-            it.icon = if dir { IconSrc::Glyph(glyph::FOLDER) } else { it.icon };
-            top.push(it);
+            ));
         }
     }
     let mut v = rank(app_items(), q, ctx, |_| 6);
@@ -583,5 +609,10 @@ mod tests {
         assert!(matches!(&w[0].act, Do::Open(u) if u.ends_with("rust+lang")));
         let math = search("12*3", &ctx);
         assert_eq!(math[0].act, Do::Copy("36".into()));
+        // A network path is offered without asking its (here non-existent) server.
+        let start = std::time::Instant::now();
+        let unc = search("\\\\wixen-no-such-host\\share", &ctx);
+        assert_eq!(unc[0].act, Do::Open("\\\\wixen-no-such-host\\share".into()));
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
     }
 }
