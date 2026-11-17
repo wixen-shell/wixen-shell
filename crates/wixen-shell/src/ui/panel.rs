@@ -24,27 +24,12 @@ use wixen_core::geom::Rect;
 use crate::i18n::tr;
 use crate::sys::net::Link;
 use crate::sys::win32;
-use crate::ui::gfx::{self, Canvas};
+use crate::ui::gfx::{self, glyph, Canvas};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Network,
     Volume,
-}
-
-/// Segoe Fluent Icons.
-mod glyph {
-    pub const WIFI: [char; 4] = ['\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
-    pub const ETHERNET: char = '\u{E839}';
-    pub const OFFLINE: char = '\u{F384}';
-    pub const VPN: char = '\u{E705}';
-    pub const VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
-    pub const MUTE: char = '\u{E74F}';
-    pub const SETTINGS: char = '\u{E713}';
-    pub const MIXER: char = '\u{E9E9}';
-    pub const CHECK: char = '\u{E73E}';
-    pub const CHEVRON: char = '\u{E76C}';
-    pub const SPEAKER: char = '\u{E7F5}';
 }
 
 enum Row {
@@ -152,11 +137,7 @@ fn build(kind: Kind) -> Vec<Row> {
             let (glyph, back, right) = match st.link {
                 Link::None => (glyph::OFFLINE, None, String::new()),
                 Link::Ethernet => (glyph::ETHERNET, None, String::new()),
-                Link::Wifi(q) => (
-                    glyph::WIFI[(q as usize * 4 / 101).min(3)],
-                    Some(glyph::WIFI[3]),
-                    format!("{q} %"),
-                ),
+                Link::Wifi(q) => (glyph::wifi(q), Some(glyph::WIFI[3]), format!("{q} %")),
             };
             let (title, sub) = if st.link == Link::None {
                 (t.not_connected.to_string(), t.no_network_connection.to_string())
@@ -407,12 +388,6 @@ fn set_from_x(x: f32) {
     crate::ui::bar::refresh_soon();
 }
 
-fn open_uri(uri: &str) {
-    if let Err(e) = crate::sys::autostart::launch(&format!("\"{uri}\"")) {
-        tracing::warn!("panel: cannot open {uri}: {e:#}");
-    }
-}
-
 fn lparam_xy(lp: LPARAM) -> (f32, f32) {
     ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32)
 }
@@ -447,7 +422,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 Some(Hit::Open(uri)) => {
                     hide();
-                    open_uri(uri);
+                    crate::ui::bar::open_uri(uri);
                 }
                 None => {}
             }
@@ -627,12 +602,7 @@ impl VolumeSlider {
         let (front, back) = if self.muted {
             (glyph::MUTE, None)
         } else {
-            let waves = if self.level <= 0.001 {
-                0
-            } else {
-                ((self.level * 3.0).ceil() as usize).clamp(1, 3)
-            };
-            (glyph::VOLUME[waves], Some(glyph::VOLUME[3]))
+            (glyph::volume(self.level), Some(glyph::VOLUME[3]))
         };
         let text_color = if self.muted { c.dim } else { c.text };
         p.glyph(front, back, x - 4.0 * s, cy, 36.0 * s, text_color);
@@ -761,7 +731,7 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
                     c.text,
                     1.0,
                 );
-                p.glyph(glyph::CHEVRON, None, w - x - 20.0 * s, cy, 20.0 * s, c.dim);
+                p.glyph(glyph::CHEVRON_RIGHT, None, w - x - 20.0 * s, cy, 20.0 * s, c.dim);
                 hits.push((r, hit));
             }
             Row::Sep => {

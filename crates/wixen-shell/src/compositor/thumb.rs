@@ -123,22 +123,6 @@ impl ThumbOverlay {
         self.area
     }
 
-    #[allow(dead_code)] // used for monitor hotplug (M6)
-    pub fn set_area(&mut self, area: Rect) {
-        self.area = area;
-        unsafe {
-            let _ = SetWindowPos(
-                self.hwnd,
-                None,
-                area.x,
-                area.y,
-                area.w,
-                area.h,
-                SWP_NOACTIVATE | SWP_NOZORDER,
-            );
-        }
-    }
-
     /// Register the wallpaper plus `scene` (bottom-to-top, screen-space window rects);
     /// `veils[i]` is the dim veil window drawn over item i. Safe to call while visible: new
     /// thumbnails are registered before old ones are dropped, and an unchanged list only updates rects.

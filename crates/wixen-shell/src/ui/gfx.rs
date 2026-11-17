@@ -10,10 +10,10 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, ID2D1SolidColorBrush,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES,
-    D2D1_PRESENT_OPTIONS_IMMEDIATELY, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
-    D2D1_ROUNDED_RECT,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_IMMEDIATELY, D2D1_RENDER_TARGET_PROPERTIES,
+    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED,
@@ -160,6 +160,35 @@ pub fn layout(
     unsafe { dw.CreateTextLayout(&text, format, max_width.max(1.0), 1000.0).ok() }
 }
 
+/// A premultiplied BGRA `size` × `size` picture as a bitmap of `rt` (None if `px` is not that size).
+pub fn bitmap(rt: &ID2D1RenderTarget, size: u32, px: &[u8]) -> Option<ID2D1Bitmap> {
+    if px.len() != (size * size * 4) as usize {
+        return None;
+    }
+    let props = D2D1_BITMAP_PROPERTIES {
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        },
+        dpiX: 96.0,
+        dpiY: 96.0,
+    };
+    let size_u = D2D_SIZE_U {
+        width: size,
+        height: size,
+    };
+    // SAFETY: `px` holds `size` rows of `size * 4` bytes, copied by the call.
+    unsafe {
+        rt.CreateBitmap(size_u, Some(px.as_ptr() as *const _), size * 4, &props)
+            .ok()
+    }
+}
+
+/// `0xRRGGBB` as a GDI colour (`0x00BBGGRR`).
+pub fn colorref(rgb: u32) -> windows::Win32::Foundation::COLORREF {
+    windows::Win32::Foundation::COLORREF(((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF))
+}
+
 /// Size of a laid-out text.
 pub fn metrics(layout: &IDWriteTextLayout) -> DWRITE_TEXT_METRICS {
     let mut metrics = DWRITE_TEXT_METRICS::default();
@@ -297,5 +326,49 @@ impl<'a> Canvas<'a> {
         };
         self.draw_text(&layout, (at.0, (at.1 - metrics.height / 2.0).round()), rgb, alpha);
         metrics.widthIncludingTrailingWhitespace
+    }
+}
+
+/// Segoe Fluent Icons glyphs of the bar and its panels (one place, so both show the same).
+pub mod glyph {
+    pub const WIFI: [char; 4] = ['\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
+    pub const ETHERNET: char = '\u{E839}';
+    pub const OFFLINE: char = '\u{F384}';
+    pub const VPN: char = '\u{E705}';
+    pub const VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
+    pub const MUTE: char = '\u{E74F}';
+    pub const BELL: char = '\u{EA8F}';
+    pub const CHEVRON_LEFT: char = '\u{E76B}';
+    pub const CHEVRON_RIGHT: char = '\u{E76C}';
+    pub const SETTINGS: char = '\u{E713}';
+    pub const MIXER: char = '\u{E9E9}';
+    pub const CHECK: char = '\u{E73E}';
+    pub const SPEAKER: char = '\u{E7F5}';
+
+    /// Wi-Fi signal for a quality of 0..100: one more bar per quarter.
+    pub fn wifi(quality: u8) -> char {
+        WIFI[(quality as usize / 25).min(3)]
+    }
+
+    /// A speaker with as many waves as the level (0..1), none at 0.
+    pub fn volume(level: f32) -> char {
+        VOLUME[if level <= 0.001 {
+            0
+        } else {
+            ((level * 3.0).ceil() as usize).clamp(1, 3)
+        }]
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn levels() {
+        assert_eq!(
+            [0, 24, 25, 50, 75, 100].map(wifi),
+            [WIFI[0], WIFI[0], WIFI[1], WIFI[2], WIFI[3], WIFI[3]]
+        );
+        assert_eq!(
+            [0.0, 0.2, 0.5, 1.0].map(volume),
+            [VOLUME[0], VOLUME[1], VOLUME[2], VOLUME[3]]
+        );
     }
 }

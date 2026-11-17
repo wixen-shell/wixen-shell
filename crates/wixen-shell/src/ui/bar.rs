@@ -11,11 +11,11 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use crate::sys::win32::{self, wide};
-use crate::ui::gfx::{self, color};
+use crate::ui::gfx::{self, color, glyph};
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_FORMAT_FLAGS};
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, ID2D1SolidColorBrush,
     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ROUNDED_RECT,
@@ -25,7 +25,6 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
     DWRITE_LINE_METRICS, DWRITE_MEASURING_MODE_NATURAL, DWRITE_TEXT_METRICS,
 };
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
@@ -280,19 +279,6 @@ const WIN_ICON: f32 = 18.0;
 const WIN_ICON_GAP: f32 = 8.0;
 const TRAY_GAP: f32 = 8.0;
 
-/// Segoe Fluent Icons.
-mod glyph {
-    pub const WIFI: [char; 4] = ['\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
-    pub const ETHERNET: char = '\u{E839}';
-    pub const OFFLINE: char = '\u{F384}';
-    pub const VPN: char = '\u{E705}';
-    pub const VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
-    pub const MUTE: char = '\u{E74F}';
-    pub const BELL: char = '\u{EA8F}';
-    pub const CHEVRON_LEFT: char = '\u{E76B}';
-    pub const CHEVRON_RIGHT: char = '\u{E76C}';
-}
-
 /// The `tray` accordion is unfolded.
 static TRAY_OPEN: AtomicBool = AtomicBool::new(false);
 
@@ -459,13 +445,8 @@ fn volume_items(c: &BarConfig, volume: Option<(f32, bool)>) -> Vec<Item> {
             items.push(Item::icon(glyph::MUTE, c.dim));
         }
         Some((level, false)) => {
-            let waves = if level <= 0.001 {
-                0
-            } else {
-                ((level * 3.0).ceil() as usize).clamp(1, 3)
-            };
             items.push(Item::Glyph {
-                front: glyph::VOLUME[waves],
+                front: glyph::volume(level),
                 back: Some(glyph::VOLUME[3]),
                 color: c.text,
             });
@@ -491,14 +472,8 @@ fn network_items(c: &BarConfig) -> Vec<Item> {
         crate::sys::net::Link::None => items.push(Item::icon(glyph::OFFLINE, c.warning)),
         crate::sys::net::Link::Ethernet => items.push(Item::icon(glyph::ETHERNET, color)),
         crate::sys::net::Link::Wifi(quality) => {
-            let bars = match quality {
-                0..=24 => 0,
-                25..=49 => 1,
-                50..=74 => 2,
-                _ => 3,
-            };
             items.push(Item::Glyph {
-                front: glyph::WIFI[bars],
+                front: glyph::wifi(quality),
                 back: Some(glyph::WIFI[3]),
                 color,
             });
@@ -531,36 +506,20 @@ fn disk_items(sh: &Shared) -> Vec<Item> {
 }
 
 fn text_width(sh: &Shared, s: &str, bold: bool) -> f32 {
-    let t: Vec<u16> = s.encode_utf16().collect();
     let fmt = if bold { &sh.bold } else { &sh.normal };
-    unsafe {
-        let Ok(layout) = sh.dw.CreateTextLayout(&t, fmt, 4000.0, 100.0) else {
-            return 0.0;
-        };
-        let mut m = DWRITE_TEXT_METRICS::default();
-        if layout.GetMetrics(&mut m).is_ok() {
-            m.widthIncludingTrailingWhitespace
-        } else {
-            0.0
-        }
-    }
+    gfx::layout(&sh.dw, s, fmt, 4000.0).map_or(0.0, |l| gfx::metrics(&l).widthIncludingTrailingWhitespace)
 }
 
 /// Layout of one icon glyph (None without the icon font).
 fn glyph_layout(sh: &Shared, ch: char) -> Option<windows::Win32::Graphics::DirectWrite::IDWriteTextLayout> {
-    let fmt = sh.glyph.as_ref()?;
-    let t: Vec<u16> = ch.to_string().encode_utf16().collect();
-    unsafe { sh.dw.CreateTextLayout(&t, fmt, 200.0, 100.0).ok() }
+    gfx::layout(&sh.dw, &ch.to_string(), sh.glyph.as_ref()?, 200.0)
 }
 
 fn glyph_metrics(sh: &Shared, ch: char) -> (f32, f32) {
     let Some(l) = glyph_layout(sh, ch) else {
         return (0.0, 0.0);
     };
-    let mut m = DWRITE_TEXT_METRICS::default();
-    unsafe {
-        let _ = l.GetMetrics(&mut m);
-    }
+    let m = gfx::metrics(&l);
     (m.widthIncludingTrailingWhitespace, m.height)
 }
 
@@ -596,31 +555,10 @@ unsafe fn win_icon(
     icons: &mut HashMap<String, Option<ID2D1Bitmap>>,
     path: &str,
 ) -> Option<ID2D1Bitmap> {
-    use windows::Win32::Graphics::Direct2D::Common::D2D1_ALPHA_MODE_PREMULTIPLIED;
-    use windows::Win32::Graphics::Direct2D::D2D1_BITMAP_PROPERTIES;
     if let Some(b) = icons.get(path) {
         return b.clone();
     }
-    let bmp = crate::ui::launcher::icon(path, WIN_ICON as u32).and_then(|ic| {
-        let props = D2D1_BITMAP_PROPERTIES {
-            pixelFormat: D2D1_PIXEL_FORMAT {
-                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-            },
-            dpiX: 96.0,
-            dpiY: 96.0,
-        };
-        rt.CreateBitmap(
-            D2D_SIZE_U {
-                width: ic.size,
-                height: ic.size,
-            },
-            Some(ic.bgra.as_ptr() as *const _),
-            ic.size * 4,
-            &props,
-        )
-        .ok()
-    });
+    let bmp = crate::ui::launcher::icon(path, WIN_ICON as u32).and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
     icons.insert(path.to_string(), bmp.clone());
     bmp
 }
@@ -635,35 +573,17 @@ unsafe fn cached_bitmap(
     size: u32,
     px: &[u8],
 ) -> Option<ID2D1Bitmap> {
-    use windows::Win32::Graphics::Direct2D::Common::D2D1_ALPHA_MODE_PREMULTIPLIED;
-    use windows::Win32::Graphics::Direct2D::D2D1_BITMAP_PROPERTIES;
     let key = format!("{prefix}{stamp}");
     if let Some(b) = icons.get(&key) {
         return b.clone();
     }
-    let props = D2D1_BITMAP_PROPERTIES {
-        pixelFormat: D2D1_PIXEL_FORMAT {
-            format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-        },
-        dpiX: 96.0,
-        dpiY: 96.0,
-    };
-    let b = (px.len() == (size * size * 4) as usize)
-        .then(|| {
-            rt.CreateBitmap(
-                D2D_SIZE_U {
-                    width: size,
-                    height: size,
-                },
-                Some(px.as_ptr() as *const _),
-                size * 4,
-                &props,
-            )
-            .ok()
-        })
-        .flatten();
+    let b = gfx::bitmap(rt, size, px);
     icons.retain(|k, _| !k.starts_with(prefix));
+    // shortcut: icons of windows and tray icons long gone pile up; past 256 the cache starts over
+    // (rebuilt on the next paints), track the keys each paint uses if that ever shows.
+    if icons.len() > 256 {
+        icons.clear();
+    }
     icons.insert(key, b.clone());
     b
 }
@@ -1195,7 +1115,7 @@ fn uses_module(name: &str) -> bool {
 }
 
 /// Open a Windows settings / shell page (never elevated).
-fn open_uri(uri: &str) {
+pub(crate) fn open_uri(uri: &str) {
     if let Err(e) = crate::sys::autostart::launch(&format!("\"{uri}\"")) {
         tracing::warn!("bar: cannot open {uri}: {e:#}");
     }

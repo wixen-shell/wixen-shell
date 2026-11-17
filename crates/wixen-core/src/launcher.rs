@@ -311,6 +311,10 @@ impl Calc {
 /// French display of a number: `1 234 567,89` (narrow no-break spaces), up to 10 decimals.
 pub fn format_number(v: f64) -> String {
     let raw = format_plain(v);
+    // `1e-10`: no grouping inside an exponent.
+    if raw.contains('e') {
+        return raw;
+    }
     let (int, frac) = raw
         .split_once(',')
         .map(|(a, b)| (a.to_string(), Some(b.to_string())))
@@ -508,6 +512,7 @@ mod tests {
         assert_eq!(format_number(1234567.5), "1\u{202f}234\u{202f}567,5");
         assert_eq!(format_number(-1000.0), "-1\u{202f}000");
         assert_eq!(format_number(0.1 + 0.2), "0,3");
+        assert!(!format_number(1e-10).contains('\u{202f}'));
         assert_eq!(format_plain(2.0 / 3.0), "0,6666666667");
         assert_eq!(format_plain(-0.0), "0");
     }

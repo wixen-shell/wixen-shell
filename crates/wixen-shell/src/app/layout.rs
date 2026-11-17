@@ -382,10 +382,8 @@ fn slide_direction(slides: &[Slide], monitor: usize) -> Option<i32> {
         .filter(|direction| *direction != 0)
 }
 
-/// Scale factor of a `popin N%` animation style (default 80 %).
+/// Scale factor of a `popin N%` animation style.
 pub(super) fn popin_scale(spec: &AnimSpec) -> f64 {
-    match spec.style {
-        AnimStyle::Popin(p) => p.clamp(0.05, 1.0),
-        _ => 0.8,
-    }
+    let AnimStyle::Popin(p) = spec.style;
+    p.clamp(0.05, 1.0)
 }

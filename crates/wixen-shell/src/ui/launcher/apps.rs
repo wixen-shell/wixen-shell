@@ -175,7 +175,14 @@ pub fn icon(parsing: &str, size: u32) -> Option<Icon> {
         return hit;
     }
     let got = unsafe { load_icon(parsing, size) };
-    ICONS.with(|c| c.borrow_mut().insert(key, got.clone()));
+    ICONS.with(|c| {
+        let mut c = c.borrow_mut();
+        // shortcut: one entry per path ever typed and per size; past 2048 the cache starts over.
+        if c.len() > 2048 {
+            c.clear();
+        }
+        c.insert(key, got.clone());
+    });
     got
 }
 

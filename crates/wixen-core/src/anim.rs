@@ -72,10 +72,6 @@ impl CubicBezier {
 pub enum AnimStyle {
     /// Scale from `pct` of the final size.
     Popin(f64),
-    /// Slide in from the nearest screen edge.
-    Slide,
-    /// Fade only.
-    Fade,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

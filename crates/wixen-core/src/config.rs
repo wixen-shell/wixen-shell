@@ -472,36 +472,6 @@ fn parse_bool(v: &str) -> Option<bool> {
     }
 }
 
-/// `rgba(33ccffee)`, `rgb(33ccff)`, `rgba(51, 204, 255, 0.9)`, `0xee33ccff`; gradients use the first colour.
-pub fn parse_color(v: &str) -> Option<u32> {
-    let v = v.trim();
-    let lower = v.to_ascii_lowercase();
-    if let Some(rest) = lower.strip_prefix("rgba(").or_else(|| lower.strip_prefix("rgb(")) {
-        let inner = &rest[..rest.find(')')?];
-        if inner.contains(',') {
-            let c: Vec<f64> = inner
-                .split(',')
-                .map(|s| s.trim().parse::<f64>())
-                .collect::<Result<_, _>>()
-                .ok()?;
-            if c.len() < 3 {
-                return None;
-            }
-            let b = |x: f64| (x.round().clamp(0.0, 255.0)) as u32;
-            return Some(b(c[0]) << 16 | b(c[1]) << 8 | b(c[2]));
-        }
-        let hex = inner.trim();
-        if hex.len() != 6 && hex.len() != 8 {
-            return None;
-        }
-        return u32::from_str_radix(&hex[..6], 16).ok();
-    }
-    let first = lower.split_whitespace().next()?;
-    let hex = first.strip_prefix("0x")?;
-    let n = u32::from_str_radix(hex, 16).ok()?;
-    Some(n & 0x00FF_FFFF)
-}
-
 fn first_int(v: &str) -> Option<i32> {
     v.split(|c: char| c == ',' || c.is_whitespace())
         .find(|s| !s.is_empty())?
@@ -741,8 +711,8 @@ impl Parser<'_> {
     /// `general:...`. Returns false for an option it does not know.
     fn set_general(&mut self, key: &str, name: &str, v: &str) -> bool {
         match name {
-            "gaps_in" => self.cfg.gaps.inner = int!(self, key, v).max(0),
-            "gaps_out" => self.cfg.gaps.outer = int!(self, key, v).max(0),
+            "gaps_in" => self.cfg.gaps.inner = int!(self, key, v).clamp(0, 500),
+            "gaps_out" => self.cfg.gaps.outer = int!(self, key, v).clamp(0, 500),
             "border" => self.cfg.border = boolean!(self, key, v),
             // Hyprland's option (configs brought over): Windows cannot change the thickness.
             "border_size" => {
@@ -1505,16 +1475,6 @@ mod tests {
         assert_eq!(c.ws_style, WsAnimStyle::None);
         let r = p("animations {\n enabled = no\n}\n");
         assert!(!r.config.move_anim.enabled);
-    }
-
-    #[test]
-    fn colors() {
-        assert_eq!(parse_color("rgba(33ccffee)"), Some(0x33ccff));
-        assert_eq!(parse_color("rgb(102030)"), Some(0x102030));
-        assert_eq!(parse_color("rgba(51, 204, 255, 0.9)"), Some(0x33ccff));
-        assert_eq!(parse_color("0xee33ccff"), Some(0x33ccff));
-        assert_eq!(parse_color("rgba(33ccffee) rgba(00ff99ee) 45deg"), Some(0x33ccff));
-        assert_eq!(parse_color("blue"), None);
     }
 
     #[test]

@@ -316,16 +316,6 @@ impl Dwindle {
         }
     }
 
-    /// Set the ratio of the split directly containing `w` (mouse drag resize).
-    pub fn set_ratio_at(&mut self, w: WinId, ratio: f64) {
-        let Some(p) = self.leaf_of(w).and_then(|l| self.node(l).parent) else {
-            return;
-        };
-        if let Kind::Split { ratio: r, .. } = &mut self.node_mut(p).kind {
-            *r = ratio.clamp(MIN_RATIO, 1.0 - MIN_RATIO);
-        }
-    }
-
     /// Compute window rects (visible frame, gaps applied) and cache node boxes.
     pub fn layout(&mut self, area: Rect, gaps: Gaps) -> Vec<(WinId, Rect)> {
         self.layout_min(area, gaps, &|_| (0, 0))

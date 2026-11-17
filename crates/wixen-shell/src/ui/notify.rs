@@ -3,7 +3,6 @@
 //! follows the monitor's scale, and fades in and out.
 
 use std::cell::RefCell;
-use std::sync::Once;
 use std::time::Instant;
 
 use windows::core::{w, PCWSTR};
@@ -101,10 +100,6 @@ const FADE_OUT_MS: f32 = 250.0;
 const PAD: i32 = 12;
 const ACCENT_W: i32 = 4;
 
-fn colorref(rgb: u32) -> COLORREF {
-    COLORREF(((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF))
-}
-
 fn scale(h: HWND) -> f32 {
     unsafe { GetDpiForWindow(h) }.max(96) as f32 / 96.0
 }
@@ -166,10 +161,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             } else {
                 style.accent
             };
-            let br = CreateSolidBrush(colorref(style.background));
+            let br = CreateSolidBrush(crate::ui::gfx::colorref(style.background));
             FillRect(hdc, &rc, br);
             let _ = DeleteObject(br.into());
-            let acc = CreateSolidBrush(colorref(accent));
+            let acc = CreateSolidBrush(crate::ui::gfx::colorref(accent));
             FillRect(
                 hdc,
                 &RECT {
@@ -182,7 +177,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             );
             let _ = DeleteObject(acc.into());
             SetBkMode(hdc, TRANSPARENT);
-            SetTextColor(hdc, colorref(style.text));
+            SetTextColor(hdc, crate::ui::gfx::colorref(style.text));
             let old = font.map(|f| SelectObject(hdc, f.into()));
             let pad = (PAD as f32 * s).round() as i32;
             let mut tr = RECT {
@@ -237,17 +232,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 
 fn register() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| unsafe {
-        let wc = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(wndproc),
-            hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
-            lpszClassName: w!("WixenNotify"),
-            ..Default::default()
-        };
-        RegisterClassExW(&wc);
-    });
+    crate::sys::win32::register_class(w!("WixenNotify"), Some(wndproc));
 }
 
 /// Show `lines` for `secs` seconds at the top of `area` (replaces any banner already shown).

@@ -666,16 +666,13 @@ impl Wm {
         let s = self.windows.get_mut(&w).unwrap();
         s.pinned = true;
         s.pin_floated = !st.floating;
-        let pinned = true;
         // Not on the shown workspace (moved silently...): bring it there.
         let shown = self.workspaces.get(&st.ws).map(|x| self.monitors[x.monitor].active_ws);
-        if pinned {
-            if let Some(active) = shown.filter(|a| *a != st.ws) {
-                self.move_window_to_ws(w, active);
-                self.gc_ws(st.ws);
-            }
+        if let Some(active) = shown.filter(|a| *a != st.ws) {
+            self.move_window_to_ws(w, active);
+            self.gc_ws(st.ws);
         }
-        Some(pinned)
+        Some(true)
     }
 
     /// Resolve a target on the focused monitor's channel.
@@ -919,7 +916,12 @@ impl Wm {
                 let st = self.windows.get_mut(&w).unwrap();
                 if st.floating {
                     let r = st.float_rect;
-                    st.float_rect = Rect::new(r.x, r.y, (r.w + dx).max(100), (r.h + dy).max(80));
+                    st.float_rect = Rect::new(
+                        r.x,
+                        r.y,
+                        r.w.saturating_add(*dx).max(100),
+                        r.h.saturating_add(*dy).max(80),
+                    );
                 } else {
                     let ws = st.ws;
                     self.workspaces.get_mut(&ws).unwrap().tree.resize(w, *dx, *dy);
@@ -1062,14 +1064,6 @@ impl Wm {
         }
         self.gc_ws(old);
         Some(id)
-    }
-
-    /// Tiled window under a point on a visible workspace (drag & drop swap).
-    pub fn tiled_at(&self, x: i32, y: i32) -> Option<WinId> {
-        self.visible_rects()
-            .into_iter()
-            .find(|(w, r)| r.contains(x, y) && self.windows.get(w).is_some_and(|s| !s.floating))
-            .map(|(w, _)| w)
     }
 
     /// The user starts moving a tiled window with the mouse: lift it out of the layout so
@@ -1263,27 +1257,6 @@ impl Wm {
             ..Default::default()
         }
     }
-
-    pub fn swap_tiled(&mut self, a: WinId, b: WinId) -> Effects {
-        let (Some(sa), Some(sb)) = (self.windows.get(&a).cloned(), self.windows.get(&b).cloned()) else {
-            return Effects::default();
-        };
-        if sa.ws == sb.ws {
-            self.workspaces.get_mut(&sa.ws).unwrap().tree.swap(a, b);
-        } else {
-            // Cross-workspace (cross-monitor) swap.
-            self.detach(a);
-            self.detach(b);
-            self.windows.get_mut(&a).unwrap().ws = sb.ws;
-            self.windows.get_mut(&b).unwrap().ws = sa.ws;
-            self.attach(a);
-            self.attach(b);
-        }
-        Effects {
-            relayout: true,
-            ..Default::default()
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1315,6 +1288,40 @@ mod tests {
         }
         wm.placements();
         fx
+    }
+
+    #[test]
+    fn existing_and_empty_workspace_targets() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::new(100, 100, 500, 500), AddPlace::ByRect);
+        wm.on_focus(1);
+        let pos = |wm: &Wm| wm.ws_position(wm.current_ws()).map(|p| (p.1, p.2));
+        // e+1: only to a workspace that exists.
+        d(&mut wm, "workspace", "e+1");
+        assert_eq!(pos(&wm), Some((1, 1)));
+        // +1 creates the next one; from an empty workspace, neither e+1 nor `empty` creates another.
+        d(&mut wm, "workspace", "+1");
+        assert_eq!(pos(&wm), Some((2, 2)));
+        d(&mut wm, "workspace", "e+1");
+        d(&mut wm, "workspace", "empty");
+        assert_eq!(pos(&wm), Some((2, 2)));
+        // e-1 goes back to the existing one.
+        d(&mut wm, "workspace", "e-1");
+        assert_eq!(pos(&wm), Some((1, 1)));
+    }
+
+    #[test]
+    fn cyclenext_wraps_around() {
+        let mut wm = two_monitors();
+        for w in 1..=3 {
+            wm.add_window(w, false, Rect::new(100, 100, 500, 500), AddPlace::ByRect);
+        }
+        let order = wm.workspaces[&wm.current_ws()].tree.windows();
+        wm.on_focus(order[2]);
+        d(&mut wm, "cyclenext", "");
+        assert_eq!(wm.focused, Some(order[0]));
+        d(&mut wm, "cyclenext", "prev");
+        assert_eq!(wm.focused, Some(order[2]));
     }
 
     #[test]

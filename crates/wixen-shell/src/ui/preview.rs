@@ -3,7 +3,6 @@
 //! moved window so it does not tint it.
 
 use std::cell::Cell;
-use std::sync::Once;
 use std::time::Instant;
 
 use windows::core::w;
@@ -63,10 +62,6 @@ unsafe fn fade_step(h: HWND) {
     }
 }
 
-fn colorref(rgb: u32) -> COLORREF {
-    COLORREF(((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF))
-}
-
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
@@ -85,10 +80,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             // Darker fill, the colour itself on the outline.
             let dim = |v: u32| v * 45 / 100;
             let fill = (dim((rgb >> 16) & 0xFF) << 16) | (dim((rgb >> 8) & 0xFF) << 8) | dim(rgb & 0xFF);
-            let br = CreateSolidBrush(colorref(fill));
+            let br = CreateSolidBrush(crate::ui::gfx::colorref(fill));
             FillRect(dc, &rc, br);
             let _ = DeleteObject(br.into());
-            let edge = CreateSolidBrush(colorref(rgb));
+            let edge = CreateSolidBrush(crate::ui::gfx::colorref(rgb));
             for r in [
                 RECT {
                     left: 0,
@@ -126,17 +121,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 
 fn register() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| unsafe {
-        let wc = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(wndproc),
-            hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
-            lpszClassName: w!("WixenDropPreview"),
-            ..Default::default()
-        };
-        RegisterClassExW(&wc);
-    });
+    crate::sys::win32::register_class(w!("WixenDropPreview"), Some(wndproc));
 }
 
 /// Is `w` the drop preview (never drawn in the animations)?

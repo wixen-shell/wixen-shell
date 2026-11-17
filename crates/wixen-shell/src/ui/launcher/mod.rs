@@ -10,7 +10,6 @@ pub mod items;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
-use std::ffi::c_void;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::i18n::tr;
@@ -18,17 +17,14 @@ use crate::sys::win32;
 use crate::ui::gfx::{self, Canvas};
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_SIZE_U};
+use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-    D2D1_BITMAP_PROPERTIES,
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD,
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_TEXT_RANGE,
 };
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -179,9 +175,7 @@ pub(crate) fn style_window(h: HWND, bar: &BarConfig, blur: bool) {
     // 2 = rounded corners.
     win32::dwm_set(h, win32::DWMWA_WINDOW_CORNER_PREFERENCE, &2u32);
     let border = mix(bar.background, bar.text, 0.18);
-    // COLORREF is 0x00BBGGRR.
-    let cref = ((border & 0xFF) << 16) | (border & 0xFF00) | ((border >> 16) & 0xFF);
-    win32::dwm_set(h, win32::DWMWA_BORDER_COLOR, &COLORREF(cref));
+    win32::dwm_set(h, win32::DWMWA_BORDER_COLOR, &gfx::colorref(border));
     win32::set_backdrop(h, blur);
 }
 
@@ -856,26 +850,7 @@ fn icon_bitmap(st: &mut State, rt: &ID2D1RenderTarget, src: &str, px: u32) -> Op
     if let Some(b) = st.bitmaps.get(src) {
         return b.clone();
     }
-    let bmp = apps::icon(src, px).and_then(|ic| unsafe {
-        let props = D2D1_BITMAP_PROPERTIES {
-            pixelFormat: D2D1_PIXEL_FORMAT {
-                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-            },
-            dpiX: 96.0,
-            dpiY: 96.0,
-        };
-        rt.CreateBitmap(
-            D2D_SIZE_U {
-                width: ic.size,
-                height: ic.size,
-            },
-            Some(ic.bgra.as_ptr() as *const c_void),
-            ic.size * 4,
-            &props,
-        )
-        .ok()
-    });
+    let bmp = apps::icon(src, px).and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
     st.bitmaps.insert(src.to_string(), bmp.clone());
     bmp
 }

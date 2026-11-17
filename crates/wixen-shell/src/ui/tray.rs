@@ -177,14 +177,7 @@ impl Tray {
     pub fn create() -> Option<Tray> {
         unsafe {
             let hinst = GetModuleHandleW(None).ok()?;
-            let wc = WNDCLASSEXW {
-                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-                lpfnWndProc: Some(wndproc),
-                hInstance: hinst.into(),
-                lpszClassName: w!("WixenTray"),
-                ..Default::default()
-            };
-            RegisterClassExW(&wc);
+            crate::sys::win32::register_class(w!("WixenTray"), Some(wndproc));
             TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
             let hwnd = CreateWindowExW(
                 WS_EX_TOOLWINDOW,
