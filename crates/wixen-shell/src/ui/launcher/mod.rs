@@ -132,6 +132,8 @@ struct State {
 thread_local! {
     static ST: RefCell<Option<State>> = const { RefCell::new(None) };
     static OUT: RefCell<VecDeque<Launch>> = const { RefCell::new(VecDeque::new()) };
+    /// First half of a character beyond U+FFFF (emoji): WM_CHAR brings it in two halves.
+    static HIGH_SURROGATE: std::cell::Cell<Option<u16>> = const { std::cell::Cell::new(None) };
 }
 
 /// Run `f` on the state unless it is already borrowed (re-entrant window messages).
@@ -481,10 +483,14 @@ unsafe fn set_clipboard(h: HWND, text: &str) {
     let _ = EmptyClipboard();
     if let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2) {
         let p = GlobalLock(g);
-        if !p.is_null() {
+        let given = !p.is_null() && {
             std::ptr::copy_nonoverlapping(w.as_ptr(), p as *mut u16, w.len());
             let _ = GlobalUnlock(g);
-            let _ = SetClipboardData(CF_UNICODETEXT, Some(HANDLE(g.0)));
+            SetClipboardData(CF_UNICODETEXT, Some(HANDLE(g.0))).is_ok()
+        };
+        // The clipboard owns the memory only once it took it.
+        if !given {
+            let _ = windows::Win32::Foundation::GlobalFree(Some(g));
         }
     }
     let _ = CloseClipboard();
@@ -492,7 +498,7 @@ unsafe fn set_clipboard(h: HWND, text: &str) {
 
 unsafe fn get_clipboard(h: HWND) -> Option<String> {
     use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
-    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
     const CF_UNICODETEXT: u32 = 13;
     OpenClipboard(Some(h)).ok()?;
     let out = GetClipboardData(CF_UNICODETEXT).ok().and_then(|d| {
@@ -501,8 +507,10 @@ unsafe fn get_clipboard(h: HWND) -> Option<String> {
         if p.is_null() {
             return None;
         }
+        // Within the block, whether or not the text ends with a NUL.
+        let max = (GlobalSize(g) / 2).min(1 << 20);
         let mut n = 0;
-        while *p.add(n) != 0 && n < 1 << 20 {
+        while n < max && *p.add(n) != 0 {
             n += 1;
         }
         let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
@@ -726,8 +734,18 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
         }
         WM_CHAR => {
-            if let Some(c) = char::from_u32(wp.0 as u32).filter(|c| !c.is_control()) {
-                edit(|st| insert(st, &c.to_string()));
+            let unit = wp.0 as u16;
+            if (0xD800..0xDC00).contains(&unit) {
+                HIGH_SURROGATE.set(Some(unit));
+                return LRESULT(0);
+            }
+            let units = HIGH_SURROGATE.take().into_iter().chain([unit]);
+            let s: String = char::decode_utf16(units)
+                .filter_map(Result::ok)
+                .filter(|c| !c.is_control())
+                .collect();
+            if !s.is_empty() {
+                edit(|st| insert(st, &s));
             }
             LRESULT(0)
         }

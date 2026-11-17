@@ -167,6 +167,8 @@ struct Shared {
     glyph: Option<IDWriteTextFormat>,
     /// Master volume (level, muted), sampled with the other stats.
     volume: Option<(f32, bool)>,
+    /// When `volume` was read (once per tick for all the bars, not once per bar).
+    volume_at: Instant,
     dw: IDWriteFactory,
     /// Line top -> visual centre of the text, per format (see `center_offset`).
     normal_off: f32,
@@ -1386,8 +1388,11 @@ unsafe fn on_timer(h: HWND, timer: usize) {
                 sh.stats.sample();
                 sh.last_sample = Some(Instant::now());
             }
-            if wants_volume {
+            // `refresh_soon` (volume key, slider) reads it again at once, for the first bar only.
+            let max_age = if timer == TIMER_SOON { 50 } else { 900 };
+            if wants_volume && sh.volume_at.elapsed().as_millis() >= max_age {
                 sh.volume = crate::sys::audio::state();
+                sh.volume_at = Instant::now();
             }
         }
     });
@@ -1619,6 +1624,7 @@ fn make_shared(cfg: &BarConfig) -> Option<Shared> {
             bold,
             glyph,
             volume,
+            volume_at: Instant::now(),
             normal_off,
             bold_off,
             d2d,

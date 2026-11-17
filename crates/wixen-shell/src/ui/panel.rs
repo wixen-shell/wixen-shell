@@ -380,13 +380,31 @@ fn hit_at(x: f32, y: f32) -> Option<Hit> {
     .flatten()
 }
 
+/// Slider dragged or clicked: only the slider changes (no `refresh`, which lists the audio
+/// devices again, on every mouse move).
 fn set_from_x(x: f32) {
-    if let Some((x0, x1)) = with(|st| st.track) {
-        if x1 > x0 {
-            crate::sys::audio::set((x - x0) / (x1 - x0));
-            refresh();
+    let Some((h, level)) = with(|st| {
+        let (x0, x1) = st.track;
+        if x1 <= x0 {
+            return None;
         }
+        let level = ((x - x0) / (x1 - x0)).clamp(0.0, 1.0);
+        for row in &mut st.rows {
+            if let Row::Slider { level: l, muted } = row {
+                // `audio::set` unmutes.
+                (*l, *muted) = (level, false);
+            }
+        }
+        Some((st.hwnd, level))
+    })
+    .flatten() else {
+        return;
+    };
+    crate::sys::audio::set(level);
+    unsafe {
+        let _ = InvalidateRect(Some(h), None, false);
     }
+    crate::ui::bar::refresh_soon();
 }
 
 fn open_uri(uri: &str) {

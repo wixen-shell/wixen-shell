@@ -136,6 +136,11 @@ pub fn fuzzy(query: &str, text: &str) -> Option<Match> {
 /// separator, `pi`, `e`, and sqrt, abs, sin, cos, tan, asin, acos, atan, ln, log, exp, round,
 /// floor, ceil (angles in radians). None if it is not a valid expression.
 pub fn calc(expr: &str) -> Option<f64> {
+    // The parser recurses once per '(' or sign: a pasted wall of them would overflow the stack
+    // (an abort, so windows on hidden workspaces would stay off-screen).
+    if expr.chars().count() > 256 {
+        return None;
+    }
     let mut p = Calc {
         s: expr
             .chars()
@@ -478,6 +483,9 @@ mod tests {
     #[test]
     fn calculator() {
         assert_eq!(calc("1+2*3"), Some(7.0));
+        // Deep nesting is refused, not a stack overflow.
+        assert_eq!(calc(&format!("{}1", "(".repeat(100_000))), None);
+        assert_eq!(calc(&format!("{}1{}", "(".repeat(100), ")".repeat(100))), Some(1.0));
         assert_eq!(calc("(1+2)*3"), Some(9.0));
         assert_eq!(calc("2^3^2"), Some(512.0));
         assert_eq!(calc("-2^2"), Some(-4.0));

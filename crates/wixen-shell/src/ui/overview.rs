@@ -958,18 +958,21 @@ fn wanted_keys(st: &State) -> Vec<Key> {
 }
 
 /// (Re)register the thumbnails when their set or order changed (new ones before the old go).
+/// Registration order is the z-order: the common start is kept, only what follows is redone
+/// (hovering a window lifts it, which changes the order from there on).
 fn sync_thumbs(st: &mut State) {
     let want = wanted_keys(st);
-    if st.thumbs.len() == want.len() && st.thumbs.iter().zip(&want).all(|(t, k)| t.key == *k) {
+    let keep = st.thumbs.iter().zip(&want).take_while(|(t, k)| t.key == **k).count();
+    if keep == st.thumbs.len() && keep == want.len() {
         return;
     }
-    let old = std::mem::take(&mut st.thumbs);
+    let old = st.thumbs.split_off(keep);
     let progman = unsafe { FindWindowW(w!("Progman"), None) }.ok();
     let wall_src = progman.map(|p| {
         let pr = Win::from_hwnd(p).window_rect();
         st.model.area.translate(-pr.x, -pr.y)
     });
-    for key in want {
+    for key in want.into_iter().skip(keep) {
         let (src, rect) = match key {
             Key::Wall(_) => (progman, wall_src),
             Key::Win(w) => (Some(Win::from_id(w).hwnd()), None),

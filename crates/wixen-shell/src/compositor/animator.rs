@@ -163,10 +163,12 @@ impl Animator {
     pub fn set_areas(&mut self, areas: &[Rect]) -> Result<()> {
         self.finish_now();
         self.overlays.clear();
+        // Before the overlays: one failing to be created leaves fewer overlays than scenes,
+        // never the reverse (scenes are indexed by overlay).
+        self.scenes = vec![Vec::new(); areas.len()];
         for r in areas {
             self.overlays.push(ThumbOverlay::new(*r)?);
         }
-        self.scenes = vec![Vec::new(); areas.len()];
         Ok(())
     }
 
