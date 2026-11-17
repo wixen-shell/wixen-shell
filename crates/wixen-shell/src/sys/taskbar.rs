@@ -70,6 +70,76 @@ const MM_MODE: PCWSTR = w!("MMTaskbarMode");
 /// Values before we changed them (None inside = the value did not exist).
 static MM_ORIG: Mutex<Option<(Option<u32>, Option<u32>)>> = Mutex::new(None);
 
+// These settings outlive the process (registry, Explorer's auto-hide): their originals are also
+// kept in a file, so that the next start puts them back after a hard kill or a logoff.
+
+fn saved_file() -> std::path::PathBuf {
+    crate::conf::default_path().with_file_name("taskbar.saved")
+}
+
+type Originals = (Option<(Option<u32>, Option<u32>)>, Option<u32>);
+
+fn format_saved((mm, autohide): Originals) -> String {
+    let v = |x: Option<u32>| x.map_or("absent".to_string(), |d| d.to_string());
+    let mut text = String::new();
+    if let Some((enabled, mode)) = mm {
+        text += &format!("MMTaskbarEnabled={}\nMMTaskbarMode={}\n", v(enabled), v(mode));
+    }
+    if let Some(st) = autohide {
+        text += &format!("autohide={st}\n");
+    }
+    text
+}
+
+fn parse_saved(text: &str) -> Originals {
+    let get = |key: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+            .map(str::trim)
+    };
+    // Some(None): the value did not exist; None: unreadable.
+    let value = |s: &str| {
+        if s == "absent" {
+            Some(None)
+        } else {
+            s.parse().ok().map(Some)
+        }
+    };
+    let mm = get("MMTaskbarEnabled")
+        .and_then(value)
+        .zip(get("MMTaskbarMode").and_then(value));
+    (mm, get("autohide").and_then(|s| s.parse().ok()))
+}
+
+/// Write the originals still to put back, or remove the file when there are none.
+fn save_originals() {
+    let mm = *MM_ORIG.lock().unwrap_or_else(|p| p.into_inner());
+    let autohide = *AUTOHIDE_ORIG.lock().unwrap_or_else(|p| p.into_inner());
+    if mm.is_none() && autohide.is_none() {
+        let _ = std::fs::remove_file(saved_file());
+    } else if let Err(e) = std::fs::write(saved_file(), format_saved((mm, autohide))) {
+        tracing::warn!("taskbar: cannot save the original settings: {e}");
+    }
+}
+
+/// Taskbar settings left changed by a Wixen-Shell that did not stop cleanly: put them back.
+pub fn recover() {
+    let Ok(text) = std::fs::read_to_string(saved_file()) else {
+        return;
+    };
+    let (mm, autohide) = parse_saved(&text);
+    if let Some((enabled, mode)) = mm {
+        write_dword(MM_ENABLED, enabled);
+        write_dword(MM_MODE, mode);
+        notify_taskbar();
+    }
+    if let Some(st) = autohide {
+        set_appbar_state(st);
+    }
+    let _ = std::fs::remove_file(saved_file());
+    tracing::info!("taskbar: settings put back after an unclean exit");
+}
+
 fn read_dword(name: PCWSTR) -> Option<u32> {
     let mut v = 0u32;
     let mut size = 4u32;
@@ -196,9 +266,17 @@ fn set_appbar_state(state: u32) {
 pub fn hide_taskbars() {
     if let Some(st) = appbar_state() {
         if st & ABS_AUTOHIDE == 0 {
-            let mut orig = AUTOHIDE_ORIG.lock().unwrap();
-            if orig.is_none() {
-                *orig = Some(st);
+            let first = {
+                let mut orig = AUTOHIDE_ORIG.lock().unwrap();
+                let first = orig.is_none();
+                if first {
+                    *orig = Some(st);
+                }
+                first
+            };
+            if first {
+                // Saved before changing anything.
+                save_originals();
             }
             set_appbar_state(st | ABS_AUTOHIDE);
         }
@@ -266,6 +344,7 @@ pub fn restore_taskbars() {
     };
     if let Some(st) = orig {
         set_appbar_state(st);
+        save_originals();
     }
     for h in taskbars() {
         unsafe {
@@ -285,9 +364,17 @@ fn apply_mm(enabled: u32, mode: Option<u32>) -> bool {
     if cur_enabled == Some(enabled) && (mode.is_none() || cur_mode == mode) {
         return false;
     }
-    let mut orig = MM_ORIG.lock().unwrap();
-    if orig.is_none() {
-        *orig = Some((cur_enabled, cur_mode));
+    let first = {
+        let mut orig = MM_ORIG.lock().unwrap();
+        let first = orig.is_none();
+        if first {
+            *orig = Some((cur_enabled, cur_mode));
+        }
+        first
+    };
+    if first {
+        // Saved before changing anything.
+        save_originals();
     }
     write_dword(MM_ENABLED, Some(enabled));
     if mode.is_some() {
@@ -344,5 +431,28 @@ pub fn restore_where_window_open() {
         write_dword(MM_ENABLED, enabled);
         write_dword(MM_MODE, mode);
         notify_taskbar();
+        save_originals();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn originals_survive_the_file() {
+        for o in [
+            (Some((Some(1), None)), Some(2)),
+            (Some((None, Some(0))), None),
+            (None, Some(0)),
+            (None, None),
+        ] {
+            assert_eq!(parse_saved(&format_saved(o)), o);
+        }
+        // Unreadable values are not put back.
+        assert_eq!(
+            parse_saved("MMTaskbarEnabled=x\nMMTaskbarMode=2\nautohide=?"),
+            (None, None)
+        );
     }
 }
