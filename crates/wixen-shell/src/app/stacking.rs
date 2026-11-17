@@ -128,5 +128,6 @@ impl App {
             win::raise_window(Win::from_id(fw));
         }
         overview::raise();
+        dock::raise();
     }
 }

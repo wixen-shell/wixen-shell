@@ -30,7 +30,7 @@ pub enum InputEvent {
     MouseUp(i32, i32),
     /// A `bindc` click (button pressed and released without dragging) at the press point.
     Click(Action, i32, i32),
-    /// Cursor moved with no button held (focus follows mouse, close-button tracking).
+    /// Cursor moved with no button held (focus follows mouse, close-button tracking, dock).
     Hover(i32, i32),
     /// The title-bar X was clicked or Alt+F4 pressed on a managed window (animated close).
     CloseRequest(isize),
@@ -46,13 +46,6 @@ static CLICK_BINDS: Mutex<Vec<ClickBind>> = Mutex::new(Vec::new());
 /// `binds:drag_threshold` (pixels).
 static DRAG_THRESHOLD: AtomicI32 = AtomicI32::new(5);
 static SINK: OnceLock<Sink> = OnceLock::new();
-/// Emit Hover events (input:follow_mouse).
-static FOLLOW: AtomicBool = AtomicBool::new(false);
-
-pub fn set_follow(on: bool) {
-    FOLLOW.store(on, Ordering::Relaxed);
-}
-
 /// Intercept title-bar X clicks and Alt+F4 on managed windows (wixen:animate_system_close).
 static CLOSE_INTERCEPT: AtomicBool = AtomicBool::new(false);
 /// Managed windows (Alt+F4 is only intercepted for those).
@@ -359,8 +352,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
             // keeps its own bookkeeping.)
             if GRAB.with(|g| g.get()).is_some() {
                 grab_moved(x, y);
-            } else if !any_button_down() && (FOLLOW.load(Ordering::Relaxed) || CLOSE_INTERCEPT.load(Ordering::Relaxed))
-            {
+            } else if !any_button_down() {
                 emit(InputEvent::Hover(x, y));
             }
         }

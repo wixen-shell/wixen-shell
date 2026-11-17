@@ -6,13 +6,14 @@ use std::ffi::c_void;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{
-    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWINDOWATTRIBUTE,
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_CLOAK, DWMWA_SYSTEMBACKDROP_TYPE, DWMWINDOWATTRIBUTE,
 };
+use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, LoadCursorW, RegisterClassExW, IDC_ARROW, WNDCLASSEXW, WNDPROC, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    CreateWindowExW, IsWindowVisible, LoadCursorW, RegisterClassExW, SetWindowPos, HWND_TOPMOST, IDC_ARROW,
+    SWP_NOACTIVATE, SWP_SHOWWINDOW, WNDCLASSEXW, WNDPROC, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// `s` as a null-terminated UTF-16 string, for the `PCWSTR` parameters of Win32.
@@ -58,6 +59,24 @@ pub fn create_tool_popup(class: PCWSTR, title: PCWSTR) -> Option<HWND> {
             None,
         )
         .ok()
+    }
+}
+
+/// Show popup `h` at `x`, `y` (`w` × `ht`), always on top and inactive. Shown from hidden, it
+/// stays cloaked until its first frame is painted: no empty backdrop flashes before the content.
+pub fn show_topmost(h: HWND, x: i32, y: i32, w: i32, ht: i32) {
+    // SAFETY: plain window calls on a window of this thread.
+    unsafe {
+        let hidden = !IsWindowVisible(h).as_bool();
+        if hidden {
+            dwm_set(h, DWMWA_CLOAK, &1u32);
+        }
+        let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, w, ht, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        if hidden {
+            let _ = InvalidateRect(Some(h), None, false);
+            let _ = UpdateWindow(h);
+            dwm_set(h, DWMWA_CLOAK, &0u32);
+        }
     }
 }
 

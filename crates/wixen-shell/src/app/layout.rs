@@ -83,6 +83,7 @@ impl App {
         self.update_bars();
         self.raise_floating();
         overview::raise();
+        dock::raise();
     }
 
     pub(super) fn bar_states(&self) -> Vec<bar::BarState> {

@@ -1,0 +1,793 @@
+//! The dock: the applications starred in the launcher, in a row at the bottom of one monitor.
+//!
+//! The app shows it on an empty workspace or with the mouse on the bottom edge ([`show`] /
+//! [`hide`]). A click opens a new window of the application ([`drain`]), a drag reorders the
+//! icons, and an icon dragged out of the dock is unpinned. The hovered application's name shows
+//! above it, in a small window of its own. The pins live in
+//! `%APPDATA%\Wixen-Shell\dock-pins.txt`, one application id per line, in dock order.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Direct2D::{
+    ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+};
+use windows::Win32::Graphics::DirectWrite::{IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_WEIGHT_NORMAL};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use wixen_core::config::BarConfig;
+use wixen_core::geom::Rect;
+
+use crate::sys::win32;
+use crate::ui::gfx::{self, Canvas};
+
+const CLASS: PCWSTR = w!("WixenDock");
+const LABEL_CLASS: PCWSTR = w!("WixenDockLabel");
+const TIMER_ANIM: usize = 1;
+const WM_MOUSELEAVE: u32 = 0x02A3;
+const ANIM_MS: f32 = 160.0;
+/// A clicked icon pulses this long (the application may take a while to show).
+const PULSE_MS: f32 = 900.0;
+
+// Layout, in DIPs (scaled by the monitor DPI), for icons of `ICON`: all of it scales with the
+// configured size (`dock { size = ... }`).
+const CELL: f32 = 56.0;
+const ICON: f32 = 40.0;
+const PAD: f32 = 8.0;
+/// Between the dock and the bottom of the work area.
+const MARGIN: f32 = 10.0;
+/// How far a pressed icon moves before it is dragged.
+const DRAG: f32 = 4.0;
+
+// ── Pins ─────────────────────────────────────────────────────────────────────────────────────
+
+fn pins_path() -> std::path::PathBuf {
+    crate::conf::default_path().with_file_name("dock-pins.txt")
+}
+
+/// One application id per line, without duplicates.
+fn parse(text: &str) -> Vec<String> {
+    let mut pins: Vec<String> = Vec::new();
+    for id in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if !pins.iter().any(|p| p == id) {
+            pins.push(id.to_string());
+        }
+    }
+    pins
+}
+
+/// `v` with its item `from` moved to index `to`.
+fn moved<T>(mut v: Vec<T>, from: usize, to: usize) -> Vec<T> {
+    if from < v.len() {
+        let x = v.remove(from);
+        v.insert(to.min(v.len()), x);
+    }
+    v
+}
+
+thread_local! {
+    static PINS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    static ST: RefCell<Option<State>> = const { RefCell::new(None) };
+    static OUT: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The pinned application ids, in dock order.
+pub fn pins() -> Vec<String> {
+    PINS.with(|p| {
+        p.borrow_mut()
+            .get_or_insert_with(|| parse(&std::fs::read_to_string(pins_path()).unwrap_or_default()))
+            .clone()
+    })
+}
+
+pub fn is_pinned(id: &str) -> bool {
+    pins().iter().any(|p| p == id)
+}
+
+fn set_pins(pins: Vec<String>) {
+    if let Err(e) = std::fs::write(pins_path(), pins.join("\n")) {
+        tracing::warn!("dock: cannot save the pins: {e}");
+    }
+    PINS.with(|p| *p.borrow_mut() = Some(pins));
+    relayout();
+}
+
+/// Pin `id` at the end of the dock, or unpin it.
+pub fn toggle_pin(id: &str) {
+    let mut pins = pins();
+    match pins.iter().position(|p| p == id) {
+        Some(i) => {
+            pins.remove(i);
+        }
+        None => pins.push(id.to_string()),
+    }
+    set_pins(pins);
+}
+
+/// Applications clicked since the last call.
+pub fn drain() -> Vec<String> {
+    OUT.with(|o| std::mem::take(&mut *o.borrow_mut()))
+}
+
+// ── Window ───────────────────────────────────────────────────────────────────────────────────
+
+#[derive(Clone)]
+struct Gfx {
+    scale: f32,
+    font: String,
+    d2d: ID2D1Factory,
+    dw: IDWriteFactory,
+    glyph: IDWriteTextFormat,
+    /// The name label.
+    text: IDWriteTextFormat,
+}
+
+struct State {
+    hwnd: HWND,
+    /// Work area and DPI of its monitor.
+    work: Rect,
+    dpi: u32,
+    /// Icon size (`dock:size`, DIPs).
+    icon: u32,
+    bar: BarConfig,
+    blur: bool,
+    /// Shown fraction (0..1), animated from `from` to `to` since `since`.
+    from: f32,
+    to: f32,
+    since: Instant,
+    pos: (i32, i32),
+    size: (i32, i32),
+    hover: Option<usize>,
+    /// Icon pressed, and where.
+    press: Option<(usize, i32, i32)>,
+    /// The pressed icon is being dragged: the cursor.
+    drag: Option<(i32, i32)>,
+    gfx: Option<Gfx>,
+    target: Option<ID2D1HwndRenderTarget>,
+    bitmaps: HashMap<String, Option<ID2D1Bitmap>>,
+    /// The clicked application, pulsing since then.
+    pulse: Option<(String, Instant)>,
+    /// Name label window, the slot it names, its text and size.
+    label: HWND,
+    label_slot: Option<usize>,
+    label_text: String,
+    label_size: (i32, i32),
+    label_target: Option<ID2D1HwndRenderTarget>,
+}
+
+/// Run `f` on the state unless it is already borrowed (re-entrant window messages).
+fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
+    ST.with(|s| s.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
+}
+
+fn scale(st: &State) -> f32 {
+    st.dpi as f32 / 96.0 * st.icon as f32 / ICON
+}
+
+fn visible(st: &State) -> f32 {
+    let t = (st.since.elapsed().as_secs_f32() * 1000.0 / ANIM_MS).min(1.0);
+    st.from + (st.to - st.from) * (1.0 - (1.0 - t).powi(3))
+}
+
+/// Size and position for the current pins, centred at the bottom of the work area.
+fn place(st: &mut State) {
+    let s = scale(st);
+    let n = pins().len() as f32;
+    let (w, h) = (
+        ((PAD * 2.0 + n * CELL) * s).round() as i32,
+        ((PAD * 2.0 + CELL) * s).round() as i32,
+    );
+    st.size = (w, h);
+    st.pos = (
+        st.work.x + (st.work.w - w) / 2,
+        st.work.bottom() - (MARGIN * s).round() as i32 - h,
+    );
+}
+
+/// Pixels below its place for the shown fraction `v`: it slides in whole from under the
+/// bottom of the work area (no fade: the acrylic backdrop cannot fade with the content).
+/// shortcut: with a monitor right below, the slide shows on it; clip it if that setup matters.
+fn offset(st: &State, v: f32) -> i32 {
+    ((1.0 - v) * (st.size.1 as f32 + MARGIN * scale(st))).round() as i32
+}
+
+/// Show the dock at the bottom of `work` (sliding in), or keep it there.
+pub fn show(work: Rect, dpi: u32, icon: u32, bar: &BarConfig, blur: bool) {
+    let first = ST.with(|s| s.borrow().is_none());
+    if first {
+        win32::register_class(CLASS, Some(wndproc));
+        // Application icons come from shell items (COM) on this thread.
+        // SAFETY: COM initialisation of the current thread, no pointers.
+        let _ = unsafe {
+            windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED)
+        };
+        win32::register_class(LABEL_CLASS, Some(label_proc));
+        let windows = win32::create_tool_popup(CLASS, w!("Wixen-Shell dock"))
+            .zip(win32::create_tool_popup(LABEL_CLASS, w!("Wixen-Shell dock label")));
+        let Some((h, label)) = windows else {
+            tracing::warn!("dock: cannot create the window");
+            return;
+        };
+        ST.with(|s| {
+            *s.borrow_mut() = Some(State {
+                hwnd: h,
+                work,
+                dpi,
+                icon,
+                bar: bar.clone(),
+                blur,
+                from: 0.0,
+                to: 0.0,
+                since: Instant::now(),
+                pos: (0, 0),
+                size: (0, 0),
+                hover: None,
+                press: None,
+                drag: None,
+                gfx: None,
+                target: None,
+                bitmaps: HashMap::new(),
+                pulse: None,
+                label,
+                label_slot: None,
+                label_text: String::new(),
+                label_size: (0, 0),
+                label_target: None,
+            })
+        });
+    }
+    let Some(Some((h, label, restyle))) = with(|st| {
+        let elsewhere = st.work != work || st.dpi != dpi || st.icon != icon;
+        let restyle = first || st.bar != *bar || st.blur != blur;
+        if st.to == 1.0 && !elsewhere && !restyle {
+            return None;
+        }
+        if st.dpi != dpi {
+            st.gfx = None;
+        }
+        // On another monitor it appears afresh; otherwise it goes on from where it is.
+        st.from = if elsewhere { 0.0 } else { visible(st) };
+        st.to = 1.0;
+        st.since = Instant::now();
+        (st.work, st.dpi, st.icon, st.bar, st.blur) = (work, dpi, icon, bar.clone(), blur);
+        place(st);
+        Some((st.hwnd, st.label, restyle))
+    }) else {
+        return;
+    };
+    if restyle {
+        crate::ui::launcher::style_window(h, bar, blur);
+        crate::ui::launcher::style_window(label, bar, blur);
+    }
+    // The label's names come from the launcher's index of applications.
+    crate::ui::launcher::refresh_apps(Duration::from_secs(120));
+    update_label();
+    let Some(((x, y), (cw, ch), dy)) = with(|st| (st.pos, st.size, offset(st, st.from))) else {
+        return;
+    };
+    win32::show_topmost(h, x, y + dy, cw, ch);
+    // SAFETY: plain window calls on our own window.
+    unsafe {
+        let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
+        let _ = InvalidateRect(Some(h), None, false);
+    }
+}
+
+/// Slide the dock out (not while an icon is held).
+pub fn hide() {
+    let h = with(|st| {
+        if st.to == 0.0 || st.press.is_some() {
+            return None;
+        }
+        st.from = visible(st);
+        st.to = 0.0;
+        st.since = Instant::now();
+        st.hover = None;
+        Some(st.hwnd)
+    })
+    .flatten();
+    if let Some(h) = h {
+        // SAFETY: a timer on our own window.
+        unsafe {
+            let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
+        }
+        update_label();
+    }
+}
+
+/// Back above everything: the animation overlays and the always-on-top floating windows.
+pub fn raise() {
+    for h in with(|st| [st.hwnd, st.label]).unwrap_or_default() {
+        // SAFETY: plain window calls on our own windows.
+        unsafe {
+            if IsWindowVisible(h).as_bool() {
+                let _ = SetWindowPos(
+                    h,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+}
+
+/// Where the mouse keeps the dock shown: around it, down to the bottom of the work area.
+pub fn hot_area() -> Option<Rect> {
+    with(|st| {
+        let m = (MARGIN * scale(st)).round() as i32;
+        let (x, y) = st.pos;
+        (st.to == 1.0).then(|| Rect::from_ltrb(x - m, y - m, x + st.size.0 + m, st.work.bottom()))
+    })
+    .flatten()
+}
+
+/// Drop the Direct2D objects before exit (see `overview::release_graphics`).
+pub fn release_graphics() {
+    ST.with(|s| s.borrow_mut().take());
+}
+
+/// The pins changed: resize and repaint.
+fn relayout() {
+    let Some((h, (x, y), (w, hgt), dy)) = with(|st| {
+        place(st);
+        (st.hwnd, st.pos, st.size, offset(st, visible(st)))
+    }) else {
+        return;
+    };
+    // SAFETY: plain window calls on our own window.
+    unsafe {
+        let _ = SetWindowPos(h, None, x, y + dy, w, hgt, SWP_NOZORDER | SWP_NOACTIVATE);
+        let _ = InvalidateRect(Some(h), None, false);
+    }
+    with(|st| st.label_slot = None);
+    update_label();
+}
+
+fn tick(h: HWND) {
+    let Some(((x, y), dy, done, gone)) = with(|st| {
+        if st
+            .pulse
+            .as_ref()
+            .is_some_and(|(_, t)| t.elapsed().as_secs_f32() * 1000.0 >= PULSE_MS)
+        {
+            st.pulse = None;
+        }
+        let slid = st.since.elapsed().as_secs_f32() * 1000.0 >= ANIM_MS;
+        let gone = st.to == 0.0;
+        (
+            st.pos,
+            offset(st, visible(st)),
+            slid && (gone || st.pulse.is_none()),
+            gone,
+        )
+    }) else {
+        return;
+    };
+    // SAFETY: plain window calls on our own window.
+    unsafe {
+        let _ = SetWindowPos(h, None, x, y + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if done {
+            let _ = KillTimer(Some(h), TIMER_ANIM);
+            if gone {
+                let _ = ShowWindow(h, SW_HIDE);
+            }
+        }
+        let _ = InvalidateRect(Some(h), None, false);
+    }
+    if done {
+        update_label();
+    }
+}
+
+/// Icon scale of application `id`: 1, or less while it pulses (two beats).
+fn zoom(st: &State, id: &str) -> f32 {
+    match &st.pulse {
+        Some((p, since)) if p == id => {
+            let t = (since.elapsed().as_secs_f32() * 1000.0 / PULSE_MS).min(1.0);
+            1.0 - 0.14 * (t * 2.0 * std::f32::consts::PI).sin().abs()
+        }
+        _ => 1.0,
+    }
+}
+
+/// The name of application `id`, if the launcher's index knows it.
+fn app_name(id: &str) -> Option<String> {
+    crate::ui::launcher::app_list()
+        .into_iter()
+        .find(|a| a.id == id)
+        .map(|a| a.name)
+}
+
+/// Show the hovered application's name above its icon (once the dock stands still), or hide it.
+fn update_label() {
+    let Some(Some((h, place))) = with(|st| {
+        let still = st.to == 1.0 && visible(st) >= 1.0 && st.drag.is_none();
+        let slot = st.hover.filter(|_| still);
+        if slot == st.label_slot {
+            return None;
+        }
+        st.label_slot = slot;
+        let name = slot.and_then(|i| app_name(pins().get(i)?));
+        let place = slot.zip(name).and_then(|(i, name)| label_place(st, i, name));
+        Some((st.label, place))
+    }) else {
+        return;
+    };
+    // SAFETY: plain window calls on our own window.
+    unsafe {
+        match place {
+            Some((x, y, w, ht)) if IsWindowVisible(h).as_bool() => {
+                let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, w, ht, SWP_NOACTIVATE);
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+            Some((x, y, w, ht)) => win32::show_topmost(h, x, y, w, ht),
+            None => {
+                let _ = ShowWindow(h, SW_HIDE);
+            }
+        }
+    }
+}
+
+/// Label `name` over slot `i`: its screen rect (x, y, w, h), centred above the icon.
+fn label_place(st: &mut State, i: usize, name: String) -> Option<(i32, i32, i32, i32)> {
+    let g = ensure_gfx(st)?;
+    let m = gfx::metrics(&gfx::layout(&g.dw, &name, &g.text, 2000.0)?);
+    let (s, ds) = (scale(st), st.dpi as f32 / 96.0);
+    let (w, h) = (
+        (m.width + 20.0 * ds).ceil() as i32,
+        (m.height + 10.0 * ds).ceil() as i32,
+    );
+    let cx = st.pos.0 + ((PAD + (i as f32 + 0.5) * CELL) * s) as i32;
+    let x = (cx - w / 2).clamp(st.work.x, (st.work.right() - w).max(st.work.x));
+    let y = st.pos.1 - (6.0 * ds) as i32 - h;
+    st.label_text = name;
+    st.label_size = (w, h);
+    Some((x, y, w, h))
+}
+
+/// Slot (0..n) under client x, clamped to the row.
+fn slot_at(st: &State, x: i32, n: usize) -> usize {
+    let s = scale(st);
+    (((x as f32 - PAD * s) / (CELL * s)).floor().max(0.0) as usize).min(n.saturating_sub(1))
+}
+
+/// Icon under the client point.
+fn icon_at(st: &State, x: i32, y: i32) -> Option<usize> {
+    let s = scale(st);
+    let n = pins().len();
+    let inside = x as f32 >= PAD * s && (x as f32) < (PAD + n as f32 * CELL) * s && y >= 0 && y < st.size.1;
+    inside.then(|| slot_at(st, x, n))
+}
+
+/// A dragged icon this far from the row is unpinned when dropped.
+fn dragged_out(st: &State, y: i32) -> bool {
+    (y - st.size.1 / 2).abs() as f32 > CELL * scale(st)
+}
+
+fn client_point(lp: LPARAM) -> (i32, i32) {
+    ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32)
+}
+
+/// Button released: a click opens the application, a drag moves or unpins it.
+fn release(x: i32, y: i32) {
+    let Some((press, drag, under, to, out)) = with(|st| {
+        let n = pins().len();
+        (
+            st.press.take(),
+            st.drag.take(),
+            icon_at(st, x, y),
+            slot_at(st, x, n),
+            dragged_out(st, y),
+        )
+    }) else {
+        return;
+    };
+    // SAFETY: releases our own capture (WM_CAPTURECHANGED finds nothing left to cancel).
+    unsafe {
+        let _ = ReleaseCapture();
+    }
+    let Some((from, ..)) = press else { return };
+    let pins = pins();
+    let Some(id) = pins.get(from).cloned() else { return };
+    match drag {
+        Some(_) if out => toggle_pin(&id),
+        Some(_) if to != from => set_pins(moved(pins, from, to)),
+        Some(_) => {}
+        None if under == Some(from) => {
+            if let Some(h) = with(|st| {
+                st.pulse = Some((id.clone(), Instant::now()));
+                st.hwnd
+            }) {
+                // SAFETY: a timer on our own window.
+                unsafe {
+                    let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
+                }
+            }
+            OUT.with(|o| o.borrow_mut().push(id));
+        }
+        None => {}
+    }
+    update_label();
+}
+
+unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            BeginPaint(h, &mut ps);
+            paint();
+            let _ = EndPaint(h, &ps);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1),
+        // Clicking the dock leaves the focus where it is.
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_TIMER if wp.0 == TIMER_ANIM => {
+            tick(h);
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = client_point(lp);
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: h,
+                dwHoverTime: 0,
+            };
+            let _ = TrackMouseEvent(&mut track);
+            with(|st| {
+                if let Some((_, px, py)) = st.press {
+                    let far = (((x - px).pow(2) + (y - py).pow(2)) as f32).sqrt() > DRAG * scale(st);
+                    if st.drag.is_some() || far {
+                        st.drag = Some((x, y));
+                    }
+                }
+                st.hover = icon_at(st, x, y);
+            });
+            update_label();
+            let _ = InvalidateRect(Some(h), None, false);
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            with(|st| st.hover = None);
+            update_label();
+            let _ = InvalidateRect(Some(h), None, false);
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = client_point(lp);
+            if let Some(Some(i)) = with(|st| icon_at(st, x, y)) {
+                with(|st| st.press = Some((i, x, y)));
+                SetCapture(h);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let (x, y) = client_point(lp);
+            release(x, y);
+            let _ = InvalidateRect(Some(h), None, false);
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            with(|st| {
+                st.press = None;
+                st.drag = None;
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(h, msg, wp, lp),
+    }
+}
+
+unsafe extern "system" fn label_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            BeginPaint(h, &mut ps);
+            paint_label();
+            let _ = EndPaint(h, &ps);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1),
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        // The mouse goes through it.
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        _ => DefWindowProcW(h, msg, wp, lp),
+    }
+}
+
+// ── Drawing ──────────────────────────────────────────────────────────────────────────────────
+
+fn ensure_gfx(st: &mut State) -> Option<Gfx> {
+    let s = scale(st);
+    if st.gfx.as_ref().is_none_or(|g| g.scale != s || g.font != st.bar.font) {
+        let (d2d, dw) = gfx::factories()?;
+        let glyph = gfx::text_format(&dw, gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, 20.0 * s, false)?;
+        let size = 12.5 * st.dpi as f32 / 96.0;
+        let text = gfx::text_format(&dw, &st.bar.font, DWRITE_FONT_WEIGHT_NORMAL, size, false)?;
+        st.gfx = Some(Gfx {
+            scale: s,
+            font: st.bar.font.clone(),
+            d2d,
+            dw,
+            glyph,
+            text,
+        });
+        st.target = None;
+        st.label_target = None;
+    }
+    st.gfx.clone()
+}
+
+fn ensure_target(st: &mut State) -> Option<(ID2D1HwndRenderTarget, Gfx)> {
+    let g = ensure_gfx(st)?;
+    match &st.target {
+        None => {
+            st.target = gfx::hwnd_target(&g.d2d, st.hwnd, st.size, true);
+            // Bitmaps belonged to the previous target.
+            st.bitmaps.clear();
+        }
+        Some(target) => gfx::fit_target(target, st.size),
+    }
+    Some((st.target.clone()?, g))
+}
+
+fn paint() {
+    with(|st| {
+        if st.to == 0.0 && visible(st) <= 0.0 {
+            return;
+        }
+        let Some((target, g)) = ensure_target(st) else { return };
+        let rt: ID2D1RenderTarget = target.into();
+        if !unsafe { draw(st, &rt, &g) } {
+            // Device lost (sleep, driver update): recreated and drawn again right away.
+            st.target = None;
+            let _ = unsafe { InvalidateRect(Some(st.hwnd), None, false) };
+        }
+    });
+}
+
+fn paint_label() {
+    with(|st| {
+        let Some(g) = ensure_gfx(st) else { return };
+        if st.label_target.is_none() {
+            st.label_target = gfx::hwnd_target(&g.d2d, st.label, st.label_size, true);
+        }
+        let Some(target) = st.label_target.clone() else { return };
+        gfx::fit_target(&target, st.label_size);
+        let rt: ID2D1RenderTarget = target.into();
+        let p = Canvas::new(rt.clone(), &g.dw);
+        let (w, h) = (st.label_size.0 as f32, st.label_size.1 as f32);
+        let c = &st.bar;
+        // SAFETY: drawing calls between BeginDraw and EndDraw on a live target.
+        let ok = unsafe {
+            rt.BeginDraw();
+            rt.Clear(Some(&gfx::color(0, 0.0)));
+            let opacity = if st.blur { 0.72 } else { 0.98 };
+            p.fill(gfx::rect(0.0, 0.0, w, h), 0.0, c.background, opacity);
+            if let Some((layout, m)) = p.layout(&st.label_text, &g.text, w) {
+                let at = (((w - m.width) / 2.0).round(), ((h - m.height) / 2.0).round());
+                p.draw_text(&layout, at, c.text, 1.0);
+            }
+            rt.EndDraw(None, None).is_ok()
+        };
+        if !ok {
+            // Device lost: recreated at the next paint.
+            st.label_target = None;
+        }
+    });
+}
+
+/// Returns false when the device was lost.
+unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
+    let s = g.scale;
+    let c = st.bar.clone();
+    let canvas = Canvas::new(rt.clone(), &g.dw);
+    let (w, h) = (st.size.0 as f32, st.size.1 as f32);
+    rt.BeginDraw();
+    rt.Clear(Some(&gfx::color(0, 0.0)));
+    canvas.fill(
+        gfx::rect(0.0, 0.0, w, h),
+        0.0,
+        c.background,
+        if st.blur { 0.72 } else { 0.98 },
+    );
+    let pins = pins();
+    // While an icon is dragged, the others make room where it would land.
+    let order: Vec<usize> = (0..pins.len()).collect();
+    let (dragged, order) = match (st.press, st.drag) {
+        (Some((from, ..)), Some((x, _))) => (Some(from), moved(order, from, slot_at(st, x, pins.len()))),
+        _ => (None, order),
+    };
+    for (slot, &i) in order.iter().enumerate() {
+        if Some(i) == dragged {
+            continue;
+        }
+        let x = (PAD + slot as f32 * CELL) * s;
+        if dragged.is_none() && st.hover == Some(slot) {
+            let cell = gfx::rect(
+                x + 2.0 * s,
+                PAD * s + 2.0 * s,
+                x + (CELL - 2.0) * s,
+                (PAD + CELL - 2.0) * s,
+            );
+            canvas.fill(cell, 10.0 * s, c.text, if st.press.is_some() { 0.16 } else { 0.09 });
+        }
+        draw_icon(st, rt, &canvas, g, &pins[i], x, 1.0);
+    }
+    if let (Some(i), Some((x, y))) = (dragged, st.drag) {
+        let left = (x as f32 - CELL * s / 2.0).clamp(0.0, w - CELL * s);
+        // Dimmed while dropping it would unpin it.
+        let alpha = if dragged_out(st, y) { 0.35 } else { 1.0 };
+        draw_icon(st, rt, &canvas, g, &pins[i], left, alpha);
+    }
+    rt.EndDraw(None, None).is_ok()
+}
+
+/// Application `id`'s icon in the cell starting at `x`, on whole pixels (drawn 1:1).
+unsafe fn draw_icon(st: &mut State, rt: &ID2D1RenderTarget, p: &Canvas, g: &Gfx, id: &str, x: f32, alpha: f32) {
+    let s = g.scale;
+    let full = (ICON * s).round();
+    // Smaller while it pulses (scaled from the full-size bitmap).
+    let size = (full * zoom(st, id)).round();
+    let (left, top) = (
+        (x + (CELL * s - size) / 2.0).round(),
+        (PAD * s + (CELL * s - size) / 2.0).round(),
+    );
+    let r = gfx::rect(left, top, left + size, top + size);
+    let src = format!("shell:AppsFolder\\{id}");
+    let bitmap = match st.bitmaps.get(&src) {
+        Some(b) => b.clone(),
+        None => {
+            let b = crate::ui::launcher::icon(&src, full as u32).and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
+            st.bitmaps.insert(src, b.clone());
+            b
+        }
+    };
+    match bitmap {
+        Some(b) => rt.DrawBitmap(
+            &b,
+            Some(&r),
+            p.opacity() * alpha,
+            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+            None,
+        ),
+        // Uninstalled application: a generic icon (drag it out to unpin it).
+        None => {
+            let c = &st.bar;
+            p.fill(r, 10.0 * s, c.accent, 0.16 * alpha);
+            let glyph = crate::ui::launcher::items::glyph::APP.to_string();
+            if let Some((layout, m)) = p.layout(&glyph, &g.glyph, size) {
+                let at = (
+                    (left + (size - m.width) / 2.0).round(),
+                    (top + (size - m.height) / 2.0).round(),
+                );
+                p.draw_text(&layout, at, c.accent, alpha);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pins_file() {
+        assert_eq!(parse(" a\r\n\nb\na\n"), ["a", "b"]);
+        assert_eq!(moved(vec![1, 2, 3], 0, 2), [2, 3, 1]);
+        assert_eq!(moved(vec![1, 2, 3], 2, 0), [3, 1, 2]);
+        assert_eq!(moved(vec![1, 2, 3], 1, 9), [1, 3, 2]);
+    }
+}

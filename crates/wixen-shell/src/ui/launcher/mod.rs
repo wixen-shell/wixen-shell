@@ -37,7 +37,7 @@ use wixen_core::launcher::History;
 
 pub use apps::refresh as refresh_apps;
 /// Icons of shell items (also for the bar's minimized windows).
-pub(crate) use apps::{downscale, icon};
+pub(crate) use apps::{apps as app_list, downscale, icon};
 use items::{Do, IconSrc, Item, WinInfo};
 
 /// What the app needs to open the launcher.
@@ -86,6 +86,8 @@ const ROW_H: f32 = 52.0;
 const LIST_PAD: f32 = 6.0;
 const FOOTER_H: f32 = 32.0;
 const ICON: f32 = 32.0;
+/// The dock star at the right of application rows.
+const STAR_W: f32 = 28.0;
 
 struct Gfx {
     scale: f32,
@@ -281,15 +283,7 @@ pub fn open(ctx: OpenCtx) {
             style_window(h, &bar, blur);
         }
         let dy = (10.0 * scale_of(h)) as i32;
-        let _ = SetWindowPos(
-            h,
-            Some(HWND_TOPMOST),
-            x,
-            y + dy,
-            cw,
-            ch,
-            SWP_SHOWWINDOW | SWP_NOACTIVATE,
-        );
+        win32::show_topmost(h, x, y + dy, cw, ch);
         crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(h));
         let _ = SetTimer(Some(h), TIMER_CARET, 530, None);
         let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
@@ -531,6 +525,31 @@ fn copy_text(it: &Item) -> String {
     }
 }
 
+/// The application a row can pin to the dock.
+fn pin_id(it: &Item) -> Option<&str> {
+    match &it.act {
+        Do::App { id, .. } => Some(id),
+        _ => None,
+    }
+}
+
+/// Pin row `index`'s application to the dock, or unpin it.
+fn toggle_star(index: usize) {
+    if let Some(Some(id)) = with(|st| st.items.get(index).and_then(pin_id).map(str::to_string)) {
+        crate::ui::dock::toggle_pin(&id);
+        relayout();
+    }
+}
+
+/// Is client x on the dock star of a row?
+fn on_star(x: i32) -> bool {
+    with(|st| {
+        let s = st.ctx.dpi as f32 / 96.0;
+        x as f32 >= st.size.0 as f32 - (PAD + 10.0 + STAR_W) * s
+    })
+    .unwrap_or(false)
+}
+
 fn key_down(vk: u16) -> bool {
     unsafe { GetKeyState(vk as i32) < 0 }
 }
@@ -609,6 +628,7 @@ fn on_key(vk: u32) -> bool {
     let (ctrl, shift, alt) = (key_down(VK_CONTROL.0), key_down(VK_SHIFT.0), key_down(VK_MENU.0));
     const VK_A: u32 = 0x41;
     const VK_C: u32 = 0x43;
+    const VK_D: u32 = 0x44;
     const VK_V: u32 = 0x56;
     const VK_BACK: u32 = 0x08;
     const VK_TAB: u32 = 0x09;
@@ -673,6 +693,7 @@ fn on_key(vk: u32) -> bool {
                 st.text.remove(st.caret);
             }
         }),
+        VK_D if ctrl => toggle_star(with(|st| st.sel).unwrap_or(0)),
         VK_A if ctrl => {
             with(|st| st.all_selected = !st.text.is_empty());
             relayout();
@@ -814,8 +835,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
-            if let Some(r) = row_at(y) {
+            let (x, y) = ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32);
+            let pinnable = |r: usize| with(|st| st.items.get(r).is_some_and(|it| pin_id(it).is_some())) == Some(true);
+            if let Some(r) = row_at(y).filter(|&r| on_star(x) && pinnable(r)) {
+                toggle_star(r);
+            } else if let Some(r) = row_at(y) {
                 with(|st| st.sel = r);
                 execute(key_down(VK_CONTROL.0), key_down(VK_SHIFT.0), key_down(VK_MENU.0));
             }
@@ -933,7 +957,8 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
     // Background: tinted over the acrylic, or solid.
     let background = gfx::rect(0.0, 0.0, frame.width, st.size.1 as f32);
     let opacity = if st.ctx.cfg.blur { 0.72 } else { 0.98 };
-    frame.canvas.fill(background, 0.0, colors.background, opacity);
+    // Not faded: from its first frame the backdrop is tinted, never plain grey acrylic.
+    Canvas::new(rt.clone(), &g.dw).fill(background, 0.0, colors.background, opacity);
 
     let text: String = st.text.iter().collect();
     draw_input(st, &frame, rt, &text);
@@ -1101,6 +1126,25 @@ unsafe fn draw_row(st: &mut State, frame: &Frame, rt: &ID2D1RenderTarget, index:
     // Badge on the right (the window's workspace...), or the Enter hint on the selected row.
     let text_x = icon_x + ICON * s + 12.0 * s;
     let mut text_right = frame.width - pad - 10.0 * s;
+    // Dock star: filled when pinned, outlined on the row under the mouse or selected.
+    if let Some(id) = pin_id(item) {
+        let pinned = crate::ui::dock::is_pinned(id);
+        if pinned || selected || st.hover == Some(index) {
+            let (glyph, color) = if pinned {
+                (items::glyph::STAR_FILL, c.accent)
+            } else {
+                (items::glyph::STAR, c.dim)
+            };
+            if let Some((layout, m)) = p.layout(&glyph.to_string(), &g.glyph, STAR_W * s) {
+                let at = (
+                    (text_right - (STAR_W * s + m.width) / 2.0).round(),
+                    (y + (row_h - m.height) / 2.0).round(),
+                );
+                p.draw_text(&layout, at, color, 1.0);
+            }
+        }
+        text_right -= STAR_W * s;
+    }
     if !item.badge.is_empty() {
         if let Some((layout, m)) = p.layout(&item.badge, &g.small, 260.0 * s) {
             let (badge_w, badge_h) = (m.width + 16.0 * s, 22.0 * s);

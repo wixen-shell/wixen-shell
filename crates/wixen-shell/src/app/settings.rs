@@ -75,7 +75,6 @@ impl App {
                 cfg.click_binds.clone(),
                 cfg.drag_threshold,
             );
-            input::set_follow(cfg.follow_mouse);
             input::set_close_intercept(cfg.animate_system_close);
         }
         if !cfg.taskbar_per_workspace {

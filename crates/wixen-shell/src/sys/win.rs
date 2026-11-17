@@ -262,6 +262,8 @@ pub fn is_shell_class(class: &str) -> bool {
             | "WixenBar"
             | "WixenBlack"
             | "WixenLauncher"
+            | "WixenDock"
+            | "WixenDockLabel"
     )
 }
 

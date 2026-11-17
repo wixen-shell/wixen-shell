@@ -24,6 +24,7 @@ pub mod glyph {
     pub const FOLDER: char = '\u{E8B7}';
     pub const LINK: char = '\u{E71B}';
     pub const STAR: char = '\u{E734}';
+    pub const STAR_FILL: char = '\u{E735}';
     pub const DOC: char = '\u{E8A5}';
 }
 

@@ -41,6 +41,8 @@ options that make no sense on Windows are accepted and ignored, and there are no
   minimized windows with their badges (unread counts...). Network and volume open panels.
 - **Launcher** (`Win` alone or `Win+Space`): applications, open windows, Wixen-Shell commands,
   system actions, calculator, web searches and your own entries, with fuzzy search ranked by use.
+- **Dock**: the applications starred in the launcher, at the bottom of the screen on an empty
+  workspace or with the mouse on the bottom edge; a click opens a new window, drag to reorder.
 - **Overview** (`Win+O`): every workspace of a monitor as live miniatures; drag a window to
   another workspace.
 - **Windows integration**: optional hiding of the Windows taskbar, Windows Snap and visual

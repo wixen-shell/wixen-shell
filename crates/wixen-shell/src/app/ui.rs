@@ -147,6 +147,66 @@ impl App {
         }
     }
 
+    // ── Dock ─────────────────────────────────────────────────────────────────────────────────
+
+    /// Show the dock where it is wanted, or hide it.
+    pub(super) fn update_dock(&mut self) {
+        self.dock_mon = self.dock_target();
+        match self.dock_mon.and_then(|m| self.mons.get(m)) {
+            Some(mon) => dock::show(
+                mon.work,
+                mon.dpi,
+                self.cfg.dock_size,
+                &self.cfg.bar,
+                self.cfg.launcher.blur,
+            ),
+            None => dock::hide(),
+        }
+    }
+
+    /// The monitor the dock belongs on: the one whose bottom edge the mouse touches (unless a
+    /// window is fullscreen there), the one it is on while the mouse stays over it, or the
+    /// focused one when its workspace is empty.
+    fn dock_target(&self) -> Option<usize> {
+        if self.classic
+            || overview::is_open()
+            || self.drag.is_some()
+            || self.ws_drag.is_some()
+            || dock::pins().is_empty()
+        {
+            return None;
+        }
+        let (x, y) = win::cursor_pos();
+        let active = |m: usize| self.wm.monitors.get(m).map(|ms| ms.active_ws);
+        let fullscreen = |m: usize| {
+            active(m)
+                .and_then(|ws| self.wm.workspaces.get(&ws))
+                .is_some_and(|w| matches!(w.fullscreen, Some((_, FullscreenMode::Full))))
+        };
+        // (Not the bottom of a monitor with another one below: the cursor goes through.)
+        let edge = self.mons.iter().position(|m| {
+            m.rect.contains(x, y) && y >= m.rect.bottom() - 1 && !self.mons.iter().any(|o| o.rect.contains(x, y + 1))
+        });
+        if let Some(m) = edge.filter(|&m| !fullscreen(m)) {
+            return Some(m);
+        }
+        if dock::hot_area().is_some_and(|r| r.contains(x, y)) {
+            return self.dock_mon;
+        }
+        let m = self.wm.focused_monitor;
+        let ws = active(m)?;
+        let empty = !self.wm.windows.values().any(|s| s.ws == ws && !s.minimized);
+        (empty && m < self.mons.len()).then_some(m)
+    }
+
+    /// A dock icon was clicked: a new window of that application, on the dock's monitor.
+    pub(super) fn launch_pinned(&mut self, id: &str) {
+        if let Some(m) = self.dock_mon {
+            self.wm.focused_monitor = m;
+        }
+        exec(&format!("\"shell:AppsFolder\\{id}\""));
+    }
+
     // ── Overview ─────────────────────────────────────────────────────────────────────────────
 
     /// The workspaces of monitor `m` as the overview shows them.
@@ -271,6 +331,7 @@ impl App {
             overview::Event::Dismissed => self.overview_focus_after(),
         }
         overview::raise();
+        dock::raise();
     }
 
     // ── Tray ─────────────────────────────────────────────────────────────────────────────────

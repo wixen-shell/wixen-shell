@@ -295,6 +295,8 @@ pub struct Config {
     pub bar: BarConfig,
     /// Launcher (`launcher { ... }`).
     pub launcher: LauncherConfig,
+    /// `dock:size`: icon size of the dock (pixels at 100 % scaling).
+    pub dock_size: u32,
     /// `wixen:animate_system_close`: animate closes through the title-bar X and Alt+F4 too.
     pub animate_system_close: bool,
     /// `wixen:drag_size`: size of a tiled window while dragged with the mouse bind.
@@ -347,6 +349,7 @@ impl Default for Config {
             hide_taskbar: false,
             bar: BarConfig::default(),
             launcher: LauncherConfig::default(),
+            dock_size: 40,
             binds: Vec::new(),
             mouse_binds: Vec::new(),
             click_binds: Vec::new(),
@@ -700,6 +703,7 @@ impl Parser<'_> {
             Some(("wixen", name)) => self.set_wixen(key, name, v),
             Some(("bar", name)) => self.set_bar(key, name, v),
             Some(("launcher", name)) => self.set_launcher(key, name, v),
+            Some(("dock", name)) => self.set_dock(key, name, v),
             Some(_) => false,
             None => self.set_keyword(key, v),
         };
@@ -870,6 +874,15 @@ impl Parser<'_> {
         true
     }
 
+    /// `dock:...`.
+    fn set_dock(&mut self, key: &str, name: &str, v: &str) -> bool {
+        match name {
+            "size" => self.cfg.dock_size = int!(self, key, v).clamp(16, 128) as u32,
+            _ => return false,
+        }
+        true
+    }
+
     /// `launcher:...`.
     fn set_launcher(&mut self, key: &str, name: &str, v: &str) -> bool {
         match name {
@@ -961,7 +974,7 @@ impl Parser<'_> {
             "plugin",
             "submap",
         ];
-        const OWN_SECTIONS: [&str; 7] = [
+        const OWN_SECTIONS: [&str; 8] = [
             "general",
             "decoration",
             "animations",
@@ -969,6 +982,7 @@ impl Parser<'_> {
             "wixen",
             "bar",
             "launcher",
+            "dock",
         ];
         const HYPRLAND_SECTIONS: [&str; 21] = [
             "general",
@@ -1325,6 +1339,8 @@ mod tests {
             vec![("Hypr".to_string(), "code C:\\x".to_string())]
         );
         assert_eq!(r.config.launcher.max_results, 5);
+        assert_eq!(p("dock {\n size = 56\n}").config.dock_size, 56);
+        assert_eq!(p("dock {\n size = 4\n}").config.dock_size, 16);
         assert!(!r.config.no_warps);
         assert!(r.config.border);
         assert!(!p("general:border = false").config.border);

@@ -42,6 +42,7 @@ impl App {
         bar::release_graphics();
         overview::release_graphics();
         launcher::release_graphics();
+        dock::release_graphics();
         recovery::restore_all();
         self.parked.clear();
         info!("bye");
@@ -76,6 +77,9 @@ impl App {
             }
             for l in launcher::drain() {
                 self.on_launch(l);
+            }
+            for id in dock::drain() {
+                self.launch_pinned(&id);
             }
             for e in overview::drain() {
                 self.on_overview(e);
@@ -135,6 +139,7 @@ impl App {
             self.check_hover_pending();
             self.check_config();
             self.check_monitors();
+            self.update_dock();
             if self.exit {
                 break;
             }

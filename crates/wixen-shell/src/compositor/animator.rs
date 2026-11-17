@@ -370,6 +370,8 @@ impl Animator {
             }
             self.scenes[i] = scene;
         }
+        // The dock is not in the scenes: it stays above them, from the first frame.
+        crate::ui::dock::raise();
         Ok(PreparedOverlays { any_shown, newly_shown })
     }
 
@@ -539,6 +541,7 @@ impl Animator {
                 ov.raise();
             }
         }
+        crate::ui::dock::raise();
     }
 
     pub fn finish_now(&mut self) {

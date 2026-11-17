@@ -42,7 +42,7 @@ use crate::sys::win::{self, BorderColor, Win};
 use crate::ui::notify;
 use crate::{
     conf, dev::testwin, sys::autostart, sys::capture, sys::events, sys::input, sys::ipc, sys::recovery, sys::session,
-    sys::taskbar, ui::bar, ui::dim, ui::launcher, ui::overview, ui::tray,
+    sys::taskbar, ui::bar, ui::dim, ui::dock, ui::launcher, ui::overview, ui::tray,
 };
 
 pub struct Opts {
@@ -170,6 +170,8 @@ struct App {
     bars: bar::Bars,
     bars_allowed: bool,
     last_bar_refresh: Instant,
+    /// Monitor the dock is shown on.
+    dock_mon: Option<usize>,
     /// Minimized windows Wixen-Shell does not manage, and when they were listed (each listing
     /// opens their processes: at most once a second, not at every focus change).
     unmanaged_min: Vec<(u64, String)>,
@@ -412,6 +414,7 @@ impl App {
             bars: bar::Bars::default(),
             bars_allowed: !test || std::env::var_os("WIXEN_TEST_BAR").is_some(),
             last_bar_refresh: Instant::now(),
+            dock_mon: None,
             unmanaged_min: Vec::new(),
             unmanaged_min_at: None,
             tabs: Default::default(),
