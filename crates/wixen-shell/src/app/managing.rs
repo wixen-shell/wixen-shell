@@ -221,6 +221,8 @@ impl App {
                 continue;
             };
             self.manage(w, AddPlace::Ws(ws));
+            // Already open: its activations are the user's, not its own on opening.
+            self.silent_new.remove(&w);
             self.wm.drop_ws_if_empty(ws);
             info!("reloaded rules applied to {:?} '{}'", w, w.title());
         }
@@ -388,6 +390,8 @@ impl App {
             };
             self.manage(w, at);
         }
+        // Windows already open: none will activate itself on opening (see `track_activation`).
+        self.silent_new.clear();
         info!(
             "managing {} window(s), {restored} back on their workspace",
             self.wm.windows.len()

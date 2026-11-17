@@ -229,10 +229,12 @@ impl App {
         }
         let real = w.window_rect();
         let shown = self.anim.displayed(w).unwrap_or(real);
-        if !was_parked && real == to && shown == to {
+        // (A new window that opened right at its slot still pops in, now and not on a later layout.)
+        let opening = self.opening.remove(&w);
+        if !was_parked && !opening && real == to && shown == to {
             return;
         }
-        if self.opening.remove(&w) {
+        if opening {
             // New window: pop in at its slot (or appear there directly).
             plan.has_open = true;
             if self.cfg.open_anim.enabled {

@@ -304,6 +304,10 @@ pub fn toggle(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig
         let _ = InvalidateRect(Some(h), None, false);
     }
 }
+/// Drop the Direct2D objects before exit (see `overview::release_graphics`).
+pub fn release_graphics() {
+    ST.with(|s| s.borrow_mut().take());
+}
 
 pub fn hide() {
     let Some(h) = with(|st| {

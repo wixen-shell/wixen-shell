@@ -342,6 +342,18 @@ impl App {
         self.drag = Some(d);
     }
 
+    /// The window being dragged went away (destroyed, hidden): end the drag and its overlay,
+    /// which would otherwise stay over the monitor.
+    pub(super) fn cancel_drag(&mut self, w: Win) {
+        if self.drag.is_some_and(|d| d.win == w) {
+            self.drag = None;
+            self.drop_preview.hide();
+            self.anim.manual_end();
+            self.anim.live = None;
+            self.anim.live_from = None;
+        }
+    }
+
     pub(super) fn on_mouse_up(&mut self, (x, y): (i32, i32)) {
         let Some(d) = self.drag.filter(|d| d.by_bind) else {
             return;

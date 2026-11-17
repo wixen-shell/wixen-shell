@@ -293,6 +293,11 @@ fn emit(e: Event) {
 }
 
 // ── Public API ───────────────────────────────────────────────────────────────────────────────
+/// Drop the Direct2D objects now: left to the thread-local destructors, they are released
+/// during ExitProcess, after DXGI is torn down, which raises exception 0x87A.
+pub fn release_graphics() {
+    ST.with(|s| s.borrow_mut().take());
+}
 
 /// What the user did since the last call.
 pub fn drain() -> Vec<Event> {

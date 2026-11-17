@@ -214,7 +214,7 @@ pub fn restore_all() {
             .unwrap_or_default(),
     };
     let items: Vec<(Win, Rect)> = items.into_iter().filter(|(w, _)| w.exists()).collect();
-    set_window_rects(&items, false);
+    set_window_rects(&items, true);
 }
 
 unsafe extern "system" fn ctrl_handler(_ctrl: u32) -> BOOL {
@@ -253,7 +253,7 @@ pub fn rescue_offscreen(mons: &[Monitor]) {
         .collect();
     if !items.is_empty() {
         tracing::warn!("rescuing {} off-screen window(s)", items.len());
-        set_window_rects(&items, false);
+        set_window_rects(&items, true);
         // Left parked by a crash: their taskbar button may have been removed too.
         for (w, _) in &items {
             crate::sys::taskbar::show_tab(*w);

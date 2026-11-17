@@ -33,6 +33,8 @@ impl App {
             EVENT_SYSTEM_FOREGROUND => self.on_foreground(w, managed),
             EVENT_SYSTEM_MOVESIZESTART if managed && self.drag.is_none() => self.on_move_size_start(w),
             EVENT_SYSTEM_MOVESIZEEND if managed => self.on_drag_end(w, win::cursor_pos()),
+            // Dragged, then no longer managed (hidden meanwhile): the drag still has to end.
+            EVENT_SYSTEM_MOVESIZEEND => self.cancel_drag(w),
             EVENT_OBJECT_LOCATIONCHANGE if self.drag.is_some_and(|drag| drag.win == w && !drag.by_bind) => {
                 self.on_drag_motion(w)
             }
@@ -80,35 +82,48 @@ impl App {
         }
     }
 
-    /// A window was destroyed: forget it everywhere (candidates, drag, parking, the WM).
+    /// A window was destroyed: forget it everywhere (candidates, drag, parking, the WM), managed
+    /// or not any more (its handle may be given to another window later).
     fn on_destroyed(&mut self, w: Win, managed: bool) {
         self.candidates.preplaced.remove(&w);
         self.candidates.waiting.remove(&w);
-        if self.drag.is_some_and(|drag| drag.win == w) {
-            self.drop_preview.hide();
-            self.drag = None;
-            self.anim.live = None;
-            self.anim.live_from = None;
-        }
+        self.opening.remove(&w);
+        self.silent_new.remove(&w);
+        self.borders.colors.remove(&w);
+        self.release(w);
         if managed {
             let fx = self.remove_managed(w.id());
-            self.parked.remove(&w);
-            recovery::unpark(w);
-            recovery::tab_shown(w);
             self.handle(fx);
         }
     }
 
-    /// A window was hidden or cloaked: stop managing it, unless it is only minimized or parked.
+    /// A window was hidden or cloaked: stop managing it, unless it is only minimized.
     fn on_hidden(&mut self, w: Win, managed: bool) {
         let id = w.id();
         // Windows hides / cloaks some apps when they are minimized (UWP / XAML: Settings,
         // Terminal, Explorer...): they still exist and stay on their workspace.
         let minimized = w.is_minimized() || self.wm.windows.get(&id).is_some_and(|state| state.minimized);
-        if managed && !minimized && (!self.parked.contains_key(&w) && !w.is_visible() || w.is_cloaked()) {
+        // (A parked window is only moved off-screen: hidden, it hid itself, e.g. closed to the tray.)
+        if managed && !minimized && (!w.is_visible() || w.is_cloaked()) {
+            if let Some(rect) = self.release(w) {
+                // Shown again later, it must not appear off-screen.
+                win::set_window_rects(&[(w, rect)], true);
+            }
             let fx = self.remove_managed(id);
             self.handle(fx);
         }
+    }
+
+    /// `w` leaves the WM: end its drag, give its taskbar button back and forget its parking.
+    /// Returns where it was before being parked, if it was.
+    fn release(&mut self, w: Win) -> Option<Rect> {
+        self.cancel_drag(w);
+        if recovery::has_hidden_tab(w) {
+            taskbar::show_tab(w);
+            recovery::tab_shown(w);
+        }
+        recovery::unpark(w);
+        self.parked.remove(&w)
     }
 
     /// A managed window starts minimizing.
@@ -249,7 +264,21 @@ impl App {
         unsafe {
             let _ = ShowWindow(w.hwnd(), SW_RESTORE);
         }
-        self.wm.on_focus(w.id());
+        let id = w.id();
+        let Some(ws) = self.wm.windows.get(&id).map(|s| s.ws) else {
+            return;
+        };
+        // `fullscreen 1` is a toggle: already in it (maximized again by the user), or on a hidden
+        // workspace (it maximized itself), the window is only put back in its place.
+        let already = self.wm.workspaces.get(&ws).and_then(|x| x.fullscreen) == Some((id, FullscreenMode::Maximize));
+        if already || !self.wm.is_ws_visible(ws) {
+            self.handle(Effects {
+                relayout: true,
+                ..Default::default()
+            });
+            return;
+        }
+        self.wm.on_focus(id);
         let fx = self.wm.dispatch(&Action::Fullscreen(1));
         self.handle(fx);
     }

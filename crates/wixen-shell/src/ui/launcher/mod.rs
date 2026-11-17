@@ -298,6 +298,10 @@ fn scale_of(h: HWND) -> f32 {
     let _ = h;
     with(|st| st.ctx.dpi as f32 / 96.0).unwrap_or(1.0)
 }
+/// Drop the Direct2D objects before exit (see `overview::release_graphics`).
+pub fn release_graphics() {
+    ST.with(|s| s.borrow_mut().take());
+}
 
 /// Hide; `restore`: give the focus back to the window that had it.
 pub fn hide(restore: bool) {

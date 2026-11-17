@@ -1555,6 +1555,7 @@ fn make_shared(cfg: &BarConfig) -> Option<Shared> {
 
 /// Release Direct2D / DirectWrite objects while the libraries are still loaded (call at exit).
 pub fn release_graphics() {
+    crate::ui::panel::release_graphics();
     BARS.with(|b| b.borrow_mut().clear());
     SHARED.with(|s| *s.borrow_mut() = None);
 }

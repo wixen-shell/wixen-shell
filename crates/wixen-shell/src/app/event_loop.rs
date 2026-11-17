@@ -40,6 +40,8 @@ impl App {
         self.anim.finish_now();
         self.bars.remove();
         bar::release_graphics();
+        overview::release_graphics();
+        launcher::release_graphics();
         recovery::restore_all();
         self.parked.clear();
         info!("bye");
@@ -302,6 +304,7 @@ impl App {
         let survivors: Vec<Win> = self.closing.drain().filter(|w| w.exists() && w.is_visible()).collect();
         for w in survivors {
             if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
+                self.silent_new.remove(&w);
                 let fx = self.wm.on_focus(w.id());
                 self.handle(Effects { relayout: true, ..fx });
             }
