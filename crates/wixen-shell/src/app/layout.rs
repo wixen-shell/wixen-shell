@@ -31,6 +31,7 @@ impl App {
                     from: shown,
                     to,
                     alpha: (255, 0),
+                    wrap: 0,
                 });
                 self.anim.close_at_end.push(w);
             } else {
@@ -50,6 +51,7 @@ impl App {
         }
         let switched = fx.slides.iter().any(|slide| slide.direction != 0);
         self.slides.append(&mut fx.slides);
+        self.wrap = fx.wrap.or(self.wrap);
         if fx.relayout {
             self.apply(true);
         }
@@ -171,6 +173,7 @@ impl App {
         let animate = animate && !overview::is_open();
         let slides = std::mem::take(&mut self.slides);
         let plan = self.plan_placements(&slides);
+        self.wrap = None;
         self.sync_minimized_tabs();
         if plan.moves.is_empty() && plan.parks.is_empty() {
             self.refresh_dims();
@@ -251,6 +254,7 @@ impl App {
                     from,
                     to,
                     alpha: (0, 255),
+                    wrap: 0,
                 });
             } else {
                 plan.moves.push(Move::new(w, to, to));
@@ -266,7 +270,13 @@ impl App {
         } else {
             shown
         };
-        plan.moves.push(Move::new(w, from, to));
+        // The workspace going around in a rotation leaves on one side and comes in on the other.
+        let ws = self.wm.windows.get(&w.id()).map(|s| s.ws);
+        let wrap = self.wrap.filter(|(id, _)| Some(*id) == ws).map_or(0, |(_, dx)| dx);
+        plan.moves.push(Move {
+            wrap,
+            ..Move::new(w, from, to)
+        });
     }
 
     /// A window on a hidden workspace: park it off-screen (once) and slide it out with its workspace.

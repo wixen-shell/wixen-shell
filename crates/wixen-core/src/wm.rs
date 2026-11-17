@@ -92,11 +92,16 @@ pub struct Effects {
     pub reload: bool,
     /// Workspace changes to animate.
     pub slides: Vec<Slide>,
+    /// Rotation: the workspace that went around from the last monitor to the first, and the
+    /// horizontal offset from its new place to a virtual one just past the last monitor (it
+    /// leaves on that side and comes back in on the other).
+    pub wrap: Option<(WsId, i32)>,
 }
 
 impl Effects {
     pub fn merge(&mut self, other: Effects) {
         self.slides.extend(other.slides);
+        self.wrap = other.wrap.or(self.wrap);
         self.relayout |= other.relayout;
         if other.focus.is_some() {
             self.focus = other.focus;
@@ -782,6 +787,58 @@ impl Wm {
         self.attach(w);
     }
 
+    /// Swap the workspaces shown on monitors `a` and `b` (mouse drag of a whole workspace).
+    pub fn swap_shown_ws(&mut self, a: usize, b: usize) -> Effects {
+        if a == b || a.max(b) >= self.monitors.len() {
+            return Effects::default();
+        }
+        self.cycle_shown_ws(&[a, b])
+    }
+
+    /// The workspace shown on each monitor of `mons` moves to the next one (the last to the
+    /// first) with all its windows, minimized ones included, taking the place in that monitor's
+    /// channel of the workspace it replaces. Pinned windows stay on their monitor.
+    fn cycle_shown_ws(&mut self, mons: &[usize]) -> Effects {
+        if mons.len() < 2 {
+            return Effects::default();
+        }
+        let shown: Vec<WsId> = mons.iter().map(|m| self.monitors[*m].active_ws).collect();
+        let slots: Vec<usize> = mons
+            .iter()
+            .zip(&shown)
+            .map(|(m, ws)| self.monitors[*m].channel.iter().position(|x| x == ws).unwrap_or(0))
+            .collect();
+        let areas: Vec<Rect> = mons.iter().map(|m| self.monitors[*m].work).collect();
+        let pinned: Vec<(WinId, usize, Rect)> = self
+            .windows
+            .iter()
+            .filter(|(_, s)| s.pinned && shown.contains(&s.ws))
+            .map(|(w, s)| (*w, self.workspaces[&s.ws].monitor, s.float_rect))
+            .collect();
+        for (i, ws) in shown.iter().enumerate() {
+            let j = (i + 1) % mons.len();
+            let to = mons[j];
+            self.retarget_ws(*ws, to, areas[i], areas[j]);
+            // Its new home, or the next monitor change would send it back.
+            self.workspaces.get_mut(ws).unwrap().home = self.monitors[to].key.clone();
+            self.monitors[to].channel[slots[j]] = *ws;
+            self.monitors[to].active_ws = *ws;
+        }
+        for (w, m, r) in pinned {
+            self.move_window_to_ws(w, self.monitors[m].active_ws);
+            self.windows.get_mut(&w).unwrap().float_rect = r;
+        }
+        // The keyboard focus stays on the same window, wherever it went.
+        if let Some(s) = self.focused.and_then(|f| self.windows.get(&f)) {
+            self.focused_monitor = self.workspaces[&s.ws].monitor;
+        }
+        Effects {
+            relayout: true,
+            focus: self.focused,
+            ..Default::default()
+        }
+    }
+
     fn visible_rects(&self) -> Vec<(WinId, Rect)> {
         self.last_rects
             .iter()
@@ -962,6 +1019,25 @@ impl Wm {
                 self.toggle_pin(w);
                 fx.relayout = true;
                 fx.focus = Some(w);
+            }
+            Action::RotateWorkspaces(n) => {
+                // The monitors from left to right (top to bottom when stacked).
+                let mut mons: Vec<usize> = (0..self.monitors.len()).collect();
+                mons.sort_by_key(|m| (self.monitors[*m].full.x, self.monitors[*m].full.y));
+                if *n < 0 {
+                    mons.reverse();
+                }
+                let (Some(&first), Some(&last)) = (mons.first(), mons.last()) else {
+                    return fx;
+                };
+                let wrapped = self.monitors[last].active_ws;
+                // shortcut: the wrap-around animation is horizontal only, add dy for monitors stacked vertically.
+                let (f, l) = (self.monitors[first].full, self.monitors[last].full);
+                let dx = if *n > 0 { l.right() - f.x } else { l.x - f.right() };
+                fx = self.cycle_shown_ws(&mons);
+                if fx.relayout {
+                    fx.wrap = Some((wrapped, dx));
+                }
             }
             // Done by the platform layer (Windows reports the minimize back as an event).
             Action::Launcher(_)
@@ -1308,6 +1384,66 @@ mod tests {
         // e-1 goes back to the existing one.
         d(&mut wm, "workspace", "e-1");
         assert_eq!(pos(&wm), Some((1, 1)));
+    }
+
+    #[test]
+    fn rotating_moves_only_the_shown_workspaces() {
+        // Monitor indices are not in screen order: 1 is on the left, 0 in the middle, 2 on the right.
+        let r = |x| Rect::new(x, 0, 1920, 1080);
+        let mons = [
+            MonitorArea::new("mid", r(1920), r(1920)),
+            MonitorArea::new("left", r(0), r(0)),
+            MonitorArea::new("right", r(3840), r(3840)),
+        ];
+        let mut wm = Wm::new(&mons, Gaps { inner: 0, outer: 0 });
+        for (w, x) in [(1, 0), (2, 1920), (3, 3840)] {
+            wm.add_window(w, false, Rect::new(x + 100, 100, 500, 500), AddPlace::ByRect);
+        }
+        // The left monitor shows its 2nd workspace (window 4, minimized 5); window 1 stays on its 1st.
+        wm.on_focus(1);
+        d(&mut wm, "workspace", "2");
+        wm.add_window(4, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(5, false, Rect::default(), AddPlace::Focused);
+        wm.set_minimized(5, true);
+        let (left_ws, first_left) = (wm.monitors[1].active_ws, wm.monitors[1].channel[0]);
+        let right_ws = wm.monitors[2].active_ws;
+        // The right workspace goes around: it leaves past the right edge (3 monitors further).
+        assert_eq!(d(&mut wm, "rotateworkspaces", "+1").wrap, Some((right_ws, 5760)));
+        let p = wm.placements();
+        let x = |w| vis(&p, w).map(|r| r.x / 1920);
+        assert_eq!((x(4), x(2), x(3), x(1)), (Some(1), Some(2), Some(0), None));
+        assert_eq!(wm.workspaces[&wm.windows[&5].ws].monitor, 0);
+        // The right workspace took the 2nd slot of the left channel; the 1st did not move.
+        assert_eq!(wm.monitors[1].channel[0], first_left);
+        assert_eq!(wm.ws_position(wm.monitors[1].active_ws), Some((1, 2, 2)));
+        // Back: the left one (the old right one) leaves past the left edge.
+        assert_eq!(d(&mut wm, "rotateworkspaces", "-1").wrap, Some((right_ws, -5760)));
+        assert_eq!(wm.monitors[1].active_ws, left_ws);
+    }
+
+    #[test]
+    fn swapping_keeps_pinned_windows_and_survives_a_monitor_change() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::new(100, 100, 500, 500), AddPlace::ByRect);
+        wm.add_window(2, true, Rect::new(200, 200, 300, 300), AddPlace::ByRect);
+        wm.on_focus(2);
+        d(&mut wm, "pin", "");
+        let pinned_at = wm.windows[&2].float_rect;
+        let (a, b) = (wm.monitors[0].active_ws, wm.monitors[1].active_ws);
+        wm.on_focus(1);
+        wm.swap_shown_ws(0, 1);
+        assert_eq!((wm.monitors[0].active_ws, wm.monitors[1].active_ws), (b, a));
+        assert_eq!(wm.focused_monitor, 1);
+        assert_eq!(wm.workspaces[&wm.windows[&2].ws].monitor, 0);
+        assert_eq!(wm.windows[&2].float_rect, pinned_at);
+        // A monitor change (taskbar, DPI) does not send it back to its old monitor.
+        let areas: Vec<MonitorArea> = wm
+            .monitors
+            .iter()
+            .map(|m| MonitorArea::new(m.key.clone(), m.work, m.full))
+            .collect();
+        wm.set_monitors(&areas, 0);
+        assert_eq!(wm.monitors[1].active_ws, a);
     }
 
     #[test]

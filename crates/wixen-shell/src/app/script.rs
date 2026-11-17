@@ -103,13 +103,13 @@ pub(super) fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Se
                         Some((a[0], a[1])),
                     )));
                 }
-                // bindm simulation: `mousedown move|resize X Y`, `mousemove X Y`, `mouseup X Y`.
+                // bindm simulation: `mousedown move|resize|workspace X Y`, `mousemove X Y`, `mouseup X Y`.
                 "mousedown" if a.len() == 2 => {
                     info!("script: {item}");
-                    let act = if words.first() == Some(&"resize") {
-                        MouseAction::Resize
-                    } else {
-                        MouseAction::Move
+                    let act = match words.first() {
+                        Some(&"resize") => MouseAction::Resize,
+                        Some(&"workspace") => MouseAction::MoveWorkspace,
+                        _ => MouseAction::Move,
                     };
                     send(Cmd::Input(InputEvent::MouseDown(act, a[0], a[1])));
                 }

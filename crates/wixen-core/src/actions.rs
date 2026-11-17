@@ -10,7 +10,7 @@ pub enum WsTarget {
     /// `e+1` / `e-1`: next/previous existing workspace on the focused monitor.
     RelativeExisting(i32),
     Previous,
-    /// First unused workspace id.
+    /// A new workspace at the end of the focused monitor's channel (unless the current one is empty).
     Empty,
 }
 
@@ -55,6 +55,10 @@ pub enum Action {
     ToggleClassic,
     /// Open (or close) the workspace overview of the monitor under the mouse.
     Overview,
+    /// `rotateworkspaces +1`: the workspace shown on each monitor moves to the next monitor to the
+    /// right, the rightmost one to the leftmost (`-1`: to the left), with all its windows. Only
+    /// the sign counts: one monitor per call.
+    RotateWorkspaces(i32),
 }
 
 impl Action {
@@ -164,6 +168,14 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         "minimize" => Action::Minimize,
         "toggleclassic" => Action::ToggleClassic,
         "overview" => Action::Overview,
+        "rotateworkspaces" => Action::RotateWorkspaces(match arg {
+            "" => 1,
+            _ => arg
+                .parse()
+                .ok()
+                .filter(|n| *n != 0)
+                .ok_or_else(|| format!("bad rotation '{arg}' (+1 or -1)"))?,
+        }),
         other => return Err(format!("unknown dispatcher '{other}'")),
     })
 }
@@ -191,6 +203,9 @@ mod tests {
         assert_eq!(parse("launcher", "="), Ok(Action::Launcher("=".into())));
         assert_eq!(parse("toggleclassic", ""), Ok(Action::ToggleClassic));
         assert_eq!(parse("overview", ""), Ok(Action::Overview));
+        assert_eq!(parse("rotateworkspaces", "+1"), Ok(Action::RotateWorkspaces(1)));
+        assert_eq!(parse("rotateworkspaces", "-1"), Ok(Action::RotateWorkspaces(-1)));
+        assert!(parse("rotateworkspaces", "0").is_err());
         assert!(parse("workspace", "0").is_err());
         assert!(parse("nope", "").is_err());
     }

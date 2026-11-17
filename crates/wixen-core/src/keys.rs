@@ -22,6 +22,8 @@ pub const VK_RWIN: u32 = 0x5C;
 pub enum MouseAction {
     Move,
     Resize,
+    /// Drag the workspace shown on the monitor under the cursor onto another monitor (they swap).
+    MoveWorkspace,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,15 +43,16 @@ fn parse_button(key: &str) -> Result<u32, String> {
 }
 
 impl MouseBind {
-    /// `key` like `mouse:272`, `dispatcher` `movewindow` / `resizewindow`.
+    /// `key` like `mouse:272`, `dispatcher` `movewindow` / `resizewindow` / `moveworkspace`.
     pub fn new(mods: u8, key: &str, dispatcher: &str) -> Result<Self, String> {
         let button = parse_button(key)?;
         let action = match dispatcher.trim() {
             "movewindow" => MouseAction::Move,
             "resizewindow" => MouseAction::Resize,
+            "moveworkspace" => MouseAction::MoveWorkspace,
             other => {
                 return Err(format!(
-                    "bindm dispatcher must be movewindow or resizewindow, got '{other}'"
+                    "bindm dispatcher must be movewindow, resizewindow or moveworkspace, got '{other}'"
                 ))
             }
         };

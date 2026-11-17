@@ -30,6 +30,16 @@ pub(super) struct HoverFocus {
     pub(super) pending: Option<(Win, Instant)>,
     pub(super) timer: usize,
 }
+
+/// The shown workspace of a monitor dragged with the mouse (bindm moveworkspace).
+pub(super) struct WsDrag {
+    pub(super) from: usize,
+    /// Cursor at the start.
+    pub(super) grab: (i32, i32),
+    /// Its windows (pinned ones stay on the monitor) and their window rects once shrunk.
+    pub(super) wins: Vec<(Win, Rect)>,
+}
+
 impl App {
     /// Show where the tiled window being moved would land if released at (x, y) now.
     pub(super) fn update_drop_preview(&mut self, (x, y): (i32, i32)) {
@@ -62,7 +72,7 @@ impl App {
                 if !floating {
                     // Lift it out: neighbours fill the hole while it follows the cursor.
                     self.drag = Some(d);
-                    self.anim.live = Some(w);
+                    self.anim.live = vec![w];
                     let fx = self.wm.begin_move(id);
                     debug!("drag: lift {:?}", w);
                     self.handle(fx);
@@ -80,7 +90,7 @@ impl App {
             d.last = cur;
             self.drag = Some(d);
             // The window itself follows the OS resize loop: draw it at its real rect.
-            self.anim.live = Some(w);
+            self.anim.live = vec![w];
             self.live_layout();
             return;
         }
@@ -128,7 +138,7 @@ impl App {
         // The OS-dragged window is drawn live by the animator: don't override its rect.
         let shown: Vec<(Win, Rect)> = targets
             .iter()
-            .filter(|(w, _)| Some(*w) != self.anim.live)
+            .filter(|(w, _)| !self.anim.live.contains(w))
             .copied()
             .collect();
         self.anim.manual_set(&shown);
@@ -188,7 +198,7 @@ impl App {
             _ => return,
         };
         self.drag = None;
-        self.anim.live = None;
+        self.anim.live.clear();
         self.anim.live_from = None;
         if w.is_maximized() {
             unsafe {
@@ -216,9 +226,59 @@ impl App {
         self.handle(fx);
     }
 
-    /// Win + left/right button pressed (bindm movewindow / resizewindow).
+    /// Win + left/right button pressed (bindm movewindow / resizewindow / moveworkspace).
     pub(super) fn on_mouse_down(&mut self, act: MouseAction, x: i32, y: i32) {
-        if self.drag.is_some() {
+        if self.drag.is_some() || self.ws_drag.is_some() {
+            return;
+        }
+        if act == MouseAction::MoveWorkspace {
+            // Window or empty desktop alike: it is the monitor's shown workspace that is taken.
+            let from = self.wm.monitor_at(Rect::new(x, y, 1, 1));
+            let ws = self.wm.monitors[from].active_ws;
+            let taken = |w: &Win| {
+                self.wm
+                    .windows
+                    .get(&w.id())
+                    .is_some_and(|s| s.ws == ws && !s.pinned && !s.minimized)
+            };
+            // Bottom to top: raised in that order, they pass over the other monitors' windows
+            // and keep their own stacking.
+            let grabbed: Vec<Win> = win::enum_windows().into_iter().rev().filter(taken).collect();
+            for w in &grabbed {
+                win::raise_window(*w);
+            }
+            // The whole workspace shrinks around the cursor to drag_size (as a window being
+            // moved), so it is easy to aim where to drop it.
+            let wk = self.wm.monitors[from].work;
+            let scale = |d: wixen_core::config::Dim, total: i32| {
+                (d.resolve(total) as f64 / total.max(1) as f64).clamp(0.05, 1.0)
+            };
+            let (sx, sy) = (scale(self.cfg.drag_size.0, wk.w), scale(self.cfg.drag_size.1, wk.h));
+            let shrink = |f: Rect| {
+                let x0 = x + ((f.x - x) as f64 * sx) as i32;
+                let y0 = y + ((f.y - y) as f64 * sy) as i32;
+                Rect::new(x0, y0, (f.w as f64 * sx) as i32, (f.h as f64 * sy) as i32)
+            };
+            let moves: Vec<Move> = grabbed
+                .iter()
+                .map(|w| Move::new(*w, w.window_rect(), w.window_rect_for(shrink(w.frame_rect()))))
+                .collect();
+            let wins: Vec<(Win, Rect)> = moves.iter().map(|m| (m.win, m.to)).collect();
+            self.anim.spec = self.cfg.move_anim;
+            self.anim.live = grabbed;
+            self.anim.live_from = Some((moves.iter().map(|m| (m.win, m.from)).collect(), Instant::now()));
+            let small = wins.clone();
+            if let Err(e) = self
+                .anim
+                .start(moves, &HashSet::new(), || win::set_window_rects(&small, true))
+            {
+                warn!("animation failed: {e:#}");
+            }
+            self.ws_drag = Some(mouse::WsDrag {
+                from,
+                grab: (x, y),
+                wins,
+            });
             return;
         }
         let Some(w) = self.hover_target(x, y) else { return };
@@ -253,8 +313,8 @@ impl App {
                     d.last = small;
                     let (from, to) = (w.window_rect(), w.window_rect_for(small));
                     self.anim.spec = self.cfg.move_anim;
-                    self.anim.live = Some(w);
-                    self.anim.live_from = Some((from, Instant::now()));
+                    self.anim.live = vec![w];
+                    self.anim.live_from = Some((HashMap::from([(w, from)]), Instant::now()));
                     let shrink = vec![Move::new(w, from, to)];
                     if let Err(e) = self
                         .anim
@@ -272,12 +332,19 @@ impl App {
                 d.mode = DragMode::Resize;
                 self.drag = Some(d);
             }
+            MouseAction::MoveWorkspace => unreachable!("handled above"),
         }
         debug!("bindm {act:?} on {:?} at ({x},{y})", w);
         self.handle(fx);
     }
 
     pub(super) fn on_mouse_move(&mut self, (x, y): (i32, i32)) {
+        if let Some(d) = &self.ws_drag {
+            let (dx, dy) = (x - d.grab.0, y - d.grab.1);
+            let moved: Vec<(Win, i32, i32)> = d.wins.iter().map(|(w, r)| (*w, r.x + dx, r.y + dy)).collect();
+            win::move_windows(&moved);
+            return;
+        }
         let Some(mut d) = self.drag.filter(|d| d.by_bind) else {
             return;
         };
@@ -341,19 +408,29 @@ impl App {
             self.drag = None;
             self.drop_preview.hide();
             self.anim.manual_end();
-            self.anim.live = None;
+            self.anim.live.clear();
             self.anim.live_from = None;
         }
     }
 
     pub(super) fn on_mouse_up(&mut self, (x, y): (i32, i32)) {
+        if let Some(d) = self.ws_drag.take() {
+            self.anim.live.clear();
+            self.anim.live_from = None;
+            // Dropped on another monitor: the two shown workspaces swap. Either way the windows
+            // glide from where the cursor left them to their slot (back home on the same monitor).
+            let mut fx = self.wm.swap_shown_ws(d.from, self.wm.monitor_at(Rect::new(x, y, 1, 1)));
+            fx.relayout = true;
+            self.handle(fx);
+            return;
+        }
         let Some(d) = self.drag.filter(|d| d.by_bind) else {
             return;
         };
         self.drag = None;
         self.drop_preview.hide();
         self.anim.manual_end();
-        self.anim.live = None;
+        self.anim.live.clear();
         self.anim.live_from = None;
         let (w, id) = (d.win, d.win.id());
         let mut fx = if self.is_floating(w) {

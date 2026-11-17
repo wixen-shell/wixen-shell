@@ -21,6 +21,9 @@ pub struct Move {
     pub to: Rect,
     /// Opacity at the start / end (fade in on open, out on close).
     pub alpha: (u8, u8),
+    /// Horizontal offset of a virtual target (`to` moved by it) the image heads for instead: it
+    /// leaves its monitor on that side and comes in at `to` from the other (workspace rotation).
+    pub wrap: i32,
 }
 
 impl Move {
@@ -30,6 +33,7 @@ impl Move {
             from,
             to,
             alpha: (255, 255),
+            wrap: 0,
         }
     }
 }
@@ -46,6 +50,8 @@ struct Item {
     spec: AnimSpec,
     /// The real window is moved to `to` (not parked, not closing): wait for it before revealing.
     settle: bool,
+    /// See `Move::wrap`.
+    wrap: i32,
 }
 
 impl Item {
@@ -55,10 +61,23 @@ impl Item {
             .progress(t.saturating_duration_since(self.start).as_secs_f64() * 1000.0)
     }
 
-    /// Rect and opacity at time `t`.
+    /// Rect and opacity at time `t` (a wrapping image: its copy coming in at `to`).
     fn at(&self, t: Instant) -> (Rect, u8) {
         let e = self.progress(t).0;
-        (Rect::lerp(&self.from, &self.to, e), lerp_alpha(self.af, self.at, e))
+        let virtual_to = self.to.translate(self.wrap, 0);
+        let r = Rect::lerp(&self.from, &virtual_to, e).translate(-self.wrap, 0);
+        (r, lerp_alpha(self.af, self.at, e))
+    }
+
+    /// As `at`, for the overlay covering `area`: a wrapping image is drawn there by whichever of
+    /// its two copies (leaving, coming in) is over that area.
+    fn at_on(&self, t: Instant, area: Rect) -> (Rect, u8) {
+        let (r, a) = self.at(t);
+        let leaving = r.translate(self.wrap, 0);
+        if self.wrap != 0 && leaving.intersection(&area).area() > r.intersection(&area).area() {
+            return (leaving, a);
+        }
+        (r, a)
     }
 }
 
@@ -76,11 +95,12 @@ pub struct Animator {
     scenes: Vec<Vec<(Win, Rect)>>,
     items: HashMap<Win, Item>,
     pub spec: AnimSpec,
-    /// Window dragged by the user: drawn at its real, current position every frame.
-    pub live: Option<Win>,
-    /// Where the live window was drawn when it was grabbed: it morphs from there to its real
-    /// rect over one animation (shrink on grab), while following the cursor.
-    pub live_from: Option<(Rect, Instant)>,
+    /// Windows dragged by the user (one, or a whole workspace): drawn at their real, current
+    /// position every frame.
+    pub live: Vec<Win>,
+    /// Where the live windows were drawn when grabbed: they morph from there to their real rect
+    /// over one animation (shrink on grab), while following the cursor.
+    pub live_from: Option<(HashMap<Win, Rect>, Instant)>,
     /// Windows to send WM_CLOSE to when the current animation ends (close animation).
     pub close_at_end: Vec<Win>,
     hold: Vec<Win>,
@@ -142,7 +162,7 @@ impl Animator {
             scenes: Vec::new(),
             items: HashMap::new(),
             spec,
-            live: None,
+            live: Vec::new(),
             live_from: None,
             close_at_end: Vec::new(),
             hold: Vec::new(),
@@ -298,6 +318,7 @@ impl Animator {
             start: now,
             spec: self.spec,
             settle,
+            wrap: m.wrap,
         }
     }
 
@@ -364,7 +385,7 @@ impl Animator {
                 // Drawn where it is now (a window still on its way is not sent back to its start).
                 Some(it) => (it.from.intersects(&area) || it.to.intersects(&area)).then(|| {
                     moving = true;
-                    (*w, it.at(now).0)
+                    (*w, it.at_on(now, area).0)
                 }),
                 None => {
                     let r = w.window_rect();
@@ -424,11 +445,13 @@ impl Animator {
             if !self.overlays[i].is_visible() {
                 continue;
             }
+            let area = self.overlays[i].area();
             for j in 0..self.scenes[i].len() {
                 let (w, r) = self.scenes[i][j];
-                let (rect, alpha) = if self.live == Some(w) {
+                let (rect, alpha) = if self.live.contains(&w) {
                     let real = w.window_rect();
-                    let rect = match self.live_from {
+                    let from = self.live_from.as_ref().and_then(|(m, t0)| Some((*m.get(&w)?, *t0)));
+                    let rect = match from {
                         Some((from, t0)) => {
                             let (le, ldone) = self
                                 .spec
@@ -444,7 +467,7 @@ impl Animator {
                     (rect, 255)
                 } else {
                     match self.items.get(&w) {
-                        Some(it) => it.at(t),
+                        Some(it) => it.at_on(t, area),
                         None => (r, 255),
                     }
                 };
@@ -492,7 +515,7 @@ impl Animator {
         let unsettled = self
             .items
             .iter()
-            .any(|(w, it)| it.settle && self.live != Some(*w) && w.exists() && !near(w.window_rect(), it.to));
+            .any(|(w, it)| it.settle && !self.live.contains(w) && w.exists() && !near(w.window_rect(), it.to));
         if unsettled && Instant::now() < until {
             return;
         }
@@ -547,5 +570,34 @@ impl Animator {
         self.manual = false;
         self.manual_release = None;
         self.active = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wrapping_image_leaves_on_one_side_and_comes_in_on_the_other() {
+        // From the right monitor to the left one (3 monitors), wrapping past the right edge.
+        let (left, right) = (Rect::new(0, 0, 1920, 1080), Rect::new(3840, 0, 1920, 1080));
+        let start = Instant::now();
+        let it = Item {
+            from: Rect::new(3940, 100, 500, 500),
+            to: Rect::new(100, 100, 500, 500),
+            af: 255,
+            at: 255,
+            start,
+            spec: AnimSpec::default(),
+            settle: true,
+            wrap: 5760,
+        };
+        assert_eq!(it.at_on(start, right).0, it.from);
+        // The incoming copy starts one monitor left of the left one.
+        assert_eq!(it.at_on(start, left).0.x, 100 - 1920);
+        let mid = start + Duration::from_millis(10);
+        assert!(it.at_on(mid, right).0.x > it.from.x);
+        assert!(it.at_on(mid, left).0.x < it.to.x);
+        assert_eq!(it.at_on(start + Duration::from_secs(1), left).0, it.to);
     }
 }

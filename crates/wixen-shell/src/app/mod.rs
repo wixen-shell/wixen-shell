@@ -118,6 +118,8 @@ struct App {
     park_x: i32,
     /// Workspace slides waiting for the next `apply`.
     slides: Vec<Slide>,
+    /// Workspace going around in a rotation, for the next `apply` (`Effects::wrap`).
+    wrap: Option<(wixen_core::wm::WsId, i32)>,
     /// Newly opened windows: they pop in on the next layout.
     opening: HashSet<Win>,
     /// Windows playing their close animation (no longer managed).
@@ -153,6 +155,8 @@ struct App {
     // ── Mouse ──
     /// Window being moved/resized by the user.
     drag: Option<Drag>,
+    /// Shown workspace being dragged onto another monitor (bindm moveworkspace).
+    ws_drag: Option<mouse::WsDrag>,
     /// Where the tiled window being moved with the mouse would land.
     drop_preview: crate::ui::preview::DropPreview,
     live: mouse::LiveResize,
@@ -380,6 +384,7 @@ impl App {
             parked: HashMap::new(),
             park_x,
             slides: Vec::new(),
+            wrap: None,
             opening: HashSet::new(),
             closing: HashSet::new(),
             extra_moves: Vec::new(),
@@ -397,6 +402,7 @@ impl App {
             last_fg: None,
             min_sizes: Default::default(),
             drag: None,
+            ws_drag: None,
             drop_preview: Default::default(),
             live: Default::default(),
             hover: Default::default(),

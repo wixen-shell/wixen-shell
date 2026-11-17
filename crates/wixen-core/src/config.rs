@@ -1390,7 +1390,7 @@ mod tests {
         let errs: Vec<String> = r.errors().map(|d| d.to_string()).collect();
         assert!(errs.is_empty(), "{errs:?}");
         assert!(r.config.binds.len() > 40);
-        assert_eq!(r.config.mouse_binds.len(), 2);
+        assert_eq!(r.config.mouse_binds.len(), 3);
         assert_eq!(r.config.ws_style, WsAnimStyle::SlideVert);
         assert_eq!(r.config.gaps, Gaps { inner: 5, outer: 20 });
         assert!((r.config.move_anim.duration_ms - 479.0).abs() < 1e-6);
