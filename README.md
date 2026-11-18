@@ -39,11 +39,11 @@ options that make no sense on Windows are accepted and ignored, and there are no
 - **Top bar** on each monitor: workspaces, focused window title, clock, date, CPU, RAM and disk
   usage, network (Ethernet, Wi-Fi, VPN), volume, notifications, notification-area icons and
   minimized windows with their badges (unread counts...). Network and volume open panels.
-- **Launcher** (`Win` alone or `Win+Space`): applications, open windows, Wixen-Shell commands,
+- **Launcher** (`Win` alone): applications, open windows, Wixen-Shell commands,
   system actions, calculator, web searches and your own entries, with fuzzy search ranked by use.
 - **Dock**: the applications starred in the launcher, at the bottom of the screen on an empty
   workspace or with the mouse on the bottom edge; a click opens a new window, drag to reorder.
-- **Overview** (`Win+O`): every workspace of a monitor as live miniatures; drag a window to
+- **Overview** (`Win+Space`): every workspace of a monitor as live miniatures; drag a window to
   another workspace.
 - **Windows integration**: optional hiding of the Windows taskbar, Windows Snap and visual
   effects turned off while it runs, everything put back when it stops (even after a crash).
@@ -91,7 +91,7 @@ Some options of Wixen-Shell itself (section `wixen { ... }`):
 | `hide_taskbar = true` | Hide the Windows taskbar while Wixen-Shell runs (`Win+B` shows it for a moment) |
 | `windows_effects = keep \| standard \| minimal` | Windows visual effects turned off while it runs |
 | `follow_mouse_delay = 40` | Delay (ms) before the hovered window gets the focus |
-| `drag_size = 40% 40%` | Size of a tiled window while it is dragged |
+| `drag_size = 60% 60%` | Size of a tiled window while it is dragged |
 
 The log is `%APPDATA%\Wixen-Shell\wixen-shell.log` (recreated at each start).
 
@@ -99,14 +99,14 @@ The log is `%APPDATA%\Wixen-Shell\wixen-shell.log` (recreated at each start).
 
 | Keys | Action |
 |---|---|
-| `Win+Q` / `Win+E` | terminal / Explorer |
-| `Win` alone / `Win+Space` | launcher |
+| `Win+W` / `Win+E` | terminal / Explorer |
+| `Win` alone | launcher |
 | `Win+Tab` | launcher on the open windows |
-| `Win+O` | overview of the workspaces |
-| `Win+C` / `Alt+F4` | close the window (animated) |
+| `Win+Space` | overview of the workspaces |
+| `Win+Q` / `Alt+F4` | close the window (animated) |
 | `Win+arrows` / `Win+Shift+arrows` / `Win+Ctrl+arrows` | focus / move / resize |
 | `Win+V` / `Win+Shift+V` | float / pin (shown on every workspace of its monitor) |
-| `Win+J` / `Win+F` / `Win+Shift+F` | toggle split / fullscreen / maximize |
+| `Win+J` / `Win+F` / `Win+Shift+F` | toggle split / maximize / fullscreen |
 | `Win+1..0` | N-th application of the dock (hold `Win` to see the numbers) |
 | `Win+Shift+1..0` | move the window to the N-th workspace of the monitor |
 | `Win+wheel`, `Win+PgUp` / `Win+PgDn` | previous / next workspace of the monitor |

@@ -1428,7 +1428,7 @@ mod tests {
         assert!(r.config.binds.len() > 40);
         assert_eq!(r.config.mouse_binds.len(), 3);
         assert_eq!(r.config.ws_style, WsAnimStyle::SlideVert);
-        assert_eq!(r.config.gaps, Gaps { inner: 5, outer: 20 });
+        assert_eq!(r.config.gaps, Gaps { inner: 5, outer: 10 });
         assert!((r.config.move_anim.duration_ms - 479.0).abs() < 1e-6);
         // Colours follow Windows: the default config has none, an old one is only noted.
         assert_eq!(r.config.active_border, None);
@@ -1437,7 +1437,7 @@ mod tests {
         assert_eq!(old.diags.len(), 2);
         assert_eq!(r.config.corners, Some(Corners::Round));
         assert!(r.config.follow_mouse);
-        assert_eq!(r.config.drag_size, (Dim::Pct(40.0), Dim::Pct(40.0)));
+        assert_eq!(r.config.drag_size, (Dim::Pct(60.0), Dim::Pct(60.0)));
         let r = p("input:follow_mouse = 0\nwixen:drag_size = 800 500\nwixen:follow_mouse_delay = 40\n");
         assert!(r.diags.is_empty());
         assert!(!r.config.follow_mouse);
