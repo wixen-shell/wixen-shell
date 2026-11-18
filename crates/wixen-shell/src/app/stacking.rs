@@ -18,7 +18,11 @@ impl App {
     /// Hyprland keeps floating (and fullscreen) windows above tiled ones.
     pub(super) fn schedule_raise(&mut self) {
         let now = Instant::now();
-        self.stacking.raise_at = vec![now + Duration::from_millis(60), now + Duration::from_millis(250)];
+        self.stacking.raise_at = vec![
+            now + Duration::from_millis(60),
+            now + Duration::from_millis(250),
+            now + Duration::from_millis(1000),
+        ];
         if self.stacking.timer == 0 {
             self.stacking.timer = unsafe { SetTimer(None, 0, 50, None) };
         }
@@ -94,6 +98,15 @@ impl App {
             want.retain(|x| *x != f);
             want.push(f);
         }
+        // A modal window Wixen-Shell does not manage (a message box over a dialog...) goes above
+        // them: always-on-top, they would cover it. Back to normal once it is not the foreground.
+        let own_pid = unsafe { windows::Win32::System::Threading::GetCurrentProcessId() };
+        let modal = win::foreground().filter(|f| {
+            !self.wm.is_managed(f.id()) && f.pid() != own_pid && f.owner().is_some_and(|o| !o.is_enabled())
+        });
+        if let Some(m) = modal.filter(|_| !want.is_empty()) {
+            want.push(m.id());
+        }
         let stale: Vec<Win> = self
             .stacking
             .topmost
@@ -108,16 +121,20 @@ impl App {
             self.stacking.topmost.remove(w);
             recovery::topmost_cleared(*w);
         }
-        if stale.is_empty() && want == self.stacking.order && fullscreen.is_empty() {
+        // (Unless an application dropped the always-on-top of its window meanwhile.)
+        let kept = self
+            .stacking
+            .topmost
+            .iter()
+            .all(|w| w.ex_style().contains(WS_EX_TOPMOST));
+        if stale.is_empty() && want == self.stacking.order && fullscreen.is_empty() && kept {
             return;
         }
         for id in &want {
             let w = Win::from_id(*id);
-            if !self.stacking.topmost.contains(&w) {
-                if w.ex_style().contains(WS_EX_TOPMOST) {
-                    // Already always-on-top on its own: not ours to change.
-                    continue;
-                }
+            // Already always-on-top on its own (or born so: owned by a topmost window): not ours
+            // to undo, but still put in its place among the floating windows.
+            if !self.stacking.topmost.contains(&w) && !w.ex_style().contains(WS_EX_TOPMOST) {
                 self.stacking.topmost.insert(w);
                 recovery::topmost_set(w);
             }

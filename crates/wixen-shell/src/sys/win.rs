@@ -106,6 +106,10 @@ impl Win {
     pub fn is_minimized(self) -> bool {
         unsafe { IsIconic(self.hwnd()).as_bool() }
     }
+    /// False while a modal window of it is open.
+    pub fn is_enabled(self) -> bool {
+        unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(self.hwnd()).as_bool() }
+    }
     pub fn is_maximized(self) -> bool {
         unsafe { IsZoomed(self.hwnd()).as_bool() }
     }

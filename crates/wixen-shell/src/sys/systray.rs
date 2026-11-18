@@ -373,8 +373,12 @@ fn save(icons: &[TrayIcon]) {
 /// reused, after a reboot for instance).
 fn load() -> Vec<TrayIcon> {
     use crate::sys::win::Win;
-    let Ok(text) = std::fs::read_to_string(saved_path()) else { return Vec::new() };
-    let Ok(serde_json::Value::Array(v)) = serde_json::from_str(&text) else { return Vec::new() };
+    let Ok(text) = std::fs::read_to_string(saved_path()) else {
+        return Vec::new();
+    };
+    let Ok(serde_json::Value::Array(v)) = serde_json::from_str(&text) else {
+        return Vec::new();
+    };
     let icons: Vec<TrayIcon> = v
         .iter()
         .filter_map(|e| {
@@ -386,10 +390,16 @@ fn load() -> Vec<TrayIcon> {
             Some(TrayIcon {
                 hwnd,
                 uid: e["uid"].as_u64()? as u32,
-                guid: e["guid"].as_str().and_then(|g| u128::from_str_radix(g, 16).ok()).map(GUID::from_u128),
+                guid: e["guid"]
+                    .as_str()
+                    .and_then(|g| u128::from_str_radix(g, 16).ok())
+                    .map(GUID::from_u128),
                 callback: e["callback"].as_u64()? as u32,
                 version: e["version"].as_u64()? as u32,
-                pixels: e["pixels"].as_str().and_then(unhex).filter(|p| p.len() == (ICON * ICON * 4) as usize),
+                pixels: e["pixels"]
+                    .as_str()
+                    .and_then(unhex)
+                    .filter(|p| p.len() == (ICON * ICON * 4) as usize),
                 tip: e["tip"].as_str()?.to_string(),
                 hidden: e["hidden"].as_bool()?,
                 stamp: 0,
@@ -529,7 +539,13 @@ fn apply(st: &mut State, msg: u32, n: Notify) {
     };
     st.dirty = true;
     if msg == NIM_ADD || pos.is_none() {
-        tracing::debug!("systray: added {:x}:{} (msg {msg}, flags {:#x}) '{}'", n.hwnd, n.uid, n.flags, n.tip);
+        tracing::debug!(
+            "systray: added {:x}:{} (msg {msg}, flags {:#x}) '{}'",
+            n.hwnd,
+            n.uid,
+            n.flags,
+            n.tip
+        );
     }
     let icon = &mut st.icons[idx];
     if n.guid.is_some() {

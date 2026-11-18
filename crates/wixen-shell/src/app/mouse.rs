@@ -615,7 +615,8 @@ impl App {
     }
 
     pub(super) fn focus_hovered(&mut self, t: Win) {
-        if self.drag.is_some() || !self.may_steal_focus() {
+        // (Never a window disabled by its open modal dialog: it would go above that dialog.)
+        if self.drag.is_some() || !self.may_steal_focus() || !t.is_enabled() {
             return;
         }
         debug!("follow_mouse: focus {:?} '{}'", t, t.title());

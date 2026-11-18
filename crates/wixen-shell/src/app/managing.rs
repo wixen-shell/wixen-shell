@@ -10,6 +10,9 @@ pub(super) struct Candidates {
     pub(super) timer: usize,
     /// Cloaked windows already moved to the monitor they will open on (see `preplace_cloaked`).
     pub(super) preplaced: HashSet<Win>,
+    /// Windows just managed, and until when one moving itself to another monitor (restoring its
+    /// last position: Firefox...) is put back (see `on_settling_moved`).
+    pub(super) settling: HashMap<Win, Instant>,
 }
 /// What window rules look at in a window.
 struct RuleSubject {
@@ -67,18 +70,7 @@ impl App {
                 RuleEffect::Monitor(m) if *m < self.mons.len() => Some(*m),
                 _ => None,
             });
-        let target = rule_mon.unwrap_or_else(|| {
-            if self.cfg.follow_mouse {
-                let (cx, cy) = win::cursor_pos();
-                self.wm
-                    .monitors
-                    .iter()
-                    .position(|m| m.full.contains(cx, cy))
-                    .unwrap_or(self.wm.focused_monitor)
-            } else {
-                self.wm.focused_monitor
-            }
-        });
+        let target = rule_mon.unwrap_or_else(|| self.open_monitor());
         let r = w.window_rect();
         let (Some(dest), Some(from)) = (
             self.wm.monitors.get(target).map(|m| m.work),
@@ -94,6 +86,65 @@ impl App {
         let y = (dest.y + r.y - from.work.y).clamp(dest.y, (dest.bottom() - r.h).max(dest.y));
         debug!("preplace cloaked {:?} '{}' on monitor {target}", w, w.title());
         win::move_windows(&[(w, x, y)]);
+    }
+
+    /// The monitor new windows open on: the one under the mouse (follow_mouse) or the focused one.
+    fn open_monitor(&self) -> usize {
+        let (cx, cy) = win::cursor_pos();
+        self.wm
+            .monitors
+            .iter()
+            .position(|m| m.full.contains(cx, cy))
+            .filter(|_| self.cfg.follow_mouse)
+            .unwrap_or(self.wm.focused_monitor)
+    }
+
+    /// A window Wixen-Shell does not manage (splash screen, installer, message box...) that
+    /// Windows or its application centered on another monitor, often the main one: centered on
+    /// the monitor it belongs on instead (its owner's, else the one new windows open on).
+    pub(super) fn place_popup(&mut self, w: Win) {
+        let own_pid = unsafe { windows::Win32::System::Threading::GetCurrentProcessId() };
+        if self.candidates.preplaced.contains(&w)
+            || self.overlays.contains(&w)
+            || self.only_test != (w.class() == TEST_CLASS)
+            || !w.is_visible()
+            || w.is_cloaked()
+            || w.is_minimized()
+            || w.style().contains(WS_CHILD)
+            || w.pid() == own_pid
+            || win::is_shell_class(&w.class())
+        {
+            return;
+        }
+        let r = w.frame_rect();
+        if r.w < 200 || r.h < 100 {
+            return;
+        }
+        let from = self.wm.monitor_at(r);
+        let target = match w.owner().filter(|o| o.is_visible() && !o.is_minimized()) {
+            Some(o) => self.wm.monitor_at(o.frame_rect()),
+            None => self.open_monitor(),
+        };
+        let (Some(src), Some(dest)) = (self.wm.monitors.get(from), self.wm.monitors.get(target)) else {
+            return;
+        };
+        // Only a window centered on its monitor (as they are opened): a menu or a popup placed
+        // next to something stays where it is.
+        let (cx, cy) = r.center();
+        let (sx, sy) = src.full.center();
+        if from == target || (cx - sx).abs() > 48 || (cy - sy).abs() > 48 {
+            return;
+        }
+        self.candidates.preplaced.insert(w);
+        let (dx, dy) = dest.work.center();
+        let wr = w.window_rect();
+        debug!(
+            "popup {:?} '{}' [{}] moved to monitor {target}",
+            w,
+            w.title(),
+            w.class()
+        );
+        win::move_windows(&[(w, wr.x + dx - cx, wr.y + dy - cy)]);
     }
 
     /// `w` showed up (shown, uncloaked, activated) but is not manageable: look at it again for a
@@ -172,6 +223,9 @@ impl App {
     /// `silent` rule placed it.
     pub(super) fn adopt(&mut self, w: Win, focus: bool) {
         self.candidates.preplaced.remove(&w);
+        let now = Instant::now();
+        self.candidates.settling.retain(|_, until| *until > now);
+        self.candidates.settling.insert(w, now + Duration::from_secs(3));
         self.opening.insert(w);
         let mut fx = Effects {
             relayout: true,
@@ -181,6 +235,11 @@ impl App {
             fx.merge(self.wm.on_focus(w.id()));
         }
         self.handle(fx);
+        // Some applications drop the always-on-top of their new window a moment after showing
+        // it (a floating / pinned one would end up under the others): raise again later.
+        if self.is_floating(w) {
+            self.schedule_raise();
+        }
     }
 
     pub(super) fn should_manage(&self, w: Win) -> bool {
@@ -246,14 +305,10 @@ impl App {
         let mut rect = w.frame_rect();
         let mut silent = false;
         let mut fullscreen = None;
-        let cursor_mon = {
-            let (cx, cy) = win::cursor_pos();
-            self.wm.monitors.iter().position(|m| m.full.contains(cx, cy))
-        };
         let mut target_mon = match place {
             AddPlace::ByRect => self.wm.monitor_at(rect),
             // Hyprland: new windows open on the focused monitor, which follows the mouse.
-            AddPlace::Focused if self.cfg.follow_mouse => cursor_mon.unwrap_or(self.wm.focused_monitor),
+            AddPlace::Focused => self.open_monitor(),
             _ => self.wm.focused_monitor,
         };
         if place == AddPlace::Focused && target_mon != self.wm.focused_monitor {

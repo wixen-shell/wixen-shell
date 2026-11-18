@@ -39,6 +39,11 @@ impl App {
                 self.on_drag_motion(w)
             }
             EVENT_OBJECT_LOCATIONCHANGE if managed && self.drag.is_none() && w.is_maximized() => self.on_maximized(w),
+            EVENT_OBJECT_LOCATIONCHANGE
+                if managed && self.drag.is_none() && self.candidates.settling.contains_key(&w) =>
+            {
+                self.on_settling_moved(w)
+            }
             _ => {}
         }
     }
@@ -69,7 +74,46 @@ impl App {
         if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
             self.adopt(w, true);
         } else {
+            self.place_popup(w);
             self.consider_later(w);
+        }
+    }
+
+    /// A window just managed moved: one that took itself to another monitor (restoring its last
+    /// position after showing: Firefox...) is put back in its place.
+    fn on_settling_moved(&mut self, w: Win) {
+        if self
+            .candidates
+            .settling
+            .get(&w)
+            .is_none_or(|until| *until <= Instant::now())
+        {
+            self.candidates.settling.remove(&w);
+            return;
+        }
+        let shown = self
+            .wm
+            .windows
+            .get(&w.id())
+            .is_some_and(|s| !s.minimized && self.wm.is_ws_visible(s.ws));
+        let Some(own) = self.win_monitor(w).filter(|_| shown && !self.parked.contains_key(&w)) else {
+            return;
+        };
+        let (cx, cy) = w.frame_rect().center();
+        // (Off every monitor: parked, or moved by an animation.)
+        let Some(now_on) = self.wm.monitors.iter().position(|m| m.full.contains(cx, cy)) else {
+            return;
+        };
+        if now_on != own {
+            debug!(
+                "{:?} '{}' moved itself to monitor {now_on} after opening: back to {own}",
+                w,
+                w.title()
+            );
+            self.handle(Effects {
+                relayout: true,
+                ..Default::default()
+            });
         }
     }
 
@@ -78,6 +122,7 @@ impl App {
     fn on_destroyed(&mut self, w: Win, managed: bool) {
         self.candidates.preplaced.remove(&w);
         self.candidates.waiting.remove(&w);
+        self.candidates.settling.remove(&w);
         self.opening.remove(&w);
         self.silent_new.remove(&w);
         self.borders.colors.remove(&w);
@@ -173,6 +218,8 @@ impl App {
         } else {
             self.preplace_cloaked(w);
             self.consider_later(w);
+            // A modal window of an application goes above the floating windows (see `raise_floating`).
+            self.raise_floating();
         }
     }
 
