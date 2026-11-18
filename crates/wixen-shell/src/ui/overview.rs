@@ -271,6 +271,8 @@ struct State {
     desk: Option<Desk>,
     /// The wallpaper or the monitors changed: capture again at the next opening.
     desk_stale: bool,
+    /// The wallpaper the capture was made of (see `wallpaper_key`).
+    desk_key: Option<WallpaperKey>,
 }
 
 thread_local! {
@@ -556,6 +558,7 @@ fn init(model: &Model, style: &Style) {
                 last_mouse: None,
                 desk: None,
                 desk_stale: true,
+                desk_key: None,
             })
         });
     }
@@ -567,14 +570,16 @@ fn init(model: &Model, style: &Style) {
 fn refresh_desk(st: &mut State) {
     let progman = unsafe { FindWindowW(w!("Progman"), None) }.ok();
     let rect = progman.map(|p| Win::from_hwnd(p).window_rect()).unwrap_or_default();
+    let key = wallpaper_key();
     let fresh = st
         .desk
         .as_ref()
         .is_some_and(|d| d.rect == rect && d.at.elapsed() < DESK_MAX_AGE);
-    if fresh && !st.desk_stale {
+    if fresh && !st.desk_stale && st.desk_key.as_ref() == Some(&key) {
         return;
     }
     st.desk_stale = false;
+    st.desk_key = Some(key);
     let t0 = Instant::now();
     st.desk = progman.and_then(|p| capture_desk(p, rect));
     tracing::debug!(
@@ -586,6 +591,32 @@ fn refresh_desk(st: &mut State) {
         },
         t0.elapsed().as_secs_f32() * 1000.0
     );
+}
+
+/// Wallpaper picture, date of Windows' copy of it, background colour.
+type WallpaperKey = (String, Option<std::time::SystemTime>, u32);
+
+/// What the wallpaper is made of: a change means a new one. (`WM_SETTINGCHANGE` alone is not
+/// enough: elevated, Wixen-Shell may not get it from the normal processes that send it.)
+fn wallpaper_key() -> WallpaperKey {
+    let mut buf = [0u16; 260];
+    // SAFETY: the buffer and its length match.
+    let _ = unsafe {
+        SystemParametersInfoW(
+            SPI_GETDESKWALLPAPER,
+            buf.len() as u32,
+            Some(buf.as_mut_ptr() as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    let path = String::from_utf16_lossy(&buf[..buf.iter().position(|c| *c == 0).unwrap_or(0)]);
+    // Rewritten at every change (slideshows included), even to the same picture.
+    let transcoded = std::env::var_os("APPDATA")
+        .map(|a| std::path::Path::new(&a).join(r"Microsoft\Windows\Themes\TranscodedWallpaper"));
+    let modified = transcoded.and_then(|t| std::fs::metadata(t).ok()?.modified().ok());
+    // SAFETY: plain query.
+    let color = unsafe { windows::Win32::Graphics::Gdi::GetSysColor(windows::Win32::Graphics::Gdi::COLOR_DESKTOP) };
+    (path, modified, color)
 }
 
 /// The desktop window drawn into memory by DWM.

@@ -443,7 +443,11 @@ impl App {
         let (w, id) = (d.win, d.win.id());
         let mut fx = if self.is_floating(w) {
             // (Resize: the last size asked, which the window may not have been sent yet.)
-            let end = if d.mode == DragMode::Resize { d.last } else { w.frame_rect() };
+            let end = if d.mode == DragMode::Resize {
+                d.last
+            } else {
+                w.frame_rect()
+            };
             self.wm.drop_floating(id, end)
         } else if d.mode == DragMode::Move {
             let cancelled = (x - d.grab.0).abs() <= 3 && (y - d.grab.1).abs() <= 3;
