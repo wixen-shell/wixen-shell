@@ -341,12 +341,12 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
         "network" => network_items(c),
         // Filled while the notification centre holds some.
         "notifications" => {
-            let bell = if crate::sys::notifications::count() > 0 {
-                glyph::BELL_SOLID
+            let (bell, color) = if crate::sys::notifications::count() > 0 {
+                (glyph::BELL_SOLID, c.accent)
             } else {
-                glyph::BELL
+                (glyph::BELL, c.text)
             };
-            vec![Item::icon(bell, c.text)]
+            vec![Item::icon(bell, color)]
         }
         "disks" => disk_items(sh),
         _ => vec![],

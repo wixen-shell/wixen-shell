@@ -331,7 +331,9 @@ impl Animator {
             .filter(|w| {
                 !excluded.contains(w) && w.is_drawable() && {
                     let class = w.class();
-                    !is_shell_class(&class) && !crate::ui::preview::is_preview(&class)
+                    // A floating bar is under the overlay: drawn in it, it never blinks when the
+                    // overlay passes above it for a frame.
+                    (!is_shell_class(&class) || class == "WixenBar") && !crate::ui::preview::is_preview(&class)
                 }
             })
             .collect();
