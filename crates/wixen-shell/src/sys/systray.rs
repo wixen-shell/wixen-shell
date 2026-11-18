@@ -67,6 +67,9 @@ struct State {
     icons: Vec<TrayIcon>,
     stamp: u64,
     broadcast_at: Option<Instant>,
+    /// The icons changed since they were last saved (`save`), and when that was.
+    dirty: bool,
+    saved_at: Option<Instant>,
     /// Badges applications put on their taskbar button (ITaskbarList3::SetOverlayIcon), by window.
     overlays: HashMap<isize, Overlay>,
 }
@@ -172,8 +175,18 @@ pub fn start() {
                 icons: Vec::new(),
                 stamp: 0,
                 broadcast_at: None,
+                dirty: false,
+                saved_at: None,
                 overlays: HashMap::new(),
             })
+        });
+        let saved = load();
+        with(|st| {
+            for mut i in saved {
+                st.stamp += 1;
+                i.stamp = st.stamp;
+                st.icons.push(i);
+            }
         });
         keep_in_front();
         broadcast();
@@ -183,8 +196,9 @@ pub fn start() {
 
 /// Stop capturing: the applications keep talking to Explorer.
 pub fn stop() {
-    let h = ST.with(|s| s.borrow_mut().take().map(|st| (st.hwnd, st.band)));
-    if let Some((h, band)) = h {
+    let h = ST.with(|s| s.borrow_mut().take().map(|st| (st.hwnd, st.band, st.icons)));
+    if let Some((h, band, icons)) = h {
+        save(&icons);
         unsafe {
             let _ = RemovePropW(h, w!("TaskbandHWND"));
             let _ = DestroyWindow(h);
@@ -211,6 +225,7 @@ pub fn keep_in_front() {
     unsafe {
         let found = FindWindowW(w!("Shell_TrayWnd"), None).ok();
         if found != Some(h) {
+            tracing::debug!("systray: another Shell_TrayWnd was in front, taking the place back");
             let _ = SetWindowPos(
                 h,
                 Some(HWND_TOPMOST),
@@ -224,11 +239,29 @@ pub fn keep_in_front() {
     }
     // Icons of applications that died without removing them.
     with(|st| {
-        st.icons
-            .retain(|i| unsafe { IsWindow(Some(HWND(i.hwnd as *mut c_void))).as_bool() });
+        st.icons.retain(|i| {
+            let alive = unsafe { IsWindow(Some(HWND(i.hwnd as *mut c_void))).as_bool() };
+            if !alive {
+                tracing::debug!("systray: dropped {} '{}' (window gone)", i.key(), i.tip);
+                st.dirty = true;
+            }
+            alive
+        });
         st.overlays
             .retain(|h, _| unsafe { IsWindow(Some(HWND(*h as *mut c_void))).as_bool() });
     });
+    // At most every 10 s (an animated icon changes often); also in `stop`.
+    let due = with(|st| {
+        let due = st.dirty && st.saved_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(10));
+        if due {
+            st.dirty = false;
+            st.saved_at = Some(Instant::now());
+        }
+        due.then(|| st.icons.clone())
+    });
+    if let Some(Some(icons)) = due {
+        save(&icons);
+    }
 }
 
 /// The badge of window `hwnd`, or else of another window of its application (Teams puts it on
@@ -302,6 +335,80 @@ pub fn click(key: &str, button: Button, x: i32, y: i32) {
             let _ = PostMessageW(Some(h), icon.callback, wp, lp);
         }
     }
+}
+
+// ── Kept between two runs ────────────────────────────────────────────────────────────────────
+// Input Director sends its icon only when it starts (NIM_ADD) and ignores TaskbarCreated: after a
+// restart of Wixen-Shell it would be missing, or known only from its next NIM_MODIFY, which has no
+// callback message (clicks would do nothing).
+
+fn saved_path() -> std::path::PathBuf {
+    crate::conf::default_path().with_file_name("tray-icons.json")
+}
+
+fn save(icons: &[TrayIcon]) {
+    use crate::sys::win::Win;
+    let v: Vec<serde_json::Value> = icons
+        .iter()
+        .map(|i| {
+            serde_json::json!({
+                "exe": Win(i.hwnd).exe_path(),
+                "hwnd": i.hwnd,
+                "uid": i.uid,
+                "guid": i.guid.map(|g| format!("{:032x}", g.to_u128())),
+                "callback": i.callback,
+                "version": i.version,
+                "tip": i.tip,
+                "hidden": i.hidden,
+                "pixels": i.pixels.as_deref().map(hex),
+            })
+        })
+        .collect();
+    if let Err(e) = std::fs::write(saved_path(), serde_json::Value::from(v).to_string()) {
+        tracing::warn!("systray: cannot save the icons: {e}");
+    }
+}
+
+/// The saved icons whose window still exists and still belongs to the same program (handles are
+/// reused, after a reboot for instance).
+fn load() -> Vec<TrayIcon> {
+    use crate::sys::win::Win;
+    let Ok(text) = std::fs::read_to_string(saved_path()) else { return Vec::new() };
+    let Ok(serde_json::Value::Array(v)) = serde_json::from_str(&text) else { return Vec::new() };
+    let icons: Vec<TrayIcon> = v
+        .iter()
+        .filter_map(|e| {
+            let hwnd = e["hwnd"].as_i64()? as isize;
+            let exe = Win(hwnd).exe_path();
+            if exe.is_empty() || e["exe"].as_str()? != exe {
+                return None;
+            }
+            Some(TrayIcon {
+                hwnd,
+                uid: e["uid"].as_u64()? as u32,
+                guid: e["guid"].as_str().and_then(|g| u128::from_str_radix(g, 16).ok()).map(GUID::from_u128),
+                callback: e["callback"].as_u64()? as u32,
+                version: e["version"].as_u64()? as u32,
+                pixels: e["pixels"].as_str().and_then(unhex).filter(|p| p.len() == (ICON * ICON * 4) as usize),
+                tip: e["tip"].as_str()?.to_string(),
+                hidden: e["hidden"].as_bool()?,
+                stamp: 0,
+            })
+        })
+        .collect();
+    tracing::debug!("systray: {} icon(s) restored", icons.len());
+    icons
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
 }
 
 // ── Messages ─────────────────────────────────────────────────────────────────────────────────
@@ -393,7 +500,9 @@ fn apply(st: &mut State, msg: u32, n: Notify) {
     match msg {
         NIM_DELETE => {
             if let Some(p) = pos {
+                tracing::debug!("systray: removed {} '{}'", st.icons[p].key(), st.icons[p].tip);
                 st.icons.remove(p);
+                st.dirty = true;
             }
             return;
         }
@@ -418,6 +527,10 @@ fn apply(st: &mut State, msg: u32, n: Notify) {
         }
         None => return,
     };
+    st.dirty = true;
+    if msg == NIM_ADD || pos.is_none() {
+        tracing::debug!("systray: added {:x}:{} (msg {msg}, flags {:#x}) '{}'", n.hwnd, n.uid, n.flags, n.tip);
+    }
     let icon = &mut st.icons[idx];
     if n.guid.is_some() {
         // The window may change (app restarted): the GUID is the identity.
@@ -463,7 +576,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         keep_in_front();
         let recent = with(|st| st.broadcast_at.is_some_and(|t| t.elapsed() < Duration::from_secs(5))).unwrap_or(true);
         if !recent {
-            with(|st| st.icons.clear());
+            // The icons are kept: an application that already answered Explorer's broadcast
+            // (straight to Explorer's new taskbar, then on top) may ignore ours, and would be lost.
+            // Icons of applications that died are dropped by `keep_in_front`.
+            tracing::info!("systray: TaskbarCreated, asking the applications for their icons again");
             broadcast();
         }
         return LRESULT(0);
@@ -772,6 +888,8 @@ mod tests {
             icons: Vec::new(),
             stamp: 0,
             broadcast_at: None,
+            dirty: false,
+            saved_at: None,
             overlays: HashMap::new(),
         };
         apply(&mut st, m, p);
@@ -785,5 +903,13 @@ mod tests {
         .unwrap();
         apply(&mut st, m, p);
         assert!(st.icons.is_empty());
+    }
+
+    #[test]
+    fn hex_round_trip() {
+        let b = [0u8, 7, 0xab, 0xff];
+        assert_eq!(unhex(&hex(&b)).as_deref(), Some(&b[..]));
+        assert_eq!(unhex("abc"), None);
+        assert_eq!(unhex("zz"), None);
     }
 }
