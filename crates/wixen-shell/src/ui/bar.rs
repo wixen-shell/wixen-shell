@@ -15,10 +15,14 @@ use crate::ui::gfx::{self, color, glyph};
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_FORMAT_FLAGS};
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D_RECT_F, D2D_SIZE_F,
+};
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, ID2D1SolidColorBrush,
-    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ROUNDED_RECT,
+    ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, ID2D1SolidColorBrush, D2D1_ARC_SEGMENT,
+    D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_CAP_STYLE_ROUND,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL,
@@ -29,6 +33,7 @@ use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTS
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows_numerics::Vector2;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
 
@@ -257,7 +262,7 @@ enum Item {
     Pills(Vec<(f32, bool)>),
     /// Items unfolded by this fraction (0..1), sliding out from their right edge.
     Reveal(f32, Vec<Item>),
-    /// Small usage meter (0..1).
+    /// Small usage ring (0..1).
     Meter(f64),
     Space(f32),
     /// Icon glyph; `back` is drawn dimmed behind it (the empty bars of a Wi-Fi / volume icon).
@@ -285,8 +290,9 @@ static TRAY_OPEN: AtomicBool = AtomicBool::new(false);
 const PILL_GAP: f32 = 6.0;
 const DOT: f32 = 8.0;
 const PILL_ACTIVE: f32 = 26.0;
-const METER_W: f32 = 34.0;
-const METER_H: f32 = 6.0;
+/// Usage meters: rings of this diameter and stroke.
+const METER_W: f32 = 14.0;
+const METER_STROKE: f32 = 2.5;
 const MODULE_GAP: f32 = 18.0;
 
 /// Space after a pill: a pill appearing (narrower than a dot) brings its gap in with it.
@@ -924,24 +930,57 @@ impl Painter<'_> {
     }
 
     /// A small usage meter filled to `frac` (in the warning colour above 85 %).
+    /// A ring filled clockwise from the top by `frac`.
     unsafe fn meter(&self, x: f32, frac: f64) -> f32 {
         let c = &self.sh.cfg;
-        let y = (self.height - METER_H) / 2.0;
-        let bg = D2D1_ROUNDED_RECT {
-            rect: gfx::rect(x, y, x + METER_W, y + METER_H),
-            radiusX: METER_H / 2.0,
-            radiusY: METER_H / 2.0,
+        let r = (METER_W - METER_STROKE) / 2.0;
+        let (cx, cy) = (x + METER_W / 2.0, self.height / 2.0);
+        let ring = D2D1_ELLIPSE {
+            point: Vector2 { X: cx, Y: cy },
+            radiusX: r,
+            radiusY: r,
         };
         if let Some(br) = self.brush(c.dim, 0.45) {
-            self.rt.FillRoundedRectangle(&bg, &br);
+            self.rt.DrawEllipse(&ring, &br, METER_STROKE, None);
         }
-        let fill = (METER_W * frac.clamp(0.0, 1.0) as f32).max(METER_H);
-        let fg = D2D1_ROUNDED_RECT {
-            rect: gfx::rect(x, y, x + fill, y + METER_H),
-            ..bg
+        let frac = frac.clamp(0.0, 1.0) as f32;
+        let Some(br) = self.brush(if frac > 0.85 { c.warning } else { c.accent }, 1.0) else {
+            return x + METER_W;
         };
-        if let Some(br) = self.brush(if frac > 0.85 { c.warning } else { c.accent }, 1.0) {
-            self.rt.FillRoundedRectangle(&fg, &br);
+        if frac >= 0.999 {
+            self.rt.DrawEllipse(&ring, &br, METER_STROKE, None);
+        } else if frac > 0.0 {
+            let end = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * frac;
+            let caps = D2D1_STROKE_STYLE_PROPERTIES {
+                startCap: D2D1_CAP_STYLE_ROUND,
+                endCap: D2D1_CAP_STYLE_ROUND,
+                ..Default::default()
+            };
+            let style = self.sh.d2d.CreateStrokeStyle(&caps, None).ok();
+            let Ok(path) = self.sh.d2d.CreatePathGeometry() else {
+                return x + METER_W;
+            };
+            if let Ok(sink) = path.Open() {
+                sink.BeginFigure(Vector2 { X: cx, Y: cy - r }, D2D1_FIGURE_BEGIN_HOLLOW);
+                sink.AddArc(&D2D1_ARC_SEGMENT {
+                    point: Vector2 {
+                        X: cx + r * end.cos(),
+                        Y: cy + r * end.sin(),
+                    },
+                    size: D2D_SIZE_F { width: r, height: r },
+                    rotationAngle: 0.0,
+                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    arcSize: if frac > 0.5 {
+                        D2D1_ARC_SIZE_LARGE
+                    } else {
+                        D2D1_ARC_SIZE_SMALL
+                    },
+                });
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                if sink.Close().is_ok() {
+                    self.rt.DrawGeometry(&path, &br, METER_STROKE, style.as_ref());
+                }
+            }
         }
         x + METER_W
     }
