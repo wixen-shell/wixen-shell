@@ -251,7 +251,8 @@ impl App {
         self.wm
             .set_layout_options(self.cfg.preserve_split, self.cfg.split_width_multiplier);
         if mons.iter().map(|m| m.work).ne(self.mons.iter().map(|m| m.work)) {
-            if let Err(e) = self.anim.set_areas(&mons.iter().map(|m| m.work).collect::<Vec<_>>()) {
+            let areas: Vec<Rect> = mons.iter().map(|m| self.cover(m)).collect();
+            if let Err(e) = self.anim.set_areas(&areas) {
                 warn!("overlays: {e:#}");
             }
             self.overlays = self.anim.overlay_wins().into_iter().collect();

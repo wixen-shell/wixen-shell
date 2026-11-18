@@ -1214,24 +1214,52 @@ fn bar_monitor(h: HWND) -> Option<usize> {
     BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.monitor))
 }
 
+/// Put the bars back above the overlays and the overview (which cover a floating bar's gap).
+pub fn raise() {
+    for h in APPBARS.lock().unwrap().iter() {
+        // SAFETY: plain window call on our own window; a hidden bar stays hidden.
+        unsafe {
+            let _ = SetWindowPos(
+                HWND(*h as *mut _),
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+/// `bar:margin` of the current config.
+fn margin() -> i32 {
+    SHARED.with(|s| s.borrow().as_ref().map_or(0, |sh| sh.cfg.margin))
+}
+
+/// Place bar `h` at `r` (the visible bar). With a margin, the space reserved for it also
+/// covers the gap above, and the window floats inside it.
 unsafe fn set_appbar_pos(h: HWND, r: Rect) -> Rect {
+    let m = margin();
     let mut abd = APPBARDATA {
         cbSize: std::mem::size_of::<APPBARDATA>() as u32,
         hWnd: h,
         uEdge: ABE_TOP,
         rc: RECT {
-            left: r.x,
-            top: r.y,
-            right: r.right(),
+            left: r.x - m,
+            top: r.y - m,
+            right: r.right() + m,
             bottom: r.bottom(),
         },
         ..Default::default()
     };
     SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-    abd.rc.bottom = abd.rc.top + r.h;
+    abd.rc.bottom = abd.rc.top + r.h + m;
     SHAppBarMessage(ABM_SETPOS, &mut abd);
-    let got = Rect::from_ltrb(abd.rc.left, abd.rc.top, abd.rc.right, abd.rc.bottom);
+    let got = Rect::from_ltrb(abd.rc.left + m, abd.rc.top + m, abd.rc.right - m, abd.rc.bottom);
     let _ = SetWindowPos(h, Some(HWND_TOPMOST), got.x, got.y, got.w, got.h, SWP_NOACTIVATE);
+    // 2 = rounded, 1 = square.
+    win32::dwm_set(h, windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE, &(if m > 0 { 2u32 } else { 1u32 }));
     got
 }
 
@@ -1397,9 +1425,14 @@ unsafe fn on_appbar(h: HWND, wp: WPARAM, lp: LPARAM) {
         }
         ABN_FULLSCREENAPP => {
             // A fullscreen app (game, video...) on this monitor: step aside.
+            let fg = Win::from_hwnd(GetForegroundWindow());
+            // Our overlays and overview (over a floating bar's gap) or the desktop: not an app.
+            let ours = fg.pid() == windows::Win32::System::Threading::GetCurrentProcessId();
+            if lp.0 != 0 && (ours || crate::sys::win::is_shell_class(&fg.class())) {
+                return;
+            }
             let full = lp.0 != 0 && {
-                let fg = GetForegroundWindow();
-                let r = Win::from_hwnd(fg).window_rect();
+                let r = fg.window_rect();
                 BARS.with(|b| {
                     b.borrow()
                         .get(&(h.0 as isize))
@@ -1571,6 +1604,7 @@ impl Bars {
     /// Create / remove / rebuild bars for this config and these monitors.
     /// Returns true if the reserved screen space changed (work areas will change).
     pub fn configure(&mut self, cfg: &BarConfig, mons: &[Monitor]) -> bool {
+        let margin_changed = margin() != cfg.margin;
         let font_changed = SHARED.with(|s| {
             s.borrow()
                 .as_ref()
@@ -1609,17 +1643,20 @@ impl Bars {
         let wanted: Vec<(String, Rect)> = mons.iter().map(|m| (m.key.clone(), m.rect)).collect();
         let current: Vec<(String, Rect)> = self.bars.iter().map(|(k, r, _)| (k.clone(), *r)).collect();
         let height_changed = BARS.with(|b| b.borrow().values().any(|x| x.rect.h != cfg.height));
-        if wanted == current && !height_changed {
+        // The visible bar on monitor `m`: work area extents (minus side taskbars), on the top edge.
+        let mg = cfg.margin;
+        let place = |m: &Monitor| Rect::new(m.work.x + mg, m.rect.y + mg, m.work.w - 2 * mg, cfg.height);
+        if wanted == current && !height_changed && !margin_changed {
             // Same monitors: follow the work area's left/right edges (taskbar moved / resized).
             let mut moved = false;
             for ((_, _, h), m) in self.bars.iter().zip(mons) {
                 let hwnd = HWND(*h as *mut _);
                 let cur = BARS.with(|b| b.borrow().get(h).map(|x| x.rect));
                 let Some(cur) = cur else { continue };
-                if cur.x == m.work.x && cur.w == m.work.w {
+                let want = place(m);
+                if cur.x == want.x && cur.w == want.w {
                     continue;
                 }
-                let want = Rect::new(m.work.x, m.rect.y, m.work.w, cfg.height);
                 let got = unsafe { set_appbar_pos(hwnd, want) };
                 BARS.with(|b| {
                     if let Some(x) = b.borrow_mut().get_mut(h) {
@@ -1638,8 +1675,7 @@ impl Bars {
         self.remove();
         register_class();
         for (i, m) in mons.iter().enumerate() {
-            // Full monitor width minus side taskbars (work area extents), on the top edge.
-            let r = Rect::new(m.work.x, m.rect.y, m.work.w, cfg.height);
+            let r = place(m);
             unsafe {
                 let Ok(h) = CreateWindowExW(
                     WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,

@@ -24,6 +24,17 @@ impl MonitorWatch {
     }
 }
 impl App {
+    /// What the animations and the overview cover on `m`: its work area, up to the screen top
+    /// when the bar floats (the gap around it is theirs too; the bar stays above them).
+    pub(super) fn cover(&self, m: &Monitor) -> Rect {
+        let b = &self.cfg.bar;
+        if !(self.bars_allowed && b.enabled && b.margin > 0) {
+            return m.work;
+        }
+        let top = (m.work.y - b.height - b.margin).max(m.rect.y);
+        Rect::from_ltrb(m.work.x, top, m.work.right(), m.work.bottom())
+    }
+
     /// Poll the monitor configuration; apply it once it has been stable for a moment
     /// (spacedesk / docks fluctuate while connecting).
     pub(super) fn check_monitors(&mut self) {
@@ -84,7 +95,8 @@ impl App {
         let primary = mons.iter().position(|m| m.primary).unwrap_or(0);
         let keyed = monitor::areas(&mons);
         let fx = self.wm.set_monitors(&keyed, primary);
-        if let Err(e) = self.anim.set_areas(&mons.iter().map(|m| m.work).collect::<Vec<_>>()) {
+        let areas: Vec<Rect> = mons.iter().map(|m| self.cover(m)).collect();
+        if let Err(e) = self.anim.set_areas(&areas) {
             warn!("overlays: {e:#}");
         }
         self.overlays = self.anim.overlay_wins().into_iter().collect();

@@ -129,5 +129,6 @@ impl App {
         }
         overview::raise();
         dock::raise();
+        crate::ui::bar::raise();
     }
 }

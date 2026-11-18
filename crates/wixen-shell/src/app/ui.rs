@@ -232,8 +232,8 @@ impl App {
     pub(super) fn overview_model(&self, m: usize) -> Option<overview::Model> {
         let mon = self.mons.get(m)?;
         let ms = self.wm.monitors.get(m)?;
-        // The overview covers the work area: the bar and the taskbar stay on screen. A fullscreen
-        // window (over the bar) is shown within it.
+        // The overview covers the work area (and a floating bar's gap): the bar and the taskbar
+        // stay on screen. A fullscreen window (over the bar) is shown within it.
         let area = mon.work;
         let workspaces = ms
             .channel
@@ -255,7 +255,8 @@ impl App {
             .collect();
         Some(overview::Model {
             monitor: m,
-            area,
+            area: self.cover(mon),
+            content: area,
             dpi: mon.dpi,
             active: ms.channel.iter().position(|x| *x == ms.active_ws).unwrap_or(0),
             workspaces,
@@ -351,6 +352,7 @@ impl App {
         }
         overview::raise();
         dock::raise();
+        crate::ui::bar::raise();
     }
 
     // ── Tray ─────────────────────────────────────────────────────────────────────────────────

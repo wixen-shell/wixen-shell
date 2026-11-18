@@ -84,6 +84,7 @@ impl App {
         self.raise_floating();
         overview::raise();
         dock::raise();
+        crate::ui::bar::raise();
     }
 
     pub(super) fn bar_states(&self) -> Vec<bar::BarState> {
@@ -160,7 +161,8 @@ impl App {
 
     /// Offset by which a workspace slides out (the incoming one comes from the opposite side).
     pub(super) fn slide_offset(&self, mon: usize, dir: i32) -> Option<(i32, i32)> {
-        let wk = self.mons.get(mon)?.work;
+        // All the overlay's height: a floating bar's gap included, the windows leave the screen.
+        let wk = self.cover(self.mons.get(mon)?);
         match self.cfg.ws_style {
             WsAnimStyle::SlideVert => Some((0, -dir * wk.h)),
             WsAnimStyle::Slide => Some((-dir * wk.w, 0)),

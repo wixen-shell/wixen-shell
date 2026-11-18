@@ -57,9 +57,11 @@ pub struct WsModel {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
     pub monitor: usize,
-    /// What the overview covers and each miniature shows: the monitor's work area. The bar, the
+    /// What the overview covers: the monitor's work area (and a floating bar's gap). The bar, the
     /// taskbar and their panels stay on screen, above it.
     pub area: Rect,
+    /// What each miniature shows: the work area.
+    pub content: Rect,
     pub dpi: u32,
     /// Index of the shown workspace in `workspaces` (the monitor's channel, in order).
     pub active: usize,
@@ -469,6 +471,8 @@ pub fn open(model: Model, style: Style) {
         // Painted now, not at the next turn of the loop: no frame without the miniatures' backdrop.
         let _ = UpdateWindow(h);
         crate::sys::win::focus_window(Win::from_hwnd(h));
+        // A floating bar's gap is covered: the bar stays above.
+        crate::ui::bar::raise();
     }
     tracing::debug!(
         "overview: open in {:.1} ms (prepare {:.1} ms)",
@@ -772,7 +776,7 @@ fn layout_cards(st: &mut State) {
     // a workspace only when the current one is not empty).
     let new = !st.model.workspaces.iter().any(|w| w.empty);
     let n = st.model.workspaces.len() + new as usize;
-    let (rects, cols) = grid(st.model.area, n, s);
+    let (rects, cols) = grid(st.model.content, n, s);
     st.cols = cols;
     st.cards = st
         .model
@@ -789,7 +793,7 @@ fn layout_cards(st: &mut State) {
 /// Where each card (by workspace id) is heading: its slot, or while closing, the whole area for
 /// the chosen one and a fade out for the others.
 fn card_targets(st: &State) -> HashMap<i32, Target> {
-    let full = st.model.area;
+    let full = st.model.content;
     let closing = match st.phase {
         Phase::Closing(ws) => Some(ws),
         Phase::Open => None,
@@ -818,7 +822,7 @@ fn card_targets(st: &State) -> HashMap<i32, Target> {
 /// Where each window miniature is heading: its place in its card's target (lifted if hovered),
 /// visible only if the card is.
 fn window_targets(st: &State, cards: &HashMap<i32, Target>) -> HashMap<u64, WindowTarget> {
-    let full = st.model.area;
+    let full = st.model.content;
     let lifted = lifted(st);
     let mut wins = HashMap::new();
     for ws in &st.model.workspaces {
@@ -844,7 +848,7 @@ fn window_targets(st: &State, cards: &HashMap<i32, Target>) -> HashMap<u64, Wind
 /// whole area.
 fn animate_cards(st: &mut State, cards: &HashMap<i32, Target>, now: Instant, opening: bool) {
     let spec = st.style.spec;
-    let full = st.model.area;
+    let full = st.model.content;
     let active = active_ws(st);
     st.card_anim.retain(|ws, _| cards.contains_key(ws));
     for (ws, target) in cards {
@@ -976,7 +980,7 @@ fn sync_thumbs(st: &mut State) {
     let progman = unsafe { FindWindowW(w!("Progman"), None) }.ok();
     let wall_src = progman.map(|p| {
         let pr = Win::from_hwnd(p).window_rect();
-        st.model.area.translate(-pr.x, -pr.y)
+        st.model.content.translate(-pr.x, -pr.y)
     });
     for key in want.into_iter().skip(keep) {
         let (src, rect) = match key {
@@ -1213,7 +1217,7 @@ fn window_at(st: &State, x: i32, y: i32) -> Option<u64> {
     ws.windows
         .iter()
         .rev()
-        .find(|(_, r)| map(*r, c.rect, st.model.area).contains(x, y))
+        .find(|(_, r)| map(*r, c.rect, st.model.content).contains(x, y))
         .map(|(w, _)| *w)
 }
 
@@ -1611,6 +1615,8 @@ struct Frame<'a> {
     scale: f32,
     /// The monitor the overview covers.
     area: Rect,
+    /// What each card shows.
+    content: Rect,
     /// The captured desktop (wallpapers), if any.
     desk: Option<(&'a ID2D1Bitmap, &'a Desk)>,
 }
@@ -1624,6 +1630,7 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
         colors: &st.style.bar,
         scale: g.scale,
         area: st.model.area,
+        content: st.model.content,
         desk: desk.zip(st.desk.as_ref()),
     };
     let (w, h) = (frame.area.w as f32, frame.area.h as f32);
@@ -1651,6 +1658,10 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Op
     frame
         .canvas
         .fill(gfx::rect(0.0, 0.0, w, h), 0.0, frame.colors.background, background);
+    if frame.area != frame.content {
+        // A floating bar's gap, not covered by the zooming card: the wallpaper fades with it.
+        draw_wallpaper(&frame, frame.area, gfx::rect(0.0, 0.0, w, h), 0.0, 1.0 - ui_opacity);
+    }
 
     let mut order: Vec<usize> = (0..cards.len()).filter(|i| cards[*i].card.ws != top).collect();
     order.extend((0..cards.len()).filter(|i| cards[*i].card.ws == top));
@@ -1676,7 +1687,8 @@ unsafe fn draw_card(st: &State, frame: &Frame, index: usize, shown: &ShownCard, 
     let radius = 8.0 * s;
     let zooming = st.phase == Phase::Closing(card.ws);
     // Square corners once it covers the screen (it then gives way to the real one).
-    let roundness = ((area.w - shown.rect.w) as f32 / (area.w as f32 * 0.3)).clamp(0.0, 1.0);
+    let full = frame.content;
+    let roundness = ((full.w - shown.rect.w) as f32 / (full.w as f32 * 0.3)).clamp(0.0, 1.0);
     let corner = radius * roundness;
     // Soft shadow (only its edge shows around the miniature).
     if !zooming {
@@ -1687,8 +1699,12 @@ unsafe fn draw_card(st: &State, frame: &Frame, index: usize, shown: &ShownCard, 
     }
     let label_alpha = alpha * if zooming { ui_opacity } else { 1.0 };
     // Wallpaper opacity: the new-workspace card gets one only when it is chosen.
+    // With a floating bar's gap, the zooming card's wallpaper cross-fades with the whole
+    // screen's one (drawn under the cards).
+    let zoom_card = zooming || (st.phase == Phase::Open && card.ws == active_ws(st));
+    let fade = if zoom_card && frame.area != frame.content { ui_opacity } else { 1.0 };
     let wallpaper = match (card.ws == NEW, zooming) {
-        (false, _) => alpha,
+        (false, _) => alpha * fade,
         (true, true) => alpha * shown.progress.clamp(0.0, 1.0) as f32,
         (true, false) => 0.0,
     };
@@ -1707,7 +1723,7 @@ unsafe fn draw_card(st: &State, frame: &Frame, index: usize, shown: &ShownCard, 
         p.fill(rect, radius, 0x000000, 0.5 * alpha);
     }
     if wallpaper > 0.0 {
-        draw_wallpaper(frame, rect, corner, wallpaper);
+        draw_wallpaper(frame, frame.content, rect, corner, wallpaper);
     }
     // Rings: the selected card (keyboard, hover, drop target), and the shown workspace.
     if st.phase == Phase::Open {
@@ -1720,13 +1736,12 @@ unsafe fn draw_card(st: &State, frame: &Frame, index: usize, shown: &ShownCard, 
     draw_card_label(st, frame, index, card, rect, label_alpha);
 }
 
-/// The monitor's part of the captured desktop, scaled into the card at `rect`.
-unsafe fn draw_wallpaper(frame: &Frame, rect: D2D_RECT_F, corner: f32, opacity: f32) {
+/// The `area` part of the captured desktop, scaled into the card at `rect`.
+unsafe fn draw_wallpaper(frame: &Frame, area: Rect, rect: D2D_RECT_F, corner: f32, opacity: f32) {
     let Some((bitmap, desk)) = frame.desk else { return };
     let Ok(brush) = frame.rt.CreateBitmapBrush(bitmap, None, None) else {
         return;
     };
-    let area = frame.area;
     let scale_x = (rect.right - rect.left) / area.w as f32;
     let scale_y = (rect.bottom - rect.top) / area.h as f32;
     // The desktop bitmap covers every monitor: offset of this one in it.

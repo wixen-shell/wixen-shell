@@ -184,6 +184,9 @@ pub const BAR_MODULES: [&str; 12] = [
 pub struct BarConfig {
     pub enabled: bool,
     pub height: i32,
+    /// Gap between the bar and the screen edges, in pixels (`bar:margin`); above 0 the bar
+    /// floats with rounded corners.
+    pub margin: i32,
     pub font: String,
     pub font_size: f32,
     pub background: u32,
@@ -207,6 +210,7 @@ impl Default for BarConfig {
         Self {
             enabled: true,
             height: 30,
+            margin: 0,
             font: "Segoe UI Variable Text".into(),
             font_size: 13.0,
             background: 0x1e1e2e,
@@ -844,6 +848,7 @@ impl Parser<'_> {
             "enabled" => self.cfg.bar.enabled = boolean!(self, key, v),
             "animate" => self.cfg.bar.animate = boolean!(self, key, v),
             "height" => self.cfg.bar.height = int!(self, key, v).clamp(16, 120),
+            "margin" => self.cfg.bar.margin = int!(self, key, v).clamp(0, 100),
             "font" => self.cfg.bar.font = v.trim().to_string(),
             "font_size" => match v.trim().parse::<f32>() {
                 Ok(size) if (6.0..=72.0).contains(&size) => self.cfg.bar.font_size = size,
