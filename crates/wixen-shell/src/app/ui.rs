@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// How long a workspace stays shown and empty before the dock comes up on it.
+const DOCK_EMPTY_DELAY: Duration = Duration::from_millis(300);
+
 impl App {
     pub(super) fn open_launcher(&mut self, initial: String) {
         // On the monitor under the mouse (follow_mouse), which becomes the focused one: what is
@@ -152,9 +155,6 @@ impl App {
     /// Show the dock where it is wanted, or hide it.
     pub(super) fn update_dock(&mut self) {
         let numbers = self.dock_hint.is_some_and(|t| t.elapsed() >= input::HINT_DELAY);
-        if numbers {
-            stop_timer(&mut self.dock_hint_timer);
-        }
         dock::set_numbers(numbers);
         self.dock_mon = self.dock_target();
         match self.dock_mon.and_then(|m| self.mons.get(m)) {
@@ -167,12 +167,22 @@ impl App {
             ),
             None => dock::hide(),
         }
+        // Nothing else wakes the loop when a wait ends: a timer does, while one runs.
+        let waiting = (self.dock_hint.is_some() && !numbers)
+            || self.dock_empty.is_some_and(|(_, t)| t.elapsed() < DOCK_EMPTY_DELAY);
+        if !waiting {
+            stop_timer(&mut self.dock_timer);
+        } else if self.dock_timer == 0 {
+            // SAFETY: a thread timer without callback; it only wakes the loop.
+            self.dock_timer = unsafe { SetTimer(None, 0, 50, None) };
+        }
     }
 
     /// The monitor the dock belongs on: the focused one while its numbers show, the one whose
     /// bottom edge the mouse touches (unless a window is fullscreen there), the one it is on
-    /// while the mouse stays over it, or the focused one when its workspace is empty.
-    fn dock_target(&self) -> Option<usize> {
+    /// while the mouse stays over it, or the focused one when its workspace has been empty for a
+    /// moment.
+    fn dock_target(&mut self) -> Option<usize> {
         if self.classic
             || overview::is_open()
             || self.drag.is_some()
@@ -204,8 +214,16 @@ impl App {
         }
         let m = focused?;
         let ws = active(m)?;
-        let empty = !self.wm.windows.values().any(|s| s.ws == ws && !s.minimized);
-        empty.then_some(m)
+        if self.wm.windows.values().any(|s| s.ws == ws && !s.minimized) {
+            self.dock_empty = None;
+            return None;
+        }
+        // A workspace only passed through (wheel, switch animation) does not bring it up.
+        if self.dock_empty.is_none_or(|(w, _)| w != ws) {
+            self.dock_empty = Some((ws, Instant::now()));
+        }
+        let settled = self.dock_empty.is_some_and(|(_, t)| t.elapsed() >= DOCK_EMPTY_DELAY);
+        (settled || self.dock_mon == Some(m)).then_some(m)
     }
 
     /// A dock icon was clicked: a new window of that application, on the dock's monitor.

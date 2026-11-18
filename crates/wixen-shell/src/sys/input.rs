@@ -294,11 +294,14 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
     let vk = kb.vkCode;
 
     if is_modifier(vk) {
+        // Auto-repeat of a held modifier: changes nothing (and must not bring back the dock hint
+        // that a wheel / key / click cancelled).
+        let repeat = down && is_down(vk as i32);
         if vk == VK_LWIN || vk == VK_RWIN {
             if down {
                 // Auto-repeat sends more key-downs: only a real press starts a tap (asked to
                 // Windows, which is right even after a release missed on the secure desktop).
-                if !is_down(vk as i32) {
+                if !repeat {
                     WIN_ALONE.with(|a| a.set(true));
                     WIN_DOWN_AT.with(|t| t.set(Some(Instant::now())));
                 }
@@ -330,7 +333,9 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
             current_mods() & !mod_bit(vk)
         };
         let dock = DOCK_MODS.load(Ordering::Relaxed);
-        set_hint(dock != 0 && mods == dock && !classic());
+        if !repeat {
+            set_hint(dock != 0 && mods == dock && !classic());
+        }
         return CallNextHookEx(None, code, wp, lp);
     }
 

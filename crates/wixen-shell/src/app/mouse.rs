@@ -557,6 +557,8 @@ impl App {
         };
         if self.wm.focused == Some(t.id()) && win::foreground() == Some(t) {
             self.hover.pending = None;
+            // Back from an empty area of another monitor: its monitor is the focused one again.
+            let _ = self.wm.on_focus(t.id());
             return;
         }
         if self.cfg.follow_mouse_delay_ms == 0 {

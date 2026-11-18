@@ -172,10 +172,12 @@ struct App {
     last_bar_refresh: Instant,
     /// Monitor the dock is shown on.
     dock_mon: Option<usize>,
-    /// Since when the `dock N` modifiers are held alone, and the timer waking the loop to show
-    /// the dock's numbers.
+    /// Since when the `dock N` modifiers are held alone.
     dock_hint: Option<Instant>,
-    dock_hint_timer: usize,
+    /// Empty workspace shown on the focused monitor, and since when.
+    dock_empty: Option<(wixen_core::wm::WsId, Instant)>,
+    /// Wakes the loop while the dock waits (numbers, an empty workspace settling).
+    dock_timer: usize,
     /// Application just opened from the dock (its exe name if known) and when: a single-instance
     /// application activating its existing window instead is followed to its workspace.
     dock_launch: Option<(Option<String>, Instant)>,
@@ -423,7 +425,8 @@ impl App {
             last_bar_refresh: Instant::now(),
             dock_mon: None,
             dock_hint: None,
-            dock_hint_timer: 0,
+            dock_empty: None,
+            dock_timer: 0,
             dock_launch: None,
             unmanaged_min: Vec::new(),
             unmanaged_min_at: None,
