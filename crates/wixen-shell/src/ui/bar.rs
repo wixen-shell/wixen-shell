@@ -1233,22 +1233,22 @@ pub fn raise() {
 }
 
 /// `bar:margin` of the current config.
-fn margin() -> i32 {
-    SHARED.with(|s| s.borrow().as_ref().map_or(0, |sh| sh.cfg.margin))
+fn margin() -> (i32, i32) {
+    SHARED.with(|s| s.borrow().as_ref().map_or((0, 0), |sh| sh.cfg.margin))
 }
 
 /// Place bar `h` at `r` (the visible bar). With a margin, the space reserved for it also
 /// covers the gap above, and the window floats inside it.
 unsafe fn set_appbar_pos(h: HWND, r: Rect) -> Rect {
-    let m = margin();
+    let (m, side) = margin();
     let mut abd = APPBARDATA {
         cbSize: std::mem::size_of::<APPBARDATA>() as u32,
         hWnd: h,
         uEdge: ABE_TOP,
         rc: RECT {
-            left: r.x - m,
+            left: r.x - side,
             top: r.y - m,
-            right: r.right() + m,
+            right: r.right() + side,
             bottom: r.bottom(),
         },
         ..Default::default()
@@ -1256,10 +1256,14 @@ unsafe fn set_appbar_pos(h: HWND, r: Rect) -> Rect {
     SHAppBarMessage(ABM_QUERYPOS, &mut abd);
     abd.rc.bottom = abd.rc.top + r.h + m;
     SHAppBarMessage(ABM_SETPOS, &mut abd);
-    let got = Rect::from_ltrb(abd.rc.left + m, abd.rc.top + m, abd.rc.right - m, abd.rc.bottom);
+    let got = Rect::from_ltrb(abd.rc.left + side, abd.rc.top + m, abd.rc.right - side, abd.rc.bottom);
     let _ = SetWindowPos(h, Some(HWND_TOPMOST), got.x, got.y, got.w, got.h, SWP_NOACTIVATE);
     // 2 = rounded, 1 = square.
-    win32::dwm_set(h, windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE, &(if m > 0 { 2u32 } else { 1u32 }));
+    win32::dwm_set(
+        h,
+        windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE,
+        &(if (m, side) != (0, 0) { 2u32 } else { 1u32 }),
+    );
     got
 }
 
@@ -1644,8 +1648,8 @@ impl Bars {
         let current: Vec<(String, Rect)> = self.bars.iter().map(|(k, r, _)| (k.clone(), *r)).collect();
         let height_changed = BARS.with(|b| b.borrow().values().any(|x| x.rect.h != cfg.height));
         // The visible bar on monitor `m`: work area extents (minus side taskbars), on the top edge.
-        let mg = cfg.margin;
-        let place = |m: &Monitor| Rect::new(m.work.x + mg, m.rect.y + mg, m.work.w - 2 * mg, cfg.height);
+        let (top, side) = cfg.margin;
+        let place = |m: &Monitor| Rect::new(m.work.x + side, m.rect.y + top, m.work.w - 2 * side, cfg.height);
         if wanted == current && !height_changed && !margin_changed {
             // Same monitors: follow the work area's left/right edges (taskbar moved / resized).
             let mut moved = false;

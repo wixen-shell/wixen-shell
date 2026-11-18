@@ -184,9 +184,9 @@ pub const BAR_MODULES: [&str; 12] = [
 pub struct BarConfig {
     pub enabled: bool,
     pub height: i32,
-    /// Gap between the bar and the screen edges, in pixels (`bar:margin`); above 0 the bar
-    /// floats with rounded corners.
-    pub margin: i32,
+    /// Gaps (top, sides) between the bar and the screen edges, in pixels (`bar:margin = top
+    /// [sides]`); with one, the bar floats with rounded corners.
+    pub margin: (i32, i32),
     pub font: String,
     pub font_size: f32,
     pub background: u32,
@@ -210,7 +210,7 @@ impl Default for BarConfig {
         Self {
             enabled: true,
             height: 30,
-            margin: 0,
+            margin: (0, 0),
             font: "Segoe UI Variable Text".into(),
             font_size: 13.0,
             background: 0x1e1e2e,
@@ -848,7 +848,14 @@ impl Parser<'_> {
             "enabled" => self.cfg.bar.enabled = boolean!(self, key, v),
             "animate" => self.cfg.bar.animate = boolean!(self, key, v),
             "height" => self.cfg.bar.height = int!(self, key, v).clamp(16, 120),
-            "margin" => self.cfg.bar.margin = int!(self, key, v).clamp(0, 100),
+            "margin" => {
+                let n: Vec<Option<i32>> = words(v).map(|w| w.parse().ok()).collect();
+                match n[..] {
+                    [Some(a)] => self.cfg.bar.margin = (a.clamp(0, 100), a.clamp(0, 100)),
+                    [Some(a), Some(b)] => self.cfg.bar.margin = (a.clamp(0, 100), b.clamp(0, 100)),
+                    _ => self.error(format!("{key}: expected 'top' or 'top sides' in pixels, got '{v}'")),
+                }
+            }
             "font" => self.cfg.bar.font = v.trim().to_string(),
             "font_size" => match v.trim().parse::<f32>() {
                 Ok(size) if (6.0..=72.0).contains(&size) => self.cfg.bar.font_size = size,
@@ -1326,6 +1333,14 @@ mod tests {
         parse(text, Path::new("test.conf"), &|_| {
             Err(std::io::Error::other("no files"))
         })
+    }
+
+    #[test]
+    fn bar_margin_takes_one_or_two_values() {
+        let margin = |v: &str| p(&format!("bar {{\n margin = {v}\n}}\n"));
+        assert_eq!(margin("8").config.bar.margin, (8, 8));
+        assert_eq!(margin("4 12").config.bar.margin, (4, 12));
+        assert!(!margin("4 x").diags.is_empty());
     }
 
     #[test]

@@ -1702,7 +1702,11 @@ unsafe fn draw_card(st: &State, frame: &Frame, index: usize, shown: &ShownCard, 
     // With a floating bar's gap, the zooming card's wallpaper cross-fades with the whole
     // screen's one (drawn under the cards).
     let zoom_card = zooming || (st.phase == Phase::Open && card.ws == active_ws(st));
-    let fade = if zoom_card && frame.area != frame.content { ui_opacity } else { 1.0 };
+    let fade = if zoom_card && frame.area != frame.content {
+        ui_opacity
+    } else {
+        1.0
+    };
     let wallpaper = match (card.ws == NEW, zooming) {
         (false, _) => alpha * fade,
         (true, true) => alpha * shown.progress.clamp(0.0, 1.0) as f32,

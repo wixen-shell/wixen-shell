@@ -28,10 +28,10 @@ impl App {
     /// when the bar floats (the gap around it is theirs too; the bar stays above them).
     pub(super) fn cover(&self, m: &Monitor) -> Rect {
         let b = &self.cfg.bar;
-        if !(self.bars_allowed && b.enabled && b.margin > 0) {
+        if !(self.bars_allowed && b.enabled && b.margin != (0, 0)) {
             return m.work;
         }
-        let top = (m.work.y - b.height - b.margin).max(m.rect.y);
+        let top = (m.work.y - b.height - b.margin.0).max(m.rect.y);
         Rect::from_ltrb(m.work.x, top, m.work.right(), m.work.bottom())
     }
 
