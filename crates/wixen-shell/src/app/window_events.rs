@@ -165,6 +165,26 @@ impl App {
     /// A managed window starts minimizing.
     fn on_minimize_start(&mut self, w: Win) {
         debug!("minimize {:?} '{}'", w, w.title());
+        // Windows' own animation is off (see `decorate`): it pops out as when closed, drawn from
+        // its last image (DWM keeps it while minimized).
+        let shown_ws = self
+            .wm
+            .windows
+            .get(&w.id())
+            .is_some_and(|s| self.wm.is_ws_visible(s.ws));
+        let shown = self
+            .anim
+            .displayed(w)
+            .or_else(|| self.wm.last_rect(w.id()).map(|f| w.window_rect_for(f)));
+        if let Some(from) = shown.filter(|_| self.cfg.close_anim.enabled && shown_ws) {
+            self.extra_moves.push(Move {
+                win: w,
+                from,
+                to: from.scale_center(super::layout::popin_scale(&self.cfg.close_anim)),
+                alpha: (255, 0),
+                wrap: 0,
+            });
+        }
         let fx = self.wm.set_minimized(w.id(), true);
         self.handle(fx);
     }
@@ -172,6 +192,14 @@ impl App {
     /// A managed window is restored from minimized.
     fn on_minimize_end(&mut self, w: Win) {
         debug!("restore {:?} '{}'", w, w.title());
+        // A floating window stays where Windows restores it: its float place may be approximate
+        // (managed while minimized), and moving it now would animate, delaying its raise.
+        let r = w.frame_rect();
+        if self.is_floating(w) && self.mons.iter().any(|m| m.rect.intersects(&r)) {
+            self.wm.set_float_rect(w.id(), r);
+        }
+        // It pops in as when opened.
+        self.opening.insert(w);
         let fx = self.wm.set_minimized(w.id(), false);
         self.handle(fx);
     }

@@ -121,12 +121,21 @@ impl App {
             self.stacking.topmost.remove(w);
             recovery::topmost_cleared(*w);
         }
-        // (Unless an application dropped the always-on-top of its window meanwhile.)
-        let kept = self
-            .stacking
-            .topmost
-            .iter()
-            .all(|w| w.ex_style().contains(WS_EX_TOPMOST));
+        // (Unless one lost its always-on-top meanwhile, or a normal window got above it anyway:
+        // activating one window of a multi-window app such as Firefox can put its other windows
+        // above the topmost ones while they keep the WS_EX_TOPMOST flag.)
+        let mut normal_above = false;
+        let kept = win::enum_windows()
+            .into_iter()
+            .filter(|w| w.is_visible() && !w.is_cloaked())
+            .all(|w| {
+                let topmost = w.ex_style().contains(WS_EX_TOPMOST);
+                if want.contains(&w.id()) {
+                    return topmost && !normal_above;
+                }
+                normal_above |= !topmost;
+                true
+            });
         if stale.is_empty() && want == self.stacking.order && fullscreen.is_empty() && kept {
             return;
         }

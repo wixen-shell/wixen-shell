@@ -337,7 +337,7 @@ impl App {
     fn final_rects(&self, plan: &Plan) -> Vec<(Win, Rect)> {
         plan.moves
             .iter()
-            .filter(|m| !plan.hidden.contains(&m.win) && !self.closing.contains(&m.win))
+            .filter(|m| !plan.hidden.contains(&m.win) && !self.closing.contains(&m.win) && !m.win.is_minimized())
             .map(|m| (m.win, m.to))
             .collect()
     }

@@ -163,6 +163,17 @@ impl Win {
         }
     }
 
+    /// Where a minimized window comes back when restored (window rect, in workspace coordinates:
+    /// relative to the main monitor's work area).
+    pub fn normal_rect(self) -> Option<Rect> {
+        let mut p = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        unsafe { GetWindowPlacement(self.hwnd(), &mut p) }.ok()?;
+        Some(rect_from(p.rcNormalPosition))
+    }
+
     /// Invisible border thickness between the window rect and the visible frame.
     pub fn invisible_borders(self) -> Insets {
         let w = self.window_rect();

@@ -325,11 +325,16 @@ impl Animator {
     /// The windows the overlays may draw (bottom to top) and the places they must cover.
     fn scan(&self, fresh: &[Win], hidden: &HashSet<Win>) -> Scan {
         let excluded: HashSet<Win> = self.overlay_wins().into_iter().collect();
+        // A window minimizing pops out above the others (minimized, it is at the bottom; DWM
+        // still has its last image).
+        let minimizing: Vec<Win> = self.items.keys().copied().filter(|w| w.is_minimized()).collect();
         let z_order: Vec<Win> = enum_windows()
             .into_iter()
             .rev()
+            .filter(|w| !minimizing.contains(w))
+            .chain(minimizing.iter().copied())
             .filter(|w| {
-                !excluded.contains(w) && w.is_drawable() && {
+                !excluded.contains(w) && (w.is_drawable() || minimizing.contains(w)) && {
                     let class = w.class();
                     // A floating bar is under the overlay: drawn in it, it never blinks when the
                     // overlay passes above it for a frame.
@@ -342,7 +347,7 @@ impl Animator {
         // where Windows put it, on another monitor) must be hidden there too until it has moved.
         let real_rects: Vec<Rect> = fresh
             .iter()
-            .filter(|w| !hidden.contains(w))
+            .filter(|w| !hidden.contains(w) && !w.is_minimized())
             .map(|w| w.window_rect())
             .filter(|r| !r.is_empty())
             .collect();

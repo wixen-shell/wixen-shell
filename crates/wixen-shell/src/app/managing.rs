@@ -303,6 +303,14 @@ impl App {
         let RuleSubject { class, title, wclass } = subject;
         let mut place = place;
         let mut rect = w.frame_rect();
+        // Minimized: its frame is off-screen and tiny; where it will be restored instead.
+        // shortcut: window rect (invisible borders included), fine for a floating window's place.
+        if w.is_minimized() {
+            let origin = self.mons.iter().find(|m| m.primary).map_or(Rect::default(), |m| m.work);
+            if let Some(r) = w.normal_rect() {
+                rect = Rect::new(r.x + origin.x, r.y + origin.y, r.w, r.h);
+            }
+        }
         let mut silent = false;
         let mut fullscreen = None;
         let mut target_mon = match place {
@@ -413,7 +421,14 @@ impl App {
         let mut wins: Vec<(Win, Option<SavedPlace>)> = win::enum_windows()
             .into_iter()
             .rev()
-            .filter(|w| self.should_manage(*w))
+            // Minimized windows too when they have a saved place: managed as soon as restored,
+            // they would otherwise land on the focused monitor as new windows.
+            .filter(|w| {
+                self.should_manage(*w)
+                    || w.is_minimized()
+                        && w.is_app_window()
+                        && saved.windows.get(&w.id()).is_some_and(|e| e.pid == w.pid())
+            })
             .map(|w| {
                 let place = saved.windows.get(&w.id()).filter(|e| e.pid == w.pid()).and_then(|e| {
                     Some(SavedPlace {
@@ -439,7 +454,10 @@ impl App {
                 }
                 None => AddPlace::ByRect,
             };
-            self.manage(w, at);
+            let minimized = w.is_minimized();
+            if self.manage(w, at) && minimized {
+                let _ = self.wm.set_minimized(w.id(), true);
+            }
         }
         // Windows already open: none will activate itself on opening (see `track_activation`).
         self.silent_new.clear();
