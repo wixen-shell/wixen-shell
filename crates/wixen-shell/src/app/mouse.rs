@@ -330,6 +330,7 @@ impl App {
             }
             MouseAction::Resize => {
                 d.mode = DragMode::Resize;
+                self.live.sent.remove(&w);
                 self.drag = Some(d);
             }
             MouseAction::MoveWorkspace => unreachable!("handled above"),
@@ -384,9 +385,16 @@ impl App {
                     return;
                 }
                 if floating {
-                    win::set_window_rects(&[(w, w.window_rect_for(nf))], true);
                     self.wm.set_float_rect(id, nf);
                     d.last = nf;
+                    // A slow application (3D viewer) would queue up one resize per mouse move and
+                    // lag far behind: send the next size once it took the previous one, or every 60 ms.
+                    let caught_up = self.live.sent.get(&w).is_none_or(|s| w.frame_rect() == *s);
+                    if caught_up || self.live.last_commit.elapsed() >= Duration::from_millis(60) {
+                        win::set_window_rects(&[(w, w.window_rect_for(nf))], true);
+                        self.live.sent.insert(w, nf);
+                        self.live.last_commit = Instant::now();
+                    }
                 } else {
                     // Tiled: move the dividers and relayout live (the window itself included).
                     self.wm.resize_tiled(id, d.last, nf);
@@ -434,7 +442,9 @@ impl App {
         self.anim.live_from = None;
         let (w, id) = (d.win, d.win.id());
         let mut fx = if self.is_floating(w) {
-            self.wm.drop_floating(id, w.frame_rect())
+            // (Resize: the last size asked, which the window may not have been sent yet.)
+            let end = if d.mode == DragMode::Resize { d.last } else { w.frame_rect() };
+            self.wm.drop_floating(id, end)
         } else if d.mode == DragMode::Move {
             let cancelled = (x - d.grab.0).abs() <= 3 && (y - d.grab.1).abs() <= 3;
             self.wm.end_move(id, x, y, cancelled)

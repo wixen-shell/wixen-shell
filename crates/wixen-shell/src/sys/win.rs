@@ -119,11 +119,14 @@ impl Win {
     pub fn ex_style(self) -> WINDOW_EX_STYLE {
         WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE) } as u32)
     }
+    /// The window it belongs to, if a real one: a zero-size owner (Delphi's `TApplication`
+    /// window, which owns every form of the application) makes it a top-level window.
     pub fn owner(self) -> Option<Win> {
         unsafe { GetWindow(self.hwnd(), GW_OWNER) }
             .ok()
             .filter(|h| !h.is_invalid())
             .map(Win::from_hwnd)
+            .filter(|o| !o.window_rect().is_empty())
     }
 
     /// Cloaked by DWM: on another virtual desktop, suspended UWP app, etc.
@@ -237,6 +240,10 @@ impl Win {
         }
         if self.title().is_empty() {
             return Some("no title");
+        }
+        // (Delphi's `TApplication`: visible, but only there for the taskbar button.)
+        if self.window_rect().is_empty() {
+            return Some("zero size");
         }
         if is_shell_class(&self.class()) {
             return Some("shell window");
