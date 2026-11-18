@@ -107,6 +107,7 @@ pub static TEXTS: Texts = Texts {
     hint_command: "commande",
     hint_system: "système",
     hint_windows: "fenêtres",
+    dock_full: "Le dock est plein (10 applications) : désépinglez-en une d'abord",
     key_hints: &[
         ("Entrée", "ouvrir"),
         ("Ctrl+Entrée", "admin"),

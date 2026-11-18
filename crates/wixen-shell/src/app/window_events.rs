@@ -159,6 +159,11 @@ impl App {
         } else if managed {
             let fx = self.wm.on_focus(id);
             self.handle(fx);
+            // Brought from another workspace (dock, Alt+Tab, taskbar): the cursor follows, as
+            // for every focus change not made with the mouse.
+            if hidden_ws {
+                self.warp_cursor_to(id);
+            }
             // Windows / the app may finish raising the activated window after this event:
             // put the floating windows back on top now and again a moment later.
             self.raise_floating();
@@ -190,9 +195,16 @@ impl App {
             );
         }
         self.last_fg = Some(w);
+        // The application just opened from the dock activates its existing window (single
+        // instance): the user asked for it, follow it to its workspace.
+        // shortcut: a Store app (exe unknown) takes the first activation within the wait, match
+        // its AppUserModelID if another window steals that.
+        let from_dock = self.dock_launch.take_if(|(exe, at)| {
+            at.elapsed() < Duration::from_secs(5) && exe.as_ref().is_none_or(|e| w.exe_stem().eq_ignore_ascii_case(e))
+        });
         // A window sent to another workspace by a `silent` rule activates itself on open.
         let was_silent = self.silent_new.remove(&w);
-        !was_silent && (from_shell || self.cfg.focus_on_activate)
+        !was_silent && (from_shell || from_dock.is_some() || self.cfg.focus_on_activate)
     }
 
     /// The last window of a monitor just closed: Windows activates one on another monitor. With

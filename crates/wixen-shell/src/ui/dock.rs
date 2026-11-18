@@ -51,7 +51,10 @@ fn pins_path() -> std::path::PathBuf {
     crate::conf::default_path().with_file_name("dock-pins.txt")
 }
 
-/// One application id per line, without duplicates.
+/// One per `dock N` bind (1 to 9, then 0).
+const MAX_PINS: usize = 10;
+
+/// One application id per line, without duplicates, at most `MAX_PINS`.
 fn parse(text: &str) -> Vec<String> {
     let mut pins: Vec<String> = Vec::new();
     for id in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -59,6 +62,7 @@ fn parse(text: &str) -> Vec<String> {
             pins.push(id.to_string());
         }
     }
+    pins.truncate(MAX_PINS);
     pins
 }
 
@@ -98,16 +102,18 @@ fn set_pins(pins: Vec<String>) {
     relayout();
 }
 
-/// Pin `id` at the end of the dock, or unpin it.
-pub fn toggle_pin(id: &str) {
+/// Pin `id` at the end of the dock, or unpin it. False when the dock is full (`id` not pinned).
+pub fn toggle_pin(id: &str) -> bool {
     let mut pins = pins();
     match pins.iter().position(|p| p == id) {
         Some(i) => {
             pins.remove(i);
         }
+        None if pins.len() >= MAX_PINS => return false,
         None => pins.push(id.to_string()),
     }
     set_pins(pins);
+    true
 }
 
 /// Applications clicked since the last call.
@@ -144,6 +150,8 @@ struct State {
     pos: (i32, i32),
     size: (i32, i32),
     hover: Option<usize>,
+    /// Position numbers shown on the icons.
+    numbers: bool,
     /// Icon pressed, and where.
     press: Option<(usize, i32, i32)>,
     /// The pressed icon is being dragged: the cursor.
@@ -228,6 +236,7 @@ pub fn show(work: Rect, dpi: u32, icon: u32, bar: &BarConfig, blur: bool) {
                 pos: (0, 0),
                 size: (0, 0),
                 hover: None,
+                numbers: false,
                 press: None,
                 drag: None,
                 gfx: None,
@@ -500,24 +509,42 @@ fn release(x: i32, y: i32) {
     let pins = pins();
     let Some(id) = pins.get(from).cloned() else { return };
     match drag {
-        Some(_) if out => toggle_pin(&id),
+        Some(_) if out => {
+            toggle_pin(&id);
+        }
         Some(_) if to != from => set_pins(moved(pins, from, to)),
         Some(_) => {}
         None if under == Some(from) => {
-            if let Some(h) = with(|st| {
-                st.pulse = Some((id.clone(), Instant::now()));
-                st.hwnd
-            }) {
-                // SAFETY: a timer on our own window.
-                unsafe {
-                    let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
-                }
-            }
+            pulse(&id);
             OUT.with(|o| o.borrow_mut().push(id));
         }
         None => {}
     }
     update_label();
+}
+
+/// Pulse application `id`'s icon: it is being opened (click or `dock N`).
+pub fn pulse(id: &str) {
+    if let Some(h) = with(|st| {
+        st.pulse = Some((id.to_string(), Instant::now()));
+        st.hwnd
+    }) {
+        // SAFETY: a timer on our own window.
+        unsafe {
+            let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
+        }
+    }
+}
+
+/// Show the position numbers on the icons (the `dock N` modifiers are held), or not.
+pub fn set_numbers(on: bool) {
+    let changed = with(|st| std::mem::replace(&mut st.numbers, on) != on).unwrap_or(false);
+    if let Some(h) = with(|st| st.hwnd).filter(|_| changed) {
+        // SAFETY: repaints our own window.
+        unsafe {
+            let _ = InvalidateRect(Some(h), None, false);
+        }
+    }
 }
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -725,6 +752,15 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
             canvas.fill(cell, 10.0 * s, c.text, if st.press.is_some() { 0.16 } else { 0.09 });
         }
         draw_icon(st, rt, &canvas, g, &pins[i], x, 1.0);
+        // Its `dock N` number (1 to 9, then 0), on the corner of the icon.
+        if st.numbers && dragged.is_none() {
+            let (r, center) = (9.0 * s, (x + (CELL - 11.0) * s, (PAD + CELL - 11.0) * s));
+            canvas.fill_circle(center, r, c.accent, 1.0);
+            if let Some((layout, m)) = canvas.layout(&((slot + 1) % 10).to_string(), &g.text, 2.0 * r) {
+                let at = ((center.0 - m.width / 2.0).round(), (center.1 - m.height / 2.0).round());
+                canvas.draw_text(&layout, at, c.background, 1.0);
+            }
+        }
     }
     if let (Some(i), Some((x, y))) = (dragged, st.drag) {
         let left = (x as f32 - CELL * s / 2.0).clamp(0.0, w - CELL * s);
@@ -786,6 +822,10 @@ mod tests {
     #[test]
     fn pins_file() {
         assert_eq!(parse(" a\r\n\nb\na\n"), ["a", "b"]);
+        assert_eq!(
+            parse(&(0..12).map(|i| format!("{i}\n")).collect::<String>()).len(),
+            MAX_PINS
+        );
         assert_eq!(moved(vec![1, 2, 3], 0, 2), [2, 3, 1]);
         assert_eq!(moved(vec![1, 2, 3], 2, 0), [3, 1, 2]);
         assert_eq!(moved(vec![1, 2, 3], 1, 9), [1, 3, 2]);

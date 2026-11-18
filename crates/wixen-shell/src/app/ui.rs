@@ -151,6 +151,11 @@ impl App {
 
     /// Show the dock where it is wanted, or hide it.
     pub(super) fn update_dock(&mut self) {
+        let numbers = self.dock_hint.is_some_and(|t| t.elapsed() >= input::HINT_DELAY);
+        if numbers {
+            stop_timer(&mut self.dock_hint_timer);
+        }
+        dock::set_numbers(numbers);
         self.dock_mon = self.dock_target();
         match self.dock_mon.and_then(|m| self.mons.get(m)) {
             Some(mon) => dock::show(
@@ -164,9 +169,9 @@ impl App {
         }
     }
 
-    /// The monitor the dock belongs on: the one whose bottom edge the mouse touches (unless a
-    /// window is fullscreen there), the one it is on while the mouse stays over it, or the
-    /// focused one when its workspace is empty.
+    /// The monitor the dock belongs on: the focused one while its numbers show, the one whose
+    /// bottom edge the mouse touches (unless a window is fullscreen there), the one it is on
+    /// while the mouse stays over it, or the focused one when its workspace is empty.
     fn dock_target(&self) -> Option<usize> {
         if self.classic
             || overview::is_open()
@@ -175,6 +180,10 @@ impl App {
             || dock::pins().is_empty()
         {
             return None;
+        }
+        let focused = Some(self.wm.focused_monitor).filter(|&m| m < self.mons.len());
+        if self.dock_hint.is_some_and(|t| t.elapsed() >= input::HINT_DELAY) {
+            return focused;
         }
         let (x, y) = win::cursor_pos();
         let active = |m: usize| self.wm.monitors.get(m).map(|ms| ms.active_ws);
@@ -193,10 +202,10 @@ impl App {
         if dock::hot_area().is_some_and(|r| r.contains(x, y)) {
             return self.dock_mon;
         }
-        let m = self.wm.focused_monitor;
+        let m = focused?;
         let ws = active(m)?;
         let empty = !self.wm.windows.values().any(|s| s.ws == ws && !s.minimized);
-        (empty && m < self.mons.len()).then_some(m)
+        empty.then_some(m)
     }
 
     /// A dock icon was clicked: a new window of that application, on the dock's monitor.
@@ -204,6 +213,16 @@ impl App {
         if let Some(m) = self.dock_mon {
             self.wm.focused_monitor = m;
         }
+        let exe = launcher::app_list()
+            .into_iter()
+            .find(|a| a.id == id)
+            .and_then(|a| a.target)
+            .and_then(|t| Some(std::path::Path::new(&t).file_stem()?.to_string_lossy().to_lowercase()));
+        self.dock_launch = Some((exe, Instant::now()));
+        // Wixen-Shell got the click or key: let the application bring its existing window to the
+        // front (else Windows only flashes it, and there is nothing to follow).
+        // SAFETY: no pointers.
+        let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
         exec(&format!("\"shell:AppsFolder\\{id}\""));
     }
 

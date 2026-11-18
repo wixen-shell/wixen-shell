@@ -535,8 +535,11 @@ fn pin_id(it: &Item) -> Option<&str> {
 
 /// Pin row `index`'s application to the dock, or unpin it.
 fn toggle_star(index: usize) {
-    if let Some(Some(id)) = with(|st| st.items.get(index).and_then(pin_id).map(str::to_string)) {
-        crate::ui::dock::toggle_pin(&id);
+    let pinnable = with(|st| (st.items.get(index).and_then(pin_id).map(str::to_string), st.ctx.work));
+    if let Some((Some(id), work)) = pinnable {
+        if !crate::ui::dock::toggle_pin(&id) {
+            crate::ui::notify::show(&[tr().dock_full.into()], crate::ui::notify::Kind::Info, work, 3);
+        }
         relayout();
     }
 }

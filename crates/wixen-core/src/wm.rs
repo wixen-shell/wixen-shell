@@ -1044,7 +1044,8 @@ impl Wm {
             | Action::ToggleTaskbar
             | Action::ToggleClassic
             | Action::Minimize
-            | Action::Overview => {}
+            | Action::Overview
+            | Action::Dock(_) => {}
         }
         fx
     }

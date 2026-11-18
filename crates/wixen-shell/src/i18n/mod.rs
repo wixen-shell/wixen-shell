@@ -129,6 +129,8 @@ pub struct Texts {
     pub hint_command: &'static str,
     pub hint_system: &'static str,
     pub hint_windows: &'static str,
+    /// Starring one more application while the dock already holds 10.
+    pub dock_full: &'static str,
     /// Footer hints of the keys: (key, what it does).
     pub key_hints: &'static [(&'static str, &'static str)],
 

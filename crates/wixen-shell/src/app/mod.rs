@@ -172,6 +172,13 @@ struct App {
     last_bar_refresh: Instant,
     /// Monitor the dock is shown on.
     dock_mon: Option<usize>,
+    /// Since when the `dock N` modifiers are held alone, and the timer waking the loop to show
+    /// the dock's numbers.
+    dock_hint: Option<Instant>,
+    dock_hint_timer: usize,
+    /// Application just opened from the dock (its exe name if known) and when: a single-instance
+    /// application activating its existing window instead is followed to its workspace.
+    dock_launch: Option<(Option<String>, Instant)>,
     /// Minimized windows Wixen-Shell does not manage, and when they were listed (each listing
     /// opens their processes: at most once a second, not at every focus change).
     unmanaged_min: Vec<(u64, String)>,
@@ -415,6 +422,9 @@ impl App {
             bars_allowed: !test || std::env::var_os("WIXEN_TEST_BAR").is_some(),
             last_bar_refresh: Instant::now(),
             dock_mon: None,
+            dock_hint: None,
+            dock_hint_timer: 0,
+            dock_launch: None,
             unmanaged_min: Vec::new(),
             unmanaged_min_at: None,
             tabs: Default::default(),

@@ -330,6 +330,15 @@ impl App {
                 }
             }
             Cmd::Input(InputEvent::VolumeKey) => bar::refresh_soon(),
+            Cmd::Input(InputEvent::DockHint(on)) => {
+                self.dock_hint = on.then(Instant::now);
+                stop_timer(&mut self.dock_hint_timer);
+                if on {
+                    // SAFETY: a thread timer without callback; it only wakes the loop.
+                    let ms = input::HINT_DELAY.as_millis() as u32 + 20;
+                    self.dock_hint_timer = unsafe { SetTimer(None, 0, ms, None) };
+                }
+            }
             Cmd::Quit => self.exit = true,
             Cmd::Ipc(r) => {
                 let answer = self.ipc_answer(&r.text);
@@ -380,6 +389,13 @@ impl App {
         if let Action::Launcher(text) = a {
             overview::hide_now();
             self.open_launcher(text);
+            return;
+        }
+        if let Action::Dock(n) = a {
+            if let Some(id) = dock::pins().get(n - 1) {
+                dock::pulse(id);
+                self.launch_pinned(id);
+            }
             return;
         }
         if a == Action::Overview {

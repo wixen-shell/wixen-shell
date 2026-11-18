@@ -59,6 +59,8 @@ pub enum Action {
     /// right, the rightmost one to the leftmost (`-1`: to the left), with all its windows. Only
     /// the sign counts: one monitor per call.
     RotateWorkspaces(i32),
+    /// `dock N` (1 to 10): open a new window of the dock's N-th application.
+    Dock(usize),
 }
 
 impl Action {
@@ -176,6 +178,12 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
                 .filter(|n| *n != 0)
                 .ok_or_else(|| format!("bad rotation '{arg}' (+1 or -1)"))?,
         }),
+        "dock" => Action::Dock(
+            arg.parse()
+                .ok()
+                .filter(|n| (1..=10).contains(n))
+                .ok_or_else(|| format!("bad dock position '{arg}' (1 to 10)"))?,
+        ),
         other => return Err(format!("unknown dispatcher '{other}'")),
     })
 }
@@ -205,6 +213,8 @@ mod tests {
         assert_eq!(parse("overview", ""), Ok(Action::Overview));
         assert_eq!(parse("rotateworkspaces", "+1"), Ok(Action::RotateWorkspaces(1)));
         assert_eq!(parse("rotateworkspaces", "-1"), Ok(Action::RotateWorkspaces(-1)));
+        assert_eq!(parse("dock", "10"), Ok(Action::Dock(10)));
+        assert!(parse("dock", "0").is_err() && parse("dock", "11").is_err());
         assert!(parse("rotateworkspaces", "0").is_err());
         assert!(parse("workspace", "0").is_err());
         assert!(parse("nope", "").is_err());

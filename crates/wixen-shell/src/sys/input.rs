@@ -4,8 +4,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
@@ -36,7 +37,13 @@ pub enum InputEvent {
     CloseRequest(isize),
     /// A volume key (up / down / mute) was pressed: the bar shows the new level.
     VolumeKey,
+    /// The modifiers of the `dock N` binds are held alone (true), or no longer (false).
+    DockHint(bool),
 }
+
+/// How long the `dock N` modifiers are held alone before the dock shows its numbers (a Win tap
+/// held this long no longer opens the launcher).
+pub const HINT_DELAY: Duration = Duration::from_millis(400);
 
 type Sink = Box<dyn Fn(InputEvent) + Send + Sync>;
 
@@ -45,6 +52,8 @@ static MOUSE_BINDS: Mutex<Vec<MouseBind>> = Mutex::new(Vec::new());
 static CLICK_BINDS: Mutex<Vec<ClickBind>> = Mutex::new(Vec::new());
 /// `binds:drag_threshold` (pixels).
 static DRAG_THRESHOLD: AtomicI32 = AtomicI32::new(5);
+/// Modifiers of the `dock N` binds (0: none).
+static DOCK_MODS: AtomicU8 = AtomicU8::new(0);
 static SINK: OnceLock<Sink> = OnceLock::new();
 /// Intercept title-bar X clicks and Alt+F4 on managed windows (wixen:animate_system_close).
 static CLOSE_INTERCEPT: AtomicBool = AtomicBool::new(false);
@@ -113,6 +122,10 @@ thread_local! {
     static DRAG_LIVE: Cell<bool> = const { Cell::new(false) };
     /// We swallowed a left-button down on a close button: swallow its up too.
     static SWALLOW_LUP: Cell<bool> = const { Cell::new(false) };
+    /// The `dock N` modifiers are held alone (last DockHint sent).
+    static HINT: Cell<bool> = const { Cell::new(false) };
+    /// When the Win key went down.
+    static WIN_DOWN_AT: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// A press on a button with a bindc: a click if released before moving past the threshold,
@@ -125,6 +138,8 @@ struct PendingPress {
 }
 
 pub fn set_binds(b: Vec<Bind>, m: Vec<MouseBind>, c: Vec<ClickBind>, drag_threshold: i32) {
+    let dock = b.iter().find(|b| matches!(b.action, Action::Dock(_)));
+    DOCK_MODS.store(dock.map_or(0, |b| b.mods), Ordering::Relaxed);
     *BINDS.lock().unwrap() = b;
     *MOUSE_BINDS.lock().unwrap() = m;
     *CLICK_BINDS.lock().unwrap() = c;
@@ -242,9 +257,28 @@ fn find_win_tap(other_mods: u8) -> Option<Bind> {
     })
 }
 
-/// Something other than the Win key happened while it is held: not a tap any more.
+/// Something other than the Win key happened while it is held: not a tap any more (nor
+/// modifiers held alone for the dock).
 fn cancel_win_tap() {
     WIN_ALONE.with(|a| a.set(false));
+    set_hint(false);
+}
+
+/// Tell the app whether the `dock N` modifiers are held alone (only when that changes).
+fn set_hint(on: bool) {
+    if HINT.with(|h| h.replace(on)) != on {
+        emit(InputEvent::DockHint(on));
+    }
+}
+
+/// The modifier flag of modifier key `vk`.
+fn mod_bit(vk: u32) -> u8 {
+    match vk {
+        VK_LWIN | VK_RWIN => MOD_SUPER,
+        0x10 | 0xA0 | 0xA1 => MOD_SHIFT,
+        0x11 | 0xA2 | 0xA3 => MOD_CTRL,
+        _ => MOD_ALT,
+    }
 }
 
 unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -266,8 +300,17 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
                 // Windows, which is right even after a release missed on the secure desktop).
                 if !is_down(vk as i32) {
                     WIN_ALONE.with(|a| a.set(true));
+                    WIN_DOWN_AT.with(|t| t.set(Some(Instant::now())));
                 }
             } else {
+                // Held long enough to show the dock's numbers: not a tap, and no Start menu.
+                let held = WIN_DOWN_AT
+                    .with(|t| t.take())
+                    .is_some_and(|t| t.elapsed() >= HINT_DELAY);
+                if held && HINT.with(|h| h.get()) {
+                    WIN_ALONE.with(|a| a.set(false));
+                    WIN_USED.with(|w| w.set(true));
+                }
                 if WIN_ALONE.with(|a| a.replace(false)) {
                     if let Some(b) = find_win_tap(current_mods() & !MOD_SUPER) {
                         emit(InputEvent::Action(b.action, None));
@@ -280,6 +323,14 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
                 }
             }
         }
+        // (Windows updates the key state after the hook: add or remove this key by hand.)
+        let mods = if down {
+            current_mods() | mod_bit(vk)
+        } else {
+            current_mods() & !mod_bit(vk)
+        };
+        let dock = DOCK_MODS.load(Ordering::Relaxed);
+        set_hint(dock != 0 && mods == dock && !classic());
         return CallNextHookEx(None, code, wp, lp);
     }
 

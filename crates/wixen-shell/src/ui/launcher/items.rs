@@ -489,7 +489,7 @@ fn calc_item(r: f64) -> Item {
     )
 }
 
-/// No text yet: most used entries, then the open windows.
+/// No text yet: most used entries (open windows only with the `@` prefix).
 fn empty_view(ctx: &Ctx) -> Vec<Item> {
     let mut all = app_items();
     all.extend(custom_items(ctx.entries));
@@ -501,7 +501,6 @@ fn empty_view(ctx: &Ctx) -> Vec<Item> {
             out.push(it.clone());
         }
     }
-    out.extend(window_items(ctx.windows));
     out
 }
 
@@ -559,7 +558,6 @@ fn everything(q: &str, ctx: &Ctx) -> Vec<Item> {
         }
     }
     let mut v = rank(app_items(), q, ctx, |_| 6);
-    v.extend(rank(window_items(ctx.windows), q, ctx, |_| 8));
     v.extend(rank(custom_items(ctx.entries), q, ctx, |_| 8));
     v.extend(rank(commands(), q, ctx, |_| -4));
     v.extend(rank(system(), q, ctx, |_| -4));

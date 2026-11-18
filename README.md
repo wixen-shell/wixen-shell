@@ -107,7 +107,8 @@ The log is `%APPDATA%\Wixen-Shell\wixen-shell.log` (recreated at each start).
 | `Win+arrows` / `Win+Shift+arrows` / `Win+Ctrl+arrows` | focus / move / resize |
 | `Win+V` / `Win+Shift+V` | float / pin (shown on every workspace of its monitor) |
 | `Win+J` / `Win+F` / `Win+Shift+F` | toggle split / fullscreen / maximize |
-| `Win+1..0` / `Win+Shift+1..0` | N-th workspace of the monitor / move the window there |
+| `Win+1..0` | N-th application of the dock (hold `Win` to see the numbers) |
+| `Win+Shift+1..0` | move the window to the N-th workspace of the monitor |
 | `Win+wheel`, `Win+PgUp` / `Win+PgDn` | previous / next workspace of the monitor |
 | `Win+left drag` / `Win+right drag` | move / resize |
 | `Win+left click` / `Win+right click` | pin / minimize the window under the cursor |
