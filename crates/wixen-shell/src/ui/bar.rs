@@ -329,8 +329,8 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
         "ram" => stat_items(
             c,
             "RAM".into(),
-            format!("{:.1}/{:.0} Go", sh.stats.ram_used_gb, sh.stats.ram_total_gb),
-            format!("{:.1}/{:.0} Go", sh.stats.ram_total_gb, sh.stats.ram_total_gb),
+            format!("{:.0}%", sh.stats.ram * 100.0),
+            "100%".into(),
             sh.stats.ram,
         ),
         // System modules: on the main monitor only.
@@ -339,7 +339,15 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
         "minimized" => minimized_items(st),
         "volume" => volume_items(c, sh.volume),
         "network" => network_items(c),
-        "notifications" => vec![Item::icon(glyph::BELL, c.text)],
+        // Filled while the notification centre holds some.
+        "notifications" => {
+            let bell = if crate::sys::notifications::count() > 0 {
+                glyph::BELL_SOLID
+            } else {
+                glyph::BELL
+            };
+            vec![Item::icon(bell, c.text)]
+        }
         "disks" => disk_items(sh),
         _ => vec![],
     }
@@ -358,7 +366,7 @@ fn usage_color(c: &BarConfig, frac: f64) -> u32 {
 fn stat_items(c: &BarConfig, label: String, text: String, widest: String, frac: f64) -> Vec<Item> {
     vec![
         Item::Text(label, false, c.dim),
-        Item::Space(6.0),
+        Item::Space(3.0),
         Item::Num {
             text,
             widest,
@@ -1659,6 +1667,9 @@ impl Bars {
         }
         // Capture the notification-area icons only while the module is shown.
         // (also for the badges of the minimized windows' icons, which come the same way)
+        if cfg.enabled && mods.iter().any(|v| v.iter().any(|m| m == "notifications")) {
+            crate::sys::notifications::start();
+        }
         if cfg.enabled && mods.iter().any(|v| v.iter().any(|m| m == "tray" || m == "minimized")) {
             crate::sys::systray::start();
         } else {

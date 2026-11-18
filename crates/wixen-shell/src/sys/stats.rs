@@ -21,8 +21,6 @@ pub struct Stats {
     pub cpu: f64,
     /// 0..1
     pub ram: f64,
-    pub ram_used_gb: f64,
-    pub ram_total_gb: f64,
     pub disks: Vec<Disk>,
     prev: Option<(u64, u64)>,
 }
@@ -51,10 +49,7 @@ impl Stats {
                 ..Default::default()
             };
             if GlobalMemoryStatusEx(&mut m).is_ok() && m.ullTotalPhys > 0 {
-                const GB: f64 = 1024.0 * 1024.0 * 1024.0;
-                self.ram_total_gb = m.ullTotalPhys as f64 / GB;
-                self.ram_used_gb = (m.ullTotalPhys - m.ullAvailPhys) as f64 / GB;
-                self.ram = self.ram_used_gb / self.ram_total_gb;
+                self.ram = (m.ullTotalPhys - m.ullAvailPhys) as f64 / m.ullTotalPhys as f64;
             }
             self.disks.clear();
             let mask = GetLogicalDrives();

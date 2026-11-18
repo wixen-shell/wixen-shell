@@ -10,6 +10,7 @@ pub mod input;
 pub mod ipc;
 pub mod monitor;
 pub mod net;
+pub mod notifications;
 pub mod recovery;
 pub mod session;
 pub mod stats;

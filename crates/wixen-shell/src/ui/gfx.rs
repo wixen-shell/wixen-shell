@@ -338,6 +338,7 @@ pub mod glyph {
     pub const VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
     pub const MUTE: char = '\u{E74F}';
     pub const BELL: char = '\u{EA8F}';
+    pub const BELL_SOLID: char = '\u{F2A5}';
     pub const CHEVRON_LEFT: char = '\u{E76B}';
     pub const CHEVRON_RIGHT: char = '\u{E76C}';
     pub const SETTINGS: char = '\u{E713}';
