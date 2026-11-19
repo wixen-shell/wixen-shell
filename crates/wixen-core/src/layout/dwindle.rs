@@ -211,6 +211,14 @@ impl Dwindle {
         let want_h = matches!(edge, Direction::Left | Direction::Right);
         // Right/Down edge: divider after us (we are in `a`); Left/Up: before us (we are in `b`).
         let want_a = matches!(edge, Direction::Right | Direction::Down);
+        // Moving the divider right/down grows `a`, so it shrinks us when we are in `b`.
+        let grow = if want_a { delta as f64 } else { -(delta as f64) };
+        self.grow_at(l, want_h, Some(want_a), grow);
+    }
+
+    /// Grow the side holding leaf `l` by `delta` pixels at the nearest split above it of
+    /// orientation `want_h` (and, if `in_a` is set, with `l` in `a` or in `b`).
+    fn grow_at(&mut self, l: usize, want_h: bool, in_a: Option<bool>, delta: f64) {
         let mut child = l;
         while let Some(p) = self.node(child).parent {
             let bbox = self.node(p).bbox;
@@ -218,9 +226,10 @@ impl Dwindle {
                 a, horizontal, ratio, ..
             } = &mut self.node_mut(p).kind
             {
-                if *horizontal == want_h && (*a == child) == want_a {
+                if *horizontal == want_h && in_a.is_none_or(|x| (*a == child) == x) {
                     let span = if want_h { bbox.w } else { bbox.h }.max(1) as f64;
-                    *ratio = (*ratio + delta as f64 / span).clamp(MIN_RATIO, 1.0 - MIN_RATIO);
+                    let d = delta / span;
+                    *ratio = if *a == child { *ratio + d } else { *ratio - d }.clamp(MIN_RATIO, 1.0 - MIN_RATIO);
                     return;
                 }
             }
@@ -294,24 +303,8 @@ impl Dwindle {
     pub fn resize(&mut self, w: WinId, dx: i32, dy: i32) {
         let Some(l) = self.leaf_of(w) else { return };
         for (delta, want_h) in [(dx, true), (dy, false)] {
-            if delta == 0 {
-                continue;
-            }
-            let mut child = l;
-            while let Some(p) = self.node(child).parent {
-                let bbox = self.node(p).bbox;
-                if let Kind::Split {
-                    a, horizontal, ratio, ..
-                } = &mut self.node_mut(p).kind
-                {
-                    if *horizontal == want_h {
-                        let span = if want_h { bbox.w } else { bbox.h }.max(1) as f64;
-                        let d = delta as f64 / span;
-                        *ratio = if *a == child { *ratio + d } else { *ratio - d }.clamp(MIN_RATIO, 1.0 - MIN_RATIO);
-                        break;
-                    }
-                }
-                child = p;
+            if delta != 0 {
+                self.grow_at(l, want_h, None, delta as f64);
             }
         }
     }

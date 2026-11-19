@@ -10,12 +10,10 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use windows::core::{w, BOOL, PCWSTR};
-use windows::Win32::Foundation::{LPARAM, WPARAM};
-use windows::Win32::System::Registry::{
-    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD,
-};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::WindowsEffects;
+
+use crate::sys::win32::{broadcast_tray, get_dword, set_dword};
 
 /// A boolean system parameter: (get, set, name for the log).
 struct Spi(
@@ -125,57 +123,6 @@ fn set_min_anim(on: bool) {
     }
 }
 
-fn reg_get(i: usize) -> Option<u32> {
-    let (key, value) = TASKBAR[i];
-    let mut data = 0u32;
-    let mut size = 4u32;
-    let r = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            key,
-            value,
-            RRF_RT_REG_DWORD,
-            None,
-            Some(&mut data as *mut _ as *mut c_void),
-            Some(&mut size),
-        )
-    };
-    r.is_ok().then_some(data)
-}
-
-fn reg_set(i: usize, v: Option<u32>) {
-    let (key, value) = TASKBAR[i];
-    unsafe {
-        let _ = match v {
-            Some(d) => RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                key,
-                value,
-                REG_DWORD.0,
-                Some(&d as *const _ as *const c_void),
-                4,
-            ),
-            None => RegDeleteKeyValueW(HKEY_CURRENT_USER, key, value),
-        };
-    }
-}
-
-/// Tell Explorer the taskbar settings changed.
-fn broadcast_tray() {
-    let area: Vec<u16> = "TraySettings\0".encode_utf16().collect();
-    unsafe {
-        let _ = SendMessageTimeoutW(
-            HWND_BROADCAST,
-            WM_SETTINGCHANGE,
-            WPARAM(0),
-            LPARAM(area.as_ptr() as isize),
-            SMTO_ABORTIFHUNG,
-            200,
-            None,
-        );
-    }
-}
-
 fn write_saved_file(reg: &[(usize, Option<u32>)]) {
     let text: String = reg
         .iter()
@@ -200,8 +147,8 @@ pub fn recover() {
     for line in text.lines() {
         let Some((i, v)) = line.split_once('=') else { continue };
         let Ok(i) = i.trim().parse::<usize>() else { continue };
-        if i < TASKBAR.len() {
-            reg_set(i, v.trim().parse::<u32>().ok());
+        if let Some(&(key, value)) = TASKBAR.get(i) {
+            set_dword(key, value, v.trim().parse::<u32>().ok());
         }
     }
     let _ = std::fs::remove_file(saved_file());
@@ -220,8 +167,8 @@ pub fn apply(level: WindowsEffects) {
         saved.min_anim = Some(true);
         set_min_anim(false);
     }
-    for (i, _) in TASKBAR.iter().enumerate() {
-        let cur = reg_get(i);
+    for (i, &(key, value)) in TASKBAR.iter().enumerate() {
+        let cur = get_dword(key, value);
         if cur != Some(0) {
             saved.reg.push((i, cur));
         }
@@ -229,8 +176,9 @@ pub fn apply(level: WindowsEffects) {
     if !saved.reg.is_empty() {
         // Saved before changing anything, for a start after a hard kill.
         write_saved_file(&saved.reg);
-        for (i, _) in &saved.reg {
-            reg_set(*i, Some(0));
+        for &(i, _) in &saved.reg {
+            let (key, value) = TASKBAR[i];
+            set_dword(key, value, Some(0));
         }
         broadcast_tray();
     }
@@ -261,8 +209,9 @@ pub fn restore() {
         set_bool(set, true);
     }
     if !saved.reg.is_empty() {
-        for (i, v) in &saved.reg {
-            reg_set(*i, *v);
+        for &(i, v) in &saved.reg {
+            let (key, value) = TASKBAR[i];
+            set_dword(key, value, v);
         }
         let _ = std::fs::remove_file(saved_file());
         broadcast_tray();

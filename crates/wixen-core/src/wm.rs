@@ -27,6 +27,16 @@ pub struct MonitorState {
     pub key: String,
 }
 
+impl MonitorState {
+    /// Frame of the fullscreen window of a workspace on this monitor (screen and overview).
+    fn fullscreen_rect(&self, mode: FullscreenMode, outer: i32) -> Rect {
+        match mode {
+            FullscreenMode::Full => self.full,
+            FullscreenMode::Maximize => self.work.shrink(outer),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Workspace {
     pub id: WsId,
@@ -452,8 +462,20 @@ impl Wm {
         }
     }
 
+    /// Tile or float `w`; floating, it takes 85% of its last frame, centred on it.
+    fn set_floating(&mut self, w: WinId, floating: bool) {
+        let last = self.last_rects.get(&w).copied();
+        self.detach(w);
+        let s = self.windows.get_mut(&w).unwrap();
+        s.floating = floating;
+        if let Some(r) = last.filter(|_| floating) {
+            s.float_rect = r.scale_center(0.85);
+        }
+        self.attach(w);
+    }
+
     /// Delete `ws` if it is empty and not shown; the channel closes up behind it.
-    fn gc_ws(&mut self, ws: WsId) {
+    pub fn gc_ws(&mut self, ws: WsId) {
         if self.is_ws_visible(ws) || !self.is_ws_empty(ws) {
             return;
         }
@@ -510,14 +532,9 @@ impl Wm {
 
     /// Take `w` out of the layout to add it again (its window rules changed). Unlike
     /// `remove_window`, its workspace is kept even when `w` was alone on it: call
-    /// `drop_ws_if_empty` once `w` is placed again. Returns that workspace.
+    /// `gc_ws` once `w` is placed again. Returns that workspace.
     pub fn take_out(&mut self, w: WinId) -> Option<WsId> {
         self.forget_window(w).map(|(ws, _)| ws)
-    }
-
-    /// Remove workspace `ws` if it is empty and not shown.
-    pub fn drop_ws_if_empty(&mut self, ws: WsId) {
-        self.gc_ws(ws);
     }
 
     /// Forget `w` everywhere; returns its workspace and what to do (new focus, relayout).
@@ -651,9 +668,7 @@ impl Wm {
         if st.pinned {
             // Unpin: back to the tiling if pinning took it out of it.
             if st.pin_floated {
-                self.detach(w);
-                self.windows.get_mut(&w).unwrap().floating = false;
-                self.attach(w);
+                self.set_floating(w, false);
             }
             let s = self.windows.get_mut(&w).unwrap();
             s.pinned = false;
@@ -661,14 +676,7 @@ impl Wm {
             return Some(false);
         }
         if !st.floating {
-            let last = self.last_rects.get(&w).copied();
-            self.detach(w);
-            let s = self.windows.get_mut(&w).unwrap();
-            s.floating = true;
-            if let Some(r) = last {
-                s.float_rect = r.scale_center(0.85);
-            }
-            self.attach(w);
+            self.set_floating(w, true);
         }
         let s = self.windows.get_mut(&w).unwrap();
         s.pinned = true;
@@ -933,19 +941,12 @@ impl Wm {
             Action::SwapWindow(d) => fx = self.move_window(*d, true),
             Action::ToggleFloating => {
                 let Some(w) = focused else { return fx };
-                let last = self.last_rects.get(&w).copied();
-                self.detach(w);
+                let floating = !self.windows[&w].floating;
+                self.set_floating(w, floating);
                 let st = self.windows.get_mut(&w).unwrap();
-                st.floating = !st.floating;
                 // Only a floating window can be pinned.
-                st.pinned &= st.floating;
+                st.pinned &= floating;
                 st.pin_floated = false;
-                if st.floating {
-                    if let Some(r) = last {
-                        st.float_rect = r.scale_center(0.85);
-                    }
-                }
-                self.attach(w);
                 fx.relayout = true;
                 fx.focus = Some(w);
             }
@@ -1058,7 +1059,7 @@ impl Wm {
         let mut out = Vec::new();
         self.last_rects.clear();
         for m in 0..self.monitors.len() {
-            let (work, full, active) = (self.monitors[m].work, self.monitors[m].full, self.monitors[m].active_ws);
+            let (work, active) = (self.monitors[m].work, self.monitors[m].active_ws);
             let gaps = self.gaps;
             let Some(ws) = self.workspaces.get_mut(&active) else {
                 continue;
@@ -1069,12 +1070,8 @@ impl Wm {
                 .layout_min(work, gaps, &|w| mins.get(&w).copied().unwrap_or((0, 0)));
             vis.extend(ws.floating.iter().map(|f| (*f, self.windows[f].float_rect)));
             if let Some((fw, mode)) = ws.fullscreen {
-                let r = match mode {
-                    FullscreenMode::Full => full,
-                    FullscreenMode::Maximize => work.shrink(gaps.outer),
-                };
                 if let Some(e) = vis.iter_mut().find(|(w, _)| *w == fw) {
-                    e.1 = r;
+                    e.1 = self.monitors[m].fullscreen_rect(mode, gaps.outer);
                 }
             }
             for (w, r) in vis {
@@ -1102,20 +1099,11 @@ impl Wm {
         let mins = &self.min_sizes;
         let mut tree = wsr.tree.clone();
         let mut v = tree.layout_min(m.work, self.gaps, &|w| mins.get(&w).copied().unwrap_or((0, 0)));
-        v.extend(
-            wsr.floating
-                .iter()
-                .filter(|f| self.windows.get(f).is_some_and(|s| !s.minimized))
-                .map(|f| (*f, self.windows[f].float_rect)),
-        );
+        v.extend(wsr.floating.iter().map(|f| (*f, self.windows[f].float_rect)));
         if let Some((fw, mode)) = wsr.fullscreen {
             if let Some(i) = v.iter().position(|(w, _)| *w == fw) {
                 let (w, _) = v.remove(i);
-                let r = match mode {
-                    FullscreenMode::Full => m.full,
-                    FullscreenMode::Maximize => m.work.shrink(self.gaps.outer),
-                };
-                v.push((w, r));
+                v.push((w, m.fullscreen_rect(mode, self.gaps.outer)));
             }
         }
         v
@@ -1225,7 +1213,7 @@ impl Wm {
     /// A tiled window was dragged with the mouse and dropped with the cursor at (x, y):
     /// it is re-inserted next to the window under the cursor, on the side the cursor is
     /// closest to (Hyprland behaviour), or onto the monitor under the cursor.
-    pub fn drop_tiled(&mut self, w: WinId, x: i32, y: i32) -> Effects {
+    fn drop_tiled(&mut self, w: WinId, x: i32, y: i32) -> Effects {
         let fx = Effects {
             relayout: true,
             focus: Some(w),
@@ -1284,7 +1272,7 @@ impl Wm {
             return fx;
         }
         // No window under the cursor: move to the monitor under the cursor (if another one).
-        if let Some(m) = self.monitors.iter().position(|m| m.full.contains(x, y)) {
+        if let Some(m) = mon {
             let target_ws = self.monitors[m].active_ws;
             if target_ws != st.ws {
                 self.move_window_to_ws(w, target_ws);
@@ -1548,13 +1536,13 @@ mod tests {
         assert_eq!(wm.take_out(2), Some(hidden));
         assert!(wm.workspaces.contains_key(&hidden));
         assert!(wm.add_window(2, false, Rect::default(), AddPlace::Ws(hidden)));
-        wm.drop_ws_if_empty(hidden);
+        wm.gc_ws(hidden);
         assert_eq!(wm.windows[&2].ws, hidden);
         assert_eq!(wm.monitors[0].channel, vec![1, hidden]);
         // Placed elsewhere instead: the emptied workspace goes.
         assert_eq!(wm.take_out(2), Some(hidden));
         assert!(wm.add_window(2, false, Rect::default(), AddPlace::Ws(1)));
-        wm.drop_ws_if_empty(hidden);
+        wm.gc_ws(hidden);
         assert_eq!(wm.monitors[0].channel, vec![1]);
     }
 

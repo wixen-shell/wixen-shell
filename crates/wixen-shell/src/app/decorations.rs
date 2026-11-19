@@ -10,6 +10,8 @@ pub(super) struct Borders {
     /// Current DWM border colour of each window.
     pub(super) colors: HashMap<Win, u32>,
     pub(super) fades: Vec<BorderFade>,
+    /// Windows in fullscreen 0, given square corners (they fill their monitor).
+    pub(super) square: HashSet<Win>,
 }
 
 /// A border changing colour (`animation = border`).
@@ -124,16 +126,44 @@ impl App {
         if self.cfg.animate_system_close {
             win::set_transitions_disabled(window, true);
         }
-        if let Some(corners) = self.cfg.corners {
-            // DWM corner preference: 1 = square, 2 = round, 3 = small round.
-            let preference = match corners {
-                Corners::Square => 1,
-                Corners::Round => 2,
-                Corners::Small => 3,
-            };
-            win::set_corner_preference(window, preference);
+        if self.cfg.corners.is_some() || self.borders.square.contains(&window) {
+            win::set_corner_preference(window, self.corner_preference(window));
         }
         recovery::decorated(window);
+    }
+
+    /// DWM corner preference of `window`: 1 = square, 2 = round, 3 = small round, 0 = Windows'.
+    fn corner_preference(&self, window: Win) -> u32 {
+        if self.borders.square.contains(&window) {
+            return 1;
+        }
+        match self.cfg.corners {
+            Some(Corners::Square) => 1,
+            Some(Corners::Round) => 2,
+            Some(Corners::Small) => 3,
+            None => 0,
+        }
+    }
+
+    /// Square corners for the windows entering fullscreen 0, their usual ones back on leaving it.
+    pub(super) fn update_fullscreen_corners(&mut self) {
+        let square: HashSet<Win> = self
+            .wm
+            .workspaces
+            .values()
+            .filter_map(|ws| ws.fullscreen)
+            .filter(|(_, mode)| *mode == FullscreenMode::Full)
+            .map(|(id, _)| Win::from_id(id))
+            .collect();
+        if square == self.borders.square {
+            return;
+        }
+        let changed: Vec<Win> = square.symmetric_difference(&self.borders.square).copied().collect();
+        self.borders.square = square;
+        for window in changed.into_iter().filter(|w| w.exists()) {
+            win::set_corner_preference(window, self.corner_preference(window));
+            recovery::decorated(window);
+        }
     }
 
     /// Repaint borders when the focused window changed.

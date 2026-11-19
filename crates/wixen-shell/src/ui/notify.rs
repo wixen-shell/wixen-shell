@@ -3,16 +3,17 @@
 //! follows the monitor's scale, and fades in and out.
 
 use std::cell::RefCell;
-use std::time::Instant;
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
+
+use crate::ui::fade::{self, Fade};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -53,8 +54,8 @@ struct State {
     style: Style,
     /// Font for the current window's scale.
     font: Option<HFONT>,
-    /// Fade: (from, to, start); fading out ends with the window destroyed.
-    fade: (f32, f32, Instant),
+    /// Fading out ends with the window destroyed.
+    fade: Fade,
 }
 
 thread_local! {
@@ -70,7 +71,7 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
             hwnd: None,
             style: Style::default(),
             font: None,
-            fade: (0.0, 0.0, Instant::now()),
+            fade: Fade::default(),
         });
         f(st)
     })
@@ -142,14 +143,11 @@ unsafe fn line_height(h: HWND, font: HFONT) -> i32 {
     (tm.tmHeight + tm.tmExternalLeading).max(1)
 }
 
-unsafe fn set_opacity(h: HWND, a: f32) {
-    let _ = SetLayeredWindowAttributes(h, COLORREF(0), a.clamp(0.0, 255.0).round() as u8, LWA_ALPHA);
-}
-
-unsafe fn start_fade(h: HWND, from: f32, to: f32) {
-    with(|st| st.fade = (from, to, Instant::now()));
-    set_opacity(h, from);
-    SetTimer(Some(h), TIMER_FADE, 15, None);
+fn start_fade(h: HWND, from: f32, to: f32) {
+    let mut f = Fade::default();
+    let ms = if to > from { FADE_IN_MS } else { FADE_OUT_MS };
+    f.start(h, TIMER_FADE, from, to, ms);
+    with(|st| st.fade = f);
 }
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -201,25 +199,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_TIMER if wp.0 == TIMER_HIDE => {
             let _ = KillTimer(Some(h), TIMER_HIDE);
-            let cur = with(|st| {
-                let (from, to, t0) = st.fade;
-                let t = (t0.elapsed().as_secs_f32() * 1000.0 / FADE_IN_MS).min(1.0);
-                from + (to - from) * t
-            });
+            let cur = with(|st| st.fade.value());
             start_fade(h, cur, 0.0);
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_FADE => {
-            let (from, to, t0) = with(|st| st.fade);
-            let ms = if to > from { FADE_IN_MS } else { FADE_OUT_MS };
-            let t = (t0.elapsed().as_secs_f32() * 1000.0 / ms).min(1.0);
-            let e = 1.0 - (1.0 - t) * (1.0 - t);
-            set_opacity(h, from + (to - from) * e);
-            if t >= 1.0 {
-                let _ = KillTimer(Some(h), TIMER_FADE);
-                if to <= 0.0 {
-                    let _ = DestroyWindow(h);
-                }
+            let f = with(|st| st.fade);
+            if f.step(h, TIMER_FADE).1 && f.to <= 0.0 {
+                let _ = DestroyWindow(h);
             }
             LRESULT(0)
         }
@@ -290,7 +277,7 @@ pub fn show(lines: &[String], kind: Kind, area: Rect, secs: u32) {
         let x = area.x + (area.w - w) / 2;
         let y = area.y + (12.0 * s).round() as i32;
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
-        set_opacity(hwnd, 0.0);
+        fade::set_opacity(hwnd, 0.0);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         // Painted before it is composed (no empty frame), then faded in.
         let _ = UpdateWindow(hwnd);

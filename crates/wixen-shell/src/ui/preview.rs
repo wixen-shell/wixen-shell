@@ -3,16 +3,16 @@
 //! moved window so it does not tint it.
 
 use std::cell::Cell;
-use std::time::Instant;
 
 use windows::core::w;
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::geom::Rect;
 
 use crate::sys::win::Win;
+use crate::ui::fade::{self, Fade};
 
 /// Opacity of the whole preview (0-255).
 const ALPHA: u8 = 70;
@@ -29,37 +29,15 @@ const TIMER_FADE: usize = 1;
 thread_local! {
     /// Colour (0xRRGGBB) the preview paints with.
     static COLOR: Cell<u32> = const { Cell::new(0x89B4FA) };
-    /// Running fade: (from, to, start, duration ms) in window opacity (0-255), and the current one.
-    static FADE: Cell<(f32, f32, Option<Instant>, f32)> = const { Cell::new((0.0, 0.0, None, 0.0)) };
-    static CURRENT: Cell<f32> = const { Cell::new(0.0) };
+    /// Running fade, in window opacity (0-255).
+    static FADE: Cell<Fade> = Cell::new(Fade::default());
 }
 
 /// Fade the preview window `h` from its current opacity (or `from`) to `to`.
-unsafe fn fade(h: HWND, from: Option<f32>, to: f32, ms: f32) {
-    let from = from.unwrap_or_else(|| CURRENT.with(|c| c.get()));
-    CURRENT.with(|c| c.set(from));
-    let _ = SetLayeredWindowAttributes(h, COLORREF(0), from.round() as u8, LWA_ALPHA);
-    FADE.with(|f| f.set((from, to, Some(Instant::now()), ms)));
-    SetTimer(Some(h), TIMER_FADE, 15, None);
-}
-
-/// One fade step; at the end of a fade out the window is hidden.
-unsafe fn fade_step(h: HWND) {
-    let (from, to, start, ms) = FADE.with(|f| f.get());
-    let t = start
-        .map(|s| (s.elapsed().as_secs_f32() * 1000.0 / ms.max(1.0)).min(1.0))
-        .unwrap_or(1.0);
-    // Ease out.
-    let e = 1.0 - (1.0 - t) * (1.0 - t);
-    let a = from + (to - from) * e;
-    CURRENT.with(|c| c.set(a));
-    let _ = SetLayeredWindowAttributes(h, COLORREF(0), a.round() as u8, LWA_ALPHA);
-    if t >= 1.0 {
-        let _ = KillTimer(Some(h), TIMER_FADE);
-        if to <= 0.0 {
-            let _ = ShowWindow(h, SW_HIDE);
-        }
-    }
+fn fade(h: HWND, from: Option<f32>, to: f32, ms: f32) {
+    let mut f = FADE.with(|f| f.get());
+    f.start(h, TIMER_FADE, from.unwrap_or(f.value()), to, ms);
+    FADE.with(|c| c.set(f));
 }
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -68,7 +46,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => LRESULT(1),
         WM_TIMER if wp.0 == TIMER_FADE => {
-            fade_step(h);
+            // At the end of a fade out the window is hidden.
+            let f = FADE.with(|f| f.get());
+            if f.step(h, TIMER_FADE).1 && f.to <= 0.0 {
+                let _ = ShowWindow(h, SW_HIDE);
+            }
             LRESULT(0)
         }
         WM_PAINT => {
@@ -161,10 +143,8 @@ impl DropPreview {
                 }) else {
                     return;
                 };
-                unsafe {
-                    let _ = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA);
-                }
-                CURRENT.with(|c| c.set(0.0));
+                fade::set_opacity(h, 0.0);
+                FADE.with(|f| f.set(Fade::default()));
                 self.hwnd = Some(h);
                 h
             }
@@ -210,9 +190,7 @@ impl DropPreview {
     pub fn hide(&mut self) {
         if self.shown.take().is_some() {
             if let Some(h) = self.hwnd {
-                unsafe {
-                    fade(h, None, 0.0, FADE_OUT_MS);
-                }
+                fade(h, None, 0.0, FADE_OUT_MS);
             }
         }
     }

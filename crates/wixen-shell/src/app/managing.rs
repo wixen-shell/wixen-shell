@@ -278,7 +278,7 @@ impl App {
             self.manage(w, AddPlace::Ws(ws));
             // Already open: its activations are the user's, not its own on opening.
             self.silent_new.remove(&w);
-            self.wm.drop_ws_if_empty(ws);
+            self.wm.gc_ws(ws);
             info!("reloaded rules applied to {:?} '{}'", w, w.title());
         }
         // Taking a window out moved the focus: give it back if that window is still shown.

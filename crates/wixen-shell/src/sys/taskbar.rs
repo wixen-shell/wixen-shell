@@ -7,19 +7,17 @@ use std::ffi::c_void;
 use std::sync::Mutex;
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::Registry::{
-    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD,
-};
+use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, SendMessageTimeoutW, ShowWindow, ShowWindowAsync, HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_HIDE,
-    SW_SHOW, SW_SHOWNA, WM_SETTINGCHANGE,
+    FindWindowExW, ShowWindow, ShowWindowAsync, SW_HIDE, SW_SHOW, SW_SHOWNA,
 };
 
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::{ITaskbarList, SHAppBarMessage, TaskbarList, ABM_GETSTATE, ABM_SETSTATE, APPBARDATA};
 
 use crate::sys::win::Win;
+use crate::sys::win32::{broadcast_tray, get_dword, set_dword};
 
 thread_local! {
     static TASKBAR: RefCell<Option<ITaskbarList>> = const { RefCell::new(None) };
@@ -129,9 +127,9 @@ pub fn recover() {
     };
     let (mm, autohide) = parse_saved(&text);
     if let Some((enabled, mode)) = mm {
-        write_dword(MM_ENABLED, enabled);
-        write_dword(MM_MODE, mode);
-        notify_taskbar();
+        set_dword(ADVANCED, MM_ENABLED, enabled);
+        set_dword(ADVANCED, MM_MODE, mode);
+        broadcast_tray();
     }
     if let Some(st) = autohide {
         set_appbar_state(st);
@@ -144,61 +142,6 @@ pub fn recover() {
     }
     let _ = std::fs::remove_file(saved_file());
     tracing::info!("taskbar: settings put back after an unclean exit");
-}
-
-fn read_dword(name: PCWSTR) -> Option<u32> {
-    let mut v = 0u32;
-    let mut size = 4u32;
-    unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            ADVANCED,
-            name,
-            RRF_RT_REG_DWORD,
-            None,
-            Some(&mut v as *mut _ as *mut c_void),
-            Some(&mut size),
-        )
-        .ok()
-        .ok()
-        .map(|_| v)
-    }
-}
-
-fn write_dword(name: PCWSTR, v: Option<u32>) {
-    unsafe {
-        match v {
-            Some(v) => {
-                let _ = RegSetKeyValueW(
-                    HKEY_CURRENT_USER,
-                    ADVANCED,
-                    name,
-                    REG_DWORD.0,
-                    Some(&v as *const _ as *const c_void),
-                    4,
-                );
-            }
-            None => {
-                let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, ADVANCED, name);
-            }
-        }
-    }
-}
-
-/// Tell Explorer to re-read its taskbar settings (what the Settings app does).
-fn notify_taskbar() {
-    let s: Vec<u16> = "TraySettings\0".encode_utf16().collect();
-    unsafe {
-        let _ = SendMessageTimeoutW(
-            HWND_BROADCAST,
-            WM_SETTINGCHANGE,
-            WPARAM(0),
-            LPARAM(s.as_ptr() as isize),
-            SMTO_ABORTIFHUNG,
-            1000,
-            None,
-        );
-    }
 }
 
 // ── Hiding Windows' taskbar (`wixen:hide_taskbar`) ─────────────────────────────────────────
@@ -361,7 +304,7 @@ pub fn restore_taskbars() {
 
 /// Current (MMTaskbarEnabled, MMTaskbarMode).
 pub fn where_window_open_status() -> (Option<u32>, Option<u32>) {
-    (read_dword(MM_ENABLED), read_dword(MM_MODE))
+    (get_dword(ADVANCED, MM_ENABLED), get_dword(ADVANCED, MM_MODE))
 }
 
 /// Set the multi-monitor taskbar values (None = leave as is), remembering the user's ones.
@@ -382,11 +325,11 @@ fn apply_mm(enabled: u32, mode: Option<u32>) -> bool {
         // Saved before changing anything.
         save_originals();
     }
-    write_dword(MM_ENABLED, Some(enabled));
+    set_dword(ADVANCED, MM_ENABLED, Some(enabled));
     if mode.is_some() {
-        write_dword(MM_MODE, mode);
+        set_dword(ADVANCED, MM_MODE, mode);
     }
-    notify_taskbar();
+    broadcast_tray();
     true
 }
 
@@ -434,9 +377,9 @@ pub fn restore_where_window_open() {
         Err(p) => p.into_inner().take(),
     };
     if let Some((enabled, mode)) = orig {
-        write_dword(MM_ENABLED, enabled);
-        write_dword(MM_MODE, mode);
-        notify_taskbar();
+        set_dword(ADVANCED, MM_ENABLED, enabled);
+        set_dword(ADVANCED, MM_MODE, mode);
+        broadcast_tray();
         save_originals();
     }
 }

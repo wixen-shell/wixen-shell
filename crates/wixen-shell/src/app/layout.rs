@@ -68,6 +68,11 @@ impl App {
         self.slides.append(&mut fx.slides);
         self.wrap = fx.wrap.or(self.wrap);
         if fx.relayout {
+            // Bars first: one hidden for a fullscreen window must be gone before the animation
+            // takes its picture (a bar hidden under the overlay shows as a grey placeholder).
+            self.update_bars();
+            // Before the animation too: its live pictures show the corners as they will be.
+            self.update_fullscreen_corners();
             self.apply(true);
         }
         // On an empty workspace nothing is focused: don't leave the keyboard focus on a

@@ -5,6 +5,7 @@ pub mod alert;
 pub mod bar;
 pub mod dim;
 pub mod dock;
+pub mod fade;
 pub mod gfx;
 pub mod label;
 pub mod launcher;

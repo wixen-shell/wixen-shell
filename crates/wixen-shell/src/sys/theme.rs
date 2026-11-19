@@ -4,13 +4,15 @@
 
 use std::ffi::c_void;
 
-use windows::core::PCWSTR;
-use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD};
+use windows::core::{w, PCWSTR};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY};
 use wixen_core::config::{BarConfig, Config};
 
-const PERSONALIZE: PCWSTR = windows::core::w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
-const ACCENT: PCWSTR = windows::core::w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent");
-const DWM: PCWSTR = windows::core::w!("Software\\Microsoft\\Windows\\DWM");
+use crate::sys::win32::get_dword;
+
+const PERSONALIZE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+const ACCENT: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent");
+const DWM: PCWSTR = w!("Software\\Microsoft\\Windows\\DWM");
 
 /// What Windows says, as read from the registry (also used to notice changes).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -23,34 +25,14 @@ pub struct Source {
     palette: [u32; 7],
 }
 
-fn dword(key: PCWSTR, value: &str) -> Option<u32> {
-    let name = crate::sys::win32::wide(value);
-    let mut data = 0u32;
-    let mut size = 4u32;
-    unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            key,
-            PCWSTR(name.as_ptr()),
-            RRF_RT_REG_DWORD,
-            None,
-            Some(&mut data as *mut _ as *mut c_void),
-            Some(&mut size),
-        )
-    }
-    .is_ok()
-    .then_some(data)
-}
-
 fn palette() -> Option<[u32; 7]> {
-    let name: Vec<u16> = "AccentPalette\0".encode_utf16().collect();
     let mut data = [0u8; 32];
     let mut size = 32u32;
     let ok = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             ACCENT,
-            PCWSTR(name.as_ptr()),
+            w!("AccentPalette"),
             RRF_RT_REG_BINARY,
             None,
             Some(data.as_mut_ptr() as *mut c_void),
@@ -90,11 +72,11 @@ fn shades(base: u32) -> [u32; 7] {
 }
 
 pub fn read() -> Source {
-    let light = dword(PERSONALIZE, "SystemUsesLightTheme").is_some_and(|v| v != 0);
-    let accent_taskbar = dword(PERSONALIZE, "ColorPrevalence").is_some_and(|v| v != 0);
+    let light = get_dword(PERSONALIZE, w!("SystemUsesLightTheme")).is_some_and(|v| v != 0);
+    let accent_taskbar = get_dword(PERSONALIZE, w!("ColorPrevalence")).is_some_and(|v| v != 0);
     let palette = palette().unwrap_or_else(|| {
         // DWM's AccentColor is 0xAABBGGRR.
-        let abgr = dword(DWM, "AccentColor").unwrap_or(0xFFD77800);
+        let abgr = get_dword(DWM, w!("AccentColor")).unwrap_or(0xFFD77800);
         shades(((abgr & 0xFF) << 16) | (abgr & 0xFF00) | ((abgr >> 16) & 0xFF))
     });
     Source {

@@ -1020,10 +1020,7 @@ impl Parser<'_> {
             "launcher",
             "dock",
         ];
-        const HYPRLAND_SECTIONS: [&str; 21] = [
-            "general",
-            "decoration",
-            "animations",
+        const HYPRLAND_SECTIONS: [&str; 16] = [
             "input",
             "gestures",
             "group",
@@ -1034,13 +1031,11 @@ impl Parser<'_> {
             "render",
             "cursor",
             "debug",
-            "dwindle",
             "master",
             "ecosystem",
             "experimental",
             "device",
             "plugin",
-            "wixen",
             "quirks",
         ];
         let section = key.split_once(':').map(|(section, _)| section);

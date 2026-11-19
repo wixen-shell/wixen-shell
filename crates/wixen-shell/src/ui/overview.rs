@@ -19,9 +19,7 @@ use std::time::Instant;
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_IGNORE, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U};
-use windows::Win32::Graphics::Direct2D::{
-    ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, D2D1_BITMAP_PROPERTIES, D2D1_ROUNDED_RECT,
-};
+use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap, ID2D1RenderTarget, D2D1_BITMAP_PROPERTIES, D2D1_ROUNDED_RECT};
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
 };
@@ -41,7 +39,7 @@ use wixen_core::geom::Rect;
 use crate::i18n::tr;
 use crate::sys::win::{to_rect, Win};
 use crate::sys::win32;
-use crate::ui::gfx::{self, Canvas};
+use crate::ui::gfx::{self, Canvas, Surface};
 
 // ── What the app gives and gets ──────────────────────────────────────────────────────────────
 
@@ -216,10 +214,6 @@ fn window_source(w: Win, dest: Rect) -> Option<Rect> {
 }
 
 struct Gfx {
-    scale: f32,
-    font: String,
-    d2d: ID2D1Factory,
-    dw: IDWriteFactory,
     label: IDWriteTextFormat,
     sub: IDWriteTextFormat,
     glyph: IDWriteTextFormat,
@@ -261,8 +255,7 @@ struct State {
     drag: Option<Drag>,
     /// Who gets the focus when it hides (set by the app).
     focus_after: Option<Win>,
-    gfx: Option<Gfx>,
-    target: Option<ID2D1HwndRenderTarget>,
+    gfx: Option<Surface<Gfx>>,
     size: (i32, i32),
     animating: bool,
     /// Last cursor position seen (None until the first move since it opened).
@@ -419,9 +412,6 @@ pub fn open(model: Model, style: Style) {
     let shown = with(|st| {
         let full = model.area;
         let restyle = st.style.bar != style.bar || st.style.blur != style.blur || st.size == (0, 0);
-        if st.style.bar.font != style.bar.font || st.model.dpi != model.dpi {
-            st.gfx = None;
-        }
         st.style = style;
         st.model = model;
         st.phase = Phase::Open;
@@ -514,8 +504,8 @@ pub fn prewarm(model: Model, style: Style) {
             );
         }
         refresh_desk(st);
-        if let Some(t) = ensure_target(st) {
-            desk_bitmap(st, &t.into());
+        if let Some(rt) = ensure_target(st) {
+            desk_bitmap(st, &rt);
         }
     });
     tracing::debug!("overview: ready in {:.1} ms", t0.elapsed().as_secs_f32() * 1000.0);
@@ -552,7 +542,6 @@ fn init(model: &Model, style: &Style) {
                 drag: None,
                 focus_after: None,
                 gfx: None,
-                target: None,
                 size: (0, 0),
                 animating: false,
                 last_mouse: None,
@@ -1569,44 +1558,26 @@ fn style_window(h: HWND, blur: bool) {
 
 // ── Drawing ──────────────────────────────────────────────────────────────────────────────────
 
-fn make_gfx(font: &str, scale: f32) -> Option<Gfx> {
-    let (d2d, dw) = gfx::factories()?;
+fn make_gfx(dw: &IDWriteFactory, font: &str, scale: f32) -> Option<Gfx> {
     let format =
-        |family: &str, weight: DWRITE_FONT_WEIGHT, size: f32| gfx::text_format(&dw, family, weight, size * scale, true);
+        |family: &str, weight: DWRITE_FONT_WEIGHT, size: f32| gfx::text_format(dw, family, weight, size * scale, true);
     Some(Gfx {
-        scale,
-        font: font.to_string(),
         label: format(font, DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.5)?,
         sub: format(font, DWRITE_FONT_WEIGHT_NORMAL, 12.5)?,
         glyph: format(gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, 30.0)?,
-        d2d,
-        dw,
     })
 }
 
-fn ensure_target(st: &mut State) -> Option<ID2D1HwndRenderTarget> {
+fn ensure_target(st: &mut State) -> Option<ID2D1RenderTarget> {
     let scale = scale(st);
-    if st
-        .gfx
-        .as_ref()
-        .is_none_or(|g| g.scale != scale || g.font != st.style.bar.font)
-    {
-        st.gfx = make_gfx(&st.style.bar.font, scale);
-        st.target = None;
+    let surface = Surface::ensure(&mut st.gfx, scale, &st.style.bar.font, make_gfx);
+    let (rt, fresh) = surface?.target(st.hwnd, st.size)?;
+    // The desktop bitmap belonged to the old target: captured again.
+    if fresh && st.desk.as_ref().is_some_and(|d| d.pixels.is_none()) {
+        st.desk = None;
+        st.desk_stale = true;
     }
-    let g = st.gfx.as_ref()?;
-    match &st.target {
-        None => {
-            st.target = gfx::hwnd_target(&g.d2d, st.hwnd, st.size, true);
-            // The desktop bitmap belonged to the old target: captured again.
-            if st.desk.as_ref().is_some_and(|d| d.pixels.is_none()) {
-                st.desk = None;
-                st.desk_stale = true;
-            }
-        }
-        Some(target) => gfx::fit_target(target, st.size),
-    }
-    st.target.clone()
+    Some(rt)
 }
 
 fn rf(r: Rect, full: Rect) -> D2D_RECT_F {
@@ -1623,17 +1594,15 @@ fn grow(r: D2D_RECT_F, by: f32) -> D2D_RECT_F {
 }
 
 fn paint(st: &mut State, t: Instant) {
-    let Some(target) = ensure_target(st) else { return };
-    let rt: ID2D1RenderTarget = target.clone().into();
+    let Some(rt) = ensure_target(st) else { return };
     let desk = desk_bitmap(st, &rt);
-    let Some(g) = st.gfx.take() else { return };
-    let ok = unsafe { draw(st, &rt, &g, t, desk.as_ref()) };
-    st.gfx = Some(g);
-    if !ok {
+    let Some(mut g) = st.gfx.take() else { return };
+    if !unsafe { draw(st, &rt, &g, t, desk.as_ref()) } {
         // Device lost (sleep, driver update): recreated at the next frame.
-        st.target = None;
+        g.lost();
         st.animating = true;
     }
+    st.gfx = Some(g);
 }
 
 /// What every card is drawn with.
@@ -1653,7 +1622,7 @@ struct Frame<'a> {
 }
 
 /// Returns false when the device was lost.
-unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Gfx, t: Instant, desk: Option<&ID2D1Bitmap>) -> bool {
+unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>, t: Instant, desk: Option<&ID2D1Bitmap>) -> bool {
     let frame = Frame {
         canvas: Canvas::new(rt.clone(), &g.dw),
         rt,

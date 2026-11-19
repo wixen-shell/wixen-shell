@@ -11,7 +11,7 @@ use std::time::Instant;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
-use windows::Win32::Graphics::Direct2D::{ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget};
+use windows::Win32::Graphics::Direct2D::ID2D1RenderTarget;
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
 };
@@ -24,7 +24,7 @@ use wixen_core::geom::Rect;
 use crate::i18n::tr;
 use crate::sys::net::Link;
 use crate::sys::win32;
-use crate::ui::gfx::{self, glyph, Canvas};
+use crate::ui::gfx::{self, glyph, Canvas, Surface};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -89,9 +89,6 @@ const WM_PANEL_HIDE: u32 = WM_APP + 80;
 const TIMER_REFRESH: usize = 1;
 
 struct Gfx {
-    scale: f32,
-    d2d: ID2D1Factory,
-    dw: IDWriteFactory,
     header: IDWriteTextFormat,
     text: IDWriteTextFormat,
     small: IDWriteTextFormat,
@@ -108,8 +105,7 @@ struct State {
     dragging: bool,
     /// Slider track (x0, x1), for dragging.
     track: (f32, f32),
-    target: Option<ID2D1HwndRenderTarget>,
-    gfx: Option<Gfx>,
+    gfx: Option<Surface<Gfx>>,
     scale: f32,
     size: (i32, i32),
     opened: Instant,
@@ -260,7 +256,6 @@ pub fn toggle(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig
                 hover: None,
                 dragging: false,
                 track: (0.0, 0.0),
-                target: None,
                 gfx: None,
                 scale: 1.0,
                 size: (0, 0),
@@ -277,14 +272,8 @@ pub fn toggle(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig
         if st.bar != *bar {
             st.bar = bar.clone();
             crate::ui::launcher::style_window(st.hwnd, bar, true);
-            // Its text formats use the bar's font.
-            st.gfx = None;
         }
         let scale = dpi as f32 / 96.0;
-        if st.scale != scale {
-            st.gfx = None;
-            st.target = None;
-        }
         st.scale = scale;
         st.kind = Some(kind);
         st.rows = rows;
@@ -499,18 +488,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 
 // ── Drawing ──────────────────────────────────────────────────────────────────────────────────
 
-fn make_gfx(font: &str, scale: f32) -> Option<Gfx> {
-    let (d2d, dw) = gfx::factories()?;
+fn make_gfx(dw: &IDWriteFactory, font: &str, scale: f32) -> Option<Gfx> {
     let format =
-        |family: &str, weight: DWRITE_FONT_WEIGHT, size: f32| gfx::text_format(&dw, family, weight, size * scale, true);
+        |family: &str, weight: DWRITE_FONT_WEIGHT, size: f32| gfx::text_format(dw, family, weight, size * scale, true);
     Some(Gfx {
-        scale,
         header: format(font, DWRITE_FONT_WEIGHT_SEMI_BOLD, 14.0)?,
         text: format(font, DWRITE_FONT_WEIGHT_NORMAL, 13.5)?,
         small: format(font, DWRITE_FONT_WEIGHT_NORMAL, 12.0)?,
         glyph: format(gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, 16.0)?,
-        d2d,
-        dw,
     })
 }
 
@@ -559,22 +544,15 @@ fn paint() {
         if st.kind.is_none() {
             return;
         }
-        if st.gfx.as_ref().is_none_or(|g| g.scale != st.scale) {
-            st.gfx = make_gfx(&st.bar.font, st.scale);
-            st.target = None;
-        }
-        let Some(g) = st.gfx.take() else { return };
-        match &st.target {
-            None => st.target = gfx::hwnd_target(&g.d2d, st.hwnd, st.size, true),
-            Some(target) => gfx::fit_target(target, st.size),
-        }
-        if let Some(t) = st.target.clone() {
-            let ok = unsafe { draw(st, &t.into(), &g) };
-            if !ok {
-                // Device lost (sleep, driver update): recreated and drawn again right away.
-                st.target = None;
-                let _ = unsafe { InvalidateRect(Some(st.hwnd), None, false) };
-            }
+        let surface = Surface::ensure(&mut st.gfx, st.scale, &st.bar.font, make_gfx);
+        let Some((rt, _)) = surface.and_then(|g| g.target(st.hwnd, st.size)) else {
+            return;
+        };
+        let Some(mut g) = st.gfx.take() else { return };
+        if !unsafe { draw(st, &rt, &g) } {
+            // Device lost (sleep, driver update): recreated and drawn again right away.
+            g.lost();
+            let _ = unsafe { InvalidateRect(Some(st.hwnd), None, false) };
         }
         st.gfx = Some(g);
     });
@@ -633,7 +611,7 @@ impl VolumeSlider {
     }
 }
 
-unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
+unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool {
     let s = g.scale;
     let c = st.bar.clone();
     let p = Painter {

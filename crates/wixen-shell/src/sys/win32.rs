@@ -1,24 +1,82 @@
 //! Small Win32 helpers shared by the windows Wixen-Shell draws (bar, panels, launcher,
-//! overview, notifications...).
+//! overview, notifications...) and by the settings it changes (registry, broadcasts).
 
 use std::ffi::c_void;
 
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::HWND;
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_CLOAK, DWMWA_SYSTEMBACKDROP_TYPE, DWMWINDOWATTRIBUTE,
 };
 use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Registry::{
+    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD,
+};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, IsWindowVisible, LoadCursorW, RegisterClassExW, SetWindowPos, HWND_TOPMOST, IDC_ARROW,
-    SWP_NOACTIVATE, SWP_SHOWWINDOW, WNDCLASSEXW, WNDPROC, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, IsWindowVisible, LoadCursorW, RegisterClassExW, SendMessageTimeoutW, SetWindowPos, HWND_BROADCAST,
+    HWND_TOPMOST, IDC_ARROW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_SHOWWINDOW, WM_SETTINGCHANGE, WNDCLASSEXW, WNDPROC,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// `s` as a null-terminated UTF-16 string, for the `PCWSTR` parameters of Win32.
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// The DWORD `value` of `HKEY_CURRENT_USER\key`, `None` when absent.
+pub fn get_dword(key: PCWSTR, value: PCWSTR) -> Option<u32> {
+    let mut data = 0u32;
+    let mut size = 4u32;
+    // SAFETY: the pointer and size describe `data`, which outlives the call.
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key,
+            value,
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut data as *mut _ as *mut c_void),
+            Some(&mut size),
+        )
+    }
+    .is_ok()
+    .then_some(data)
+}
+
+/// Set the DWORD `value` of `HKEY_CURRENT_USER\key` to `v`, or delete it (`None`).
+pub fn set_dword(key: PCWSTR, value: PCWSTR, v: Option<u32>) {
+    // SAFETY: the pointer and size describe `d`, which outlives the call.
+    unsafe {
+        let _ = match v {
+            Some(d) => RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key,
+                value,
+                REG_DWORD.0,
+                Some(&d as *const _ as *const c_void),
+                4,
+            ),
+            None => RegDeleteKeyValueW(HKEY_CURRENT_USER, key, value),
+        };
+    }
+}
+
+/// Tell Explorer to re-read its taskbar settings (what the Settings app does).
+pub fn broadcast_tray() {
+    // SAFETY: `w!` gives a static, null-terminated string.
+    unsafe {
+        let _ = SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            WPARAM(0),
+            LPARAM(w!("TraySettings").as_ptr() as isize),
+            SMTO_ABORTIFHUNG,
+            1000,
+            None,
+        );
+    }
 }
 
 /// Register the window class `class` (arrow cursor, this executable). Registering it again is

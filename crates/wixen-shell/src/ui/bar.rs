@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use crate::sys::win32::{self, wide};
-use crate::ui::gfx::{self, color, glyph};
+use crate::ui::gfx::{self, color, glyph, Canvas};
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_FORMAT_FLAGS};
@@ -19,15 +19,14 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D_RECT_F, D2D_SIZE_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, ID2D1SolidColorBrush, D2D1_ARC_SEGMENT,
-    D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_CAP_STYLE_ROUND,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
-    D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
+    D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_CAP_STYLE_ROUND, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
+    D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL,
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_LINE_METRICS, DWRITE_MEASURING_MODE_NATURAL, DWRITE_TEXT_METRICS,
+    DWRITE_LINE_METRICS,
 };
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -98,6 +97,8 @@ struct Bar {
     /// Clickable areas: (x0, x1, what).
     hits: Vec<HitZone>,
     hidden: bool,
+    /// The shell reports a fullscreen app (game, video...) on this monitor.
+    app_fullscreen: bool,
     /// Window icons for this bar's render target (by executable path).
     icons: HashMap<String, Option<ID2D1Bitmap>>,
     /// Width of each workspace pill (it grows / shrinks when the workspace is shown / left).
@@ -639,25 +640,12 @@ fn hash_items(hs: &mut std::collections::hash_map::DefaultHasher, items: &[Item]
 }
 
 /// Draw `s` with its left edge at `x`, centred on the bar's height; returns its width.
-unsafe fn draw_text(rt: &ID2D1RenderTarget, sh: &Shared, s: &str, bold: bool, col: u32, x: f32, h: f32) -> f32 {
-    let t: Vec<u16> = s.encode_utf16().collect();
+fn draw_text(p: &Canvas, sh: &Shared, s: &str, bold: bool, col: u32, x: f32, h: f32) -> f32 {
     let wdt = text_width(sh, s, bold);
-    if let Ok(br) = rt.CreateSolidColorBrush(&color(col, 1.0), None) {
-        let top = (h / 2.0 - if bold { sh.bold_off } else { sh.normal_off }).round();
-        let r = D2D_RECT_F {
-            left: x,
-            top,
-            right: x + wdt + 1.0,
-            bottom: top + h,
-        };
-        rt.DrawText(
-            &t,
-            if bold { &sh.bold } else { &sh.normal },
-            &r,
-            &br,
-            D2D1_DRAW_TEXT_OPTIONS_CLIP,
-            DWRITE_MEASURING_MODE_NATURAL,
-        );
+    let top = (h / 2.0 - if bold { sh.bold_off } else { sh.normal_off }).round();
+    // Clipped one pixel past its width.
+    if let Some((layout, _)) = p.layout(s, if bold { &sh.bold } else { &sh.normal }, wdt + 1.0) {
+        p.draw_text(&layout, (x, top), col, 1.0);
     }
     wdt
 }
@@ -674,7 +662,7 @@ unsafe fn draw_items(
     alpha: f32,
 ) -> Vec<HitZone> {
     let mut painter = Painter {
-        rt,
+        canvas: Canvas::new(rt.clone(), &sh.dw),
         sh,
         icons,
         height: h,
@@ -697,7 +685,7 @@ unsafe fn draw_items(
                 x
             }
             Item::Glyph { front, back, color } => painter.glyph(x, *front, *back, *color),
-            Item::Text(s, bold, col) => x + draw_text(rt, sh, s, *bold, *col, x, h),
+            Item::Text(s, bold, col) => x + draw_text(&painter.canvas, sh, s, *bold, *col, x, h),
             Item::Num { text, widest, color } => painter.number(x, text, widest, *color),
             Item::Pills(pills) => painter.pills(x, pills, &mut hits),
             Item::Meter(frac) => painter.meter(x, *frac),
@@ -738,13 +726,13 @@ fn pill_color(c: &BarConfig, width: f32, occupied: bool, urgent: bool) -> D2D1_C
     }
 }
 
-/// What `draw_items` draws with: the render target, the shared resources, the bitmap cache, the
-/// bar's height and the opacity of the pictures.
+/// What `draw_items` draws with: the canvas, the shared resources, the bitmap cache, the bar's
+/// height and the opacity of the pictures (only they fade: the canvas stays at full opacity).
 ///
 /// Each `Item` kind has its method: it draws the item with its left edge at `x`, pushes its
 /// clickable areas to `hits`, and returns the x where the next item starts.
 struct Painter<'a> {
-    rt: &'a ID2D1RenderTarget,
+    canvas: Canvas<'a>,
     sh: &'a Shared,
     icons: &'a mut HashMap<String, Option<ID2D1Bitmap>>,
     height: f32,
@@ -752,11 +740,6 @@ struct Painter<'a> {
 }
 
 impl Painter<'_> {
-    /// A solid brush of `rgb` at `opacity`.
-    unsafe fn brush(&self, rgb: u32, opacity: f32) -> Option<ID2D1SolidColorBrush> {
-        self.rt.CreateSolidColorBrush(&color(rgb, opacity), None).ok()
-    }
-
     /// A minimized window: its application icon (a grey square without one) and its badge.
     unsafe fn window_icon(
         &mut self,
@@ -773,43 +756,25 @@ impl Painter<'_> {
         let bitmap = if path.is_empty() {
             None
         } else {
-            win_icon(self.rt, self.icons, path)
+            win_icon(&self.canvas.rt, self.icons, path)
         };
         match bitmap {
             Some(b) => {
                 let opacity = 0.9 * self.alpha;
-                self.rt
+                self.canvas
+                    .rt
                     .DrawBitmap(&b, Some(&r), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None)
             }
-            None => {
-                if let Some(br) = self.brush(c.dim, 0.8 * self.alpha) {
-                    self.rt.FillRoundedRectangle(
-                        &D2D1_ROUNDED_RECT {
-                            rect: r,
-                            radiusX: 4.0,
-                            radiusY: 4.0,
-                        },
-                        &br,
-                    );
-                }
-            }
+            None => self.canvas.fill(r, 4.0, c.dim, 0.8 * self.alpha),
         }
         if let Some(overlay) = badge {
             self.badge(id, overlay, &r);
         }
         // Asking for attention: underlined in the warning colour.
         if urgent {
-            if let Some(br) = self.brush(c.warning, self.alpha) {
-                let y = r.bottom + 2.0;
-                self.rt.FillRoundedRectangle(
-                    &D2D1_ROUNDED_RECT {
-                        rect: gfx::rect(r.left + 2.0, y, r.right - 2.0, y + 2.5),
-                        radiusX: 1.25,
-                        radiusY: 1.25,
-                    },
-                    &br,
-                );
-            }
+            let y = r.bottom + 2.0;
+            let line = gfx::rect(r.left + 2.0, y, r.right - 2.0, y + 2.5);
+            self.canvas.fill(line, 1.25, c.warning, self.alpha);
         }
         hits.push(HitZone {
             left: x - WIN_ICON_GAP / 2.0,
@@ -824,24 +789,24 @@ impl Painter<'_> {
     unsafe fn badge(&mut self, id: u64, overlay: &crate::sys::systray::Overlay, icon: &D2D_RECT_F) {
         let size = crate::sys::systray::BADGE;
         let prefix = format!("badge:{id}:");
-        let Some(b) = cached_bitmap(self.rt, self.icons, &prefix, overlay.stamp, size, &overlay.pixels) else {
+        let Some(b) = cached_bitmap(
+            &self.canvas.rt,
+            self.icons,
+            &prefix,
+            overlay.stamp,
+            size,
+            &overlay.pixels,
+        ) else {
             return;
         };
         let s = size as f32;
         let (bx, by) = (icon.right - s + 4.0, icon.bottom - s + 4.0);
-        if let Some(br) = self.brush(self.sh.cfg.background, 1.0) {
-            let ring = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
-                point: windows_numerics::Vector2 {
-                    X: bx + s / 2.0,
-                    Y: by + s / 2.0,
-                },
-                radiusX: s / 2.0 + 1.5,
-                radiusY: s / 2.0 + 1.5,
-            };
-            self.rt.FillEllipse(&ring, &br);
-        }
+        let center = (bx + s / 2.0, by + s / 2.0);
+        self.canvas
+            .fill_circle(center, s / 2.0 + 1.5, self.sh.cfg.background, 1.0);
         let r = gfx::rect(bx, by, bx + s, by + s);
-        self.rt
+        self.canvas
+            .rt
             .DrawBitmap(&b, Some(&r), self.alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
     }
 
@@ -852,11 +817,11 @@ impl Painter<'_> {
         if shown >= 0.5 {
             use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED;
             let clip = gfx::rect(x, 0.0, x + shown, self.height);
-            self.rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+            self.canvas.rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
             // Anchored on the right (the chevron): the icons slide out from under it.
             let left = x + shown - full;
             let sub = draw_items(
-                self.rt,
+                &self.canvas.rt,
                 self.sh,
                 inner,
                 left,
@@ -864,7 +829,7 @@ impl Painter<'_> {
                 self.icons,
                 self.alpha * frac,
             );
-            self.rt.PopAxisAlignedClip();
+            self.canvas.rt.PopAxisAlignedClip();
             // Clickable once unfolded.
             if frac >= 0.999 {
                 hits.extend(sub);
@@ -876,12 +841,13 @@ impl Painter<'_> {
     /// A notification-area icon (key, picture stamp, premultiplied BGRA pixels).
     unsafe fn tray_icon(&mut self, x: f32, key: &str, stamp: u64, px: &[u8], hits: &mut Vec<HitZone>) -> f32 {
         let size = crate::sys::systray::ICON;
-        let bmp = cached_bitmap(self.rt, self.icons, &format!("tray:{key}:"), stamp, size, px);
+        let bmp = cached_bitmap(&self.canvas.rt, self.icons, &format!("tray:{key}:"), stamp, size, px);
         let s = size as f32;
         let top = ((self.height - s) / 2.0).round();
         let r = gfx::rect(x.round(), top, x.round() + s, top + s);
         if let Some(b) = bmp {
-            self.rt
+            self.canvas
+                .rt
                 .DrawBitmap(&b, Some(&r), self.alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
         }
         hits.push(HitZone {
@@ -904,18 +870,12 @@ impl Painter<'_> {
 
     /// Draw one glyph `ch` at `x`, centred on the bar's height; returns its width.
     unsafe fn glyph_char(&self, x: f32, ch: char, rgb: u32, opacity: f32) -> f32 {
-        let (Some(layout), Some(br)) = (glyph_layout(self.sh, ch), self.brush(rgb, opacity)) else {
+        let Some(layout) = glyph_layout(self.sh, ch) else {
             return 0.0;
         };
-        let mut m = DWRITE_TEXT_METRICS::default();
-        let _ = layout.GetMetrics(&mut m);
+        let m = gfx::metrics(&layout);
         let top = ((self.height - m.height) / 2.0).round();
-        self.rt.DrawTextLayout(
-            windows_numerics::Vector2 { X: x, Y: top },
-            &layout,
-            &br,
-            D2D1_DRAW_TEXT_OPTIONS_CLIP,
-        );
+        self.canvas.draw_text(&layout, (x, top), rgb, opacity);
         m.widthIncludingTrailingWhitespace
     }
 
@@ -925,7 +885,7 @@ impl Painter<'_> {
         let full = width.max(text_width(self.sh, widest, false));
         // Right-aligned, on a whole pixel (no blur as the value changes).
         draw_text(
-            self.rt,
+            &self.canvas,
             self.sh,
             text,
             false,
@@ -944,7 +904,7 @@ impl Painter<'_> {
             let width = *width;
             let mix = pill_color(c, width, *occupied, *urgent);
             if width > 0.3 {
-                if let Ok(br) = self.rt.CreateSolidColorBrush(&mix, None) {
+                if let Ok(br) = self.canvas.rt.CreateSolidColorBrush(&mix, None) {
                     // A pill appearing grows from a point: also shrink its height.
                     let pill_h = DOT * (width / DOT).min(1.0);
                     let y = (self.height - pill_h) / 2.0;
@@ -953,7 +913,7 @@ impl Painter<'_> {
                         radiusX: pill_h / 2.0,
                         radiusY: pill_h / 2.0,
                     };
-                    self.rt.FillRoundedRectangle(&pill, &br);
+                    self.canvas.rt.FillRoundedRectangle(&pill, &br);
                 }
             }
             // Generous hit box around each pill.
@@ -978,15 +938,15 @@ impl Painter<'_> {
             radiusX: r,
             radiusY: r,
         };
-        if let Some(br) = self.brush(c.dim, 0.45) {
-            self.rt.DrawEllipse(&ring, &br, METER_STROKE, None);
+        if let Some(br) = self.canvas.brush(c.dim, 0.45) {
+            self.canvas.rt.DrawEllipse(&ring, &br, METER_STROKE, None);
         }
         let frac = frac.clamp(0.0, 1.0) as f32;
-        let Some(br) = self.brush(if frac > 0.85 { c.warning } else { c.accent }, 1.0) else {
+        let Some(br) = self.canvas.brush(if frac > 0.85 { c.warning } else { c.accent }, 1.0) else {
             return x + METER_W;
         };
         if frac >= 0.999 {
-            self.rt.DrawEllipse(&ring, &br, METER_STROKE, None);
+            self.canvas.rt.DrawEllipse(&ring, &br, METER_STROKE, None);
         } else if frac > 0.0 {
             let end = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * frac;
             let caps = D2D1_STROKE_STYLE_PROPERTIES {
@@ -1016,7 +976,7 @@ impl Painter<'_> {
                 });
                 sink.EndFigure(D2D1_FIGURE_END_OPEN);
                 if sink.Close().is_ok() {
-                    self.rt.DrawGeometry(&path, &br, METER_STROKE, style.as_ref());
+                    self.canvas.rt.DrawGeometry(&path, &br, METER_STROKE, style.as_ref());
                 }
             }
         }
@@ -1179,7 +1139,7 @@ fn tray_label(h: HWND, icon: Option<(String, (i32, i32))>) {
     };
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(h) }.max(96);
     let top = rect.bottom() + (6 * dpi / 96) as i32;
-    crate::ui::label::show(&tip, (span.0 + span.1) / 2, top, rect, &cfg, dpi);
+    crate::ui::label::show(&tip, ((span.0 + span.1) / 2, top), false, rect, &cfg, false, dpi);
 }
 
 /// The mouse is (not) `over` the tray accordion of bar `h`: cancel or start its folding.
@@ -1641,7 +1601,12 @@ unsafe fn on_appbar(h: HWND, wp: WPARAM, lp: LPARAM) {
                         .is_some_and(|x| r.contains(x.rect.x + 1, x.rect.y + 1))
                 })
             };
-            set_hidden(h, full);
+            BARS.with(|b| {
+                if let Some(x) = b.borrow_mut().get_mut(&(h.0 as isize)) {
+                    x.app_fullscreen = full;
+                }
+            });
+            update_hidden(h);
         }
         _ => {}
     }
@@ -1678,18 +1643,21 @@ unsafe fn register_appbar(h: HWND) {
     SHAppBarMessage(ABM_NEW, &mut abd);
 }
 
-fn set_hidden(h: HWND, hidden: bool) {
+/// Hide bar `h` while a window is fullscreen on its monitor: one of ours (its state) or an app
+/// the shell reports (game, video). Either alone must not show it back.
+fn update_hidden(h: HWND) {
     let changed = BARS.with(|b| {
-        b.borrow_mut().get_mut(&(h.0 as isize)).is_some_and(|x| {
+        b.borrow_mut().get_mut(&(h.0 as isize)).and_then(|x| {
+            let hidden = x.state.fullscreen || x.app_fullscreen;
             let c = x.hidden != hidden;
             x.hidden = hidden;
-            c
+            c.then_some(hidden)
         })
     });
-    if changed {
-        unsafe {
-            let _ = ShowWindow(h, if hidden { SW_HIDE } else { SW_SHOWNOACTIVATE });
-        }
+    if let Some(hidden) = changed {
+        // Cloaked, not hidden: it keeps its picture (shown again at once, never an empty outline
+        // waiting for a paint), and the animations leave a cloaked window out.
+        win32::dwm_set(h, windows::Win32::Graphics::Dwm::DWMWA_CLOAK, &(hidden as u32));
     }
 }
 
@@ -1910,6 +1878,7 @@ impl Bars {
                             target: None,
                             hits: Vec::new(),
                             hidden: false,
+                            app_fullscreen: false,
                             icons: HashMap::new(),
                             pills: Vec::new(),
                             tray: Tween::fixed(if TRAY_OPEN.load(Ordering::Relaxed) { 1.0 } else { 0.0 }),
@@ -1946,7 +1915,7 @@ impl Bars {
                     c
                 })
             });
-            set_hidden(HWND(*h as *mut _), st.fullscreen);
+            update_hidden(HWND(*h as *mut _));
             if changed {
                 unsafe {
                     let _ = InvalidateRect(Some(HWND(*h as *mut _)), None, false);

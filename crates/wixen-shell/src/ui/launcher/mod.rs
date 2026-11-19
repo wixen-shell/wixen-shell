@@ -14,13 +14,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::i18n::tr;
 use crate::sys::win32;
-use crate::ui::gfx::{self, Canvas};
+use crate::ui::gfx::{self, Canvas, Surface};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Direct2D::{
-    ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-};
+use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap, ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR};
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD,
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_TEXT_RANGE,
@@ -90,10 +88,6 @@ const ICON: f32 = 32.0;
 const STAR_W: f32 = 28.0;
 
 struct Gfx {
-    scale: f32,
-    font: String,
-    d2d: ID2D1Factory,
-    dw: IDWriteFactory,
     input: IDWriteTextFormat,
     title: IDWriteTextFormat,
     sub: IDWriteTextFormat,
@@ -119,9 +113,8 @@ struct State {
     confirm: Option<String>,
     history: History,
     prev_fg: HWND,
-    target: Option<ID2D1HwndRenderTarget>,
     bitmaps: HashMap<String, Option<ID2D1Bitmap>>,
-    gfx: Option<Gfx>,
+    gfx: Option<Surface<Gfx>>,
     opened: Instant,
     caret_on: bool,
     /// Final position (the window slides in from slightly below).
@@ -231,7 +224,6 @@ pub fn open(ctx: OpenCtx) {
                 confirm: None,
                 history,
                 prev_fg: HWND::default(),
-                target: None,
                 bitmaps: HashMap::new(),
                 gfx: None,
                 opened: Instant::now(),
@@ -246,11 +238,6 @@ pub fn open(ctx: OpenCtx) {
     let prev = unsafe { GetForegroundWindow() };
     let restyle = with(|st| {
         let restyle = st.ctx.bar != ctx.bar || st.ctx.cfg.blur != ctx.cfg.blur || !exists;
-        if st.ctx.bar.font != ctx.bar.font || st.ctx.dpi != ctx.dpi {
-            st.gfx = None;
-            st.target = None;
-            st.bitmaps.clear();
-        }
         st.text = ctx.initial.chars().collect();
         st.caret = st.text.len();
         st.all_selected = false;
@@ -861,14 +848,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 
 // ── Drawing ──────────────────────────────────────────────────────────────────────────────────
 
-fn make_gfx(font: &str, scale: f32) -> Option<Gfx> {
-    let (d2d, dw) = gfx::factories()?;
+fn make_gfx(dw: &IDWriteFactory, font: &str, scale: f32) -> Option<Gfx> {
     let format = |family: &str, weight: DWRITE_FONT_WEIGHT, size: f32, ellipsis: bool| {
-        gfx::text_format(&dw, family, weight, size * scale, ellipsis)
+        gfx::text_format(dw, family, weight, size * scale, ellipsis)
     };
     Some(Gfx {
-        scale,
-        font: font.to_string(),
         input: format(font, DWRITE_FONT_WEIGHT_NORMAL, 20.0, false)?,
         title: format(font, DWRITE_FONT_WEIGHT_NORMAL, 15.0, true)?,
         sub: format(font, DWRITE_FONT_WEIGHT_NORMAL, 12.0, true)?,
@@ -876,8 +860,6 @@ fn make_gfx(font: &str, scale: f32) -> Option<Gfx> {
         chip: format(font, DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.5, false)?,
         glyph: format(gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, 16.0, false)?,
         glyph_big: format(gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, 18.0, false)?,
-        d2d,
-        dw,
     })
 }
 
@@ -890,44 +872,28 @@ fn icon_bitmap(st: &mut State, rt: &ID2D1RenderTarget, src: &str, px: u32) -> Op
     bmp
 }
 
-fn ensure_target(st: &mut State) -> Option<ID2D1HwndRenderTarget> {
-    let scale = st.ctx.dpi as f32 / 96.0;
-    if st
-        .gfx
-        .as_ref()
-        .is_none_or(|g| g.scale != scale || g.font != st.ctx.bar.font)
-    {
-        st.gfx = make_gfx(&st.ctx.bar.font, scale);
-        st.target = None;
-    }
-    let g = st.gfx.as_ref()?;
-    match &st.target {
-        None => {
-            st.target = gfx::hwnd_target(&g.d2d, st.hwnd, st.size, true);
-            // Bitmaps belonged to the previous target.
-            st.bitmaps.clear();
-        }
-        Some(target) => gfx::fit_target(target, st.size),
-    }
-    st.target.clone()
-}
-
 fn paint() {
     with(|st| {
         if !st.shown {
             return;
         }
-        let Some(target) = ensure_target(st) else { return };
-        let rt: ID2D1RenderTarget = target.clone().into();
-        let g = st.gfx.take().unwrap();
+        let scale = st.ctx.dpi as f32 / 96.0;
+        let surface = Surface::ensure(&mut st.gfx, scale, &st.ctx.bar.font, make_gfx);
+        let Some((rt, fresh)) = surface.and_then(|g| g.target(st.hwnd, st.size)) else {
+            return;
+        };
+        if fresh {
+            // Bitmaps belonged to the previous target.
+            st.bitmaps.clear();
+        }
+        let Some(mut g) = st.gfx.take() else { return };
         let ok = unsafe { draw(st, &rt, &g) };
-        st.gfx = Some(g);
         if !ok {
             // Device lost (sleep, driver update): recreated and drawn again right away.
-            st.target = None;
-            st.bitmaps.clear();
+            g.lost();
             let _ = unsafe { InvalidateRect(Some(st.hwnd), None, false) };
         }
+        st.gfx = Some(g);
     });
 }
 
@@ -944,7 +910,7 @@ struct Frame<'a> {
 }
 
 /// Returns false when the device was lost (the target is recreated).
-unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
+unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool {
     let colors = st.ctx.bar.clone();
     // Fade in when opened.
     let t = (st.opened.elapsed().as_secs_f32() * 1000.0 / ANIM_MS).min(1.0);

@@ -1,31 +1,27 @@
-//! A small text label next to the mouse (the names of the bar's notification-area icons), drawn
-//! in the bar's colours. Main thread only.
+//! A small text label next to the mouse (the names of the bar's notification-area icons and of
+//! the dock's applications), drawn in the bar's colours. Main thread only.
 
 use std::cell::RefCell;
 
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Direct2D::{ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget};
-use windows::Win32::Graphics::DirectWrite::{IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_WEIGHT_NORMAL};
+use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, DWRITE_FONT_WEIGHT_NORMAL};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
 
 use crate::sys::win32;
-use crate::ui::gfx::{self, Canvas};
+use crate::ui::gfx::{self, Canvas, Surface};
 
 struct State {
     hwnd: HWND,
-    d2d: ID2D1Factory,
-    dw: IDWriteFactory,
-    /// Text format, for (font, dpi).
-    format: Option<(String, u32, IDWriteTextFormat)>,
-    target: Option<ID2D1HwndRenderTarget>,
+    gfx: Option<Surface<IDWriteTextFormat>>,
     size: (i32, i32),
     text: String,
     background: u32,
     color: u32,
+    blur: bool,
 }
 
 thread_local! {
@@ -34,8 +30,9 @@ thread_local! {
 
 const CLASS: windows::core::PCWSTR = w!("WixenLabel");
 
-/// Show `text` centred under screen x `cx`, its top at `top`, kept inside `area`.
-pub fn show(text: &str, cx: i32, top: i32, area: Rect, bar: &BarConfig, dpi: u32) {
+/// Show `text` centred on screen x `at.0`, its top at `at.1` (its bottom with `above`), kept
+/// inside `area`. `blur`: on acrylic, so more see-through.
+pub fn show(text: &str, at: (i32, i32), above: bool, area: Rect, bar: &BarConfig, blur: bool, dpi: u32) {
     let text = text.replace('\r', "");
     let text = text.trim();
     if text.is_empty() {
@@ -44,50 +41,46 @@ pub fn show(text: &str, cx: i32, top: i32, area: Rect, bar: &BarConfig, dpi: u32
     let first = ST.with(|s| s.borrow().is_none());
     if first {
         win32::register_class(CLASS, Some(wndproc));
-        let (Some(h), Some((d2d, dw))) = (win32::create_tool_popup(CLASS, w!("Wixen-Shell label")), gfx::factories())
-        else {
+        let Some(h) = win32::create_tool_popup(CLASS, w!("Wixen-Shell label")) else {
             return;
         };
         ST.with(|s| {
             *s.borrow_mut() = Some(State {
                 hwnd: h,
-                d2d,
-                dw,
-                format: None,
-                target: None,
+                gfx: None,
                 size: (0, 0),
                 text: String::new(),
                 background: 0,
                 color: 0,
+                blur: false,
             })
         });
     }
     let place = ST.with(|s| {
         let mut s = s.borrow_mut();
         let st = s.as_mut()?;
-        if st.format.as_ref().is_none_or(|(f, d, _)| *f != bar.font || *d != dpi) {
-            let size = 12.5 * dpi as f32 / 96.0;
-            let f = gfx::text_format(&st.dw, &bar.font, DWRITE_FONT_WEIGHT_NORMAL, size, false)?;
-            st.format = Some((bar.font.clone(), dpi, f));
-        }
-        let f = &st.format.as_ref()?.2;
-        let m = gfx::metrics(&gfx::layout(&st.dw, text, f, 2000.0)?);
         let ds = dpi as f32 / 96.0;
+        let g = Surface::ensure(&mut st.gfx, ds, &bar.font, |dw, font, scale| {
+            gfx::text_format(dw, font, DWRITE_FONT_WEIGHT_NORMAL, 12.5 * scale, false)
+        })?;
+        let m = gfx::metrics(&gfx::layout(&g.dw, text, g, 2000.0)?);
         let (w, h) = (
             (m.width + 20.0 * ds).ceil() as i32,
             (m.height + 10.0 * ds).ceil() as i32,
         );
-        let x = (cx - w / 2).clamp(area.x, (area.right() - w).max(area.x));
-        let restyle = (st.background, st.color) != (bar.background, bar.text);
+        let x = (at.0 - w / 2).clamp(area.x, (area.right() - w).max(area.x));
+        let top = if above { at.1 - h } else { at.1 };
+        let restyle = (st.background, st.color, st.blur) != (bar.background, bar.text, blur);
         st.text = text.to_string();
         st.size = (w, h);
-        st.background = bar.background;
-        st.color = bar.text;
-        Some((st.hwnd, restyle, x, w, h))
+        (st.background, st.color, st.blur) = (bar.background, bar.text, blur);
+        Some((st.hwnd, restyle, x, top, w, h))
     });
-    let Some((h, restyle, x, w, ht)) = place else { return };
+    let Some((h, restyle, x, top, w, ht)) = place else {
+        return;
+    };
     if restyle {
-        crate::ui::launcher::style_window(h, bar, false);
+        crate::ui::launcher::style_window(h, bar, blur);
     }
     // SAFETY: plain window calls on our own window.
     unsafe {
@@ -101,7 +94,7 @@ pub fn show(text: &str, cx: i32, top: i32, area: Rect, bar: &BarConfig, dpi: u32
 }
 
 pub fn hide() {
-    if let Some(h) = ST.with(|s| s.borrow().as_ref().map(|st| st.hwnd)) {
+    if let Some(h) = window() {
         // SAFETY: plain window call on our own window.
         unsafe {
             let _ = ShowWindow(h, SW_HIDE);
@@ -109,26 +102,33 @@ pub fn hide() {
     }
 }
 
+/// Its window, once made (the dock raises it with itself).
+pub fn window() -> Option<HWND> {
+    ST.with(|s| s.borrow().as_ref().map(|st| st.hwnd))
+}
+
+/// Drop the Direct2D objects before exit (see `overview::release_graphics`).
+pub fn release_graphics() {
+    ST.with(|s| s.borrow_mut().take());
+}
+
 fn paint() {
     ST.with(|s| {
         let mut s = s.borrow_mut();
         let Some(st) = s.as_mut() else { return };
-        if st.target.is_none() {
-            st.target = gfx::hwnd_target(&st.d2d, st.hwnd, st.size, true);
-        }
-        let (Some(target), Some((_, _, f))) = (st.target.clone(), st.format.as_ref()) else {
+        let Some(g) = st.gfx.as_mut() else { return };
+        let Some((rt, _)) = g.target(st.hwnd, st.size) else {
             return;
         };
-        gfx::fit_target(&target, st.size);
-        let rt: ID2D1RenderTarget = target.into();
-        let p = Canvas::new(rt.clone(), &st.dw);
+        let p = Canvas::new(rt.clone(), &g.dw);
         let (w, h) = (st.size.0 as f32, st.size.1 as f32);
         // SAFETY: drawing calls between BeginDraw and EndDraw on a live target.
         let ok = unsafe {
             rt.BeginDraw();
             rt.Clear(Some(&gfx::color(0, 0.0)));
-            p.fill(gfx::rect(0.0, 0.0, w, h), 0.0, st.background, 0.98);
-            if let Some((layout, m)) = p.layout(&st.text, f, w) {
+            let opacity = if st.blur { 0.72 } else { 0.98 };
+            p.fill(gfx::rect(0.0, 0.0, w, h), 0.0, st.background, opacity);
+            if let Some((layout, m)) = p.layout(&st.text, g, w) {
                 let at = (((w - m.width) / 2.0).round(), ((h - m.height) / 2.0).round());
                 p.draw_text(&layout, at, st.color, 1.0);
             }
@@ -136,7 +136,7 @@ fn paint() {
         };
         if !ok {
             // Device lost: recreated at the next paint.
-            st.target = None;
+            g.lost();
         }
     });
 }

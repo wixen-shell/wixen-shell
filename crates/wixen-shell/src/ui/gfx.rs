@@ -199,6 +199,66 @@ pub fn metrics(layout: &IDWriteTextLayout) -> DWRITE_TEXT_METRICS {
     metrics
 }
 
+/// A window's factories, text formats (`F`) and render target: the formats are made again when
+/// the scale or the font changes, the target when the device is lost.
+pub struct Surface<F> {
+    d2d: ID2D1Factory,
+    pub dw: IDWriteFactory,
+    /// Screen scaling the formats were made for.
+    pub scale: f32,
+    font: String,
+    formats: F,
+    target: Option<ID2D1HwndRenderTarget>,
+}
+
+impl<F> std::ops::Deref for Surface<F> {
+    type Target = F;
+    fn deref(&self) -> &F {
+        &self.formats
+    }
+}
+
+impl<F> Surface<F> {
+    /// `surface`, made again (formats from `make(dw, font, scale)`) if its scale or font changed.
+    pub fn ensure<'a>(
+        surface: &'a mut Option<Self>,
+        scale: f32,
+        font: &str,
+        make: impl FnOnce(&IDWriteFactory, &str, f32) -> Option<F>,
+    ) -> Option<&'a mut Self> {
+        if surface.as_ref().is_none_or(|s| s.scale != scale || s.font != font) {
+            *surface = factories().and_then(|(d2d, dw)| {
+                let formats = make(&dw, font, scale)?;
+                Some(Surface {
+                    d2d,
+                    dw,
+                    scale,
+                    font: font.to_string(),
+                    formats,
+                    target: None,
+                })
+            });
+        }
+        surface.as_mut()
+    }
+
+    /// The render target of `hwnd`, `size` pixels, and whether it is new: bitmaps made on the
+    /// previous one must be dropped.
+    pub fn target(&mut self, hwnd: HWND, size: (i32, i32)) -> Option<(ID2D1RenderTarget, bool)> {
+        let fresh = self.target.is_none();
+        match &self.target {
+            None => self.target = hwnd_target(&self.d2d, hwnd, size, true),
+            Some(target) => fit_target(target, size),
+        }
+        Some((self.target.clone()?.into(), fresh))
+    }
+
+    /// The device was lost (sleep, driver update): the next `target` makes a new one.
+    pub fn lost(&mut self) {
+        self.target = None;
+    }
+}
+
 /// Draws on a render target between `BeginDraw` and `EndDraw` (which the caller makes).
 pub struct Canvas<'a> {
     pub rt: ID2D1RenderTarget,

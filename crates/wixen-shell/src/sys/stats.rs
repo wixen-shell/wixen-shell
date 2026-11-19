@@ -58,7 +58,7 @@ impl Stats {
                     continue;
                 }
                 let letter = (b'A' + i as u8) as char;
-                let root: Vec<u16> = format!("{letter}:\\\0").encode_utf16().collect();
+                let root = crate::sys::win32::wide(&format!("{letter}:\\"));
                 if GetDriveTypeW(PCWSTR(root.as_ptr())) != DRIVE_FIXED {
                     continue;
                 }

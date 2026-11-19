@@ -1,15 +1,15 @@
 //! Never leave windows stranded off-screen: parked windows are tracked globally and
 //! restored on exit, Ctrl+C, panic, and (after a hard kill) on the next start.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::c_void;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 use windows::core::BOOL;
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW, SPI_GETACTIVEWINDOWTRACKING, SPI_GETWINARRANGING, SPI_SETACTIVEWINDOWTRACKING,
-    SPI_SETWINARRANGING, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SPI_SETWINARRANGING, SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
 };
 use wixen_core::geom::Rect;
 
@@ -20,10 +20,10 @@ static PARKED: Mutex<Option<HashMap<Win, Rect>>> = Mutex::new(None);
 /// Original "window arranging" (Snap) setting to put back, if we changed it.
 static SNAP_ORIG: Mutex<Option<bool>> = Mutex::new(None);
 
-fn set_snap(on: bool) {
+fn set_spi(set: SYSTEM_PARAMETERS_INFO_ACTION, on: bool) {
     unsafe {
         let _ = SystemParametersInfoW(
-            SPI_SETWINARRANGING,
+            set,
             0,
             Some(on as usize as *mut c_void),
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
@@ -31,21 +31,43 @@ fn set_snap(on: bool) {
     }
 }
 
-/// Turn off Windows Snap for this session (not persisted), remembering the old value.
-pub fn disable_snap() {
+/// Turn off the boolean system parameter `get` / `set` for this session (not persisted) if it is
+/// on, remembering that in `orig`. True when it was turned off.
+fn disable_spi(
+    get: SYSTEM_PARAMETERS_INFO_ACTION,
+    set: SYSTEM_PARAMETERS_INFO_ACTION,
+    orig: &Mutex<Option<bool>>,
+) -> bool {
     let mut cur = BOOL(0);
     let ok = unsafe {
         SystemParametersInfoW(
-            SPI_GETWINARRANGING,
+            get,
             0,
             Some(&mut cur as *mut _ as *mut c_void),
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         )
     }
     .is_ok();
-    if ok && cur.as_bool() && SNAP_ORIG.lock().unwrap().is_none() {
-        *SNAP_ORIG.lock().unwrap() = Some(true);
-        set_snap(false);
+    let mut orig = orig.lock().unwrap_or_else(PoisonError::into_inner);
+    if ok && cur.as_bool() && orig.is_none() {
+        *orig = Some(true);
+        set_spi(set, false);
+        return true;
+    }
+    false
+}
+
+/// Put back the system parameter `set` that [`disable_spi`] turned off.
+fn restore_spi(set: SYSTEM_PARAMETERS_INFO_ACTION, orig: &Mutex<Option<bool>>) {
+    let orig = orig.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(on) = orig {
+        set_spi(set, on);
+    }
+}
+
+/// Turn off Windows Snap for this session (not persisted), remembering the old value.
+pub fn disable_snap() {
+    if disable_spi(SPI_GETWINARRANGING, SPI_SETWINARRANGING, &SNAP_ORIG) {
         tracing::info!("Windows Snap disabled while Wixen-Shell runs");
     }
 }
@@ -53,117 +75,68 @@ pub fn disable_snap() {
 /// Original Windows "activate window on hover" setting, if we changed it.
 static TRACKING_ORIG: Mutex<Option<bool>> = Mutex::new(None);
 
-fn set_tracking(on: bool) {
-    unsafe {
-        let _ = SystemParametersInfoW(
-            SPI_SETACTIVEWINDOWTRACKING,
-            0,
-            Some(on as usize as *mut c_void),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        );
-    }
-}
-
 /// Turn off Windows' own focus-follows-mouse for this session (Wixen-Shell does it faster).
 pub fn disable_focus_tracking() {
-    let mut cur = BOOL(0);
-    let ok = unsafe {
-        SystemParametersInfoW(
-            SPI_GETACTIVEWINDOWTRACKING,
-            0,
-            Some(&mut cur as *mut _ as *mut c_void),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-    }
-    .is_ok();
-    if ok && cur.as_bool() && TRACKING_ORIG.lock().unwrap().is_none() {
-        *TRACKING_ORIG.lock().unwrap() = Some(true);
-        set_tracking(false);
+    if disable_spi(SPI_GETACTIVEWINDOWTRACKING, SPI_SETACTIVEWINDOWTRACKING, &TRACKING_ORIG) {
         tracing::info!("Windows focus tracking disabled while Wixen-Shell runs");
     }
 }
 
 pub fn restore_focus_tracking() {
-    let orig = match TRACKING_ORIG.lock() {
-        Ok(mut g) => g.take(),
-        Err(p) => p.into_inner().take(),
-    };
-    if let Some(on) = orig {
-        set_tracking(on);
-    }
+    restore_spi(SPI_SETACTIVEWINDOWTRACKING, &TRACKING_ORIG);
 }
 
 /// Windows whose taskbar button we removed (given back on exit or crash).
-static HIDDEN_TABS: Mutex<Option<std::collections::HashSet<Win>>> = Mutex::new(None);
+static HIDDEN_TABS: Mutex<BTreeSet<Win>> = Mutex::new(BTreeSet::new());
 
 pub fn tab_hidden(w: Win) {
-    HIDDEN_TABS
-        .lock()
-        .unwrap()
-        .get_or_insert_with(Default::default)
-        .insert(w);
+    HIDDEN_TABS.lock().unwrap_or_else(PoisonError::into_inner).insert(w);
 }
 
 pub fn tab_shown(w: Win) {
-    if let Some(s) = HIDDEN_TABS.lock().unwrap().as_mut() {
-        s.remove(&w);
-    }
+    HIDDEN_TABS.lock().unwrap_or_else(PoisonError::into_inner).remove(&w);
 }
 
 /// Give back every taskbar button we removed.
 pub fn restore_tabs() {
-    let set = match HIDDEN_TABS.lock() {
-        Ok(mut g) => g.take(),
-        Err(p) => p.into_inner().take(),
-    };
-    for w in set.into_iter().flatten().filter(|w| w.exists()) {
+    let set = std::mem::take(&mut *HIDDEN_TABS.lock().unwrap_or_else(PoisonError::into_inner));
+    for w in set.into_iter().filter(|w| w.exists()) {
         crate::sys::taskbar::show_tab(w);
     }
 }
 
 pub fn has_hidden_tab(w: Win) -> bool {
-    HIDDEN_TABS
-        .lock()
-        .ok()
-        .is_some_and(|g| g.as_ref().is_some_and(|s| s.contains(&w)))
+    HIDDEN_TABS.lock().unwrap_or_else(PoisonError::into_inner).contains(&w)
 }
 
 /// Floating windows we made always-on-top (cleared on exit or crash).
-static TOPMOST: Mutex<Option<std::collections::HashSet<Win>>> = Mutex::new(None);
+static TOPMOST: Mutex<BTreeSet<Win>> = Mutex::new(BTreeSet::new());
 
 pub fn topmost_set(w: Win) {
-    TOPMOST.lock().unwrap().get_or_insert_with(Default::default).insert(w);
+    TOPMOST.lock().unwrap_or_else(PoisonError::into_inner).insert(w);
 }
 
 pub fn topmost_cleared(w: Win) {
-    if let Some(s) = TOPMOST.lock().unwrap().as_mut() {
-        s.remove(&w);
-    }
+    TOPMOST.lock().unwrap_or_else(PoisonError::into_inner).remove(&w);
 }
 
 fn restore_topmost() {
-    let set = match TOPMOST.lock() {
-        Ok(mut g) => g.take(),
-        Err(p) => p.into_inner().take(),
-    };
-    for w in set.into_iter().flatten().filter(|w| w.exists()) {
+    let set = std::mem::take(&mut *TOPMOST.lock().unwrap_or_else(PoisonError::into_inner));
+    for w in set.into_iter().filter(|w| w.exists()) {
         crate::sys::win::set_topmost(w, false);
     }
 }
 
-static DECORATED: Mutex<Option<std::collections::HashSet<Win>>> = Mutex::new(None);
+static DECORATED: Mutex<BTreeSet<Win>> = Mutex::new(BTreeSet::new());
 
 /// Remember that we changed `w`'s border colour / corners (reset on exit or crash).
 pub fn decorated(w: Win) {
-    DECORATED.lock().unwrap().get_or_insert_with(Default::default).insert(w);
+    DECORATED.lock().unwrap_or_else(PoisonError::into_inner).insert(w);
 }
 
 fn restore_decorations() {
-    let set = match DECORATED.lock() {
-        Ok(mut g) => g.take(),
-        Err(p) => p.into_inner().take(),
-    };
-    for w in set.into_iter().flatten().filter(|w| w.exists()) {
+    let set = std::mem::take(&mut *DECORATED.lock().unwrap_or_else(PoisonError::into_inner));
+    for w in set.into_iter().filter(|w| w.exists()) {
         crate::sys::win::set_border_color(w, crate::sys::win::BorderColor::Default);
         crate::sys::win::set_corner_preference(w, 0);
         crate::sys::win::set_transitions_disabled(w, false);
@@ -171,25 +144,19 @@ fn restore_decorations() {
 }
 
 pub fn restore_snap() {
-    let orig = match SNAP_ORIG.lock() {
-        Ok(mut g) => g.take(),
-        Err(p) => p.into_inner().take(),
-    };
-    if let Some(on) = orig {
-        set_snap(on);
-    }
+    restore_spi(SPI_SETWINARRANGING, &SNAP_ORIG);
 }
 
 pub fn park(w: Win, restore: Rect) {
     PARKED
         .lock()
-        .unwrap()
+        .unwrap_or_else(PoisonError::into_inner)
         .get_or_insert_with(HashMap::new)
         .insert(w, restore);
 }
 
 pub fn unpark(w: Win) {
-    if let Some(m) = PARKED.lock().unwrap().as_mut() {
+    if let Some(m) = PARKED.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
         m.remove(&w);
     }
 }
@@ -197,17 +164,14 @@ pub fn unpark(w: Win) {
 /// Put every parked window back where it was before being parked, and restore Snap.
 pub fn restore_all() {
     // The windows first: the calls below wait for Explorer, which may hang.
-    let items: Vec<(Win, Rect)> = match PARKED.lock() {
-        Ok(mut g) => g.take().map(|m| m.into_iter().collect()).unwrap_or_default(),
-        Err(p) => p
-            .into_inner()
-            .take()
-            .map(|m| m.into_iter().collect())
-            .unwrap_or_default(),
-    };
+    let parked = PARKED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+        .unwrap_or_default();
     // A window parked from a monitor unplugged since comes back on the primary one.
     let mons = crate::sys::monitor::enumerate();
-    let items: Vec<(Win, Rect)> = items
+    let items: Vec<(Win, Rect)> = parked
         .into_iter()
         .filter(|(w, _)| w.exists())
         .map(|(w, r)| (w, on_screen(r, &mons)))

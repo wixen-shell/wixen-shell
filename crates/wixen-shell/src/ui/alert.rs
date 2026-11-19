@@ -4,10 +4,9 @@
 //! uses the bar's font and colours and fades in and out; it is never activated.
 
 use std::cell::RefCell;
-use std::time::Instant;
 
 use windows::core::{w, BOOL};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
     DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_SOURCECLIENTAREAONLY,
@@ -20,6 +19,7 @@ use wixen_core::config::ScreenCorner;
 use wixen_core::geom::Rect;
 
 use crate::sys::win::{to_rect, Win};
+use crate::ui::fade::{self, Fade};
 use crate::ui::notify;
 
 const TIMER_HIDE: usize = 1;
@@ -47,8 +47,8 @@ struct State {
     thumb: isize,
     thumb_rect: Rect,
     font: Option<HFONT>,
-    /// Fade: (from, to, start) in opacity (0-255); fading out ends with the popup destroyed.
-    fade: (f32, f32, Option<Instant>),
+    /// Fading out ends with the popup destroyed.
+    fade: Fade,
     /// Windows clicked, for the main loop.
     clicked: Vec<Win>,
 }
@@ -87,24 +87,13 @@ fn window_icon(w: Win) -> Option<HICON> {
     }
 }
 
-unsafe fn set_opacity(h: HWND, a: f32) {
-    let a = a.clamp(0.0, 255.0).round() as u8;
-    let _ = SetLayeredWindowAttributes(h, COLORREF(0), a, LWA_ALPHA);
-}
-
-unsafe fn start_fade(h: HWND, to: f32) {
-    let from = current_opacity();
-    with(|st| st.fade = (from, to, Some(Instant::now())));
-    SetTimer(Some(h), TIMER_FADE, 15, None);
-}
-
-/// Opacity now, part-way through a fade.
-fn current_opacity() -> f32 {
-    let (from, to, t0) = with(|st| st.fade);
-    let Some(t0) = t0 else { return to };
+/// Fade to `to` from the opacity of now.
+fn start_fade(h: HWND, to: f32) {
+    let mut f = with(|st| st.fade);
+    let from = f.value();
     let ms = if to > from { FADE_IN_MS } else { FADE_OUT_MS };
-    let t = (t0.elapsed().as_secs_f32() * 1000.0 / ms).min(1.0);
-    from + (to - from) * (1.0 - (1.0 - t) * (1.0 - t))
+    f.start(h, TIMER_FADE, from, to, ms);
+    with(|st| st.fade = f);
 }
 
 /// Fade out (the popup is destroyed at the end).
@@ -180,7 +169,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         // While the mouse is over it, it stays (and comes back if it was fading out).
         WM_MOUSEMOVE => {
-            if with(|st| st.fade.1) < 255.0 {
+            if with(|st| st.fade.to) < 255.0 {
                 start_fade(h, 255.0);
             }
             SetTimer(Some(h), TIMER_HIDE, SHOW_MS, None);
@@ -204,23 +193,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_FADE => {
-            let a = current_opacity();
-            set_opacity(h, a);
-            let (thumb, to, done) = with(|st| {
-                let done = st.fade.2.is_none_or(|t0| {
-                    let ms = if st.fade.1 > st.fade.0 { FADE_IN_MS } else { FADE_OUT_MS };
-                    t0.elapsed().as_secs_f32() * 1000.0 >= ms
-                });
-                (st.thumb, st.fade.1, done)
-            });
+            let (f, thumb, thumb_rect) = with(|st| (st.fade, st.thumb, st.thumb_rect));
+            let (a, done) = f.step(h, TIMER_FADE);
             if thumb != 0 {
-                let _ = DwmUpdateThumbnailProperties(thumb, &thumb_props(with(|st| st.thumb_rect), a));
+                let _ = DwmUpdateThumbnailProperties(thumb, &thumb_props(thumb_rect, a));
             }
-            if done {
-                let _ = KillTimer(Some(h), TIMER_FADE);
-                if to <= 0.0 {
-                    let _ = DestroyWindow(h);
-                }
+            if done && f.to <= 0.0 {
+                let _ = DestroyWindow(h);
             }
             LRESULT(0)
         }
@@ -337,13 +316,13 @@ pub fn show(w: Win, area: Rect, corner: ScreenCorner) {
             st.icon = window_icon(w);
             st.thumb = thumb;
             st.thumb_rect = thumb_rect;
-            st.fade = (0.0, 0.0, None);
+            st.fade = Fade::default();
         });
         if thumb != 0 {
             let _ = DwmUpdateThumbnailProperties(thumb, &thumb_props(thumb_rect, 0.0));
         }
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, width, height, SWP_NOACTIVATE);
-        set_opacity(hwnd, 0.0);
+        fade::set_opacity(hwnd, 0.0);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         // Painted before it is composed (no empty frame), then faded in.
         let _ = UpdateWindow(hwnd);
