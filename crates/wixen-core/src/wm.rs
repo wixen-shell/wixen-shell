@@ -100,10 +100,12 @@ pub struct Effects {
 
 impl Effects {
     pub fn merge(&mut self, other: Effects) {
+        // A workspace switch decides the focus, even "none" (an empty workspace).
+        let switched = !other.slides.is_empty();
         self.slides.extend(other.slides);
         self.wrap = other.wrap.or(self.wrap);
         self.relayout |= other.relayout;
-        if other.focus.is_some() {
+        if other.focus.is_some() || switched {
             self.focus = other.focus;
         }
         if other.close.is_some() {
@@ -1386,6 +1388,21 @@ mod tests {
         // e-1 goes back to the existing one.
         d(&mut wm, "workspace", "e-1");
         assert_eq!(pos(&wm), Some((1, 1)));
+    }
+
+    #[test]
+    fn mouse_bind_to_an_empty_workspace_of_the_other_monitor() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::new(100, 100, 500, 500), AddPlace::ByRect);
+        wm.add_window(2, false, Rect::new(2020, 100, 500, 500), AddPlace::ByRect);
+        wm.on_focus(1);
+        let before = wm.monitors[1].active_ws;
+        // As the shell does for a mouse bind: the monitor under the cursor first, then the action.
+        let mut fx = wm.focus_monitor_at(2500, 500);
+        fx.merge(wm.dispatch(&parse("workspace", "m+1").unwrap()));
+        assert_ne!(wm.monitors[1].active_ws, before);
+        // Not the window left behind: focusing it would switch back.
+        assert_eq!(fx.focus, None);
     }
 
     #[test]

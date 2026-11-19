@@ -6,7 +6,8 @@
   Install / update (run from a normal, non-elevated PowerShell):
     - builds the release binaries (cargo build --release)
     - stops a running Wixen-Shell cleanly (wxm dispatch exit: windows and Windows settings are restored)
-    - copies wixen-shell.exe and wxm.exe to %LOCALAPPDATA%\Programs\Wixen-Shell
+    - copies wixen-shell.exe and wxm.exe to %ProgramFiles%\Wixen-Shell (administrator task: a folder
+      a normal process cannot write to), or to %LOCALAPPDATA%\Programs\Wixen-Shell (normal rights)
     - adds that folder to the user PATH (wxm available everywhere)
     - creates a Start menu shortcut
     - starts Wixen-Shell with Windows through a scheduled task (logon trigger, starts right away,
@@ -36,6 +37,9 @@ $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+$userDest = Join-Path $env:LOCALAPPDATA 'Programs\Wixen-Shell'
+# From the shell, not $env:ProgramFiles, which a normal process can override.
+$adminDest = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wixen-Shell'
 
 # Everything that names one installation: the current one and the one under the former name.
 $current = @{
@@ -43,7 +47,7 @@ $current = @{
     Process  = 'wixen-shell'
     Ctl      = 'wxm.exe'
     Task     = 'Wixen-Shell'
-    Dest     = Join-Path $env:LOCALAPPDATA 'Programs\Wixen-Shell'
+    Dests    = @($userDest, $adminDest)
     Shortcut = Join-Path $startMenu 'Wixen-Shell.lnk'
 }
 $legacy = @{
@@ -51,10 +55,16 @@ $legacy = @{
     Process  = 'hyprwin'
     Ctl      = 'hyprctl.exe'
     Task     = 'hyprwin'
-    Dest     = Join-Path $env:LOCALAPPDATA 'Programs\hyprwin'
+    Dests    = @(Join-Path $env:LOCALAPPDATA 'Programs\hyprwin')
     Shortcut = Join-Path $startMenu 'hyprwin.lnk'
 }
-$dest = $current.Dest
+# Installed files and where they come from.
+$files = [ordered]@{
+    'wixen-shell.exe'          = Join-Path $repo 'target\release\wixen-shell.exe'
+    'wxm.exe'                  = Join-Path $repo 'target\release\wxm.exe'
+    'README.md'                = Join-Path $repo 'README.md'
+    'wixen-shell.default.conf' = Join-Path $repo 'config\wixen-shell.conf'
+}
 $dataDir = Join-Path $env:APPDATA 'Wixen-Shell'
 $legacyDataDir = Join-Path $env:APPDATA 'hyprwin'
 
@@ -72,10 +82,35 @@ function Invoke-Schtasks {
 
 function Test-Task($App) { (Invoke-Schtasks /Query /TN $App.Task) -eq 0 }
 
+# The installed program, wherever it is ($null if none).
+function Get-Exe($App) {
+    $App.Dests | ForEach-Object { Join-Path $_ "$($App.Process).exe" } | Where-Object { Test-Path $_ } |
+        Select-Object -First 1
+}
+
+function Format-Quoted([string]$Text) { "'" + $Text.Replace("'", "''") + "'" }
+
+# A PowerShell command run as administrator (UAC prompt). Returns its exit code (1 if refused).
+function Invoke-Elevated([string]$Command) {
+    $p = @{
+        FilePath     = 'powershell.exe'
+        ArgumentList = @('-NoProfile', '-Command', "`$ErrorActionPreference = 'Stop'; $Command")
+        Verb         = 'RunAs'; WindowStyle = 'Hidden'; Wait = $true; PassThru = $true
+    }
+    try { return (Start-Process @p).ExitCode } catch { Write-Warning "$_"; return 1 }
+}
+
+# Delete an installation folder; the one in Program Files needs an elevated prompt.
+function Remove-Folder([string]$Folder) {
+    Remove-Item $Folder -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path $Folder) { $null = Invoke-Elevated "Remove-Item $(Format-Quoted $Folder) -Recurse -Force" }
+    if (Test-Path $Folder) { Write-Warning "Could not delete $Folder." }
+}
+
 function Stop-App($App) {
     if (-not (Test-Running $App)) { return }
     Write-Host "Stopping the running $($App.Name)..."
-    $ctl = @((Join-Path $App.Dest $App.Ctl), (Join-Path $repo "target\release\$($App.Ctl)")) |
+    $ctl = @($App.Dests | ForEach-Object { Join-Path $_ $App.Ctl }) + (Join-Path $repo "target\release\$($App.Ctl)") |
         Where-Object { Test-Path $_ } | Select-Object -First 1
     if ($ctl) {
         $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
@@ -95,10 +130,9 @@ function Stop-App($App) {
     }
 }
 
-# `<exe> autostart on|admin|off` (the scheduled task), elevated if asked. Returns the exit code.
-function Invoke-Autostart($App, [string]$Mode, [switch]$Elevated) {
-    $exe = Join-Path $App.Dest "$($App.Process).exe"
-    $p = @{ FilePath = $exe; ArgumentList = @('autostart', $Mode); Wait = $true; PassThru = $true }
+# `<exe> autostart on|off` (the scheduled task), elevated if asked. Returns the exit code.
+function Invoke-Autostart([string]$Exe, [string]$Mode, [switch]$Elevated) {
+    $p = @{ FilePath = $Exe; ArgumentList = @('autostart', $Mode); Wait = $true; PassThru = $true }
     if ($Elevated) { $p.Verb = 'RunAs'; $p.WindowStyle = 'Hidden' } else { $p.NoNewWindow = $true }
     try { return (Start-Process @p).ExitCode } catch { Write-Warning "$_"; return 1 }
 }
@@ -106,10 +140,11 @@ function Invoke-Autostart($App, [string]$Mode, [switch]$Elevated) {
 function Remove-Autostart($App) {
     Remove-ItemProperty -Path $runKey -Name $App.Name -ErrorAction SilentlyContinue
     if (-not (Test-Task $App)) { return }
-    if (Test-Path (Join-Path $App.Dest "$($App.Process).exe")) {
-        if ((Invoke-Autostart $App off) -eq 0 -and -not (Test-Task $App)) { return }
+    $exe = Get-Exe $App
+    if ($exe) {
+        if ((Invoke-Autostart $exe off) -eq 0 -and -not (Test-Task $App)) { return }
         # A task made by an elevated install may need an elevated prompt to be removed.
-        if ((Invoke-Autostart $App off -Elevated) -eq 0 -and -not (Test-Task $App)) { return }
+        if ((Invoke-Autostart $exe off -Elevated) -eq 0 -and -not (Test-Task $App)) { return }
     }
     $null = Invoke-Schtasks /Delete /TN $App.Task /F
     if (Test-Task $App) { Write-Warning "Could not delete the '$($App.Task)' scheduled task (Task Scheduler)." }
@@ -126,8 +161,10 @@ function Remove-App($App) {
     Stop-App $App
     Remove-Autostart $App
     Remove-Item $App.Shortcut -ErrorAction SilentlyContinue
-    Set-UserPath $App.Dest -Remove
-    Remove-Item $App.Dest -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($d in $App.Dests) {
+        Set-UserPath $d -Remove
+        if (Test-Path $d) { Remove-Folder $d }
+    }
 }
 
 # The configuration of the former name, with its options and wording renamed.
@@ -142,7 +179,7 @@ function Convert-LegacyConfig([string]$Text) {
 
 # Remove an installation made under the former name and copy its data, once.
 function Move-LegacyInstall {
-    $installed = (Test-Path $legacy.Dest) -or (Test-Task $legacy) -or (Test-Running $legacy)
+    $installed = (Test-Path $legacy.Dests[0]) -or (Test-Task $legacy) -or (Test-Running $legacy)
     if ($installed) {
         Write-Host 'Removing the installation made under the former name (hyprwin)...'
         Remove-App $legacy
@@ -195,12 +232,26 @@ if (-not $NoBuild) {
 Move-LegacyInstall
 Stop-App $current
 
-New-Item -ItemType Directory -Force $dest | Out-Null
-foreach ($f in 'wixen-shell.exe', 'wxm.exe') {
-    Copy-Item (Join-Path $repo "target\release\$f") (Join-Path $dest $f) -Force
+$admin = $false
+if (-not $NoAutostart -and -not $NoAdmin) {
+    Write-Host "Installing in $adminDest with an administrator logon task (UAC prompt)..."
+    $copy = foreach ($f in $files.Keys) {
+        "Copy-Item -LiteralPath $(Format-Quoted $files[$f]) -Destination $(Format-Quoted (Join-Path $adminDest $f)) -Force"
+    }
+    $exe = Format-Quoted (Join-Path $adminDest 'wixen-shell.exe')
+    $admin = (Invoke-Elevated ("New-Item -ItemType Directory -Force $(Format-Quoted $adminDest) | Out-Null; " +
+        ($copy -join '; ') + "; & $exe autostart admin; exit `$LASTEXITCODE")) -eq 0
+    if (-not $admin) { Write-Warning 'Elevation refused or failed: Wixen-Shell will run with normal rights.' }
 }
-Copy-Item (Join-Path $repo 'README.md') $dest -Force
-Copy-Item (Join-Path $repo 'config\wixen-shell.conf') (Join-Path $dest 'wixen-shell.default.conf') -Force
+$dest = if ($admin) { $adminDest } else { $userDest }
+if (-not $admin) {
+    New-Item -ItemType Directory -Force $dest | Out-Null
+    foreach ($f in $files.Keys) { Copy-Item $files[$f] (Join-Path $dest $f) -Force }
+}
+# A former installation made with the other rights.
+$other = if ($admin) { $userDest } else { $adminDest }
+Set-UserPath $other -Remove
+if (Test-Path $other) { Remove-Folder $other }
 
 Set-UserPath $dest
 
@@ -211,22 +262,16 @@ $lnk.WorkingDirectory = $dest
 $lnk.Description = 'Wixen-Shell - tiling window manager'
 $lnk.Save()
 
-$admin = $false
 if ($NoAutostart) {
     Remove-Autostart $current
 } else {
     Remove-ItemProperty -Path $runKey -Name $current.Name -ErrorAction SilentlyContinue
-    if (-not $NoAdmin) {
-        Write-Host 'Creating the logon task as administrator (UAC prompt)...'
-        $null = Invoke-Autostart $current admin -Elevated
-        $admin = (Test-Task $current) -and ((& schtasks.exe /Query /TN $current.Task /XML) -match 'HighestAvailable')
-        if (-not $admin) { Write-Warning 'Elevation refused or failed: Wixen-Shell will run with normal rights.' }
-    }
     if (-not $admin) {
+        $exe = Join-Path $dest 'wixen-shell.exe'
         # A former administrator task can only be replaced from an elevated prompt.
-        if ((Invoke-Autostart $current on) -ne 0) {
+        if ((Invoke-Autostart $exe on) -ne 0) {
             Remove-Autostart $current
-            if ((Invoke-Autostart $current on) -ne 0) { throw 'could not create the logon task' }
+            if ((Invoke-Autostart $exe on) -ne 0) { throw 'could not create the logon task' }
         }
     }
 }

@@ -67,8 +67,8 @@ From a normal (non-administrator) PowerShell, in a clone of this repository:
 .\install.ps1 -Uninstall      # remove it (your configuration is kept)
 ```
 
-Wixen-Shell is installed in `%LOCALAPPDATA%\Programs\Wixen-Shell`, `wxm` is added to your PATH and
-a Start menu shortcut is created. Run `.\install.ps1` again after `git pull` to update.
+Wixen-Shell is installed in `%ProgramFiles%\Wixen-Shell` (in `%LOCALAPPDATA%\Programs\Wixen-Shell`
+with `-NoAdmin` or `-NoAutostart`), `wxm` is added to your PATH and a Start menu shortcut is created. Run `.\install.ps1` again after `git pull` to update.
 
 It starts at logon through the `Wixen-Shell` scheduled task. By default that task runs it as
 administrator (one UAC prompt during the install, none at logon), so that it can also tile and

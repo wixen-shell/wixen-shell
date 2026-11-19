@@ -322,6 +322,13 @@ pub fn set(on: bool, admin: bool) -> Result<()> {
         bail!("an elevated Wixen-Shell is needed to start it as administrator");
     }
     let exe = std::env::current_exe()?;
+    // A task run with highest privileges must start a program a normal process cannot replace.
+    if admin && !program_files().is_some_and(|pf| is_under(&exe, &pf)) {
+        bail!(
+            "{} is not in Program Files: a normal process could replace it and get administrator rights",
+            exe.display()
+        );
+    }
     let xml = task_xml(&exe, &user_sid()?, admin);
     let file = std::env::temp_dir().join(format!("wixen-shell-task-{}.xml", std::process::id()));
     let mut bytes = vec![0xFF, 0xFE];
@@ -334,6 +341,24 @@ pub fn set(on: bool, admin: bool) -> Result<()> {
         bail!("schtasks /Create: {}", decode(&out.stderr).trim());
     }
     Ok(())
+}
+
+/// The Program Files folder, from the shell (not `%ProgramFiles%`, which a normal process can override).
+fn program_files() -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None).ok()?;
+        let path = p.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(p.0 as *const c_void));
+        path.filter(|p| !p.as_os_str().is_empty())
+    }
+}
+
+/// Is `path` inside `dir`? Whole components, ignoring case, and never through `..`.
+fn is_under(path: &Path, dir: &Path) -> bool {
+    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    !path.components().any(|c| c == std::path::Component::ParentDir) && lower(path).starts_with(lower(dir))
 }
 
 /// Start the task now (elevated if it is, without a UAC prompt). False if that failed.
@@ -473,4 +498,28 @@ pub fn cli(arg: Option<&str>) -> Result<()> {
         None => println!("autostart: off"),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_under_program_files() {
+        let pf = Path::new(r"C:\Program Files");
+        assert!(is_under(Path::new(r"C:\Program Files\Wixen-Shell\wixen-shell.exe"), pf));
+        assert!(is_under(Path::new(r"c:\program files\Wixen-Shell\wixen-shell.exe"), pf));
+        assert!(!is_under(
+            Path::new(r"C:\Program Files (x86)\Wixen-Shell\wixen-shell.exe"),
+            pf
+        ));
+        assert!(!is_under(
+            Path::new(r"C:\Program Files\..\Users\me\wixen-shell.exe"),
+            pf
+        ));
+        assert!(!is_under(
+            Path::new(r"C:\Users\me\AppData\Local\Programs\Wixen-Shell\wixen-shell.exe"),
+            pf
+        ));
+    }
 }
