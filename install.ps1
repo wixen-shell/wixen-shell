@@ -88,13 +88,15 @@ function Get-Exe($App) {
         Select-Object -First 1
 }
 
-function Format-Quoted([string]$Text) { "'" + $Text.Replace("'", "''") + "'" }
+# A path for cmd.exe (Windows paths cannot contain '"').
+function Format-Quoted([string]$Text) { '"' + $Text + '"' }
 
-# A PowerShell command run as administrator (UAC prompt). Returns its exit code (1 if refused).
+# A cmd.exe command line run as administrator (UAC prompt). Returns its exit code (1 if refused).
+# (cmd, not PowerShell: an elevated PowerShell takes seconds to start.)
 function Invoke-Elevated([string]$Command) {
     $p = @{
-        FilePath     = 'powershell.exe'
-        ArgumentList = @('-NoProfile', '-Command', "`$ErrorActionPreference = 'Stop'; $Command")
+        FilePath     = 'cmd.exe'
+        ArgumentList = "/d /s /c `"$Command`""
         Verb         = 'RunAs'; WindowStyle = 'Hidden'; Wait = $true; PassThru = $true
     }
     try { return (Start-Process @p).ExitCode } catch { Write-Warning "$_"; return 1 }
@@ -103,7 +105,7 @@ function Invoke-Elevated([string]$Command) {
 # Delete an installation folder; the one in Program Files needs an elevated prompt.
 function Remove-Folder([string]$Folder) {
     Remove-Item $Folder -Recurse -Force -ErrorAction SilentlyContinue
-    if (Test-Path $Folder) { $null = Invoke-Elevated "Remove-Item $(Format-Quoted $Folder) -Recurse -Force" }
+    if (Test-Path $Folder) { $null = Invoke-Elevated "rmdir /s /q $(Format-Quoted $Folder)" }
     if (Test-Path $Folder) { Write-Warning "Could not delete $Folder." }
 }
 
@@ -236,11 +238,13 @@ $admin = $false
 if (-not $NoAutostart -and -not $NoAdmin) {
     Write-Host "Installing in $adminDest with an administrator logon task (UAC prompt)..."
     $copy = foreach ($f in $files.Keys) {
-        "Copy-Item -LiteralPath $(Format-Quoted $files[$f]) -Destination $(Format-Quoted (Join-Path $adminDest $f)) -Force"
+        "copy /y $(Format-Quoted $files[$f]) $(Format-Quoted (Join-Path $adminDest $f)) >nul"
     }
+    $dir = Format-Quoted $adminDest
     $exe = Format-Quoted (Join-Path $adminDest 'wixen-shell.exe')
-    $admin = (Invoke-Elevated ("New-Item -ItemType Directory -Force $(Format-Quoted $adminDest) | Out-Null; " +
-        ($copy -join '; ') + "; & $exe autostart admin; exit `$LASTEXITCODE")) -eq 0
+    # Each step only if the previous one worked; the exit code is the last one's.
+    $admin = (Invoke-Elevated ("(if not exist $dir mkdir $dir) && " + ($copy -join ' && ') +
+        " && $exe autostart admin")) -eq 0
     if (-not $admin) { Write-Warning 'Elevation refused or failed: Wixen-Shell will run with normal rights.' }
 }
 $dest = if ($admin) { $adminDest } else { $userDest }
