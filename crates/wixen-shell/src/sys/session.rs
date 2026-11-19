@@ -70,13 +70,7 @@ pub fn capture(wm: &Wm) -> Value {
 }
 
 pub fn save(wm: &Wm) {
-    let text = capture(wm).to_string();
-    // Written next to it, then renamed: never a half-written file.
-    let tmp = path().with_extension("json.tmp");
-    if std::fs::write(&tmp, text)
-        .and_then(|_| std::fs::rename(&tmp, path()))
-        .is_err()
-    {
+    if crate::conf::write_atomic(&path(), capture(wm).to_string()).is_err() {
         tracing::debug!("session: cannot save {}", path().display());
     }
 }

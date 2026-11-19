@@ -187,7 +187,7 @@ fn write_saved_file(reg: &[(usize, Option<u32>)]) {
             )
         })
         .collect();
-    if let Err(e) = std::fs::write(saved_file(), text) {
+    if let Err(e) = crate::conf::write_atomic(&saved_file(), text) {
         tracing::warn!("windows effects: cannot save the original taskbar settings: {e}");
     }
 }

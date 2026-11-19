@@ -13,6 +13,18 @@ pub fn default_path() -> PathBuf {
     base.join("Wixen-Shell").join("wixen-shell.conf")
 }
 
+/// Write `data` to a temporary file next to `path`, flush it to disk, then rename it over `path`:
+/// a crash or a power loss leaves the old file or the new one, never a truncated one.
+pub fn write_atomic(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("tmp");
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(data.as_ref())?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, path)
+}
+
 pub struct Loaded {
     pub parsed: Parsed,
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
@@ -70,5 +82,20 @@ impl Loaded {
     /// Has any loaded file been modified since?
     pub fn changed(&self) -> bool {
         self.stamps.iter().any(|(p, t)| mtime(p) != *t)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn write_atomic_replaces_and_leaves_no_temp_file() {
+        let dir = std::env::temp_dir().join(format!("wixen-write-atomic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("x.saved");
+        super::write_atomic(&p, "old").unwrap();
+        super::write_atomic(&p, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
+        assert!(!p.with_extension("tmp").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

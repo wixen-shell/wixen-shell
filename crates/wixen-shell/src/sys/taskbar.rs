@@ -117,7 +117,7 @@ fn save_originals() {
     let autohide = *AUTOHIDE_ORIG.lock().unwrap_or_else(|p| p.into_inner());
     if mm.is_none() && autohide.is_none() {
         let _ = std::fs::remove_file(saved_file());
-    } else if let Err(e) = std::fs::write(saved_file(), format_saved((mm, autohide))) {
+    } else if let Err(e) = crate::conf::write_atomic(&saved_file(), format_saved((mm, autohide))) {
         tracing::warn!("taskbar: cannot save the original settings: {e}");
     }
 }
@@ -135,6 +135,12 @@ pub fn recover() {
     }
     if let Some(st) = autohide {
         set_appbar_state(st);
+        // It was hiding the taskbar windows too (hidden again right after if the config says so).
+        for h in taskbars() {
+            unsafe {
+                let _ = ShowWindow(h, SW_SHOWNA);
+            }
+        }
     }
     let _ = std::fs::remove_file(saved_file());
     tracing::info!("taskbar: settings put back after an unclean exit");

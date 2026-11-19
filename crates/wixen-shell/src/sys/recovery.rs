@@ -196,6 +196,23 @@ pub fn unpark(w: Win) {
 
 /// Put every parked window back where it was before being parked, and restore Snap.
 pub fn restore_all() {
+    // The windows first: the calls below wait for Explorer, which may hang.
+    let items: Vec<(Win, Rect)> = match PARKED.lock() {
+        Ok(mut g) => g.take().map(|m| m.into_iter().collect()).unwrap_or_default(),
+        Err(p) => p
+            .into_inner()
+            .take()
+            .map(|m| m.into_iter().collect())
+            .unwrap_or_default(),
+    };
+    // A window parked from a monitor unplugged since comes back on the primary one.
+    let mons = crate::sys::monitor::enumerate();
+    let items: Vec<(Win, Rect)> = items
+        .into_iter()
+        .filter(|(w, _)| w.exists())
+        .map(|(w, r)| (w, on_screen(r, &mons)))
+        .collect();
+    set_window_rects(&items, true);
     restore_topmost();
     crate::ui::bar::remove_all_appbars();
     restore_tabs();
@@ -205,16 +222,6 @@ pub fn restore_all() {
     restore_focus_tracking();
     crate::sys::effects::restore();
     restore_decorations();
-    let items: Vec<(Win, Rect)> = match PARKED.lock() {
-        Ok(mut g) => g.take().map(|m| m.into_iter().collect()).unwrap_or_default(),
-        Err(p) => p
-            .into_inner()
-            .take()
-            .map(|m| m.into_iter().collect())
-            .unwrap_or_default(),
-    };
-    let items: Vec<(Win, Rect)> = items.into_iter().filter(|(w, _)| w.exists()).collect();
-    set_window_rects(&items, true);
 }
 
 unsafe extern "system" fn ctrl_handler(_ctrl: u32) -> BOOL {
@@ -227,6 +234,9 @@ pub fn install() {
     std::panic::set_hook(Box::new(move |info| {
         restore_all();
         prev(info);
+        // Everything is put back: a panic on any thread must not leave the window manager running
+        // without its parked windows and settings.
+        std::process::abort();
     }));
     unsafe {
         let _ = SetConsoleCtrlHandler(Some(ctrl_handler), true);
@@ -235,20 +245,13 @@ pub fn install() {
 
 /// Bring back app windows lying completely outside every monitor (left over by a crash).
 pub fn rescue_offscreen(mons: &[Monitor]) {
-    let Some(primary) = mons.iter().find(|m| m.primary).or(mons.first()) else {
-        return;
-    };
     let items: Vec<(Win, Rect)> = enum_windows()
         .into_iter()
         .filter(|w| w.is_manageable())
         .filter_map(|w| {
             let r = w.window_rect();
-            if mons.iter().any(|m| m.rect.intersects(&r)) {
-                return None;
-            }
-            let wk = primary.work;
-            let (wd, ht) = (r.w.min(wk.w), r.h.min(wk.h));
-            Some((w, Rect::new(wk.x + (wk.w - wd) / 2, wk.y + (wk.h - ht) / 2, wd, ht)))
+            let to = on_screen(r, mons);
+            (to != r).then_some((w, to))
         })
         .collect();
     if !items.is_empty() {
@@ -258,5 +261,50 @@ pub fn rescue_offscreen(mons: &[Monitor]) {
         for (w, _) in &items {
             crate::sys::taskbar::show_tab(*w);
         }
+    }
+}
+
+/// `r` if a monitor shows part of it, else the same size (at most the work area) centred on the
+/// primary monitor.
+fn on_screen(r: Rect, mons: &[Monitor]) -> Rect {
+    let Some(primary) = mons.iter().find(|m| m.primary).or(mons.first()) else {
+        return r;
+    };
+    if mons.iter().any(|m| m.rect.intersects(&r)) {
+        return r;
+    }
+    let wk = primary.work;
+    let (wd, ht) = (r.w.min(wk.w), r.h.min(wk.h));
+    Rect::new(wk.x + (wk.w - wd) / 2, wk.y + (wk.h - ht) / 2, wd, ht)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn on_screen_brings_back_windows_of_an_unplugged_monitor() {
+        let mon = |x, primary| Monitor {
+            device: String::new(),
+            key: String::new(),
+            rect: Rect::new(x, 0, 1920, 1080),
+            work: Rect::new(x, 0, 1920, 1040),
+            dpi: 96,
+            primary,
+            refresh_hz: 60,
+        };
+        let mons = [mon(0, false), mon(1920, true)];
+        // Partly on a monitor: left as it is.
+        let r = Rect::new(-100, 100, 800, 600);
+        assert_eq!(on_screen(r, &mons), r);
+        // On a monitor that is gone: centred on the primary one, no bigger than its work area.
+        assert_eq!(
+            on_screen(Rect::new(-2000, 0, 800, 600), &mons),
+            Rect::new(2480, 220, 800, 600)
+        );
+        assert_eq!(
+            on_screen(Rect::new(5000, 0, 3000, 2000), &mons),
+            Rect::new(1920, 0, 1920, 1040)
+        );
     }
 }

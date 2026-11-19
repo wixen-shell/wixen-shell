@@ -95,7 +95,7 @@ pub fn is_pinned(id: &str) -> bool {
 }
 
 fn set_pins(pins: Vec<String>) {
-    if let Err(e) = std::fs::write(pins_path(), pins.join("\n")) {
+    if let Err(e) = crate::conf::write_atomic(&pins_path(), pins.join("\n")) {
         tracing::warn!("dock: cannot save the pins: {e}");
     }
     PINS.with(|p| *p.borrow_mut() = Some(pins));

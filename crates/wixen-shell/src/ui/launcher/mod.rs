@@ -580,7 +580,7 @@ fn execute(ctrl: bool, shift: bool, alt: bool) {
         // Only applications are remembered, not commands.
         if matches!(it.act, Do::App { .. }) {
             st.history.record(&it.key, now_secs());
-            let _ = std::fs::write(history_path(), st.history.serialize());
+            let _ = crate::conf::write_atomic(&history_path(), st.history.serialize());
         }
         if let Do::Copy(s) = &it.act {
             return Next::Copy(st.hwnd, s.clone());

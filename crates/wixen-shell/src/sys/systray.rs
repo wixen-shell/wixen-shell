@@ -388,7 +388,7 @@ fn save(icons: &[TrayIcon]) {
             })
         })
         .collect();
-    if let Err(e) = std::fs::write(saved_path(), serde_json::Value::from(v).to_string()) {
+    if let Err(e) = crate::conf::write_atomic(&saved_path(), serde_json::Value::from(v).to_string()) {
         tracing::warn!("systray: cannot save the icons: {e}");
     }
 }

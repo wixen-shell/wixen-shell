@@ -70,6 +70,11 @@ unsafe extern "system" fn shell_wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         return LRESULT(0);
     }
+    // Logoff or shutdown: Windows ends the process without letting it exit, so put things back now.
+    if msg == WM_ENDSESSION && wp.0 != 0 {
+        crate::sys::recovery::restore_all();
+        return LRESULT(0);
+    }
     DefWindowProcW(h, msg, wp, lp)
 }
 
