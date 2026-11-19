@@ -128,9 +128,31 @@ impl App {
         self.borders.colors.remove(&w);
         self.release(w);
         if managed {
+            let ghost = self.ghost_out(w);
             let fx = self.remove_managed(w.id());
-            self.handle(fx);
+            self.handle(Effects {
+                relayout: fx.relayout || ghost,
+                ..fx
+            });
         }
+    }
+
+    /// `w` asked to close is gone: its still image pops out (with the next layout). Returns
+    /// whether there was one.
+    fn ghost_out(&mut self, w: Win) -> bool {
+        let Some((g, from, _)) = self.ghosts.remove(&w) else {
+            return false;
+        };
+        self.closing.insert(g);
+        self.extra_moves.push(Move {
+            win: g,
+            from,
+            to: from.scale_center(super::layout::popin_scale(&self.cfg.close_anim)),
+            alpha: (255, 0),
+            wrap: 0,
+        });
+        self.anim.close_at_end.push(g);
+        true
     }
 
     /// A window was hidden or cloaked: stop managing it, unless it is only minimized.
@@ -145,8 +167,12 @@ impl App {
                 // Shown again later, it must not appear off-screen.
                 win::set_window_rects(&[(w, rect)], true);
             }
+            let ghost = self.ghost_out(w);
             let fx = self.remove_managed(id);
-            self.handle(fx);
+            self.handle(Effects {
+                relayout: fx.relayout || ghost,
+                ..fx
+            });
         }
     }
 

@@ -15,7 +15,22 @@ impl App {
                 .windows
                 .get(&c)
                 .is_some_and(|s| self.wm.is_ws_visible(s.ws) && !s.minimized);
-            if self.cfg.close_anim.enabled && shown_ws && w.is_visible() {
+            let frame = self
+                .anim
+                .displayed(w)
+                .map_or_else(|| w.frame_rect(), |r| r.inset(w.invisible_borders()));
+            let ghost = (self.cfg.close_anim.enabled && shown_ws && w.is_visible())
+                .then(|| compositor::ghost::capture(w, frame, self.park_x, frame.y))
+                .flatten();
+            if let Some(g) = ghost {
+                // Closed right away; its still image pops out once it is really gone (never
+                // before a "save changes?" the user may cancel): see `ghost_out`.
+                let until = Instant::now() + Duration::from_secs(5);
+                if let Some((old, ..)) = self.ghosts.insert(w, (g, frame, until)) {
+                    win::close_window(old);
+                }
+                win::close_window(w);
+            } else if self.cfg.close_anim.enabled && shown_ws && w.is_visible() {
                 // Pop out through the overlay, then WM_CLOSE (sent by the animator at the end);
                 // the neighbours fill the space at the same time.
                 let shown = self.anim.displayed(w).unwrap_or_else(|| w.window_rect());

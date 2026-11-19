@@ -295,6 +295,16 @@ impl App {
     /// Windows whose close animation ran but which are still there (e.g. "save changes?"):
     /// manage them again.
     pub(super) fn check_closing(&mut self) {
+        // Still there after a while ("save changes?" answered or not): its still image goes.
+        let now = Instant::now();
+        self.ghosts.retain(|w, (g, _, until)| {
+            // (Kept while a "save changes?" holds the window: disabled by its prompt.)
+            let keep = w.exists() && (*until > now || !w.is_enabled());
+            if !keep {
+                win::close_window(*g);
+            }
+            keep
+        });
         if self.closing.is_empty() || self.anim.active() {
             return;
         }

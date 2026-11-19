@@ -1,6 +1,7 @@
 //! GPU overlay that animates live window images instead of the real windows.
 
 pub mod animator;
+pub mod ghost;
 pub mod thumb;
 
 pub use animator::{Animator, Move};

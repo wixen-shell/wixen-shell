@@ -126,6 +126,8 @@ struct App {
     closing: HashSet<Win>,
     /// Extra animated items for the next `apply` (close animation).
     extra_moves: Vec<Move>,
+    /// Windows asked to close: still image, frame where it was shown, until when to wait.
+    ghosts: HashMap<Win, (Win, Rect, Instant)>,
 
     // ── Configuration ──
     cfg: Config,
@@ -399,6 +401,7 @@ impl App {
             opening: HashSet::new(),
             closing: HashSet::new(),
             extra_moves: Vec::new(),
+            ghosts: HashMap::new(),
             cfg: Config::default(),
             config_path,
             loaded: None,
