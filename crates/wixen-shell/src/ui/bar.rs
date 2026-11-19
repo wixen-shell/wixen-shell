@@ -1142,6 +1142,60 @@ const CLICKABLE: [&str; 4] = ["volume", "network", "notifications", "tray"];
 const TIMER_SOON: usize = 2;
 /// Animation frames (~60 per second) while a pill or the accordion moves.
 const TIMER_ANIM: usize = 3;
+/// Folds the tray accordion back, a second after the mouse left it.
+const TIMER_TRAY: usize = 4;
+static TRAY_FOLDING: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// The tray icon whose name is shown.
+    static LABELLED: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Show the name (tooltip) of tray icon `key` at screen span `span` under bar `h`, or hide it.
+fn tray_label(h: HWND, icon: Option<(String, (i32, i32))>) {
+    let key = icon.as_ref().map(|(k, _)| k.clone());
+    if LABELLED.with(|l| l.replace(key.clone())) == key {
+        return;
+    }
+    let Some((key, span)) = icon else {
+        return crate::ui::label::hide();
+    };
+    // No tooltip (Electron drops it when it registers its icon again): the program's name.
+    // shortcut: the file name ("claude"), not the product name; read the version info if that looks poor.
+    let tip = crate::sys::systray::icons().into_iter().find(|i| i.key() == key).map(|i| match i.tip.trim() {
+        "" => {
+            let exe = crate::sys::win::Win(i.hwnd).exe_path();
+            let stem = std::path::Path::new(&exe).file_stem().map(|s| s.to_string_lossy().into_owned());
+            let stem = stem.unwrap_or_default();
+            let mut c = stem.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+        }
+        t => t.to_string(),
+    });
+    let rect = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect));
+    let cfg = SHARED.with(|s| s.borrow().as_ref().map(|sh| sh.cfg.clone()));
+    let (Some(tip), Some(rect), Some(cfg)) = (tip, rect, cfg) else {
+        return crate::ui::label::hide();
+    };
+    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(h) }.max(96);
+    let top = rect.bottom() + (6 * dpi / 96) as i32;
+    crate::ui::label::show(&tip, (span.0 + span.1) / 2, top, rect, &cfg, dpi);
+}
+
+/// The mouse is (not) `over` the tray accordion of bar `h`: cancel or start its folding.
+fn tray_hover(h: HWND, over: bool) {
+    if over {
+        if TRAY_FOLDING.swap(false, Ordering::Relaxed) {
+            BARS.with(|b| {
+                for k in b.borrow().keys() {
+                    let _ = unsafe { KillTimer(Some(HWND(*k as *mut _)), TIMER_TRAY) };
+                }
+            });
+        }
+    } else if TRAY_OPEN.load(Ordering::Relaxed) && !TRAY_FOLDING.swap(true, Ordering::Relaxed) {
+        unsafe { SetTimer(Some(h), TIMER_TRAY, 1000, None) };
+    }
+}
 
 /// A clickable span of a bar, in client x.
 struct HitZone {
@@ -1356,7 +1410,35 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEMOVE => {
+            let x = (lp.0 & 0xFFFF) as i16 as f32;
+            let hit = hit_span(h, x);
+            let over = matches!(hit, Some((_, Hit::Tray(_) | Hit::Module("tray"), _)));
+            tray_hover(h, over);
+            match hit {
+                Some((_, Hit::Tray(key), span)) => tray_label(h, Some((key, span))),
+                _ => tray_label(h, None),
+            }
+            if TRAY_OPEN.load(Ordering::Relaxed) {
+                use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+                let mut t = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: h,
+                    dwHoverTime: 0,
+                };
+                let _ = TrackMouseEvent(&mut t);
+            }
+            LRESULT(0)
+        }
+        0x02A3 /* WM_MOUSELEAVE */ => {
+            tray_hover(h, false);
+            tray_label(h, None);
+            LRESULT(0)
+        }
         WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
+            // The icon's menu or window takes over (no label again until another icon).
+            crate::ui::label::hide();
             on_button_up(h, msg, lp);
             LRESULT(0)
         }
@@ -1402,6 +1484,18 @@ unsafe fn on_timer(h: HWND, timer: usize) {
     if timer == TIMER_ANIM {
         // Animation frame: just redraw (paint stops the timer when done).
         let _ = InvalidateRect(Some(h), None, false);
+        return;
+    }
+    if timer == TIMER_TRAY {
+        let _ = KillTimer(Some(h), TIMER_TRAY);
+        TRAY_FOLDING.store(false, Ordering::Relaxed);
+        // An icon's menu or flyout is open: wait until it closes.
+        if tray_popup_open() {
+            tray_hover(h, false);
+        } else {
+            TRAY_OPEN.store(false, Ordering::Relaxed);
+            refresh_soon();
+        }
         return;
     }
     if timer == TIMER_SOON {
@@ -1467,7 +1561,34 @@ fn tray_click(h: HWND, msg: u32, key: &str, span: (i32, i32)) {
     let bottom = BARS
         .with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect.bottom()))
         .unwrap_or(0);
+    if let Some(i) = crate::sys::systray::icons().into_iter().find(|i| i.key() == key) {
+        TRAY_CLICKED.store(crate::sys::win::Win(i.hwnd).pid(), Ordering::Relaxed);
+    }
     crate::sys::systray::click(key, button, (span.0 + span.1) / 2, bottom);
+}
+
+/// Process of the last clicked tray icon.
+static TRAY_CLICKED: AtomicU32 = AtomicU32::new(0);
+
+/// A menu is open (any visible one: Windows keeps hidden menu windows around), or the foreground
+/// window is a caption-less popup of the last clicked tray icon's application (OneDrive's flyout).
+fn tray_popup_open() -> bool {
+    // SAFETY: plain window queries.
+    unsafe {
+        let mut after = None;
+        while let Ok(m) = FindWindowExW(None, after, w!("#32768"), None) {
+            if m.is_invalid() {
+                break;
+            }
+            if IsWindowVisible(m).as_bool() {
+                return true;
+            }
+            after = Some(m);
+        }
+        let fg = GetForegroundWindow();
+        let popup = (GetWindowLongW(fg, GWL_STYLE) as u32 & WS_CAPTION.0) != WS_CAPTION.0;
+        popup && !fg.is_invalid() && crate::sys::win::Win(fg.0 as isize).pid() == TRAY_CLICKED.load(Ordering::Relaxed)
+    }
 }
 
 /// `WM_MOUSEWHEEL`: the volume over the volume module, the workspaces anywhere else.

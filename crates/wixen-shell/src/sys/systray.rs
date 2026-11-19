@@ -284,14 +284,38 @@ pub fn overlay(hwnd: isize) -> Option<Overlay> {
     .flatten()
 }
 
-/// The icons to show (not hidden), in registration order.
+/// Explorer's own volume, network and power icons: Windows 11 shows them in its quick settings,
+/// never in the notification area.
+fn quick_settings(g: Option<GUID>) -> bool {
+    // 7820AE73 / 74 / 75-23E3-4229-82C1-E41CB67D5B9C.
+    g.is_some_and(|g| {
+        (0x7820ae73..=0x7820ae75).contains(&g.data1)
+            && GUID { data1: 0x7820ae73, ..g } == GUID::from_u128(0x7820ae73_23e3_4229_82c1_e41cb67d5b9c)
+    })
+}
+
+/// The icons to show (not hidden), in registration order. An application that registers the
+/// same icon from two of its windows (spacedesk) shows once: from its top-level window.
 pub fn icons() -> Vec<TrayIcon> {
+    let pid = |h: isize| {
+        let mut p = 0u32;
+        unsafe { GetWindowThreadProcessId(HWND(h as *mut c_void), Some(&mut p)) };
+        p
+    };
+    let child = |h: isize| unsafe { GetAncestor(HWND(h as *mut c_void), GA_ROOT) != HWND(h as *mut c_void) };
     with(|st| {
-        st.icons
-            .iter()
-            .filter(|i| !i.hidden && i.pixels.is_some())
-            .cloned()
-            .collect()
+        let mut out: Vec<TrayIcon> = Vec::new();
+        for i in st.icons.iter().filter(|i| !i.hidden && i.pixels.is_some() && !quick_settings(i.guid)) {
+            let twin = out
+                .iter()
+                .position(|o| o.uid == i.uid && o.tip == i.tip && pid(o.hwnd) == pid(i.hwnd));
+            match twin {
+                Some(t) if child(out[t].hwnd) && !child(i.hwnd) => out[t] = i.clone(),
+                Some(_) => {}
+                None => out.push(i.clone()),
+            }
+        }
+        out
     })
     .unwrap_or_default()
 }
@@ -919,6 +943,16 @@ mod tests {
         .unwrap();
         apply(&mut st, m, p);
         assert!(st.icons.is_empty());
+    }
+
+    #[test]
+    fn quick_settings_icons() {
+        let g = |u| Some(GUID::from_u128(u));
+        assert!(quick_settings(g(0x7820ae73_23e3_4229_82c1_e41cb67d5b9c)));
+        assert!(quick_settings(g(0x7820ae75_23e3_4229_82c1_e41cb67d5b9c)));
+        assert!(!quick_settings(g(0x7820ae76_23e3_4229_82c1_e41cb67d5b9c)));
+        assert!(!quick_settings(g(0x7820ae73_23e3_4229_82c1_e41cb67d5b9d)));
+        assert!(!quick_settings(None));
     }
 
     #[test]

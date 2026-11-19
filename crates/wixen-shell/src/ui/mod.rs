@@ -6,6 +6,7 @@ pub mod bar;
 pub mod dim;
 pub mod dock;
 pub mod gfx;
+pub mod label;
 pub mod launcher;
 pub mod notify;
 pub mod overview;
