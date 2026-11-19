@@ -116,6 +116,10 @@ impl Win {
     pub fn style(self) -> WINDOW_STYLE {
         WINDOW_STYLE(unsafe { GetWindowLongPtrW(self.hwnd(), GWL_STYLE) } as u32)
     }
+    /// Its style as the application made it: with what a `notitle` rule took away.
+    pub fn app_style(self) -> WINDOW_STYLE {
+        self.style() | crate::sys::recovery::removed_style(self)
+    }
     pub fn ex_style(self) -> WINDOW_EX_STYLE {
         WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE) } as u32)
     }
@@ -209,7 +213,7 @@ impl Win {
         if ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) {
             return false;
         }
-        let st = self.style();
+        let st = self.app_style();
         if st.contains(WS_CHILD) || !st.contains(WS_CAPTION) || self.title().is_empty() {
             return false;
         }
@@ -242,7 +246,7 @@ impl Win {
         if ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) {
             return Some("tool window");
         }
-        let st = self.style();
+        let st = self.app_style();
         if st.contains(WS_CHILD) {
             return Some("child window");
         }
@@ -436,6 +440,29 @@ pub fn min_frame_size(w: Win) -> Option<(i32, i32)> {
     }
     let b = w.invisible_borders();
     Some(((x - b.l - b.r).max(0), (y - b.t - b.b).max(0)))
+}
+
+/// Add or remove the style `bits` of `w` (`notitle`: title bar and resize frame). Windows that
+/// draw their own title bar (Chrome, Electron, XAML apps) keep it.
+pub fn set_style(w: Win, bits: WINDOW_STYLE, on: bool) {
+    let style = w.style();
+    let new = if on { style | bits } else { style & !bits };
+    if new == style {
+        return;
+    }
+    unsafe {
+        SetWindowLongPtrW(w.hwnd(), GWL_STYLE, new.0 as isize);
+        // Frame recomputed now; posted, a hung app cannot block us.
+        let _ = SetWindowPos(
+            w.hwnd(),
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        );
+    }
 }
 
 /// Make `w` always-on-top (or not), without activating it.

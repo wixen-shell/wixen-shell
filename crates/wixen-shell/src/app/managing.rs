@@ -60,7 +60,7 @@ impl App {
         self.candidates.preplaced.insert(w);
         // The monitor `manage` will pick: a `monitor` rule, else the one under the mouse
         // (follow_mouse) or the focused one.
-        let floating = !w.style().contains(WS_THICKFRAME);
+        let floating = !w.app_style().contains(WS_THICKFRAME);
         let rule_mon = self
             .cfg
             .rules_for(&RuleSubject::of(w).info(floating))
@@ -295,7 +295,7 @@ impl App {
             win::restore_window(w);
         }
         // Fixed-size windows (dialogs, some utilities) cannot be tiled sensibly.
-        let mut floating = !w.style().contains(WS_THICKFRAME);
+        let mut floating = !w.app_style().contains(WS_THICKFRAME);
         let subject = RuleSubject::of(w);
         let effects = self.cfg.rules_for(&subject.info(floating));
         let RuleSubject { class, title, wclass } = subject;
@@ -373,6 +373,11 @@ impl App {
         }
         if floating && !wk.intersects(&rect) {
             rect = Rect::new(wk.x + (wk.w - rect.w) / 2, wk.y + (wk.h - rect.h) / 2, rect.w, rect.h);
+        }
+        // shortcut: a removed `notitle` rule gives the title back only to windows managed again
+        // (restart, classic mode); re-check open windows on reload if that matters.
+        if effects.contains(&RuleEffect::NoTitle) {
+            recovery::remove_title(w);
         }
         let added = self.wm.add_window(w.id(), floating, rect, place);
         if added {

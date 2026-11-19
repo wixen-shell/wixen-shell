@@ -1,7 +1,7 @@
 //! Never leave windows stranded off-screen: parked windows are tracked globally and
 //! restored on exit, Ctrl+C, panic, and (after a hard kill) on the next start.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
 
@@ -9,7 +9,8 @@ use windows::core::BOOL;
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW, SPI_GETACTIVEWINDOWTRACKING, SPI_GETWINARRANGING, SPI_SETACTIVEWINDOWTRACKING,
-    SPI_SETWINARRANGING, SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SPI_SETWINARRANGING, SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_STYLE,
+    WS_CAPTION, WS_THICKFRAME,
 };
 use wixen_core::geom::Rect;
 
@@ -143,6 +144,43 @@ fn restore_decorations() {
     }
 }
 
+/// Windows whose title bar a `notitle` rule took away, with the style bits removed (title bar
+/// and resize frame), given back on exit or crash.
+static NO_TITLE: Mutex<BTreeMap<Win, WINDOW_STYLE>> = Mutex::new(BTreeMap::new());
+
+/// Take `w`'s title bar away, and its resize frame: without a title bar, Windows still draws the
+/// frame's top edge as a strip. Remembered to give them back.
+pub fn remove_title(w: Win) {
+    let mut map = NO_TITLE.lock().unwrap_or_else(PoisonError::into_inner);
+    if map.contains_key(&w) {
+        return;
+    }
+    let removed = w.style() & (WS_CAPTION | WS_THICKFRAME);
+    map.insert(w, removed);
+    crate::sys::win::set_style(w, removed, false);
+}
+
+/// The style bits `remove_title` took from `w` (none if it did not).
+pub fn removed_style(w: Win) -> WINDOW_STYLE {
+    let map = NO_TITLE.lock().unwrap_or_else(PoisonError::into_inner);
+    map.get(&w).copied().unwrap_or_default()
+}
+
+/// Give `w` its title bar back if we took it (no longer managed, or gone).
+pub fn give_title_back(w: Win) {
+    let removed = NO_TITLE.lock().unwrap_or_else(PoisonError::into_inner).remove(&w);
+    if let Some(bits) = removed.filter(|_| w.exists()) {
+        crate::sys::win::set_style(w, bits, true);
+    }
+}
+
+fn restore_titles() {
+    let map = std::mem::take(&mut *NO_TITLE.lock().unwrap_or_else(PoisonError::into_inner));
+    for (w, bits) in map.into_iter().filter(|(w, _)| w.exists()) {
+        crate::sys::win::set_style(w, bits, true);
+    }
+}
+
 pub fn restore_snap() {
     restore_spi(SPI_SETWINARRANGING, &SNAP_ORIG);
 }
@@ -186,6 +224,7 @@ pub fn restore_all() {
     restore_focus_tracking();
     crate::sys::effects::restore();
     restore_decorations();
+    restore_titles();
 }
 
 unsafe extern "system" fn ctrl_handler(_ctrl: u32) -> BOOL {

@@ -189,6 +189,7 @@ impl App {
             recovery::tab_shown(w);
         }
         recovery::unpark(w);
+        recovery::give_title_back(w);
         self.parked.remove(&w)
     }
 

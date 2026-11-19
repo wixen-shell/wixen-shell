@@ -123,6 +123,8 @@ pub enum RuleEffect {
     Maximize,
     /// Floating, shown on every workspace of its monitor.
     Pin,
+    /// Without its title bar (Wixen-Shell's own: only windows whose title bar Windows draws).
+    NoTitle,
 }
 
 #[derive(Clone, Debug)]
@@ -626,6 +628,8 @@ impl Parser<'_> {
     fn parse_text(&mut self, text: &str, path: &Path) {
         self.files.push(path.to_path_buf());
         let (saved_file, saved_line) = (std::mem::replace(&mut self.file, path.to_path_buf()), self.line);
+        // Some editors save UTF-8 with a byte order mark: not part of the first line.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         for (i, raw) in text.lines().enumerate() {
             self.line = i + 1;
             self.parse_line(raw);
@@ -1239,6 +1243,7 @@ impl Parser<'_> {
             Some("fullscreen") => RuleEffect::Fullscreen,
             Some("maximize") => RuleEffect::Maximize,
             Some("pin") => RuleEffect::Pin,
+            Some("notitle") => RuleEffect::NoTitle,
             Some("workspace") => match w.get(1).and_then(|n| n.parse::<i32>().ok()).filter(|n| *n >= 1) {
                 Some(n) => RuleEffect::Workspace {
                     n,
@@ -1537,6 +1542,14 @@ mod tests {
         assert_eq!(c.ws_style, WsAnimStyle::None);
         let r = p("animations {\n enabled = no\n}\n");
         assert!(!r.config.move_anim.enabled);
+    }
+
+    #[test]
+    fn notitle_rule() {
+        // (Saved with a byte order mark, as some editors do.)
+        let r = p("\u{feff}windowrulev2 = notitle, class:^notepad$\n");
+        assert_eq!(r.errors().count(), 0);
+        assert_eq!(r.config.rules[0].effect, RuleEffect::NoTitle);
     }
 
     #[test]
