@@ -37,7 +37,7 @@ use wixen_core::launcher::History;
 
 pub use apps::refresh as refresh_apps;
 /// Icons of shell items (also for the bar's minimized windows).
-pub(crate) use apps::{apps as app_list, downscale, icon};
+pub(crate) use apps::{apps as app_list, downscale, icon, parsing_name};
 use items::{Do, IconSrc, Item, WinInfo};
 
 /// What the app needs to open the launcher.
@@ -577,7 +577,8 @@ fn execute(ctrl: bool, shift: bool, alt: bool) {
             st.confirm = Some(it.key.clone());
             return Next::Redraw;
         }
-        if !it.key.is_empty() {
+        // Only applications are remembered, not commands.
+        if matches!(it.act, Do::App { .. }) {
             st.history.record(&it.key, now_secs());
             let _ = std::fs::write(history_path(), st.history.serialize());
         }

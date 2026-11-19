@@ -13,15 +13,25 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2, IShellItemImageFactory,
-    SHCreateItemFromParsingName, SHGetKnownFolderItem, KF_FLAG_DEFAULT, SIGDN_NORMALDISPLAY,
-    SIGDN_PARENTRELATIVEPARSING, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+    BHID_EnumItems, FOLDERID_AppsFolder, FOLDERID_CommonStartup, FOLDERID_Startup, IEnumShellItems, IShellItem,
+    IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName, SHGetKnownFolderItem, KF_FLAG_DEFAULT,
+    SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
 };
+
+/// Shell parsing name of application `id`: an AppsFolder id, or the path of a shortcut outside
+/// AppsFolder (Startup folder).
+pub fn parsing_name(id: &str) -> String {
+    if id.contains(":\\") {
+        id.to_string()
+    } else {
+        format!("shell:AppsFolder\\{id}")
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct App {
     pub name: String,
-    /// AppsFolder id: launched as `shell:AppsFolder\<id>`.
+    /// AppsFolder id, or a shortcut's path (see `parsing_name`).
     pub id: String,
     /// Program a desktop shortcut points to (can be started as administrator); None for
     /// Store apps.
@@ -106,47 +116,57 @@ fn is_noise(name: &str, id: &str) -> bool {
             .any(|e| id.ends_with(e))
 }
 
+/// The items of known folder `folder`, as (display name, id given by `id_kind`, .exe target).
+unsafe fn walk(
+    folder: &GUID,
+    id_kind: windows::Win32::UI::Shell::SIGDN,
+    out: &mut Vec<App>,
+) -> windows::core::Result<()> {
+    let folder: IShellItem = SHGetKnownFolderItem(folder, KF_FLAG_DEFAULT, None)?;
+    let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
+    loop {
+        let mut batch: [Option<IShellItem>; 32] = Default::default();
+        let mut n = 0u32;
+        if items.Next(&mut batch, Some(&mut n)).is_err() || n == 0 {
+            break;
+        }
+        for it in batch.iter().take(n as usize).flatten() {
+            let (Ok(name), Ok(id)) = (it.GetDisplayName(SIGDN_NORMALDISPLAY), it.GetDisplayName(id_kind)) else {
+                continue;
+            };
+            let (Some(name), Some(id)) = (take_pwstr(name), take_pwstr(id)) else {
+                continue;
+            };
+            if name.is_empty() || is_noise(&name, &id) {
+                continue;
+            }
+            let target = it
+                .cast::<IShellItem2>()
+                .ok()
+                .and_then(|i2| i2.GetString(&PKEY_LINK_TARGET).ok())
+                .and_then(|p| take_pwstr(p))
+                .filter(|t| t.to_lowercase().ends_with(".exe"));
+            out.push(App { name, id, target });
+        }
+        if (n as usize) < batch.len() {
+            break;
+        }
+    }
+    Ok(())
+}
+
 unsafe fn enumerate() -> Vec<App> {
     let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
     let mut out = Vec::new();
-    let r = (|| -> windows::core::Result<()> {
-        let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
-        let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
-        loop {
-            let mut batch: [Option<IShellItem>; 32] = Default::default();
-            let mut n = 0u32;
-            if items.Next(&mut batch, Some(&mut n)).is_err() || n == 0 {
-                break;
-            }
-            for it in batch.iter().take(n as usize).flatten() {
-                let (Ok(name), Ok(id)) = (
-                    it.GetDisplayName(SIGDN_NORMALDISPLAY),
-                    it.GetDisplayName(SIGDN_PARENTRELATIVEPARSING),
-                ) else {
-                    continue;
-                };
-                let (Some(name), Some(id)) = (take_pwstr(name), take_pwstr(id)) else {
-                    continue;
-                };
-                if name.is_empty() || is_noise(&name, &id) {
-                    continue;
-                }
-                let target = it
-                    .cast::<IShellItem2>()
-                    .ok()
-                    .and_then(|i2| i2.GetString(&PKEY_LINK_TARGET).ok())
-                    .and_then(|p| take_pwstr(p))
-                    .filter(|t| t.to_lowercase().ends_with(".exe"));
-                out.push(App { name, id, target });
-            }
-            if (n as usize) < batch.len() {
-                break;
-            }
-        }
-        Ok(())
-    })();
-    if let Err(e) = r {
+    if let Err(e) = walk(&FOLDERID_AppsFolder, SIGDN_PARENTRELATIVEPARSING, &mut out) {
         tracing::warn!("launcher: cannot list the applications: {e}");
+    }
+    // AppsFolder leaves out the Startup folders: some programs (AnyDesk) have no other shortcut.
+    for f in [&FOLDERID_Startup, &FOLDERID_CommonStartup] {
+        let mut extra = Vec::new();
+        let _ = walk(f, SIGDN_FILESYSPATH, &mut extra);
+        extra.retain(|a| a.target.is_some() && !out.iter().any(|o| o.target == a.target));
+        out.extend(extra);
     }
     if init {
         CoUninitialize();

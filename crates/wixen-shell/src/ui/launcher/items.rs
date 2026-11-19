@@ -196,7 +196,7 @@ fn app_items() -> Vec<Item> {
                 None if a.id.contains('!') => tr().store_application.to_string(),
                 None => tr().application.to_string(),
             };
-            let icon = IconSrc::Shell(format!("shell:AppsFolder\\{}", a.id));
+            let icon = IconSrc::Shell(apps::parsing_name(&a.id));
             Item::new(
                 format!("app:{}", a.id),
                 a.name,
@@ -489,12 +489,9 @@ fn calc_item(r: f64) -> Item {
     )
 }
 
-/// No text yet: most used entries (open windows only with the `@` prefix).
+/// No text yet: most used applications (not commands; open windows only with the `@` prefix).
 fn empty_view(ctx: &Ctx) -> Vec<Item> {
-    let mut all = app_items();
-    all.extend(custom_items(ctx.entries));
-    all.extend(commands());
-    all.extend(system());
+    let all = app_items();
     let mut out: Vec<Item> = Vec::new();
     for key in ctx.history.top(ctx.now).into_iter().take(6) {
         if let Some(it) = all.iter().find(|i| i.key == key) {

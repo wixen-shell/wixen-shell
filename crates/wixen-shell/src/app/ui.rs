@@ -109,7 +109,7 @@ impl App {
                 }
                 match (&target, l.admin) {
                     (Some(t), true) => shell_runas(t, ""),
-                    _ => run(&quote(&format!("shell:AppsFolder\\{id}"))),
+                    _ => run(&quote(&launcher::parsing_name(&id))),
                 }
             }
             Do::Shell(cmd) => {
@@ -241,7 +241,7 @@ impl App {
         // front (else Windows only flashes it, and there is nothing to follow).
         // SAFETY: no pointers.
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-        exec(&format!("\"shell:AppsFolder\\{id}\""));
+        exec(&format!("\"{}\"", launcher::parsing_name(id)));
     }
 
     // ── Windows asking for attention ─────────────────────────────────────────────────────────

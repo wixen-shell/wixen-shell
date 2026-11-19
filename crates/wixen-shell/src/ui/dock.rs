@@ -782,7 +782,7 @@ unsafe fn draw_icon(st: &mut State, rt: &ID2D1RenderTarget, p: &Canvas, g: &Gfx,
         (PAD * s + (CELL * s - size) / 2.0).round(),
     );
     let r = gfx::rect(left, top, left + size, top + size);
-    let src = format!("shell:AppsFolder\\{id}");
+    let src = crate::ui::launcher::parsing_name(id);
     let bitmap = match st.bitmaps.get(&src) {
         Some(b) => b.clone(),
         None => {
