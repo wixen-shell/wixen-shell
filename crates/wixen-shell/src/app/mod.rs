@@ -188,6 +188,8 @@ struct App {
     unmanaged_min: Vec<(u64, String)>,
     unmanaged_min_at: Option<Instant>,
     tabs: event_loop::TaskbarTabs,
+    /// Windows asking for attention (flashing), oldest first, until they get the focus.
+    urgent: Vec<Win>,
 
     // ── Monitors and session ──
     monitor_watch: monitors::MonitorWatch,
@@ -434,6 +436,7 @@ impl App {
             unmanaged_min: Vec::new(),
             unmanaged_min_at: None,
             tabs: Default::default(),
+            urgent: Vec::new(),
             monitor_watch: monitors::MonitorWatch::new(mons.clone()),
             mons,
             last_session_save: Instant::now(),

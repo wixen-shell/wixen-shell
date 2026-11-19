@@ -244,6 +244,55 @@ impl App {
         exec(&format!("\"shell:AppsFolder\\{id}\""));
     }
 
+    // ── Windows asking for attention ─────────────────────────────────────────────────────────
+
+    /// `w` flashes to ask for attention: marked in the bar until it gets the focus and, when it
+    /// cannot be seen (another workspace, minimized), shown in a corner of the focused monitor.
+    pub(super) fn on_flash(&mut self, w: Win, managed: bool) {
+        // (Windows sends it again at each blink.)
+        if self.urgent.contains(&w) || win::foreground() == Some(w) || !(managed || w.is_app_window()) {
+            return;
+        }
+        debug!("{:?} '{}' asks for attention", w, w.title());
+        self.urgent.push(w);
+        let hidden = w.is_minimized()
+            || self
+                .wm
+                .windows
+                .get(&w.id())
+                .is_some_and(|s| !self.wm.is_ws_visible(s.ws));
+        if let (true, Some(corner), Some(mon)) = (hidden, self.cfg.urgent_popup, self.mons.get(self.wm.focused_monitor))
+        {
+            crate::ui::alert::show(w, mon.work, corner);
+        }
+        self.update_bars();
+    }
+
+    /// `w` got the focus or went away: it no longer asks for attention.
+    pub(super) fn clear_urgent(&mut self, w: Win) {
+        if let Some(i) = self.urgent.iter().position(|u| *u == w) {
+            self.urgent.remove(i);
+            crate::ui::alert::dismiss(w);
+            self.update_bars();
+        }
+    }
+
+    /// Go to `w` (its popup was clicked), or to the window that last asked for attention
+    /// (`focusurgent`): its workspace is shown, it gets the focus (restored if minimized).
+    pub(super) fn focus_urgent(&mut self, w: Option<Win>) {
+        let Some(w) = w.or_else(|| self.urgent.last().copied()).filter(|w| w.exists()) else {
+            return;
+        };
+        let id = w.id();
+        if self.wm.is_managed(id) {
+            let fx = self.wm.on_focus(id);
+            self.handle(Effects { focus: Some(id), ..fx });
+            self.warp_cursor_to(id);
+        } else {
+            win::focus_window(w);
+        }
+    }
+
     // ── Overview ─────────────────────────────────────────────────────────────────────────────
 
     /// The workspaces of monitor `m` as the overview shows them.

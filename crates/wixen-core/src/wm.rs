@@ -1045,6 +1045,7 @@ impl Wm {
             | Action::ToggleClassic
             | Action::Minimize
             | Action::Overview
+            | Action::FocusUrgent
             | Action::Dock(_) => {}
         }
         fx

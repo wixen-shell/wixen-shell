@@ -100,6 +100,7 @@ impl App {
         overview::raise();
         dock::raise();
         crate::ui::bar::raise();
+        crate::ui::alert::raise();
     }
 
     pub(super) fn bar_states(&self) -> Vec<bar::BarState> {
@@ -123,7 +124,13 @@ impl App {
                     workspaces: m
                         .channel
                         .iter()
-                        .map(|id| (*id == m.active_ws, self.wm.windows.values().any(|s| s.ws == *id)))
+                        .map(|id| {
+                            (
+                                *id == m.active_ws,
+                                self.wm.windows.values().any(|s| s.ws == *id),
+                                self.urgent.iter().any(|u| self.wm.windows.get(&u.id()).is_some_and(|s| s.ws == *id)),
+                            )
+                        })
                         .collect(),
                     title,
                     focused: self.wm.focused_monitor == i,
@@ -146,6 +153,7 @@ impl App {
                         }
                         v
                     },
+                    urgent: self.urgent.iter().map(|u| u.id()).collect(),
                 }
             })
             .collect()

@@ -65,6 +65,16 @@ pub enum WindowsEffects {
     Minimal,
 }
 
+/// `wixen:urgent_popup`: corner of the focused monitor where a window asking for attention
+/// shows its thumbnail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenCorner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Corners {
     Square,
@@ -295,6 +305,9 @@ pub struct Config {
     pub taskbar_where_window_open: bool,
     /// `wixen:hide_taskbar`: hide Windows' taskbar while Wixen-Shell runs (`toggletaskbar` shows it).
     pub hide_taskbar: bool,
+    /// `wixen:urgent_popup`: where a hidden window asking for attention shows its thumbnail
+    /// (None: `none`, nowhere).
+    pub urgent_popup: Option<ScreenCorner>,
     /// Top bar (`bar { ... }`).
     pub bar: BarConfig,
     /// Launcher (`launcher { ... }`).
@@ -351,6 +364,7 @@ impl Default for Config {
             taskbar_per_workspace: true,
             taskbar_where_window_open: true,
             hide_taskbar: false,
+            urgent_popup: Some(ScreenCorner::BottomRight),
             bar: BarConfig::default(),
             launcher: LauncherConfig::default(),
             dock_size: 40,
@@ -830,6 +844,16 @@ impl Parser<'_> {
             "taskbar_per_workspace" => self.cfg.taskbar_per_workspace = boolean!(self, key, v),
             "taskbar_where_window_open" => self.cfg.taskbar_where_window_open = boolean!(self, key, v),
             "hide_taskbar" => self.cfg.hide_taskbar = boolean!(self, key, v),
+            "urgent_popup" => match v.trim() {
+                "top_left" => self.cfg.urgent_popup = Some(ScreenCorner::TopLeft),
+                "top_right" => self.cfg.urgent_popup = Some(ScreenCorner::TopRight),
+                "bottom_left" => self.cfg.urgent_popup = Some(ScreenCorner::BottomLeft),
+                "bottom_right" => self.cfg.urgent_popup = Some(ScreenCorner::BottomRight),
+                "none" => self.cfg.urgent_popup = None,
+                other => self.error(format!(
+                    "{key}: expected top_left, top_right, bottom_left, bottom_right or none, got '{other}'"
+                )),
+            },
             "drag_size" => {
                 let mut sizes = words(v).map(Dim::parse);
                 match (sizes.next().flatten(), sizes.next().flatten()) {
@@ -1361,6 +1385,12 @@ mod tests {
         assert_eq!(r.config.launcher.max_results, 5);
         assert_eq!(p("dock {\n size = 56\n}").config.dock_size, 56);
         assert_eq!(p("dock {\n size = 4\n}").config.dock_size, 16);
+        assert_eq!(
+            p("wixen {\n urgent_popup = top_left\n}").config.urgent_popup,
+            Some(ScreenCorner::TopLeft)
+        );
+        assert_eq!(p("wixen {\n urgent_popup = none\n}").config.urgent_popup, None);
+        assert_eq!(p("wixen {\n urgent_popup = middle\n}").errors().count(), 1);
         assert!(!r.config.no_warps);
         assert!(r.config.border);
         assert!(!p("general:border = false").config.border);

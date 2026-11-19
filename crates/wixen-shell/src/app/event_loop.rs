@@ -84,6 +84,9 @@ impl App {
             for e in overview::drain() {
                 self.on_overview(e);
             }
+            for w in crate::ui::alert::drain() {
+                self.focus_urgent(Some(w));
+            }
             for e in bar::drain() {
                 let (m, a) = match e {
                     bar::BarEvent::Workspace { monitor, index } => (monitor, Action::Workspace(WsTarget::Id(index))),
@@ -402,6 +405,10 @@ impl App {
         }
         if a == Action::Overview {
             self.open_overview();
+            return;
+        }
+        if a == Action::FocusUrgent {
+            self.focus_urgent(None);
             return;
         }
         if a == Action::ToggleTaskbar {

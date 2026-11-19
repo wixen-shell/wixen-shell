@@ -61,6 +61,8 @@ pub enum Action {
     RotateWorkspaces(i32),
     /// `dock N` (1 to 10): open a new window of the dock's N-th application.
     Dock(usize),
+    /// Go to the window that last asked for attention (flashing), on its workspace.
+    FocusUrgent,
 }
 
 impl Action {
@@ -170,6 +172,7 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         "minimize" => Action::Minimize,
         "toggleclassic" => Action::ToggleClassic,
         "overview" => Action::Overview,
+        "focusurgent" => Action::FocusUrgent,
         "rotateworkspaces" => Action::RotateWorkspaces(match arg {
             "" => 1,
             _ => arg
@@ -211,6 +214,7 @@ mod tests {
         assert_eq!(parse("launcher", "="), Ok(Action::Launcher("=".into())));
         assert_eq!(parse("toggleclassic", ""), Ok(Action::ToggleClassic));
         assert_eq!(parse("overview", ""), Ok(Action::Overview));
+        assert_eq!(parse("focusurgent", ""), Ok(Action::FocusUrgent));
         assert_eq!(parse("rotateworkspaces", "+1"), Ok(Action::RotateWorkspaces(1)));
         assert_eq!(parse("rotateworkspaces", "-1"), Ok(Action::RotateWorkspaces(-1)));
         assert_eq!(parse("dock", "10"), Ok(Action::Dock(10)));

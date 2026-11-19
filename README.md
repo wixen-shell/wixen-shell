@@ -92,6 +92,7 @@ Some options of Wixen-Shell itself (section `wixen { ... }`):
 | `windows_effects = keep \| standard \| minimal` | Windows visual effects turned off while it runs |
 | `follow_mouse_delay = 40` | Delay (ms) before the hovered window gets the focus |
 | `drag_size = 60% 60%` | Size of a tiled window while it is dragged |
+| `urgent_popup = bottom_right` | Corner where a hidden window asking for attention shows its thumbnail (`top_left`, `top_right`, `bottom_left`, `bottom_right`, `none`) |
 
 The log is `%APPDATA%\Wixen-Shell\wixen-shell.log` (recreated at each start).
 
@@ -103,6 +104,7 @@ The log is `%APPDATA%\Wixen-Shell\wixen-shell.log` (recreated at each start).
 | `Win` alone | launcher |
 | `Win+Tab` | launcher on the open windows |
 | `Win+Space` | overview of the workspaces |
+| `Win+U` | go to the window asking for attention (`focusurgent`) |
 | `Win+Q` / `Alt+F4` | close the window (animated) |
 | `Win+arrows` / `Win+Shift+arrows` / `Win+Ctrl+arrows` | focus / move / resize |
 | `Win+V` / `Win+Shift+V` | float / pin (shown on every workspace of its monitor) |

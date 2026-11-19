@@ -44,8 +44,9 @@ use crate::sys::win::Win;
 /// What the bar of one monitor shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BarState {
-    /// (shown, has windows) for each workspace of the monitor, in order.
-    pub workspaces: Vec<(bool, bool)>,
+    /// (shown, has windows, has a window asking for attention) for each workspace of the
+    /// monitor, in order.
+    pub workspaces: Vec<(bool, bool, bool)>,
     pub title: String,
     /// This monitor is the focused one.
     pub focused: bool,
@@ -55,6 +56,8 @@ pub struct BarState {
     pub primary: bool,
     /// Minimized windows of the shown workspace: (window id, executable path for the icon).
     pub minimized: Vec<(u64, String)>,
+    /// Windows asking for attention (flashing), by id.
+    pub urgent: Vec<u64>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -258,8 +261,9 @@ enum Item {
         widest: String,
         color: u32,
     },
-    /// Workspace pills (current width, has windows): `PILL_ACTIVE` wide when shown, `DOT` else.
-    Pills(Vec<(f32, bool)>),
+    /// Workspace pills (current width, has windows, asks for attention): `PILL_ACTIVE` wide when
+    /// shown, `DOT` else.
+    Pills(Vec<(f32, bool, bool)>),
     /// Items unfolded by this fraction (0..1), sliding out from their right edge.
     Reveal(f32, Vec<Item>),
     /// Small usage ring (0..1).
@@ -273,8 +277,9 @@ enum Item {
     },
     /// Start of a clickable module (zero width).
     Mark(&'static str),
-    /// A minimized window: its application icon (executable path), its badge, clickable.
-    WinIcon(u64, String, Option<crate::sys::systray::Overlay>),
+    /// A minimized window: its application icon (executable path), its badge, whether it asks
+    /// for attention; clickable.
+    WinIcon(u64, String, Option<crate::sys::systray::Overlay>, bool),
     /// A notification-area icon: (key, picture stamp, premultiplied BGRA pixels).
     TrayIcon(String, u64, Vec<u8>),
 }
@@ -383,13 +388,14 @@ fn workspace_items(st: &BarState, anim: &Anim) -> Vec<Item> {
         st.workspaces
             .iter()
             .enumerate()
-            .map(|(i, (active, occupied))| {
+            .map(|(i, (active, occupied, urgent))| {
                 (
                     anim.pills
                         .get(i)
                         .copied()
                         .unwrap_or(if *active { PILL_ACTIVE } else { DOT }),
                     *occupied,
+                    *urgent,
                 )
             })
             .collect(),
@@ -445,6 +451,7 @@ fn minimized_items(st: &BarState) -> Vec<Item> {
             *id,
             path.clone(),
             crate::sys::systray::overlay(*id as isize),
+            st.urgent.contains(id),
         ));
     }
     items
@@ -553,7 +560,7 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
                 let n = p.len();
                 p.iter()
                     .enumerate()
-                    .map(|(i, (w, _))| w + if i + 1 < n { pill_gap(*w) } else { 0.0 })
+                    .map(|(i, (w, ..))| w + if i + 1 < n { pill_gap(*w) } else { 0.0 })
                     .sum::<f32>()
             }
             Item::Reveal(f, inner) => items_width(sh, inner) * f,
@@ -610,8 +617,8 @@ fn hash_items(hs: &mut std::collections::hash_map::DefaultHasher, items: &[Item]
             Item::Num { text, widest, color } => (1u8, text, widest, color).hash(hs),
             Item::Pills(p) => {
                 2u8.hash(hs);
-                for (w, o) in p {
-                    (w.to_bits(), o).hash(hs);
+                for (w, o, u) in p {
+                    (w.to_bits(), o, u).hash(hs);
                 }
             }
             Item::Reveal(f, inner) => {
@@ -623,7 +630,9 @@ fn hash_items(hs: &mut std::collections::hash_map::DefaultHasher, items: &[Item]
             Item::Space(s) => (6u8, s.to_bits()).hash(hs),
             Item::Glyph { front, back, color } => (7u8, front, back, color).hash(hs),
             Item::Mark(m) => (8u8, m).hash(hs),
-            Item::WinIcon(id, path, badge) => (9u8, id, path, badge.as_ref().map(|o| o.stamp)).hash(hs),
+            Item::WinIcon(id, path, badge, urgent) => {
+                (9u8, id, path, badge.as_ref().map(|o| o.stamp), urgent).hash(hs)
+            }
             Item::TrayIcon(key, stamp, _) => (10u8, key, stamp).hash(hs),
         }
     }
@@ -676,7 +685,9 @@ unsafe fn draw_items(
     let mut module: Option<(&'static str, f32)> = None;
     for it in items {
         x = match it {
-            Item::WinIcon(id, path, badge) => painter.window_icon(x, *id, path, badge.as_ref(), &mut hits),
+            Item::WinIcon(id, path, badge, urgent) => {
+                painter.window_icon(x, *id, path, badge.as_ref(), *urgent, &mut hits)
+            }
             Item::Reveal(frac, inner) => painter.reveal(x, *frac, inner, &mut hits),
             Item::TrayIcon(key, stamp, px) => painter.tray_icon(x, key, *stamp, px, &mut hits),
             Item::Mark(name) => {
@@ -709,11 +720,15 @@ fn close_module(module: &mut Option<(&'static str, f32)>, right: f32, hits: &mut
     }
 }
 
-/// Colour of a workspace pill: it follows the width, from the dot colour to the accent as the
-/// pill grows.
-fn pill_color(c: &BarConfig, width: f32, occupied: bool) -> D2D1_COLOR_F {
+/// Colour of a workspace pill: it follows the width, from the dot colour (the warning colour if a
+/// window there asks for attention) to the accent as the pill grows.
+fn pill_color(c: &BarConfig, width: f32, occupied: bool, urgent: bool) -> D2D1_COLOR_F {
     let t = ((width - DOT) / (PILL_ACTIVE - DOT)).clamp(0.0, 1.0);
-    let (rgb, a) = if occupied { (c.text, 0.85) } else { (c.dim, 0.7) };
+    let (rgb, a) = match (urgent, occupied) {
+        (true, _) => (c.warning, 1.0),
+        (false, true) => (c.text, 0.85),
+        (false, false) => (c.dim, 0.7),
+    };
     let (from, to) = (color(rgb, a), color(c.accent, 1.0));
     D2D1_COLOR_F {
         r: from.r + (to.r - from.r) * t,
@@ -749,6 +764,7 @@ impl Painter<'_> {
         id: u64,
         path: &str,
         badge: Option<&crate::sys::systray::Overlay>,
+        urgent: bool,
         hits: &mut Vec<HitZone>,
     ) -> f32 {
         let c = &self.sh.cfg;
@@ -780,6 +796,20 @@ impl Painter<'_> {
         }
         if let Some(overlay) = badge {
             self.badge(id, overlay, &r);
+        }
+        // Asking for attention: underlined in the warning colour.
+        if urgent {
+            if let Some(br) = self.brush(c.warning, self.alpha) {
+                let y = r.bottom + 2.0;
+                self.rt.FillRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: gfx::rect(r.left + 2.0, y, r.right - 2.0, y + 2.5),
+                        radiusX: 1.25,
+                        radiusY: 1.25,
+                    },
+                    &br,
+                );
+            }
         }
         hits.push(HitZone {
             left: x - WIN_ICON_GAP / 2.0,
@@ -907,12 +937,12 @@ impl Painter<'_> {
     }
 
     /// The workspace pills, each with its hit box.
-    unsafe fn pills(&self, mut x: f32, pills: &[(f32, bool)], hits: &mut Vec<HitZone>) -> f32 {
+    unsafe fn pills(&self, mut x: f32, pills: &[(f32, bool, bool)], hits: &mut Vec<HitZone>) -> f32 {
         let c = &self.sh.cfg;
         let count = pills.len();
-        for (i, (width, occupied)) in pills.iter().enumerate() {
+        for (i, (width, occupied, urgent)) in pills.iter().enumerate() {
             let width = *width;
-            let mix = pill_color(c, width, *occupied);
+            let mix = pill_color(c, width, *occupied, *urgent);
             if width > 0.3 {
                 if let Ok(br) = self.rt.CreateSolidColorBrush(&mix, None) {
                     // A pill appearing grows from a point: also shrink its height.
@@ -1019,7 +1049,7 @@ unsafe fn paint(h: HWND) {
                 .state
                 .workspaces
                 .iter()
-                .map(|(a, _)| if *a { PILL_ACTIVE } else { DOT })
+                .map(|(a, ..)| if *a { PILL_ACTIVE } else { DOT })
                 .collect();
             if bar.pills.is_empty() {
                 bar.pills = targets.iter().map(|t| Tween::fixed(*t)).collect();

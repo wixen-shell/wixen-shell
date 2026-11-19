@@ -24,7 +24,11 @@ impl App {
         if self.watch_taskbar(ev, w, managed) {
             return;
         }
+        if matches!(ev, EVENT_SYSTEM_FOREGROUND | EVENT_OBJECT_DESTROY) {
+            self.clear_urgent(w);
+        }
         match ev {
+            events::EVENT_FLASH => self.on_flash(w, managed),
             EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED => self.on_shown(ev, w, managed),
             EVENT_OBJECT_DESTROY => self.on_destroyed(w, managed),
             EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED => self.on_hidden(w, managed),

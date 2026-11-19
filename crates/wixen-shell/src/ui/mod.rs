@@ -1,6 +1,7 @@
 //! What Wixen-Shell draws: the top bar and its panels, the launcher, the dock, the overview, the
 //! notification-area icon, banners and the overlays around windows.
 
+pub mod alert;
 pub mod bar;
 pub mod dim;
 pub mod dock;

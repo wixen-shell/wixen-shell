@@ -20,16 +20,16 @@ pub enum Kind {
     Info,
 }
 
-/// Look of the banner, from the bar's config.
+/// Look of the banner (and of the attention popup), from the bar's config.
 #[derive(Clone)]
-struct Style {
-    font: String,
+pub(crate) struct Style {
+    pub font: String,
     /// Points.
-    size: f32,
-    background: u32,
-    text: u32,
-    accent: u32,
-    warning: u32,
+    pub size: f32,
+    pub background: u32,
+    pub text: u32,
+    pub accent: u32,
+    pub warning: u32,
 }
 
 impl Default for Style {
@@ -90,6 +90,11 @@ pub fn set_style(bar: &BarConfig) {
     });
 }
 
+/// The bar's font and colours, as last set by [`set_style`].
+pub(crate) fn style() -> Style {
+    with(|st| st.style.clone())
+}
+
 const TIMER_HIDE: usize = 1;
 const TIMER_FADE: usize = 2;
 /// Opacity when fully shown.
@@ -100,11 +105,11 @@ const FADE_OUT_MS: f32 = 250.0;
 const PAD: i32 = 12;
 const ACCENT_W: i32 = 4;
 
-fn scale(h: HWND) -> f32 {
+pub(crate) fn scale(h: HWND) -> f32 {
     unsafe { GetDpiForWindow(h) }.max(96) as f32 / 96.0
 }
 
-unsafe fn make_font(style: &Style, scale: f32) -> HFONT {
+pub(crate) unsafe fn make_font(style: &Style, scale: f32) -> HFONT {
     let face = crate::sys::win32::wide(&style.font);
     // Points -> pixels at this scale (negative: character height).
     let px = -(style.size * 96.0 / 72.0 * scale).round() as i32;
