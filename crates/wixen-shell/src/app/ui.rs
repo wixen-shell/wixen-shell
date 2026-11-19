@@ -120,7 +120,8 @@ impl App {
                 }
             }
             Do::Open(target) => {
-                if l.reveal && std::path::Path::new(&target).exists() {
+                // Not exists(): a path on an offline server would block for the network timeout.
+                if l.reveal && std::path::Path::new(&target).is_absolute() {
                     run(&format!("explorer.exe /select,{}", quote(&target)));
                 } else {
                     run(&quote(&target));

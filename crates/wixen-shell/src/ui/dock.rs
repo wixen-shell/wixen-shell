@@ -762,11 +762,12 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Gfx) -> bool {
             }
         }
     }
-    if let (Some(i), Some((x, y))) = (dragged, st.drag) {
+    // (get: the pins may have changed during the drag, from the launcher.)
+    if let (Some(pin), Some((x, y))) = (dragged.and_then(|i| pins.get(i)), st.drag) {
         let left = (x as f32 - CELL * s / 2.0).clamp(0.0, w - CELL * s);
         // Dimmed while dropping it would unpin it.
         let alpha = if dragged_out(st, y) { 0.35 } else { 1.0 };
-        draw_icon(st, rt, &canvas, g, &pins[i], left, alpha);
+        draw_icon(st, rt, &canvas, g, pin, left, alpha);
     }
     rt.EndDraw(None, None).is_ok()
 }

@@ -331,7 +331,7 @@ pub fn focus_window(w: Win) {
             return;
         }
         if w.is_minimized() {
-            let _ = ShowWindow(w.hwnd(), SW_RESTORE);
+            restore_window(w);
         }
         if SetForegroundWindow(w.hwnd()).as_bool() && GetForegroundWindow() == w.hwnd() {
             return;
@@ -489,6 +489,18 @@ pub fn close_window(w: Win) {
 pub fn minimize_window(w: Win) {
     unsafe {
         let _ = PostMessageW(Some(w.hwnd()), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
+    }
+}
+
+/// Restore `w` from maximized / minimized, now (callers read its rect right after), unless the app
+/// is hung: the call would wait for it.
+/// shortcut: Windows calls an app hung after ~5 s without answering; one frozen more recently
+/// still blocks us. Upgrade to ShowWindowAsync if that shows up in practice.
+pub fn restore_window(w: Win) {
+    unsafe {
+        if !IsHungAppWindow(w.hwnd()).as_bool() {
+            let _ = ShowWindow(w.hwnd(), SW_RESTORE);
+        }
     }
 }
 

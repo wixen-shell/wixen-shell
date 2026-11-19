@@ -1207,7 +1207,8 @@ impl Parser<'_> {
                     (f.to_ascii_lowercase(), p.trim())
                 }
                 // Hyprland v1: `windowrule = float, ^(kitty)$` matches the class.
-                _ if i == 0 => ("class".to_string(), m),
+                // (Not an empty one: `float,` would match every window.)
+                _ if i == 0 && !m.is_empty() => ("class".to_string(), m),
                 _ => return self.error(format!("windowrule: unknown matcher '{m}'")),
             };
             if field == "floating" {
@@ -1541,6 +1542,14 @@ mod tests {
         assert_eq!(c.ws_style, WsAnimStyle::None);
         let r = p("animations {\n enabled = no\n}\n");
         assert!(!r.config.move_anim.enabled);
+    }
+
+    #[test]
+    fn window_rule_without_matcher_is_an_error() {
+        // A forgotten matcher must not make the rule apply to every window.
+        let r = p("windowrulev2 = float,\n");
+        assert_eq!(r.errors().count(), 1);
+        assert!(r.config.rules.is_empty());
     }
 
     #[test]

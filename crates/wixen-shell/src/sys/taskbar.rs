@@ -12,8 +12,8 @@ use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, SendMessageTimeoutW, ShowWindow, HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW, SW_SHOWNA,
-    WM_SETTINGCHANGE,
+    FindWindowExW, SendMessageTimeoutW, ShowWindow, ShowWindowAsync, HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_HIDE,
+    SW_SHOW, SW_SHOWNA, WM_SETTINGCHANGE,
 };
 
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
@@ -138,7 +138,7 @@ pub fn recover() {
         // It was hiding the taskbar windows too (hidden again right after if the config says so).
         for h in taskbars() {
             unsafe {
-                let _ = ShowWindow(h, SW_SHOWNA);
+                let _ = ShowWindowAsync(h, SW_SHOWNA);
             }
         }
     }
@@ -293,7 +293,7 @@ pub fn hide_taskbars() {
     PEEK.store(false, std::sync::atomic::Ordering::Relaxed);
     for h in taskbars() {
         unsafe {
-            let _ = ShowWindow(h, SW_HIDE);
+            let _ = ShowWindowAsync(h, SW_HIDE);
         }
     }
 }
@@ -302,7 +302,7 @@ pub fn hide_taskbars() {
 pub fn on_taskbar_shown(h: HWND) {
     if HIDING.load(std::sync::atomic::Ordering::Relaxed) && !PEEK.load(std::sync::atomic::Ordering::Relaxed) {
         unsafe {
-            let _ = ShowWindow(h, SW_HIDE);
+            let _ = ShowWindowAsync(h, SW_HIDE);
         }
         // Explorer may have dropped auto-hide meanwhile (taskbar settings changed).
         hide_taskbars();
@@ -354,7 +354,7 @@ pub fn restore_taskbars() {
     }
     for h in taskbars() {
         unsafe {
-            let _ = ShowWindow(h, SW_SHOWNA);
+            let _ = ShowWindowAsync(h, SW_SHOWNA);
         }
     }
 }

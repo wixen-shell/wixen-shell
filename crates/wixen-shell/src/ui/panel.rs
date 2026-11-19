@@ -277,6 +277,8 @@ pub fn toggle(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig
         if st.bar != *bar {
             st.bar = bar.clone();
             crate::ui::launcher::style_window(st.hwnd, bar, true);
+            // Its text formats use the bar's font.
+            st.gfx = None;
         }
         let scale = dpi as f32 / 96.0;
         if st.scale != scale {

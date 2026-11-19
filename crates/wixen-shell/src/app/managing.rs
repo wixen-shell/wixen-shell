@@ -292,9 +292,7 @@ impl App {
 
     pub(super) fn manage(&mut self, w: Win, place: AddPlace) -> bool {
         if w.is_maximized() {
-            unsafe {
-                let _ = ShowWindow(w.hwnd(), SW_RESTORE);
-            }
+            win::restore_window(w);
         }
         // Fixed-size windows (dialogs, some utilities) cannot be tiled sensibly.
         let mut floating = !w.style().contains(WS_THICKFRAME);

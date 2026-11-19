@@ -201,9 +201,7 @@ impl App {
         self.anim.live.clear();
         self.anim.live_from = None;
         if w.is_maximized() {
-            unsafe {
-                let _ = ShowWindow(w.hwnd(), SW_RESTORE);
-            }
+            win::restore_window(w);
         }
         let end = w.frame_rect();
         debug!(

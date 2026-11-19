@@ -1179,7 +1179,11 @@ impl Wm {
     pub fn end_move(&mut self, w: WinId, x: i32, y: i32, cancelled: bool) -> Effects {
         match self.lift.take() {
             Some((l, ws, saved)) if l == w => {
-                let still_there = self.windows.get(&w).is_some_and(|s| s.ws == ws);
+                // Still tiled there: floated, pinned or minimized meanwhile, the saved tree is stale.
+                let still_there = self
+                    .windows
+                    .get(&w)
+                    .is_some_and(|s| s.ws == ws && !s.floating && !s.minimized);
                 if cancelled && still_there {
                     if let Some(wsr) = self.workspaces.get_mut(&ws) {
                         wsr.tree = saved;
@@ -2001,6 +2005,22 @@ mod tests {
         d(&mut wm, "workspace", "1");
         wm.end_move(1, 0, 0, true);
         assert!(vis(&wm.placements(), 1).is_some());
+    }
+
+    #[test]
+    fn cancelled_move_after_floating_it_keeps_it_floating() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(2, false, Rect::default(), AddPlace::Focused);
+        wm.on_focus(2);
+        wm.begin_move(2);
+        wm.placements();
+        // Floated from the keyboard while held, then Esc: not put back in the tree as well.
+        d(&mut wm, "togglefloating", "");
+        wm.end_move(2, 0, 0, true);
+        let ws = wm.current_ws();
+        assert!(!wm.workspaces[&ws].tree.contains(2));
+        assert_eq!(wm.placements().iter().filter(|(w, _)| *w == 2).count(), 1);
     }
 
     #[test]

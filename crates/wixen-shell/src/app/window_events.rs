@@ -365,9 +365,7 @@ impl App {
     /// A managed window got maximized.
     fn on_maximized(&mut self, w: Win) {
         // No "maximize" in a tiler: turn it into Hyprland's fullscreen 1.
-        unsafe {
-            let _ = ShowWindow(w.hwnd(), SW_RESTORE);
-        }
+        win::restore_window(w);
         let id = w.id();
         let Some(ws) = self.wm.windows.get(&id).map(|s| s.ws) else {
             return;
