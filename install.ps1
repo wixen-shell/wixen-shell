@@ -146,10 +146,17 @@ function Remove-Autostart($App, [string[]]$Also) {
 }
 
 function Set-UserPath([string]$Folder, [switch]$Remove) {
-    $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+    # The raw value, %VARIABLES% as they are: [Environment]::GetEnvironmentVariable expands them,
+    # and writing that back would fix them for good (e.g. %USERPROFILE%, %JAVA_HOME%).
+    $path = (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
     $parts = @($path -split ';' | Where-Object { $_ -and ($_.TrimEnd('\') -ne $Folder.TrimEnd('\')) })
     if (-not $Remove) { $parts += $Folder }
-    [Environment]::SetEnvironmentVariable('Path', ($parts -join ';'), 'User')
+    $new = $parts -join ';'
+    if ($new -eq $path) { return }
+    Set-ItemProperty 'HKCU:\Environment' -Name Path -Value $new -Type ExpandString
+    # Tell running programs (Explorer, new terminals) the environment changed: .NET broadcasts
+    # WM_SETTINGCHANGE "Environment" on any user variable change, even removing one that is absent.
+    [Environment]::SetEnvironmentVariable('WIXEN_SHELL_INSTALL', $null, 'User')
 }
 
 function Remove-App($App) {
