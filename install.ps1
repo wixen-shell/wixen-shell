@@ -14,6 +14,7 @@
       unlike the Run key), unless -NoAutostart. By default the task runs Wixen-Shell as administrator
       (one UAC prompt, during the install only) so it can also manage administrator windows;
       what Wixen-Shell launches (exec, binds) keeps normal rights. -NoAdmin: normal rights.
+      UAC prompt refused: the install stops and nothing changes (no silent switch to -NoAdmin).
     - launches Wixen-Shell
   Your configuration (%APPDATA%\Wixen-Shell\wixen-shell.conf) is never touched.
 
@@ -249,7 +250,13 @@ if (-not $NoAutostart -and -not $NoAdmin) {
     # Each step only if the previous one worked; the exit code is the last one's.
     $admin = (Invoke-Elevated ("(if not exist $dir mkdir $dir) && " + ($copy -join ' && ') +
         " && $exe autostart admin")) -eq 0
-    if (-not $admin) { Write-Warning 'Elevation refused or failed: Wixen-Shell will run with normal rights.' }
+    if (-not $admin) {
+        # No fallback to normal rights: that install is chosen with -NoAdmin, never by surprise.
+        $old = $current.Dests | ForEach-Object { Join-Path $_ 'wixen-shell.exe' } | Where-Object { Test-Path $_ } |
+            Select-Object -First 1
+        if ($old) { Start-Process $old }
+        throw 'Elevation refused or failed: nothing was changed. For an install with normal rights: .\install.ps1 -NoAdmin'
+    }
 }
 $dest = if ($admin) { $adminDest } else { $userDest }
 if (-not $admin) {

@@ -71,7 +71,8 @@ Wixen-Shell is installed in `%ProgramFiles%\Wixen-Shell` (in `%LOCALAPPDATA%\Pro
 with `-NoAdmin` or `-NoAutostart`), `wxm` is added to your PATH and a Start menu shortcut is created. Run `.\install.ps1` again after `git pull` to update.
 
 It starts at logon through the `Wixen-Shell` scheduled task. By default that task runs it as
-administrator (one UAC prompt during the install, none at logon), so that it can also tile and
+administrator (one UAC prompt during the install, none at logon; refused, the install stops and
+nothing changes: choose `-NoAdmin` for normal rights), so that it can also tile and
 receive keys over administrator windows, which Windows refuses to a normal process. What
 Wixen-Shell launches (`exec`, binds, launcher) still runs with normal rights.
 `wixen-shell autostart [on | admin | off | status]` manages the task.
