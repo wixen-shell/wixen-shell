@@ -82,12 +82,6 @@ function Invoke-Schtasks {
 
 function Test-Task($App) { (Invoke-Schtasks /Query /TN $App.Task) -eq 0 }
 
-# The installed program, wherever it is ($null if none).
-function Get-Exe($App) {
-    $App.Dests | ForEach-Object { Join-Path $_ "$($App.Process).exe" } | Where-Object { Test-Path $_ } |
-        Select-Object -First 1
-}
-
 # A path for cmd.exe (Windows paths cannot contain '"').
 function Format-Quoted([string]$Text) { '"' + $Text + '"' }
 
@@ -105,7 +99,7 @@ function Invoke-Elevated([string]$Command) {
 # Delete an installation folder; the one in Program Files needs an elevated prompt.
 function Remove-Folder([string]$Folder) {
     Remove-Item $Folder -Recurse -Force -ErrorAction SilentlyContinue
-    if (Test-Path $Folder) { $null = Invoke-Elevated "rmdir /s /q $(Format-Quoted $Folder)" }
+    if ((Test-Path $Folder) -and $Folder -eq $adminDest) { $null = Invoke-Elevated "rmdir /s /q $(Format-Quoted $Folder)" }
     if (Test-Path $Folder) { Write-Warning "Could not delete $Folder." }
 }
 
@@ -132,23 +126,22 @@ function Stop-App($App) {
     }
 }
 
-# `<exe> autostart on|off` (the scheduled task), elevated if asked. Returns the exit code.
-function Invoke-Autostart([string]$Exe, [string]$Mode, [switch]$Elevated) {
-    $p = @{ FilePath = $Exe; ArgumentList = @('autostart', $Mode); Wait = $true; PassThru = $true }
-    if ($Elevated) { $p.Verb = 'RunAs'; $p.WindowStyle = 'Hidden' } else { $p.NoNewWindow = $true }
+# `<exe> autostart on` (the scheduled task, normal rights). Returns the exit code.
+function Invoke-Autostart([string]$Exe, [string]$Mode) {
+    $p = @{ FilePath = $Exe; ArgumentList = @('autostart', $Mode); Wait = $true; PassThru = $true; NoNewWindow = $true }
     try { return (Start-Process @p).ExitCode } catch { Write-Warning "$_"; return 1 }
 }
 
-function Remove-Autostart($App) {
+# Remove the logon task. `$Also`: more cmd.exe commands needing administrator rights, run in
+# the same UAC prompt.
+function Remove-Autostart($App, [string[]]$Also) {
     Remove-ItemProperty -Path $runKey -Name $App.Name -ErrorAction SilentlyContinue
-    if (-not (Test-Task $App)) { return }
-    $exe = Get-Exe $App
-    if ($exe) {
-        if ((Invoke-Autostart $exe off) -eq 0 -and -not (Test-Task $App)) { return }
-        # A task made by an elevated install may need an elevated prompt to be removed.
-        if ((Invoke-Autostart $exe off -Elevated) -eq 0 -and -not (Test-Task $App)) { return }
-    }
-    $null = Invoke-Schtasks /Delete /TN $App.Task /F
+    if (Test-Task $App) { $null = Invoke-Schtasks /Delete /TN $App.Task /F }
+    # A task made by an elevated install needs an elevated prompt to be removed: schtasks itself,
+    # never an installed wixen-shell.exe (one in %LOCALAPPDATA% could have been replaced).
+    $steps = @($Also | Where-Object { $_ })
+    if (Test-Task $App) { $steps += "%SystemRoot%\System32\schtasks.exe /Delete /TN $(Format-Quoted $App.Task) /F" }
+    if ($steps) { $null = Invoke-Elevated ($steps -join ' & ') }
     if (Test-Task $App) { Write-Warning "Could not delete the '$($App.Task)' scheduled task (Task Scheduler)." }
 }
 
@@ -161,12 +154,16 @@ function Set-UserPath([string]$Folder, [switch]$Remove) {
 
 function Remove-App($App) {
     Stop-App $App
-    Remove-Autostart $App
     Remove-Item $App.Shortcut -ErrorAction SilentlyContinue
     foreach ($d in $App.Dests) {
         Set-UserPath $d -Remove
-        if (Test-Path $d) { Remove-Folder $d }
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
     }
+    # Program Files needs administrator rights: in the task's UAC prompt.
+    $folders = $App.Dests | Where-Object { $_ -eq $adminDest -and (Test-Path $_) } |
+        ForEach-Object { "rmdir /s /q $(Format-Quoted $_)" }
+    Remove-Autostart $App $folders
+    foreach ($d in $App.Dests | Where-Object { Test-Path $_ }) { Write-Warning "Could not delete $d." }
 }
 
 # The configuration of the former name, with its options and wording renamed.
