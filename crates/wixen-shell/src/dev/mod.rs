@@ -1,4 +1,3 @@
-//! Development tools: synthetic test windows and the compositor benchmark.
+//! Development tools: synthetic test windows.
 
-pub mod proto;
 pub mod testwin;

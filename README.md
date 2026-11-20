@@ -137,7 +137,6 @@ cargo build --release
 cargo test --workspace                                       # layout, workspaces, config parser...
 .\target\release\wixen-shell.exe --test 3 --no-keys          # manage 3 synthetic windows only
 .\target\release\wixen-shell.exe --test 2 --script "workspace m+1; sleep 500; snap out.bmp; quit"
-.\target\release\wixen-shell.exe proto --spawn 4 --heavy --bench 4   # overlay vs SetWindowPos
 ```
 
 The code is split into three crates:

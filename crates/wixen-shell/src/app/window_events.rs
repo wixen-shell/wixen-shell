@@ -130,6 +130,7 @@ impl App {
         self.opening.remove(&w);
         self.silent_new.remove(&w);
         self.borders.colors.remove(&w);
+        recovery::destroyed(w);
         self.release(w);
         if managed {
             let ghost = self.ghost_out(w);

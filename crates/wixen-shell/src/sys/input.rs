@@ -347,6 +347,11 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
         if (0xAD..=0xAF).contains(&vk) {
             emit(InputEvent::VolumeKey);
         }
+        // Not down for Windows: a release we missed (UAC desktop) must not swallow this key's
+        // next release, nor turn this press into a "repeat".
+        if !is_down(vk as i32) {
+            HELD.with(|h| h.borrow_mut().remove(&vk));
+        }
         let mods = current_mods();
         // Alt+F4 on a managed window: animated close instead of the app closing at once.
         const VK_F4: u32 = 0x73;
@@ -362,16 +367,7 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
             }
         }
         if let Some(b) = find_bind(vk, mods) {
-            // Auto-repeat only if Windows says the key was already down (a release we missed
-            // must not turn the next real press into a "repeat").
-            let was_down = is_down(vk as i32);
-            let repeat = HELD.with(|h| {
-                let mut h = h.borrow_mut();
-                if !was_down {
-                    h.remove(&vk);
-                }
-                !h.insert(vk)
-            });
+            let repeat = HELD.with(|h| !h.borrow_mut().insert(vk));
             if !repeat || b.repeat {
                 emit(InputEvent::Action(b.action, None));
             }

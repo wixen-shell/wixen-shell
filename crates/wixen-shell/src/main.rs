@@ -9,7 +9,6 @@ mod i18n;
 mod sys;
 mod ui;
 
-use dev::proto;
 use sys::{autostart, taskbar, win};
 
 use anyhow::{bail, Result};
@@ -26,10 +25,7 @@ const USAGE: &str = "usage:
       --script S   drive the WM: 'workspace 2; sleep 500; snap out.bmp; quit'
 
   wixen-shell autostart [on | admin | off | status]
-      start with Windows through a logon task ('admin': elevated, needs an elevated prompt)
-
-  wixen-shell proto [--spawn N] [--heavy] [--bench N] [--snap FILE.bmp] [--speed DS]
-      M1 compositor prototype / benchmark";
+      start with Windows through a logon task ('admin': elevated, needs an elevated prompt)";
 
 /// GUI-subsystem binary: when launched from a terminal (no redirected handles), print there.
 fn attach_parent_console() {
@@ -69,7 +65,7 @@ fn init_logging() {
         .with_target(false)
         .with_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()));
     // Test runs must not overwrite the log of the real session.
-    let name = if std::env::args().any(|a| a == "--test" || a == "proto") {
+    let name = if std::env::args().any(|a| a == "--test") {
         "wixen-shell-test.log"
     } else {
         "wixen-shell.log"
@@ -148,27 +144,6 @@ fn main() -> Result<()> {
             );
         }
         return Ok(());
-    }
-    if args.first().map(String::as_str) == Some("proto") {
-        let mut o = proto::Opts {
-            spawn: 0,
-            heavy: false,
-            bench: 0,
-            snap: None,
-            speed: 4.0,
-        };
-        let mut it = args[1..].iter();
-        while let Some(a) = it.next() {
-            match a.as_str() {
-                "--spawn" => o.spawn = parse_f64(it.next())? as usize,
-                "--heavy" => o.heavy = true,
-                "--bench" => o.bench = parse_f64(it.next())? as usize,
-                "--snap" => o.snap = it.next().map(Into::into),
-                "--speed" => o.speed = parse_f64(it.next())?,
-                other => bail!("unknown option {other}\n{USAGE}"),
-            }
-        }
-        return proto::run(o);
     }
 
     let mut o = app::Opts {

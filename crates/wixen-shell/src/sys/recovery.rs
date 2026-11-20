@@ -135,6 +135,11 @@ pub fn decorated(w: Win) {
     DECORATED.lock().unwrap_or_else(PoisonError::into_inner).insert(w);
 }
 
+/// `w` is destroyed: its handle may be reused by a window that is not ours to reset.
+pub fn destroyed(w: Win) {
+    DECORATED.lock().unwrap_or_else(PoisonError::into_inner).remove(&w);
+}
+
 fn restore_decorations() {
     let set = std::mem::take(&mut *DECORATED.lock().unwrap_or_else(PoisonError::into_inner));
     for w in set.into_iter().filter(|w| w.exists()) {

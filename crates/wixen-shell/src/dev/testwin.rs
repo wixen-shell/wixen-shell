@@ -15,7 +15,6 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::geom::Rect;
 
-use crate::sys::win::Win;
 
 static HEAVY: AtomicBool = AtomicBool::new(false);
 static TEST_TID: AtomicU32 = AtomicU32::new(0);
@@ -168,14 +167,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 
 pub struct TestWindows {
-    pub wins: Vec<Win>,
     tid: u32,
     thread: Option<JoinHandle<()>>,
 }
 
 pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
     HEAVY.store(heavy, Ordering::Relaxed);
-    let (tx, rx) = mpsc::channel::<(u32, Vec<isize>)>();
+    let (tx, rx) = mpsc::channel::<u32>();
     let thread = std::thread::spawn(move || unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let wc = WNDCLASSEXW {
@@ -234,7 +232,7 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
             hs.extend(create(i));
         }
         TEST_TID.store(GetCurrentThreadId(), Ordering::Relaxed);
-        let _ = tx.send((GetCurrentThreadId(), hs.clone()));
+        let _ = tx.send(GetCurrentThreadId());
         let mut next = n;
         let mut launcher_win: Option<HWND> = None;
         let mut msg = MSG::default();
@@ -277,12 +275,11 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
             let _ = DestroyWindow(HWND(h as *mut _));
         }
     });
-    let (tid, hs) = rx
+    let tid = rx
         .recv_timeout(Duration::from_secs(5))
         .map_err(|_| anyhow!("test windows thread did not start"))?;
     std::thread::sleep(Duration::from_millis(300));
     Ok(TestWindows {
-        wins: hs.into_iter().map(Win).collect(),
         tid,
         thread: Some(thread),
     })
