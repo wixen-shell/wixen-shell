@@ -1225,6 +1225,13 @@ impl Wm {
         if st.floating {
             return fx;
         }
+        // Minimized while held: out of the layout, and not focused (that would restore it).
+        if st.minimized {
+            return Effects {
+                relayout: true,
+                ..Default::default()
+            };
+        }
         // Released over its own slot: just snap back.
         if self.last_rects.get(&w).is_some_and(|r| r.contains(x, y)) {
             return fx;
@@ -2009,6 +2016,24 @@ mod tests {
         let ws = wm.current_ws();
         assert!(!wm.workspaces[&ws].tree.contains(2));
         assert_eq!(wm.placements().iter().filter(|(w, _)| *w == 2).count(), 1);
+    }
+
+    #[test]
+    fn dropped_after_minimizing_it_stays_minimized() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(2, false, Rect::default(), AddPlace::Focused);
+        wm.on_focus(2);
+        wm.begin_move(2);
+        wm.placements();
+        // Minimized while held (the app, or a key), then released over window 1.
+        wm.set_minimized(2, true);
+        let fx = wm.end_move(2, 100, 500, false);
+        let ws = wm.current_ws();
+        assert!(!wm.workspaces[&ws].tree.contains(2));
+        assert!(!wm.placements().iter().any(|(w, _)| *w == 2));
+        // Focusing it would restore it.
+        assert_ne!(fx.focus, Some(2));
     }
 
     #[test]
