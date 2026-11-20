@@ -1239,7 +1239,7 @@ impl Parser<'_> {
             s.error(format!("windowrule: bad effect '{e}'"));
             None
         };
-        Some(match w.first().map(|s| s.to_ascii_lowercase()).as_deref() {
+        let effect = match w.first().map(|s| s.to_ascii_lowercase()).as_deref() {
             Some("float") => RuleEffect::Float,
             Some("tile") => RuleEffect::Tile,
             Some("center") => RuleEffect::Center,
@@ -1271,7 +1271,21 @@ impl Parser<'_> {
                 return None;
             }
             None => return bad(self),
-        })
+        };
+        // Words left over (`float notitle`: one effect per rule) would be dropped unseen.
+        let used = match effect {
+            RuleEffect::Workspace { silent: true, .. } | RuleEffect::Size(..) | RuleEffect::Move(..) => 3,
+            RuleEffect::Workspace { .. } | RuleEffect::Monitor(_) => 2,
+            _ => 1,
+        };
+        if w.len() > used {
+            self.error(format!(
+                "windowrule: '{}' left over in '{e}' (one effect per rule)",
+                w[used..].join(" ")
+            ));
+            return None;
+        }
+        Some(effect)
     }
 
     fn resolve_anim(&self, name: &str) -> Option<&AnimEntry> {
@@ -1561,6 +1575,17 @@ mod tests {
         let r = p("windowrulev2 = float,\nwindowrulev2 = notitle, class:\nwindowrulev2 = pin, title:  \n");
         assert_eq!(r.errors().count(), 3);
         assert!(r.config.rules.is_empty());
+    }
+
+    #[test]
+    fn window_rule_with_two_effects_is_an_error() {
+        let r = p("windowrulev2 = float notitle, class:^a$
+windowrulev2 = workspace 2 loud, class:^a$
+                   windowrulev2 = workspace 2 silent, class:^a$
+windowrulev2 = size 50% 600, class:^a$
+");
+        assert_eq!(r.errors().count(), 2);
+        assert_eq!(r.config.rules.len(), 2);
     }
 
     #[test]
