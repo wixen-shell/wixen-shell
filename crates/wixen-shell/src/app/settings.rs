@@ -84,6 +84,8 @@ impl App {
             // Taskbar settings left changed by a Wixen-Shell that was killed.
             crate::sys::effects::recover();
             taskbar::recover();
+            // Before the windows are managed: without them, they would not be manageable.
+            recovery::recover_titles();
         }
         // (Classic Windows mode: Windows keeps its own settings until Wixen-Shell takes over again.)
         if !self.classic {

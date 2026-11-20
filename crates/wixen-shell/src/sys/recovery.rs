@@ -151,12 +151,16 @@ static NO_TITLE: Mutex<BTreeMap<Win, WINDOW_STYLE>> = Mutex::new(BTreeMap::new()
 /// Take `w`'s title bar away, and its resize frame: without a title bar, Windows still draws the
 /// frame's top edge as a strip. Remembered to give them back.
 pub fn remove_title(w: Win) {
-    let mut map = NO_TITLE.lock().unwrap_or_else(PoisonError::into_inner);
-    if map.contains_key(&w) {
-        return;
-    }
     let removed = w.style() & (WS_CAPTION | WS_THICKFRAME);
-    map.insert(w, removed);
+    {
+        let mut map = NO_TITLE.lock().unwrap_or_else(PoisonError::into_inner);
+        if map.contains_key(&w) {
+            return;
+        }
+        map.insert(w, removed);
+        save_titles(&map);
+    }
+    // (Lock released: the call waits for the app, and restore_all may run meanwhile.)
     crate::sys::win::set_style(w, removed, false);
 }
 
@@ -168,7 +172,14 @@ pub fn removed_style(w: Win) -> WINDOW_STYLE {
 
 /// Give `w` its title bar back if we took it (no longer managed, or gone).
 pub fn give_title_back(w: Win) {
-    let removed = NO_TITLE.lock().unwrap_or_else(PoisonError::into_inner).remove(&w);
+    let removed = {
+        let mut map = NO_TITLE.lock().unwrap_or_else(PoisonError::into_inner);
+        let removed = map.remove(&w);
+        if removed.is_some() {
+            save_titles(&map);
+        }
+        removed
+    };
     if let Some(bits) = removed.filter(|_| w.exists()) {
         crate::sys::win::set_style(w, bits, true);
     }
@@ -176,9 +187,58 @@ pub fn give_title_back(w: Win) {
 
 fn restore_titles() {
     let map = std::mem::take(&mut *NO_TITLE.lock().unwrap_or_else(PoisonError::into_inner));
+    save_titles(&map);
     for (w, bits) in map.into_iter().filter(|(w, _)| w.exists()) {
         crate::sys::win::set_style(w, bits, true);
     }
+}
+
+fn titles_file() -> std::path::PathBuf {
+    crate::conf::default_path().with_file_name("titles.saved")
+}
+
+/// Kept on disk for a start after a hard kill: `hwnd pid bits` per window, no file when none.
+fn save_titles(map: &BTreeMap<Win, WINDOW_STYLE>) {
+    if map.is_empty() {
+        let _ = std::fs::remove_file(titles_file());
+        return;
+    }
+    let text: String = map
+        .iter()
+        .map(|(w, bits)| format!("{} {} {}\n", w.0, w.pid(), bits.0))
+        .collect();
+    if let Err(e) = crate::conf::write_atomic(&titles_file(), text) {
+        tracing::warn!("notitle: cannot save the removed title bars: {e}");
+    }
+}
+
+/// `hwnd pid bits` lines; only title bar and resize frame bits are ever given back.
+fn parse_titles(text: &str) -> Vec<(isize, u32, WINDOW_STYLE)> {
+    text.lines()
+        .filter_map(|line| {
+            let mut f = line.split_whitespace();
+            let h = f.next()?.parse().ok()?;
+            let pid = f.next()?.parse().ok()?;
+            let bits = WINDOW_STYLE(f.next()?.parse().ok()?) & (WS_CAPTION | WS_THICKFRAME);
+            Some((h, pid, bits))
+        })
+        .collect()
+}
+
+/// Title bars left removed by a Wixen-Shell that was killed: given back to the windows still
+/// there (same handle and same process: a reused handle is left alone).
+pub fn recover_titles() {
+    let Ok(text) = std::fs::read_to_string(titles_file()) else {
+        return;
+    };
+    for (h, pid, bits) in parse_titles(&text) {
+        let w = Win(h);
+        if w.exists() && w.pid() == pid {
+            crate::sys::win::set_style(w, bits, true);
+        }
+    }
+    let _ = std::fs::remove_file(titles_file());
+    tracing::info!("notitle: title bars given back after an unclean exit");
 }
 
 pub fn restore_snap() {
@@ -284,6 +344,14 @@ fn on_screen(r: Rect, mons: &[Monitor]) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_title_bars_give_back_only_title_and_frame() {
+        let all = WS_CAPTION | WS_THICKFRAME;
+        let text = format!("12 34 {}\nbad line\n56 78 {}\n", all.0, u32::MAX);
+        // The second asked for every style bit (edited file): only these two are given back.
+        assert_eq!(parse_titles(&text), vec![(12, 34, all), (56, 78, all)]);
+    }
 
     #[test]
     fn on_screen_brings_back_windows_of_an_unplugged_monitor() {

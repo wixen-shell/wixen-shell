@@ -447,12 +447,15 @@ pub fn min_frame_size(w: Win) -> Option<(i32, i32)> {
 pub fn set_style(w: Win, bits: WINDOW_STYLE, on: bool) {
     let style = w.style();
     let new = if on { style | bits } else { style & !bits };
-    if new == style {
+    // A style change waits for the app (WM_STYLECHANGING / WM_STYLECHANGED, no timeout).
+    // shortcut: an app hung for less than ~5 s is not yet "hung" and still blocks us; skipped
+    // ones keep their style. Move to a worker thread if that shows up in practice.
+    if new == style || unsafe { IsHungAppWindow(w.hwnd()).as_bool() } {
         return;
     }
     unsafe {
         SetWindowLongPtrW(w.hwnd(), GWL_STYLE, new.0 as isize);
-        // Frame recomputed now; posted, a hung app cannot block us.
+        // Frame recomputed, posted.
         let _ = SetWindowPos(
             w.hwnd(),
             None,
