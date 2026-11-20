@@ -29,6 +29,8 @@ pub(super) struct HoverFocus {
     /// Hovered window waiting for the delay before getting the focus.
     pub(super) pending: Option<(Win, Instant)>,
     pub(super) timer: usize,
+    /// Last window that did not answer the close-button hit test, and when.
+    pub(super) slow: Option<(Win, Instant)>,
 }
 
 /// The shown workspace of a monitor dragged with the mouse (bindm moveworkspace).
@@ -440,13 +442,8 @@ impl App {
         self.anim.live_from = None;
         let (w, id) = (d.win, d.win.id());
         let mut fx = if self.is_floating(w) {
-            // (Resize: the last size asked, which the window may not have been sent yet.)
-            let end = if d.mode == DragMode::Resize {
-                d.last
-            } else {
-                w.frame_rect()
-            };
-            self.wm.drop_floating(id, end)
+            // The last rect asked: the window may not have applied it yet (asynchronous move).
+            self.wm.drop_floating(id, d.last)
         } else if d.mode == DragMode::Move {
             let cancelled = (x - d.grab.0).abs() <= 3 && (y - d.grab.1).abs() <= 3;
             self.wm.end_move(id, x, y, cancelled)
@@ -529,15 +526,29 @@ impl App {
     }
 
     /// Tell the input hook whether the cursor is over a managed window's close button.
-    fn track_close_button(&self, target: Option<Win>, x: i32, y: i32) {
+    fn track_close_button(&mut self, target: Option<Win>, x: i32, y: i32) {
         if !self.cfg.animate_system_close {
             return;
         }
-        let hot = target.filter(|w| {
+        // Asking can block up to 30 ms: never during an animation, nor for 1 s after a window
+        // did not answer.
+        let slow = self
+            .hover
+            .slow
+            .filter(|(_, t)| t.elapsed() < Duration::from_secs(1))
+            .map(|s| s.0);
+        let mut hot = None;
+        if let Some(w) = target.filter(|w| !self.anim.active() && slow != Some(*w)) {
             // Caption buttons live in the top-right corner: only ask the window there.
             let f = w.frame_rect();
-            y < f.y + 80 && x > f.right() - 320 && win::is_close_button(*w, x, y)
-        });
+            if y < f.y + 80 && x > f.right() - 320 {
+                match win::hit_test(w, x, y) {
+                    win::HIT_NO_ANSWER => self.hover.slow = Some((w, Instant::now())),
+                    win::HTCLOSE => hot = Some(w),
+                    _ => {}
+                }
+            }
+        }
         if let Some(w) = hot {
             debug!("close button of {:?} under the cursor", w);
         }

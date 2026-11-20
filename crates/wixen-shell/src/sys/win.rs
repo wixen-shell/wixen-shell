@@ -390,11 +390,13 @@ pub fn set_transitions_disabled(w: Win, disabled: bool) {
 /// TODO: File Explorer (XAML title bar) and frameless Electron apps never answer HTCLOSE, so
 /// their X closes without animation — see TODO.md.
 pub fn is_close_button(w: Win, x: i32, y: i32) -> bool {
-    const HTCLOSE: i64 = 20;
     hit_test(w, x, y) == HTCLOSE
 }
 
-/// WM_NCHITTEST result at (x, y), -999 on timeout.
+pub const HTCLOSE: i64 = 20;
+pub const HIT_NO_ANSWER: i64 = -999;
+
+/// WM_NCHITTEST result at (x, y), HIT_NO_ANSWER on timeout.
 pub fn hit_test(w: Win, x: i32, y: i32) -> i64 {
     let lp = ((y as u32 & 0xFFFF) << 16 | (x as u32 & 0xFFFF)) as isize;
     let mut res = 0usize;
@@ -410,7 +412,7 @@ pub fn hit_test(w: Win, x: i32, y: i32) -> i64 {
         )
     };
     if ok.0 == 0 {
-        -999
+        HIT_NO_ANSWER
     } else {
         res as isize as i64
     }

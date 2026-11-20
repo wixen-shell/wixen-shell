@@ -250,7 +250,7 @@ pub fn keep_in_front() {
         st.overlays
             .retain(|h, _| unsafe { IsWindow(Some(HWND(*h as *mut c_void))).as_bool() });
     });
-    // At most every 10 s (an animated icon changes often); also in `stop`.
+    // At most every 10 s; also in `stop`.
     let due = with(|st| {
         let due = st.dirty && st.saved_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(10));
         if due {
@@ -565,7 +565,6 @@ fn apply(st: &mut State, msg: u32, n: Notify) {
         }
         None => return,
     };
-    st.dirty = true;
     if msg == NIM_ADD || pos.is_none() {
         tracing::debug!(
             "systray: added {:x}:{} (msg {msg}, flags {:#x}) '{}'",
@@ -575,6 +574,15 @@ fn apply(st: &mut State, msg: u32, n: Notify) {
             n.tip
         );
     }
+    // Only what a restart needs marks the cache: a new picture or tip alone (animated icons,
+    // meters) would rewrite the file every 10 s.
+    let key = |i: &TrayIcon| (i.hwnd, i.uid, i.callback, i.version, i.hidden, i.pixels.is_some());
+    let before = key(&st.icons[idx]);
+    update(st, idx, msg, n);
+    st.dirty |= pos.is_none() || key(&st.icons[idx]) != before;
+}
+
+fn update(st: &mut State, idx: usize, msg: u32, n: Notify) {
     let icon = &mut st.icons[idx];
     if n.guid.is_some() {
         // The window may change (app restarted): the GUID is the identity.
@@ -944,6 +952,13 @@ mod tests {
         apply(&mut st, m, p);
         assert_eq!(st.icons.len(), 1);
         assert_eq!(st.icons[0].tip, "Bonjour");
+        assert!(st.dirty);
+        // A new tip alone (a meter) does not rewrite the cache.
+        st.dirty = false;
+        let (_, mut p) = parse_notify(&d).unwrap();
+        p.tip = "Au revoir".into();
+        apply(&mut st, NIM_MODIFY, p);
+        assert_eq!((st.icons[0].tip.as_str(), st.dirty), ("Au revoir", false));
         let (m, p) = parse_notify(&{
             let mut x = d.clone();
             x[4..8].copy_from_slice(&NIM_DELETE.to_le_bytes());
