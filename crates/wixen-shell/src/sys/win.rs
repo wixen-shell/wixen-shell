@@ -327,9 +327,6 @@ pub fn move_windows(items: &[(Win, i32, i32)]) {
 
 /// Bring `w` to the foreground, working around the foreground lock.
 pub fn focus_window(w: Win) {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
-    };
     unsafe {
         if GetForegroundWindow() == w.hwnd() {
             return;
@@ -342,20 +339,32 @@ pub fn focus_window(w: Win) {
         }
         // Injecting any input makes us "the process that received the last input event",
         // which allows SetForegroundWindow. 0xE8 is an unassigned virtual key.
-        let key = |flags| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VIRTUAL_KEY(0xE8),
-                    dwFlags: flags,
-                    ..Default::default()
-                },
-            },
-        };
-        let inputs = [key(Default::default()), key(KEYEVENTF_KEYUP)];
-        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        tap_key(0xE8);
         let _ = SetForegroundWindow(w.hwnd());
     }
+}
+
+/// Press and release virtual key `vk` (injected input).
+pub fn tap_key(vk: u16) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+    };
+    let key = |flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    unsafe {
+        SendInput(
+            &[key(Default::default()), key(KEYEVENTF_KEYUP)],
+            std::mem::size_of::<INPUT>() as i32,
+        )
+    };
 }
 
 /// Windows 11 DWM border colour: `Some(0xRRGGBB)`, `None` = no border, or system default.

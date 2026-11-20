@@ -192,16 +192,13 @@ impl App {
 
     /// End of a move/resize through the window's own title bar / border.
     pub(super) fn on_drag_end(&mut self, w: Win, (x, y): (i32, i32)) {
-        self.drop_preview.hide();
-        self.anim.manual_end();
         let id = w.id();
-        let d = match self.drag {
-            Some(d) if d.win == w && !d.by_bind => d,
-            _ => return,
+        let Some(d) = self.drag.filter(|d| d.win == w && !d.by_bind) else {
+            self.drop_preview.hide();
+            self.anim.manual_end();
+            return;
         };
-        self.drag = None;
-        self.anim.live.clear();
-        self.anim.live_from = None;
+        self.end_drag();
         if w.is_maximized() {
             win::restore_window(w);
         }
@@ -413,12 +410,17 @@ impl App {
     /// which would otherwise stay over the monitor.
     pub(super) fn cancel_drag(&mut self, w: Win) {
         if self.drag.is_some_and(|d| d.win == w) {
-            self.drag = None;
-            self.drop_preview.hide();
-            self.anim.manual_end();
-            self.anim.live.clear();
-            self.anim.live_from = None;
+            self.end_drag();
         }
+    }
+
+    /// No drag any more: its drop preview and live animation end too.
+    fn end_drag(&mut self) {
+        self.drag = None;
+        self.drop_preview.hide();
+        self.anim.manual_end();
+        self.anim.live.clear();
+        self.anim.live_from = None;
     }
 
     pub(super) fn on_mouse_up(&mut self, (x, y): (i32, i32)) {
@@ -435,11 +437,7 @@ impl App {
         let Some(d) = self.drag.filter(|d| d.by_bind) else {
             return;
         };
-        self.drag = None;
-        self.drop_preview.hide();
-        self.anim.manual_end();
-        self.anim.live.clear();
-        self.anim.live_from = None;
+        self.end_drag();
         let (w, id) = (d.win, d.win.id());
         let mut fx = if self.is_floating(w) {
             // The last rect asked: the window may not have applied it yet (asynchronous move).
@@ -588,12 +586,8 @@ impl App {
             self.focus_hovered(t);
         } else if self.hover.pending.map(|p| p.0) != Some(t) {
             self.hover.pending = Some((t, Instant::now()));
-            unsafe {
-                if self.hover.timer != 0 {
-                    let _ = KillTimer(None, self.hover.timer);
-                }
-                self.hover.timer = SetTimer(None, 0, self.cfg.follow_mouse_delay_ms, None);
-            }
+            stop_timer(&mut self.hover.timer);
+            self.hover.timer = unsafe { SetTimer(None, 0, self.cfg.follow_mouse_delay_ms, None) };
         }
     }
 

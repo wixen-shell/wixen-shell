@@ -15,7 +15,6 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::geom::Rect;
 
-
 static HEAVY: AtomicBool = AtomicBool::new(false);
 static TEST_TID: AtomicU32 = AtomicU32::new(0);
 const WM_SPAWN: u32 = WM_APP + 1;

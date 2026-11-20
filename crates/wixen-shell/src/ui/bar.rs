@@ -1241,25 +1241,7 @@ fn panel_open() -> Option<Panel> {
 
 /// Close the flyout in front (Escape, like the keyboard).
 fn close_panel() {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_ESCAPE,
-    };
-    let key = |flags| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: VK_ESCAPE,
-                dwFlags: flags,
-                ..Default::default()
-            },
-        },
-    };
-    unsafe {
-        SendInput(
-            &[key(Default::default()), key(KEYEVENTF_KEYUP)],
-            std::mem::size_of::<INPUT>() as i32,
-        );
-    }
+    crate::sys::win::tap_key(windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.0);
 }
 
 /// Open a flyout, or close it when it is already open (a second click hides it).
@@ -1298,7 +1280,10 @@ fn module_click(module: &str, msg: u32) {
 /// Sample and repaint the bars in a moment (volume just changed, by us or the volume keys).
 pub fn refresh_soon() {
     BARS.with(|b| {
-        for h in b.borrow().keys() {
+        // Reached from tray messages, which may arrive while the bars are being changed (then
+        // they repaint anyway): skip rather than panic.
+        let Ok(bars) = b.try_borrow() else { return };
+        for h in bars.keys() {
             unsafe {
                 SetTimer(Some(HWND(*h as *mut _)), TIMER_SOON, 60, None);
             }

@@ -271,11 +271,7 @@ pub fn overlay(hwnd: isize) -> Option<Overlay> {
         if let Some(o) = st.overlays.get(&hwnd) {
             return Some(o.clone());
         }
-        let pid = |h: isize| {
-            let mut p = 0u32;
-            unsafe { GetWindowThreadProcessId(HWND(h as *mut c_void), Some(&mut p)) };
-            p
-        };
+        let pid = |h: isize| crate::sys::win::Win(h).pid();
         let me = pid(hwnd);
         (me != 0)
             .then(|| st.overlays.iter().find(|(h, _)| pid(**h) == me).map(|(_, o)| o.clone()))
@@ -297,11 +293,7 @@ fn quick_settings(g: Option<GUID>) -> bool {
 /// The icons to show (not hidden), in registration order. An application that registers the
 /// same icon from two of its windows (spacedesk) shows once: from its top-level window.
 pub fn icons() -> Vec<TrayIcon> {
-    let pid = |h: isize| {
-        let mut p = 0u32;
-        unsafe { GetWindowThreadProcessId(HWND(h as *mut c_void), Some(&mut p)) };
-        p
-    };
+    let pid = |h: isize| crate::sys::win::Win(h).pid();
     let child = |h: isize| unsafe { GetAncestor(HWND(h as *mut c_void), GA_ROOT) != HWND(h as *mut c_void) };
     with(|st| {
         let mut out: Vec<TrayIcon> = Vec::new();
@@ -340,9 +332,8 @@ pub fn click(key: &str, button: Button, x: i32, y: i32) {
     let h = HWND(icon.hwnd as *mut c_void);
     unsafe {
         // The application may open a menu / window: let it come to the foreground.
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(h, Some(&mut pid));
-        let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(pid);
+        let _ =
+            windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(crate::sys::win::Win(icon.hwnd).pid());
         const NIN_SELECT: u32 = WM_USER;
         let msgs: &[u32] = match button {
             Button::Left => &[WM_LBUTTONDOWN, WM_LBUTTONUP, NIN_SELECT],

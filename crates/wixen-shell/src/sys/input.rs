@@ -13,10 +13,7 @@ use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetLastInputInfo, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    LASTINPUTINFO, VIRTUAL_KEY,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::actions::Action;
 use wixen_core::keys::{
@@ -219,22 +216,7 @@ fn mark_win_used(mods: u8) {
 }
 
 fn send_mask_key() {
-    let key = |flags| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: VIRTUAL_KEY(MASK_KEY),
-                dwFlags: flags,
-                ..Default::default()
-            },
-        },
-    };
-    unsafe {
-        SendInput(
-            &[key(Default::default()), key(KEYEVENTF_KEYUP)],
-            std::mem::size_of::<INPUT>() as i32,
-        );
-    }
+    crate::sys::win::tap_key(MASK_KEY);
 }
 
 fn find_bind(vk: u32, mods: u8) -> Option<Bind> {
