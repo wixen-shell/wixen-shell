@@ -60,7 +60,7 @@ static CLOSE_INTERCEPT: AtomicBool = AtomicBool::new(false);
 /// Managed windows (Alt+F4 is only intercepted for those).
 static MANAGED: Mutex<Option<HashSet<isize>>> = Mutex::new(None);
 /// Window whose close button is under the cursor, with the point where that was checked.
-static CLOSE_HOT: Mutex<Option<(isize, i32, i32, std::time::Instant)>> = Mutex::new(None);
+static CLOSE_HOT: Mutex<Option<(isize, i32, i32)>> = Mutex::new(None);
 
 /// Classic Windows mode (`toggleclassic`): every key and button goes to Windows, except the
 /// binds that switch back.
@@ -84,14 +84,13 @@ pub fn set_managed(set: HashSet<isize>) {
 
 /// Set by the main thread after hit-testing the window under the cursor.
 pub fn set_close_hot(hot: Option<(isize, i32, i32)>) {
-    *CLOSE_HOT.lock().unwrap() = hot.map(|(h, x, y)| (h, x, y, std::time::Instant::now()));
+    *CLOSE_HOT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = hot;
 }
 
 fn close_hot_at(x: i32, y: i32) -> Option<isize> {
     let g = CLOSE_HOT.lock().ok()?;
-    let (h, hx, hy, t) = (*g)?;
     // No expiry: every hover recomputes it, and users often pause on the X (tooltip) before clicking.
-    let _ = t;
+    let (h, hx, hy) = (*g)?;
     ((x - hx).abs() <= 6 && (y - hy).abs() <= 6).then_some(h)
 }
 

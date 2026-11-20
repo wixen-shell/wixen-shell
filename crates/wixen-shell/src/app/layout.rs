@@ -68,6 +68,9 @@ impl App {
         self.slides.append(&mut fx.slides);
         self.wrap = fx.wrap.or(self.wrap);
         if fx.relayout {
+            // Windows move: the close button found under the cursor may now be another window's
+            // (or a closed one's); the next mouse move looks again.
+            input::set_close_hot(None);
             // Bars first: one hidden for a fullscreen window must be gone before the animation
             // takes its picture (a bar hidden under the overlay shows as a grey placeholder).
             self.update_bars();
