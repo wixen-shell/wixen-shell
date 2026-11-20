@@ -305,7 +305,11 @@ pub fn icons() -> Vec<TrayIcon> {
     let child = |h: isize| unsafe { GetAncestor(HWND(h as *mut c_void), GA_ROOT) != HWND(h as *mut c_void) };
     with(|st| {
         let mut out: Vec<TrayIcon> = Vec::new();
-        for i in st.icons.iter().filter(|i| !i.hidden && i.pixels.is_some() && !quick_settings(i.guid)) {
+        for i in st
+            .icons
+            .iter()
+            .filter(|i| !i.hidden && i.pixels.is_some() && !quick_settings(i.guid))
+        {
             let twin = out
                 .iter()
                 .position(|o| o.uid == i.uid && o.tip == i.tip && pid(o.hwnd) == pid(i.hwnd));

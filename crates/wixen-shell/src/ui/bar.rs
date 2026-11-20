@@ -631,9 +631,7 @@ fn hash_items(hs: &mut std::collections::hash_map::DefaultHasher, items: &[Item]
             Item::Space(s) => (6u8, s.to_bits()).hash(hs),
             Item::Glyph { front, back, color } => (7u8, front, back, color).hash(hs),
             Item::Mark(m) => (8u8, m).hash(hs),
-            Item::WinIcon(id, path, badge, urgent) => {
-                (9u8, id, path, badge.as_ref().map(|o| o.stamp), urgent).hash(hs)
-            }
+            Item::WinIcon(id, path, badge, urgent) => (9u8, id, path, badge.as_ref().map(|o| o.stamp), urgent).hash(hs),
             Item::TrayIcon(key, stamp, _) => (10u8, key, stamp).hash(hs),
         }
     }
@@ -1122,16 +1120,23 @@ fn tray_label(h: HWND, icon: Option<(String, (i32, i32))>) {
     };
     // No tooltip (Electron drops it when it registers its icon again): the program's name.
     // shortcut: the file name ("claude"), not the product name; read the version info if that looks poor.
-    let tip = crate::sys::systray::icons().into_iter().find(|i| i.key() == key).map(|i| match i.tip.trim() {
-        "" => {
-            let exe = crate::sys::win::Win(i.hwnd).exe_path();
-            let stem = std::path::Path::new(&exe).file_stem().map(|s| s.to_string_lossy().into_owned());
-            let stem = stem.unwrap_or_default();
-            let mut c = stem.chars();
-            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
-        }
-        t => t.to_string(),
-    });
+    let tip = crate::sys::systray::icons()
+        .into_iter()
+        .find(|i| i.key() == key)
+        .map(|i| match i.tip.trim() {
+            "" => {
+                let exe = crate::sys::win::Win(i.hwnd).exe_path();
+                let stem = std::path::Path::new(&exe)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned());
+                let stem = stem.unwrap_or_default();
+                let mut c = stem.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().chain(c).collect())
+                    .unwrap_or_default()
+            }
+            t => t.to_string(),
+        });
     let rect = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect));
     let cfg = SHARED.with(|s| s.borrow().as_ref().map(|sh| sh.cfg.clone()));
     let (Some(tip), Some(rect), Some(cfg)) = (tip, rect, cfg) else {

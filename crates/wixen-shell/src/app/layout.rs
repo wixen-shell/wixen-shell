@@ -133,7 +133,9 @@ impl App {
                             (
                                 *id == m.active_ws,
                                 self.wm.windows.values().any(|s| s.ws == *id),
-                                self.urgent.iter().any(|u| self.wm.windows.get(&u.id()).is_some_and(|s| s.ws == *id)),
+                                self.urgent
+                                    .iter()
+                                    .any(|u| self.wm.windows.get(&u.id()).is_some_and(|s| s.ws == *id)),
                             )
                         })
                         .collect(),

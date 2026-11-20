@@ -94,7 +94,9 @@ fn shell_hook_window() -> Option<HWND> {
             0,
             None,
             None,
-            windows::Win32::System::LibraryLoader::GetModuleHandleW(None).ok().map(|h| h.into()),
+            windows::Win32::System::LibraryLoader::GetModuleHandleW(None)
+                .ok()
+                .map(|h| h.into()),
             None,
         )
         .ok()?;
