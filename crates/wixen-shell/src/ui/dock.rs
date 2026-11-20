@@ -690,7 +690,9 @@ unsafe fn draw_icon(
         Some(b) => b.clone(),
         None => {
             let b = crate::ui::launcher::icon(&src, full as u32).and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
-            st.bitmaps.insert(src, b.clone());
+            if b.is_some() {
+                st.bitmaps.insert(src, b.clone());
+            }
             b
         }
     };

@@ -581,7 +581,9 @@ unsafe fn win_icon(
         return b.clone();
     }
     let bmp = crate::ui::launcher::icon(path, WIN_ICON as u32).and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
-    icons.insert(path.to_string(), bmp.clone());
+    if bmp.is_some() {
+        icons.insert(path.to_string(), bmp.clone());
+    }
     bmp
 }
 

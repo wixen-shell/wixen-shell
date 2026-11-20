@@ -183,16 +183,22 @@ pub struct Icon {
     pub bgra: Vec<u8>,
 }
 
+/// An icon (None: it could not be loaded) and when it was asked.
+type Loaded = (Option<Icon>, std::time::Instant);
+
 thread_local! {
-    static ICONS: std::cell::RefCell<HashMap<(String, u32), Option<Icon>>> = std::cell::RefCell::new(HashMap::new());
+    static ICONS: std::cell::RefCell<HashMap<(String, u32), Loaded>> = std::cell::RefCell::new(HashMap::new());
 }
 
 /// Icon of a shell item given by parsing name (`shell:AppsFolder\...`, a file path...),
 /// cached. Must run on a COM-initialised thread (the main one).
 pub fn icon(parsing: &str, size: u32) -> Option<Icon> {
     let key = (parsing.to_string(), size);
-    if let Some(hit) = ICONS.with(|c| c.borrow().get(&key).cloned()) {
-        return hit;
+    if let Some((hit, at)) = ICONS.with(|c| c.borrow().get(&key).cloned()) {
+        // A failure is tried again after a while (an app still installing, a drive waking up).
+        if hit.is_some() || at.elapsed() < std::time::Duration::from_secs(30) {
+            return hit;
+        }
     }
     let got = unsafe { load_icon(parsing, size) };
     ICONS.with(|c| {
@@ -201,7 +207,7 @@ pub fn icon(parsing: &str, size: u32) -> Option<Icon> {
         if c.len() > 2048 {
             c.clear();
         }
-        c.insert(key, got.clone());
+        c.insert(key, (got.clone(), std::time::Instant::now()));
     });
     got
 }

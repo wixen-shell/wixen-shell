@@ -269,7 +269,7 @@ pub fn open(ctx: OpenCtx) {
         if restyle {
             style_window(h, &bar, blur);
         }
-        let dy = (10.0 * scale_of(h)) as i32;
+        let dy = (10.0 * scale()) as i32;
         win32::show_topmost(h, x, y + dy, cw, ch);
         crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(h));
         let _ = SetTimer(Some(h), TIMER_CARET, 530, None);
@@ -278,8 +278,7 @@ pub fn open(ctx: OpenCtx) {
     }
 }
 
-fn scale_of(h: HWND) -> f32 {
-    let _ = h;
+fn scale() -> f32 {
     with(|st| st.ctx.dpi as f32 / 96.0).unwrap_or(1.0)
 }
 /// Drop the Direct2D objects before exit (see `overview::release_graphics`).
@@ -868,7 +867,9 @@ fn icon_bitmap(st: &mut State, rt: &ID2D1RenderTarget, src: &str, px: u32) -> Op
         return b.clone();
     }
     let bmp = apps::icon(src, px).and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
-    st.bitmaps.insert(src.to_string(), bmp.clone());
+    if bmp.is_some() {
+        st.bitmaps.insert(src.to_string(), bmp.clone());
+    }
     bmp
 }
 
