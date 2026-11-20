@@ -161,6 +161,8 @@ impl Dwindle {
             ratio: 0.5,
             auto: true,
         };
+        // A new split, never laid out: its first box decides its orientation (preserve_split).
+        self.node_mut(t).bbox = Rect::default();
         self.last_inserted = Some(w);
     }
 
@@ -344,6 +346,7 @@ impl Dwindle {
     ) {
         let auto_h = self.auto_orientation(bbox);
         let preserve = self.preserve_split;
+        let first = self.node(i).bbox.is_empty();
         self.node_mut(i).bbox = bbox;
         let (a, b, cur_h, r, auto) = match self.node(i).kind {
             Kind::Leaf(w) => {
@@ -365,19 +368,17 @@ impl Dwindle {
             x.max(fl) + y.max(fl) <= t
         };
         let mut h = cur_h;
-        if auto {
+        // preserve_split: an automatic split keeps what its first real box decided. Not stored
+        // as pinned (that is `togglesplit`): turning the option off recomputes it again.
+        if auto && (!preserve || first) {
             h = auto_h;
             // The other orientation when only it leaves both sides their minimum.
             if !fits(h) && fits(!h) {
                 h = !h;
             }
         }
-        if let Kind::Split { horizontal, auto, .. } = &mut self.node_mut(i).kind {
+        if let Kind::Split { horizontal, .. } = &mut self.node_mut(i).kind {
             *horizontal = h;
-            // With preserve_split the first real box decides, then it is pinned.
-            if *auto && preserve && !bbox.is_empty() {
-                *auto = false;
-            }
         }
         let (total, mins) = if h {
             (bbox.w, (ma.0, mb.0))
@@ -454,6 +455,22 @@ mod tests {
 
     fn rect_of(l: &[(WinId, Rect)], w: WinId) -> Rect {
         l.iter().find(|(x, _)| *x == w).unwrap().1
+    }
+
+    #[test]
+    fn preserve_split_can_be_turned_off_on_open_windows() {
+        let portrait = Rect::new(0, 0, 1080, 1920);
+        let mut d = Dwindle::new();
+        d.preserve_split = true;
+        d.insert(1, None);
+        d.layout(AREA, NOGAPS);
+        d.insert(2, Some(1));
+        d.layout(AREA, NOGAPS);
+        // Kept side by side on a portrait box...
+        assert_eq!(rect_of(&d.layout(portrait, NOGAPS), 2), Rect::new(540, 0, 540, 1920));
+        // ...until the option is turned off: recomputed, stacked.
+        d.preserve_split = false;
+        assert_eq!(rect_of(&d.layout(portrait, NOGAPS), 2), Rect::new(0, 960, 1080, 960));
     }
 
     #[test]

@@ -346,6 +346,26 @@ fn refresh() {
     crate::ui::bar::refresh_soon();
 }
 
+/// The sound panel's slider follows the volume changed elsewhere (keys, mixer).
+fn refresh_level() {
+    let Some((level, muted)) = crate::sys::audio::state() else {
+        return;
+    };
+    let h = with(|st| {
+        for row in &mut st.rows {
+            if let Row::Slider { level: l, muted: m } = row {
+                (*l, *m) = (level, muted);
+            }
+        }
+        st.hwnd
+    });
+    if let Some(h) = h {
+        unsafe {
+            let _ = InvalidateRect(Some(h), None, false);
+        }
+    }
+}
+
 fn hit_at(x: f32, y: f32) -> Option<Hit> {
     with(|st| {
         st.hits
@@ -478,7 +498,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_TIMER => {
-            refresh();
+            // Sound: only the level, cheap; the devices (slow to list, Bluetooth) are listed on
+            // opening and after a click.
+            if open_kind() == Some(Kind::Volume) {
+                refresh_level();
+            } else {
+                refresh();
+            }
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_ACTIVATE as isize),

@@ -1428,14 +1428,6 @@ unsafe fn on_paint(h: HWND) {
     if dt > std::time::Duration::from_millis(4) {
         tracing::debug!("bar: slow paint {:.1} ms", dt.as_secs_f32() * 1000.0);
     }
-    if std::env::var_os("WIXEN_BAR_TRACE").is_some() {
-        let drew = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.drawn));
-        tracing::debug!(
-            "bar paint {:.2} ms, fingerprint {:?}",
-            dt.as_secs_f32() * 1000.0,
-            drew.flatten()
-        );
-    }
     let _ = EndPaint(h, &ps);
 }
 
