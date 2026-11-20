@@ -656,6 +656,8 @@ fn forward(msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 const APPBAR_DATA: usize = 40;
 /// Offset of the shared-memory handle in the appbar message.
 const APPBAR_SHARED: usize = 48;
+/// Offset of the ABM_* message in the appbar message.
+const APPBAR_MESSAGE: usize = 40;
 
 /// SHAppBarMessage (WM_COPYDATA, dwData = 0) puts the APPBARDATA in shared memory made for the
 /// process owning the `Shell_TrayWnd` window it found: ours, so Explorer could not read it.
@@ -669,7 +671,10 @@ unsafe fn forward_appbar(real: HWND, wp: WPARAM, cds: &COPYDATASTRUCT) -> Option
     }
     let payload = std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize);
     let shared = u64::from_le_bytes(payload[APPBAR_SHARED..APPBAR_SHARED + 8].try_into().ok()?);
-    if shared == 0 {
+    // Any process can send this: only the messages that share a block (ABM_QUERYPOS, ABM_SETPOS,
+    // ABM_GETTASKBARPOS) are handled here, the rest go to Explorer as they are.
+    let message = u32::from_le_bytes(payload[APPBAR_MESSAGE..APPBAR_MESSAGE + 4].try_into().ok()?);
+    if shared == 0 || ![2, 3, 5].contains(&message) {
         return None;
     }
     let me = GetCurrentProcessId();

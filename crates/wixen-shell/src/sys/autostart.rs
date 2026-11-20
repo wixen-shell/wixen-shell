@@ -183,6 +183,69 @@ pub fn spawn_unelevated(cmdline: &str, no_window: bool) -> Result<()> {
     }
 }
 
+/// Start `file` as administrator, always through Windows' UAC prompt. From an elevated
+/// Wixen-Shell it would be elevated silently (a shortcut someone replaced would get
+/// administrator rights unseen): an unelevated `wixen-shell runas` asks for it instead.
+pub fn run_as_admin(file: &str, params: &str) -> Result<()> {
+    if !is_elevated() {
+        return shell_runas(file, params);
+    }
+    let exe = std::env::current_exe()?;
+    let line = [exe.to_string_lossy().as_ref(), "runas", file, params]
+        .map(quote_arg)
+        .join(" ");
+    // Its UAC prompt may come to the front.
+    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX) };
+    spawn_unelevated(&line, true)
+}
+
+/// `ShellExecute(runas)`: the UAC prompt, unless this process is elevated already.
+pub fn shell_runas(file: &str, params: &str) -> Result<()> {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
+    let (f, p) = (wide(file), wide(params));
+    let show = if file.eq_ignore_ascii_case("cmd.exe") {
+        SW_HIDE
+    } else {
+        SW_SHOWNORMAL
+    };
+    let r = unsafe {
+        ShellExecuteW(
+            None,
+            windows::core::w!("runas"),
+            PCWSTR(f.as_ptr()),
+            PCWSTR(p.as_ptr()),
+            None,
+            show,
+        )
+    };
+    if (r.0 as isize) <= 32 {
+        bail!("cannot start '{file}' as administrator ({})", r.0 as isize);
+    }
+    Ok(())
+}
+
+/// `s` as one command-line argument (Windows rules: backslashes are literal, except before a
+/// quote, where they are doubled).
+fn quote_arg(s: &str) -> String {
+    let mut out = String::from('"');
+    let mut slashes = 0;
+    for c in s.chars() {
+        if c == '\\' {
+            slashes += 1;
+        } else {
+            if c == '"' {
+                out.extend(std::iter::repeat_n('\\', slashes + 1));
+            }
+            slashes = 0;
+        }
+        out.push(c);
+    }
+    out.extend(std::iter::repeat_n('\\', slashes));
+    out.push('"');
+    out
+}
+
 /// Run a command line through `cmd /C start`, not elevated when Wixen-Shell is.
 pub fn launch(cmd: &str) -> Result<()> {
     let line = format!("/C start \"\" {cmd}");
@@ -503,6 +566,16 @@ pub fn cli(arg: Option<&str>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quote_arg_follows_windows_rules() {
+        assert_eq!(quote_arg("notepad.exe"), r#""notepad.exe""#);
+        assert_eq!(quote_arg(r#"/C start "" x"#), r#""/C start \"\" x""#);
+        // A trailing backslash would escape the closing quote: doubled.
+        assert_eq!(quote_arg(r"C:\dir\"), r#""C:\dir\\""#);
+        assert_eq!(quote_arg(r#"a\"b"#), r#""a\\\"b""#);
+        assert_eq!(quote_arg(""), r#""""#);
+    }
 
     #[test]
     fn is_under_program_files() {

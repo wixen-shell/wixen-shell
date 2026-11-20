@@ -107,9 +107,12 @@ impl App {
                         return;
                     }
                 }
-                match (&target, l.admin) {
-                    (Some(t), true) => shell_runas(t, ""),
-                    _ => run(&quote(&launcher::parsing_name(&id))),
+                let parsing = launcher::parsing_name(&id);
+                if l.admin {
+                    // Store apps have no file: their `shell:AppsFolder\…` name takes "runas" too.
+                    shell_runas(target.as_deref().unwrap_or(&parsing), "");
+                } else {
+                    run(&quote(&parsing));
                 }
             }
             Do::Shell(cmd) => {
@@ -448,26 +451,10 @@ impl App {
     }
 }
 
-/// Start a program as administrator (UAC prompt unless Wixen-Shell is elevated).
+/// Start a program as administrator (always through the UAC prompt).
 pub(super) fn shell_runas(file: &str, params: &str) {
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    let (f, p) = (crate::sys::win32::wide(file), crate::sys::win32::wide(params));
-    let r = unsafe {
-        ShellExecuteW(
-            None,
-            windows::core::w!("runas"),
-            windows::core::PCWSTR(f.as_ptr()),
-            windows::core::PCWSTR(p.as_ptr()),
-            None,
-            if file.eq_ignore_ascii_case("cmd.exe") {
-                SW_HIDE
-            } else {
-                SW_SHOWNORMAL
-            },
-        )
-    };
-    if (r.0 as isize) <= 32 {
-        warn!("launcher: cannot start '{file}' as administrator ({})", r.0 as isize);
+    if let Err(e) = autostart::run_as_admin(file, params) {
+        warn!("launcher: {e:#}");
     }
 }
 

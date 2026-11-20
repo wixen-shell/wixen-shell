@@ -101,6 +101,11 @@ fn main() -> Result<()> {
         // Before the logging: the log of the running session must not be recreated.
         return autostart::cli(std::env::args().nth(2).as_deref());
     }
+    if std::env::args().nth(1).as_deref() == Some("runas") {
+        // (Started unelevated by an elevated Wixen-Shell, so that Windows shows its UAC prompt.)
+        let arg = |i| std::env::args().nth(i).unwrap_or_default();
+        return autostart::shell_runas(&arg(2), &arg(3));
+    }
     init_logging();
     // The language of Windows until the config says otherwise.
     i18n::set_language(wixen_core::config::Language::Auto);
