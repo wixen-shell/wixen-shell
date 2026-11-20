@@ -4,16 +4,18 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+    GetAsyncKeyState, GetLastInputInfo, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+    LASTINPUTINFO, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::actions::Action;
@@ -281,6 +283,7 @@ fn mod_bit(vk: u32) -> u8 {
 }
 
 unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    HOOK_TICK.store(GetTickCount(), Ordering::Relaxed);
     if code < 0 {
         return CallNextHookEx(None, code, wp, lp);
     }
@@ -382,6 +385,7 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
 }
 
 unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    HOOK_TICK.store(GetTickCount(), Ordering::Relaxed);
     if code < 0 {
         return CallNextHookEx(None, code, wp, lp);
     }
@@ -483,6 +487,26 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
 }
 
 /// Install both hooks on their own thread. `sink` receives events (keep it fast).
+/// Tick count of the last call of a hook. Windows silently removes a low-level hook that once
+/// took longer than LowLevelHooksTimeout (paged out after a resume, system thrashing): input
+/// then arrives without any hook call, and every bind is dead.
+static HOOK_TICK: AtomicU32 = AtomicU32::new(0);
+
+/// Did input arrive (as Windows saw it) more than a second after the last hook call?
+fn hooks_lost() -> bool {
+    let mut li = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // (Input on the secure desktop, unseen by the hooks, only costs a needless re-install.)
+    unsafe { GetLastInputInfo(&mut li) }.as_bool() && missed(li.dwTime, HOOK_TICK.load(Ordering::Relaxed))
+}
+
+/// Input at tick `input` more than a second after the last hook call (ticks wrap after 49 days).
+fn missed(input: u32, hook: u32) -> bool {
+    input.wrapping_sub(hook) as i32 > 1000
+}
+
 pub fn start(sink: impl Fn(InputEvent) + Send + Sync + 'static) -> Result<()> {
     SINK.set(Box::new(sink))
         .map_err(|_| anyhow!("input hooks already started"))?;
@@ -492,23 +516,51 @@ pub fn start(sink: impl Fn(InputEvent) + Send + Sync + 'static) -> Result<()> {
         .spawn(move || unsafe {
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
             let hinst = GetModuleHandleW(None).ok().map(|h| h.into());
-            let kb = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_hook), hinst, 0);
-            let ms = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), hinst, 0);
+            let install = || {
+                HOOK_TICK.store(GetTickCount(), Ordering::Relaxed);
+                (
+                    SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_hook), hinst, 0),
+                    SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), hinst, 0),
+                )
+            };
+            let unhook = |kb: &windows::core::Result<HHOOK>, ms: &windows::core::Result<HHOOK>| {
+                for h in [kb, ms].into_iter().flatten() {
+                    let _ = UnhookWindowsHookEx(*h);
+                }
+            };
+            let (mut kb, mut ms) = install();
             let ok = kb.is_ok() && ms.is_ok();
             let _ = tx.send(ok);
             if ok {
+                // Every 2 s: are the hooks still called?
+                SetTimer(None, 0, 2000, None);
                 let mut msg = MSG::default();
-                while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    if msg.message == WM_TIMER && hooks_lost() {
+                        tracing::debug!("input: hooks missed input (removed by Windows?), installed again");
+                        unhook(&kb, &ms);
+                        (kb, ms) = install();
+                    }
+                }
             }
-            if let Ok(h) = kb {
-                let _ = UnhookWindowsHookEx(h);
-            }
-            if let Ok(h) = ms {
-                let _ = UnhookWindowsHookEx(h);
-            }
+            unhook(&kb, &ms);
         })?;
     match rx.recv() {
         Ok(true) => Ok(()),
         _ => Err(anyhow!("SetWindowsHookExW(WH_KEYBOARD_LL / WH_MOUSE_LL) failed")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn missed_input_across_the_tick_wrap() {
+        use super::missed;
+        assert!(!missed(5_000, 4_500));
+        assert!(missed(6_000, 4_500));
+        // Hook called after the input (normal): never "missed".
+        assert!(!missed(4_000, 4_500));
+        assert!(missed(1_000, u32::MAX - 500));
+        assert!(!missed(100, u32::MAX - 500));
     }
 }
