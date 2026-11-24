@@ -176,12 +176,12 @@ impl DropPreview {
         }
     }
 
-    /// Put the preview on top of the (non-topmost) windows; the moved window is raised above
-    /// it right after.
+    /// Put the preview on top of the windows (always-on-top ones included); the moved window is
+    /// made always-on-top above it right after.
     pub fn to_top(&self) {
         if let (Some(h), Some(_)) = (self.hwnd, self.shown) {
             unsafe {
-                let _ = SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
         }
     }

@@ -78,6 +78,7 @@ impl App {
                     let fx = self.wm.begin_move(id);
                     debug!("drag: lift {:?}", w);
                     self.handle(fx);
+                    self.hold_on_top();
                     self.update_drop_preview(win::cursor_pos());
                     return;
                 }
@@ -239,10 +240,10 @@ impl App {
                     .is_some_and(|s| s.ws == ws && !s.pinned && !s.minimized)
             };
             // Bottom to top: raised in that order, they pass over the other monitors' windows
-            // and keep their own stacking.
+            // (floating ones included) and keep their own stacking.
             let grabbed: Vec<Win> = win::enum_windows().into_iter().rev().filter(taken).collect();
             for w in &grabbed {
-                win::raise_window(*w);
+                self.hold(*w);
             }
             // The whole workspace shrinks around the cursor to drag_size (as a window being
             // moved), so it is easy to aim where to drop it.
@@ -270,6 +271,10 @@ impl App {
                 .start(moves, &HashSet::new(), || win::set_window_rects(&small, true))
             {
                 warn!("animation failed: {e:#}");
+            }
+            // (An overlay already shown stays where it was: back above the windows just held.)
+            if self.anim.active() {
+                self.anim.raise();
             }
             self.ws_drag = Some(mouse::WsDrag {
                 from,
@@ -334,6 +339,14 @@ impl App {
         }
         debug!("bindm {act:?} on {:?} at ({x},{y})", w);
         self.handle(fx);
+        self.hold_on_top();
+    }
+
+    /// The window just lifted goes on top now and again a moment later (`apply` does it only
+    /// when other windows move: not for the only window of its workspace).
+    fn hold_on_top(&mut self) {
+        self.raise_held();
+        self.schedule_raise();
     }
 
     pub(super) fn on_mouse_move(&mut self, (x, y): (i32, i32)) {
@@ -417,6 +430,7 @@ impl App {
     /// No drag any more: its drop preview and live animation end too.
     fn end_drag(&mut self) {
         self.drag = None;
+        self.drop_held();
         self.drop_preview.hide();
         self.anim.manual_end();
         self.anim.live.clear();
@@ -427,6 +441,7 @@ impl App {
         if let Some(d) = self.ws_drag.take() {
             self.anim.live.clear();
             self.anim.live_from = None;
+            self.drop_held();
             // Dropped on another monitor: the two shown workspaces swap. Either way the windows
             // glide from where the cursor left them to their slot (back home on the same monitor).
             let mut fx = self.wm.swap_shown_ws(d.from, self.wm.monitor_at(Rect::new(x, y, 1, 1)));

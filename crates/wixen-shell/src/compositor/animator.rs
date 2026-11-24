@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use windows::Win32::UI::WindowsAndMessaging::WS_EX_TOPMOST;
 use wixen_core::anim::AnimSpec;
 use wixen_core::geom::Rect;
 
@@ -328,10 +329,20 @@ impl Animator {
         // A window minimizing pops out above the others (minimized, it is at the bottom; DWM
         // still has its last image).
         let minimizing: Vec<Win> = self.items.keys().copied().filter(|w| w.is_minimized()).collect();
-        let z_order: Vec<Win> = enum_windows()
+        // Windows grabbed to be moved (bindm) go above the others, floating ones included, as
+        // they will be once the animation is over: no jump at its end.
+        let grabbed: &[Win] = if self.live_from.is_some() { &self.live } else { &[] };
+        // Always-on-top windows above the others, where Wixen-Shell puts them back: an application
+        // can leave a normal window above them for a while (Firefox, dropped after a move).
+        let (normal, topmost): (Vec<Win>, Vec<Win>) = enum_windows()
             .into_iter()
             .rev()
-            .filter(|w| !minimizing.contains(w))
+            .filter(|w| !minimizing.contains(w) && !grabbed.contains(w))
+            .partition(|w| !w.ex_style().contains(WS_EX_TOPMOST));
+        let z_order: Vec<Win> = normal
+            .into_iter()
+            .chain(topmost)
+            .chain(grabbed.iter().copied())
             .chain(minimizing.iter().copied())
             .filter(|w| {
                 !excluded.contains(w) && (w.is_drawable() || minimizing.contains(w)) && {

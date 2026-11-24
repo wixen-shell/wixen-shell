@@ -124,7 +124,7 @@ pub fn topmost_cleared(w: Win) {
 fn restore_topmost() {
     let set = std::mem::take(&mut *TOPMOST.lock().unwrap_or_else(PoisonError::into_inner));
     for w in set.into_iter().filter(|w| w.exists()) {
-        crate::sys::win::set_topmost(w, false);
+        crate::sys::win::set_topmost(w, false, true);
     }
 }
 

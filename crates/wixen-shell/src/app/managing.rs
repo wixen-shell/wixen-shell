@@ -391,6 +391,13 @@ impl App {
                 debug!("min size {:?} '{}': {mw}x{mh} (asked)", w, title);
             }
             self.decorate(w, false);
+            // A tiled window is never above the floating ones. One born always-on-top is often
+            // an application restoring it (VS Code saves it, made so while it was floating):
+            // cleared, it also saves that on its next close.
+            if !floating && w.ex_style().contains(WS_EX_TOPMOST) {
+                debug!("always-on-top cleared on tiled {:?} '{}'", w, title);
+                win::set_topmost(w, false, true);
+            }
             if silent {
                 self.silent_new.insert(w);
             }

@@ -13,6 +13,9 @@ pub(super) struct Stacking {
     /// Floating windows made always-on-top, and their current order.
     pub(super) topmost: HashSet<Win>,
     pub(super) order: Vec<u64>,
+    /// Windows held with the mouse (a tiled window, a workspace), made always-on-top by us until
+    /// they are dropped, bottom to top.
+    pub(super) held: Vec<Win>,
 }
 impl App {
     /// Hyprland keeps floating (and fullscreen) windows above tiled ones.
@@ -39,12 +42,51 @@ impl App {
             return;
         }
         self.drop_preview.to_top();
-        win::raise_window(d.win);
+        self.hold(d.win);
+        if self.anim.active() {
+            // Above the overlay, it would show at its final size while its shrink plays below.
+            self.anim.raise();
+        }
+    }
+
+    /// Put `w`, held with the mouse, on top of all the windows until it is dropped (`drop_held`).
+    /// Some applications (Firefox) ignore HWND_TOP, activation included, but take HWND_TOPMOST.
+    /// From the start, not once the shrink is over: taken quickly to another monitor (no overlay
+    /// there), it passes above its floating windows. Now (unless the app is hung), so that the
+    /// overlay can go back above it right after.
+    pub(super) fn hold(&mut self, w: Win) {
+        if !self.stacking.held.contains(&w) && !w.ex_style().contains(WS_EX_TOPMOST) {
+            self.stacking.held.push(w);
+            recovery::topmost_set(w);
+        }
+        win::set_topmost(w, true, false);
+    }
+
+    /// The held windows are no longer always-on-top (unless they already were before).
+    pub(super) fn drop_held(&mut self) {
+        let held = std::mem::take(&mut self.stacking.held);
+        if held.is_empty() {
+            return;
+        }
+        // In the order they were held (bottom to top): each goes on top of the normal windows.
+        for w in held {
+            if w.exists() {
+                // Now: the drop animation that follows draws the windows in their real order,
+                // below the floating ones (posted, it would be drawn above them until the end).
+                win::set_topmost(w, false, false);
+            }
+            recovery::topmost_cleared(w);
+        }
+        // They can stay above the floating windows (Firefox): those go back on top now, under
+        // the coming drop animation, not once it is over (a jump).
+        self.raise_floating();
     }
 
     pub(super) fn check_raises(&mut self) {
         if self.stacking.pending && !self.anim.active() {
             self.raise_floating();
+            // (The floating windows just went on top: the held one goes back above them.)
+            self.raise_held();
         }
         if self.stacking.raise_at.is_empty() {
             stop_timer(&mut self.stacking.timer);
@@ -116,7 +158,7 @@ impl App {
             .collect();
         for w in &stale {
             if w.exists() {
-                win::set_topmost(*w, false);
+                win::set_topmost(*w, false, true);
             }
             self.stacking.topmost.remove(w);
             recovery::topmost_cleared(*w);
@@ -147,7 +189,7 @@ impl App {
                 self.stacking.topmost.insert(w);
                 recovery::topmost_set(w);
             }
-            win::set_topmost(w, true);
+            win::set_topmost(w, true, true);
         }
         self.stacking.order = want;
         for fw in fullscreen {

@@ -479,19 +479,16 @@ pub fn set_style(w: Win, bits: WINDOW_STYLE, on: bool) {
     }
 }
 
-/// Make `w` always-on-top (or not), without activating it.
-pub fn set_topmost(w: Win, on: bool) {
+/// Make `w` always-on-top (or not), without activating it. `async_pos`: posted to the window's
+/// thread (a busy app cannot block us); otherwise done now unless the app is hung.
+pub fn set_topmost(w: Win, on: bool, async_pos: bool) {
     let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    if async_pos || unsafe { IsHungAppWindow(w.hwnd()).as_bool() } {
+        flags |= SWP_ASYNCWINDOWPOS;
+    }
     unsafe {
-        let _ = SetWindowPos(
-            w.hwnd(),
-            Some(after),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
-        );
+        let _ = SetWindowPos(w.hwnd(), Some(after), 0, 0, 0, 0, flags);
     }
 }
 
