@@ -3,7 +3,8 @@
 //! The app shows it on an empty workspace or with the mouse on the bottom edge ([`show`] /
 //! [`hide`]). A click goes to the application ([`drain`]: its window, or a new one), a drag
 //! reorders the icons, and an icon dragged out of the dock is unpinned. A mark under an icon
-//! shows the application has windows ([`set_running`]). The hovered application's name shows
+//! shows the application has windows ([`set_running`]), and a right click opens a menu (new
+//! window, close its windows, file location, unpin). The hovered application's name shows
 //! above it (`ui::label`). The pins live in
 //! `%APPDATA%\Wixen-Shell\dock-pins.txt`, one application id per line, in dock order.
 
@@ -78,7 +79,7 @@ fn moved<T>(mut v: Vec<T>, from: usize, to: usize) -> Vec<T> {
 thread_local! {
     static PINS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     static ST: RefCell<Option<State>> = const { RefCell::new(None) };
-    static OUT: RefCell<Vec<(String, bool)>> = const { RefCell::new(Vec::new()) };
+    static OUT: RefCell<Vec<DockCmd>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The pinned application ids, in dock order.
@@ -116,9 +117,16 @@ pub fn toggle_pin(id: &str) -> bool {
     true
 }
 
-/// Applications clicked since the last call, and whether a new window was asked for (middle
-/// click, Shift+click).
-pub fn drain() -> Vec<(String, bool)> {
+/// What the dock asks of the app, for a pinned application.
+pub enum DockCmd {
+    /// Clicked: go to its window, or open a new one (`true`: middle or Shift+click, menu).
+    Open(String, bool),
+    /// From the menu: close all its windows.
+    Close(String),
+}
+
+/// What the dock asked for since the last call.
+pub fn drain() -> Vec<DockCmd> {
     OUT.with(|o| std::mem::take(&mut *o.borrow_mut()))
 }
 
@@ -403,6 +411,80 @@ fn app_name(id: &str) -> Option<String> {
         .map(|a| a.name)
 }
 
+/// The screen point centred a little above icon `i` (its label, its menu).
+fn above(st: &State, i: usize) -> (i32, i32) {
+    let cx = st.pos.0 + ((PAD + (i as f32 + 0.5) * CELL) * scale(st)) as i32;
+    (cx, st.pos.1 - (6.0 * st.dpi as f32 / 96.0) as i32)
+}
+
+/// The right-click menu of icon `i`, run to the chosen item.
+unsafe fn show_menu(h: HWND, i: usize) {
+    const ID_NEW: usize = 1;
+    const ID_CLOSE: usize = 2;
+    const ID_REVEAL: usize = 3;
+    const ID_UNPIN: usize = 4;
+    let Some(id) = pins().get(i).cloned() else { return };
+    // The label would cover the menu.
+    let Some((running, (x, y))) = with(|st| {
+        st.hover = None;
+        (st.running.contains_key(&id), above(st, i))
+    }) else {
+        return;
+    };
+    update_label();
+    let target = crate::ui::launcher::app_list()
+        .into_iter()
+        .find(|a| a.id == id)
+        .and_then(|a| a.target);
+    let Ok(menu) = CreatePopupMenu() else { return };
+    let item = |cmd: usize, text: &str, on: bool| {
+        let t = win32::wide(text);
+        let _ = AppendMenuW(menu, MF_STRING | if on { MF_ENABLED } else { MF_GRAYED }, cmd, PCWSTR(t.as_ptr()));
+    };
+    let t = crate::i18n::tr();
+    item(ID_NEW, t.dock_new_window, true);
+    item(ID_CLOSE, t.dock_close_windows, running);
+    // (Store apps have no file.)
+    item(ID_REVEAL, t.dock_reveal, target.is_some());
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+    item(ID_UNPIN, t.dock_unpin, true);
+    // The menu closes on a click elsewhere only if its window is in the foreground: give the
+    // foreground back afterwards.
+    let previous = GetForegroundWindow();
+    win32::dark_menus(h);
+    let _ = SetForegroundWindow(h);
+    let cmd = TrackPopupMenu(
+        menu,
+        TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY | TPM_CENTERALIGN | TPM_BOTTOMALIGN,
+        x,
+        y,
+        Some(0),
+        h,
+        None,
+    );
+    let _ = PostMessageW(Some(h), WM_NULL, WPARAM(0), LPARAM(0));
+    let _ = DestroyMenu(menu);
+    if !previous.is_invalid() {
+        let _ = SetForegroundWindow(previous);
+    }
+    match cmd.0 as usize {
+        ID_NEW => OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id, true))),
+        ID_CLOSE => OUT.with(|o| o.borrow_mut().push(DockCmd::Close(id))),
+        ID_REVEAL => {
+            if let Some(t) = target {
+                let cmd = format!("explorer.exe /select,\"{}\"", t.trim_matches('"'));
+                if let Err(e) = crate::sys::autostart::launch(&cmd) {
+                    tracing::warn!("dock: cannot show '{t}': {e:#}");
+                }
+            }
+        }
+        ID_UNPIN => {
+            toggle_pin(&id);
+        }
+        _ => {}
+    }
+}
+
 /// Show the hovered application's name above its icon (once the dock stands still), or hide it.
 fn update_label() {
     let Some(Some(label)) = with(|st| {
@@ -413,15 +495,9 @@ fn update_label() {
         }
         st.label_slot = slot;
         let name = slot.and_then(|i| app_name(pins().get(i)?));
-        // Centred above the icon.
-        let (s, ds) = (scale(st), st.dpi as f32 / 96.0);
-        let at = |i: usize| {
-            let cx = st.pos.0 + ((PAD + (i as f32 + 0.5) * CELL) * s) as i32;
-            (cx, st.pos.1 - (6.0 * ds) as i32)
-        };
         Some(
             slot.zip(name)
-                .map(|(i, name)| (name, at(i), st.work, st.bar.clone(), st.blur, st.dpi)),
+                .map(|(i, name)| (name, above(st, i), st.work, st.bar.clone(), st.blur, st.dpi)),
         )
     }) else {
         return;
@@ -483,7 +559,7 @@ fn release(x: i32, y: i32, new: bool) {
         }
         Some(_) if to != from => set_pins(moved(pins, from, to)),
         Some(_) => {}
-        None if under == Some(from) => OUT.with(|o| o.borrow_mut().push((id, new))),
+        None if under == Some(from) => OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id, new))),
         None => {}
     }
     update_label();
@@ -586,8 +662,15 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let (x, y) = client_point(lp);
             if let Some(Some(i)) = with(|st| icon_at(st, x, y).filter(|_| st.press.is_none())) {
                 if let Some(id) = pins().get(i).cloned() {
-                    OUT.with(|o| o.borrow_mut().push((id, true)));
+                    OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id, true)));
                 }
+            }
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            let (x, y) = client_point(lp);
+            if let Some(Some(i)) = with(|st| icon_at(st, x, y).filter(|_| st.press.is_none())) {
+                show_menu(h, i);
             }
             LRESULT(0)
         }

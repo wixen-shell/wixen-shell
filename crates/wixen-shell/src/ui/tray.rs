@@ -100,6 +100,7 @@ unsafe fn show_menu(h: HWND) {
     item(ID_QUIT, t.quit, MF_ENABLED);
     let mut pt = POINT::default();
     let _ = GetCursorPos(&mut pt);
+    crate::sys::win32::dark_menus(h);
     // Required so the menu closes when clicking elsewhere.
     let _ = SetForegroundWindow(h);
     let cmd = TrackPopupMenu(

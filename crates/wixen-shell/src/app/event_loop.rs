@@ -78,8 +78,15 @@ impl App {
             for l in launcher::drain() {
                 self.on_launch(l);
             }
-            for (id, new) in dock::drain() {
-                self.launch_pinned(&id, new);
+            for c in dock::drain() {
+                match c {
+                    dock::DockCmd::Open(id, new) => self.launch_pinned(&id, new),
+                    dock::DockCmd::Close(id) => {
+                        for w in self.pinned_windows(&id).1 {
+                            win::close_window(Win::from_id(w));
+                        }
+                    }
+                }
             }
             for e in overview::drain() {
                 self.on_overview(e);

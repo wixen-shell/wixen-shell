@@ -105,6 +105,10 @@ pub static TEXTS: Texts = Texts {
     hint_system: "system",
     hint_windows: "windows",
     dock_full: "The dock is full (10 applications): unpin one first",
+    dock_new_window: "New window",
+    dock_close_windows: "Close all windows",
+    dock_reveal: "Open file location",
+    dock_unpin: "Unpin from the dock",
     key_hints: &[
         ("Enter", "open"),
         ("Ctrl+Enter", "admin"),

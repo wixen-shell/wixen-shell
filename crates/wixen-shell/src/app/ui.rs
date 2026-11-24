@@ -287,13 +287,19 @@ impl App {
         by_exe
     }
 
+    /// Pinned application `id`'s executable name (if known) and managed windows, in a stable order.
+    pub(super) fn pinned_windows(&self, id: &str) -> (Option<String>, Vec<u64>) {
+        let exe = pin_exes(&[id.to_string()]).pop().flatten();
+        let windows = exe.as_ref().and_then(|e| self.windows_by_exe().remove(e)).unwrap_or_default();
+        (exe, windows)
+    }
+
     /// A dock icon was clicked or its `dock N` key pressed: the application's window (the next
     /// one when one of them has the focus, else preferably one on screen), or a new window on
     /// the dock's monitor when it has none or `new` asks for one.
     pub(super) fn launch_pinned(&mut self, id: &str, new: bool) {
-        let exe = pin_exes(&[id.to_string()]).pop().flatten();
+        let (exe, mine) = self.pinned_windows(id);
         if !new {
-            let mine = exe.as_ref().and_then(|e| self.windows_by_exe().remove(e)).unwrap_or_default();
             let next = match mine.iter().position(|&w| Some(w) == self.wm.focused) {
                 Some(i) => mine.get((i + 1) % mine.len()).copied(),
                 None => mine

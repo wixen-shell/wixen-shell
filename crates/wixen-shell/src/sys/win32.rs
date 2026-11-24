@@ -20,6 +20,34 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
+/// Let the next popup menu of `owner` (tray, dock) follow the system's dark mode, as Explorer's
+/// menus do. Call it before each menu: it picks up a theme changed meanwhile.
+/// shortcut: undocumented uxtheme exports by ordinal (Windows 10 1903+: 133
+/// AllowDarkModeForWindow, 135 SetPreferredAppMode, 136 FlushMenuThemes); where they are
+/// missing, the menus stay light.
+pub fn dark_menus(owner: HWND) {
+    use windows::core::PCSTR;
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    // SAFETY: the exports have had these signatures since 1903; a missing one is skipped.
+    unsafe {
+        let Ok(ux) = LoadLibraryW(w!("uxtheme.dll")) else { return };
+        let export = |ordinal: usize| GetProcAddress(ux, PCSTR(ordinal as *const u8));
+        if let Some(f) = export(135) {
+            let set_app_mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(f);
+            // 1 = AllowDark: dark when the system's apps are.
+            set_app_mode(1);
+        }
+        if let Some(f) = export(133) {
+            let allow_for_window: unsafe extern "system" fn(HWND, i32) -> i32 = std::mem::transmute(f);
+            allow_for_window(owner, 1);
+        }
+        if let Some(f) = export(136) {
+            let flush: unsafe extern "system" fn() = std::mem::transmute(f);
+            flush();
+        }
+    }
+}
+
 /// `s` as a null-terminated UTF-16 string, for the `PCWSTR` parameters of Win32.
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()

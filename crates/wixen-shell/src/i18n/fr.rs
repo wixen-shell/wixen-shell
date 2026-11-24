@@ -108,6 +108,10 @@ pub static TEXTS: Texts = Texts {
     hint_system: "système",
     hint_windows: "fenêtres",
     dock_full: "Le dock est plein (10 applications) : désépinglez-en une d'abord",
+    dock_new_window: "Nouvelle fenêtre",
+    dock_close_windows: "Fermer toutes les fenêtres",
+    dock_reveal: "Ouvrir l'emplacement du fichier",
+    dock_unpin: "Désépingler du dock",
     key_hints: &[
         ("Entrée", "ouvrir"),
         ("Ctrl+Entrée", "admin"),

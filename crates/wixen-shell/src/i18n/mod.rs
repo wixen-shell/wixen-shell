@@ -131,6 +131,11 @@ pub struct Texts {
     pub hint_windows: &'static str,
     /// Starring one more application while the dock already holds 10.
     pub dock_full: &'static str,
+    /// The right-click menu of a dock icon.
+    pub dock_new_window: &'static str,
+    pub dock_close_windows: &'static str,
+    pub dock_reveal: &'static str,
+    pub dock_unpin: &'static str,
     /// Footer hints of the keys: (key, what it does).
     pub key_hints: &'static [(&'static str, &'static str)],
 
