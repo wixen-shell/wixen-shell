@@ -291,7 +291,7 @@ pub fn is_shell_class(class: &str) -> bool {
             | "WixenLauncher"
             | "WixenDock"
             | "WixenLabel"
-    )
+    ) || class.starts_with("LockScreen") // Lock screen layers (one per monitor): never moved.
 }
 
 /// All top-level windows, in z-order from top to bottom.
