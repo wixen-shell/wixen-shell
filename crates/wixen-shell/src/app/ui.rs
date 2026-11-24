@@ -5,6 +5,22 @@ use super::*;
 /// How long a workspace stays shown and empty before the dock comes up on it.
 const DOCK_EMPTY_DELAY: Duration = Duration::from_millis(300);
 
+/// What the dock's running marks follow: the managed windows, the focused one, the pins.
+pub(super) type DockRunning = (Vec<u64>, Option<u64>, Vec<String>);
+
+/// The pinned applications' executable names (lowercase), when known (not for Store apps).
+/// shortcut: an application started through a launcher exe (Squirrel's Update.exe) never
+/// matches its windows; match the AppUserModelID if such pins matter.
+fn pin_exes(ids: &[String]) -> Vec<Option<String>> {
+    let apps = launcher::app_list();
+    ids.iter()
+        .map(|id| {
+            let target = apps.iter().find(|a| &a.id == id)?.target.as_deref()?;
+            Some(std::path::Path::new(target).file_stem()?.to_string_lossy().to_lowercase())
+        })
+        .collect()
+}
+
 impl App {
     pub(super) fn open_launcher(&mut self, initial: String) {
         // On the monitor under the mouse (follow_mouse), which becomes the focused one: what is
@@ -171,6 +187,9 @@ impl App {
             ),
             None => dock::hide(),
         }
+        if self.dock_mon.is_some() {
+            self.update_dock_running();
+        }
         // Nothing else wakes the loop when a wait ends: a timer does, while one runs.
         let waiting = (self.dock_hint.is_some() && !numbers)
             || self.dock_empty.is_some_and(|(_, t)| t.elapsed() < DOCK_EMPTY_DELAY);
@@ -230,16 +249,74 @@ impl App {
         (settled || self.dock_mon == Some(m)).then_some(m)
     }
 
-    /// A dock icon was clicked: a new window of that application, on the dock's monitor.
-    pub(super) fn launch_pinned(&mut self, id: &str) {
+    /// Marks the pinned applications that have windows on the dock: again when the windows, the
+    /// focus or the pins change, and every few seconds (the application index loads late).
+    fn update_dock_running(&mut self) {
+        let mut ids: Vec<_> = self.wm.windows.keys().copied().collect();
+        ids.sort_unstable();
+        let key = (ids, self.wm.focused, dock::pins());
+        if self
+            .dock_running
+            .as_ref()
+            .is_some_and(|(k, at)| *k == key && at.elapsed() < Duration::from_secs(3))
+        {
+            return;
+        }
+        let by_exe = self.windows_by_exe();
+        let running = key
+            .2
+            .iter()
+            .zip(pin_exes(&key.2))
+            .filter_map(|(id, exe)| {
+                let windows = by_exe.get(&exe?)?;
+                Some((id.clone(), windows.iter().any(|w| Some(*w) == self.wm.focused)))
+            })
+            .collect();
+        dock::set_running(running);
+        self.dock_running = Some((key, Instant::now()));
+    }
+
+    /// The managed windows by lowercase executable name, in a stable order (to cycle through).
+    fn windows_by_exe(&self) -> HashMap<String, Vec<u64>> {
+        let mut ids: Vec<u64> = self.wm.windows.keys().copied().collect();
+        ids.sort_unstable();
+        let mut by_exe: HashMap<String, Vec<u64>> = HashMap::new();
+        for id in ids {
+            by_exe.entry(Win::from_id(id).exe_stem().to_lowercase()).or_default().push(id);
+        }
+        by_exe
+    }
+
+    /// A dock icon was clicked or its `dock N` key pressed: the application's window (the next
+    /// one when one of them has the focus, else preferably one on screen), or a new window on
+    /// the dock's monitor when it has none or `new` asks for one.
+    pub(super) fn launch_pinned(&mut self, id: &str, new: bool) {
+        let exe = pin_exes(&[id.to_string()]).pop().flatten();
+        if !new {
+            let mine = exe.as_ref().and_then(|e| self.windows_by_exe().remove(e)).unwrap_or_default();
+            let next = match mine.iter().position(|&w| Some(w) == self.wm.focused) {
+                Some(i) => mine.get((i + 1) % mine.len()).copied(),
+                None => mine
+                    .iter()
+                    .copied()
+                    .find(|w| {
+                        self.wm
+                            .windows
+                            .get(w)
+                            .is_some_and(|s| !s.minimized && self.wm.is_ws_visible(s.ws))
+                    })
+                    .or(mine.first().copied()),
+            };
+            if let Some(w) = next {
+                // (Focuses it wherever it is: its workspace shown, restored if minimized.)
+                self.focus_urgent(Some(Win::from_id(w)));
+                return;
+            }
+        }
+        dock::pulse(id);
         if let Some(m) = self.dock_mon {
             self.wm.focused_monitor = m;
         }
-        let exe = launcher::app_list()
-            .into_iter()
-            .find(|a| a.id == id)
-            .and_then(|a| a.target)
-            .and_then(|t| Some(std::path::Path::new(&t).file_stem()?.to_string_lossy().to_lowercase()));
         self.dock_launch = Some((exe, Instant::now()));
         // Wixen-Shell got the click or key: let the application bring its existing window to the
         // front (else Windows only flashes it, and there is nothing to follow).

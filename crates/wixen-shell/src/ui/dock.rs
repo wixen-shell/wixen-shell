@@ -1,8 +1,9 @@
 //! The dock: the applications starred in the launcher, in a row at the bottom of one monitor.
 //!
 //! The app shows it on an empty workspace or with the mouse on the bottom edge ([`show`] /
-//! [`hide`]). A click opens a new window of the application ([`drain`]), a drag reorders the
-//! icons, and an icon dragged out of the dock is unpinned. The hovered application's name shows
+//! [`hide`]). A click goes to the application ([`drain`]: its window, or a new one), a drag
+//! reorders the icons, and an icon dragged out of the dock is unpinned. A mark under an icon
+//! shows the application has windows ([`set_running`]). The hovered application's name shows
 //! above it (`ui::label`). The pins live in
 //! `%APPDATA%\Wixen-Shell\dock-pins.txt`, one application id per line, in dock order.
 
@@ -28,6 +29,8 @@ use crate::ui::gfx::{self, Canvas, Surface};
 const CLASS: PCWSTR = w!("WixenDock");
 const TIMER_ANIM: usize = 1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
+/// Shift held, in a mouse message's WPARAM.
+const MK_SHIFT: usize = 0x0004;
 const ANIM_MS: f32 = 160.0;
 /// A clicked icon pulses this long (the application may take a while to show).
 const PULSE_MS: f32 = 900.0;
@@ -75,7 +78,7 @@ fn moved<T>(mut v: Vec<T>, from: usize, to: usize) -> Vec<T> {
 thread_local! {
     static PINS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     static ST: RefCell<Option<State>> = const { RefCell::new(None) };
-    static OUT: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static OUT: RefCell<Vec<(String, bool)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The pinned application ids, in dock order.
@@ -113,8 +116,9 @@ pub fn toggle_pin(id: &str) -> bool {
     true
 }
 
-/// Applications clicked since the last call.
-pub fn drain() -> Vec<String> {
+/// Applications clicked since the last call, and whether a new window was asked for (middle
+/// click, Shift+click).
+pub fn drain() -> Vec<(String, bool)> {
     OUT.with(|o| std::mem::take(&mut *o.borrow_mut()))
 }
 
@@ -154,6 +158,8 @@ struct State {
     pulse: Option<(String, Instant)>,
     /// The slot whose name the label shows.
     label_slot: Option<usize>,
+    /// Pinned applications with windows, and whether one of them has the focus.
+    running: HashMap<String, bool>,
 }
 
 /// Run `f` on the state unless it is already borrowed (re-entrant window messages).
@@ -227,6 +233,7 @@ pub fn show(work: Rect, dpi: u32, icon: u32, bar: &BarConfig, blur: bool) {
                 bitmaps: HashMap::new(),
                 pulse: None,
                 label_slot: None,
+                running: HashMap::new(),
             })
         });
     }
@@ -448,8 +455,9 @@ fn client_point(lp: LPARAM) -> (i32, i32) {
     ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32)
 }
 
-/// Button released: a click opens the application, a drag moves or unpins it.
-fn release(x: i32, y: i32) {
+/// Button released: a click goes to the application (`new`: a new window), a drag moves or
+/// unpins it.
+fn release(x: i32, y: i32, new: bool) {
     let Some((press, drag, under, to, out)) = with(|st| {
         let n = pins().len();
         (
@@ -475,10 +483,7 @@ fn release(x: i32, y: i32) {
         }
         Some(_) if to != from => set_pins(moved(pins, from, to)),
         Some(_) => {}
-        None if under == Some(from) => {
-            pulse(&id);
-            OUT.with(|o| o.borrow_mut().push(id));
-        }
+        None if under == Some(from) => OUT.with(|o| o.borrow_mut().push((id, new))),
         None => {}
     }
     update_label();
@@ -493,6 +498,17 @@ pub fn pulse(id: &str) {
         // SAFETY: a timer on our own window.
         unsafe {
             let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
+        }
+    }
+}
+
+/// The pinned applications that have windows (pin id → one of them has the focus).
+pub fn set_running(running: HashMap<String, bool>) {
+    let changed = with(|st| std::mem::replace(&mut st.running, running.clone()) != running).unwrap_or(false);
+    if let Some(h) = with(|st| st.hwnd).filter(|_| changed) {
+        // SAFETY: repaints our own window.
+        unsafe {
+            let _ = InvalidateRect(Some(h), None, false);
         }
     }
 }
@@ -562,8 +578,17 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_LBUTTONUP => {
             let (x, y) = client_point(lp);
-            release(x, y);
+            release(x, y, wp.0 & MK_SHIFT != 0);
             let _ = InvalidateRect(Some(h), None, false);
+            LRESULT(0)
+        }
+        WM_MBUTTONUP => {
+            let (x, y) = client_point(lp);
+            if let Some(Some(i)) = with(|st| icon_at(st, x, y).filter(|_| st.press.is_none())) {
+                if let Some(id) = pins().get(i).cloned() {
+                    OUT.with(|o| o.borrow_mut().push((id, true)));
+                }
+            }
             LRESULT(0)
         }
         WM_CAPTURECHANGED => {
@@ -646,6 +671,13 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
             canvas.fill(cell, 10.0 * s, c.text, if st.press.is_some() { 0.16 } else { 0.09 });
         }
         draw_icon(st, rt, &canvas, g, &pins[i], x, 1.0);
+        // It has windows: a dot under the icon, a longer accent mark when one has the focus.
+        if let Some(&focused) = st.running.get(&pins[i]) {
+            let (cx, cy, r) = (x + CELL * s / 2.0, (PAD + CELL - 3.0) * s, 2.0 * s);
+            let half = if focused { 3.0 * r } else { r };
+            let (color, alpha) = if focused { (c.accent, 1.0) } else { (c.text, 0.6) };
+            canvas.fill(gfx::rect(cx - half, cy - r, cx + half, cy + r), r, color, alpha);
+        }
         // Its `dock N` number (1 to 9, then 0), on the corner of the icon.
         if st.numbers && dragged.is_none() {
             let (r, center) = (9.0 * s, (x + (CELL - 11.0) * s, (PAD + CELL - 11.0) * s));

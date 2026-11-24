@@ -183,6 +183,8 @@ struct App {
     /// Application just opened from the dock (its exe name if known) and when: a single-instance
     /// application activating its existing window instead is followed to its workspace.
     dock_launch: Option<(Option<String>, Instant)>,
+    /// What the dock's running marks were computed from (windows, focus, pins), and when.
+    dock_running: Option<(ui::DockRunning, Instant)>,
     /// Minimized windows Wixen-Shell does not manage, and when they were listed (each listing
     /// opens their processes: at most once a second, not at every focus change).
     unmanaged_min: Vec<(u64, String)>,
@@ -433,6 +435,7 @@ impl App {
             dock_empty: None,
             dock_timer: 0,
             dock_launch: None,
+            dock_running: None,
             unmanaged_min: Vec::new(),
             unmanaged_min_at: None,
             tabs: Default::default(),

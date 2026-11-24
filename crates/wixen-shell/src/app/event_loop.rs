@@ -78,8 +78,8 @@ impl App {
             for l in launcher::drain() {
                 self.on_launch(l);
             }
-            for id in dock::drain() {
-                self.launch_pinned(&id);
+            for (id, new) in dock::drain() {
+                self.launch_pinned(&id, new);
             }
             for e in overview::drain() {
                 self.on_overview(e);
@@ -398,8 +398,7 @@ impl App {
         }
         if let Action::Dock(n) = a {
             if let Some(id) = dock::pins().get(n - 1) {
-                dock::pulse(id);
-                self.launch_pinned(id);
+                self.launch_pinned(id, false);
             }
             return;
         }
