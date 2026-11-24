@@ -107,6 +107,8 @@ struct Bar {
     tray: Tween,
     /// Fingerprint of what is on screen (None: draw at the next paint).
     drawn: Option<u64>,
+    /// Explorer's taskbar the bar is registered with: a new one (Explorer restarted) forgot it.
+    taskbar: isize,
 }
 
 /// Length of the bar's animations.
@@ -1402,10 +1404,6 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             on_appbar(h, wp, lp);
             LRESULT(0)
         }
-        _ if msg != 0 && msg == TASKBAR_CREATED.load(Ordering::Relaxed) => {
-            on_taskbar_created(h);
-            LRESULT(0)
-        }
         _ => DefWindowProcW(h, msg, wp, lp),
     }
 }
@@ -1444,6 +1442,11 @@ unsafe fn on_timer(h: HWND, timer: usize) {
     }
     if timer == TIMER_SOON {
         let _ = KillTimer(Some(h), TIMER_SOON);
+    }
+    let tb = taskbar_now();
+    let seen = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.taskbar));
+    if tb != 0 && seen.is_some_and(|s| s != tb) {
+        on_taskbar_created(h, tb);
     }
     let wants_volume = uses_module("volume");
     if uses_module("tray") || uses_module("minimized") {
@@ -1596,35 +1599,41 @@ unsafe fn on_appbar(h: HWND, wp: WPARAM, lp: LPARAM) {
     }
 }
 
-/// "TaskbarCreated": Explorer (re)started; it forgot the appbars, register again to get the
-/// space back.
-unsafe fn on_taskbar_created(h: HWND) {
+/// Explorer's taskbar window now (0: none, Explorer is not running).
+fn taskbar_now() -> isize {
+    crate::sys::systray::real_taskbar().map_or(0, |t| t.0 as isize)
+}
+
+/// Explorer restarted (its taskbar `tb` is new): it forgot the appbars, register again to get the
+/// space back. Its "TaskbarCreated" broadcast does not reach us elevated, hence the polling.
+/// Until the new taskbar accepts us, the next tick tries again.
+unsafe fn on_taskbar_created(h: HWND, tb: isize) {
     let r = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect));
     if let Some(r) = r {
-        register_appbar(h);
+        if !register_appbar(h) {
+            return;
+        }
         set_appbar_pos(h, r);
+        BARS.with(|b| {
+            if let Some(x) = b.borrow_mut().get_mut(&(h.0 as isize)) {
+                x.taskbar = tb;
+            }
+        });
         tracing::info!("bar: space reserved again after an Explorer start");
     }
 }
 
-/// "TaskbarCreated": broadcast by Explorer when its taskbar is (re)created.
-static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
-
 /// Make `h` an appbar (the shell reserves its space). Elevated, Windows (UIPI) would drop the
 /// shell's notifications to it unless they are allowed.
-unsafe fn register_appbar(h: HWND) {
-    for m in [WM_APPBAR, TASKBAR_CREATED.load(Ordering::Relaxed)] {
-        if m != 0 {
-            let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
-        }
-    }
+unsafe fn register_appbar(h: HWND) -> bool {
+    let _ = ChangeWindowMessageFilterEx(h, WM_APPBAR, MSGFLT_ALLOW, None);
     let mut abd = APPBARDATA {
         cbSize: std::mem::size_of::<APPBARDATA>() as u32,
         hWnd: h,
         uCallbackMessage: WM_APPBAR,
         ..Default::default()
     };
-    SHAppBarMessage(ABM_NEW, &mut abd);
+    SHAppBarMessage(ABM_NEW, &mut abd) != 0
 }
 
 /// Hide bar `h` while a window is fullscreen on its monitor: one of ours (its state) or an app
@@ -1646,9 +1655,6 @@ fn update_hidden(h: HWND) {
 }
 
 fn register_class() {
-    // SAFETY: registers a static message name.
-    let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
-    TASKBAR_CREATED.store(taskbar_created, Ordering::Relaxed);
     win32::register_class(w!("WixenBar"), Some(wndproc));
 }
 
@@ -1867,6 +1873,7 @@ impl Bars {
                             pills: Vec::new(),
                             tray: Tween::fixed(if TRAY_OPEN.load(Ordering::Relaxed) { 1.0 } else { 0.0 }),
                             drawn: None,
+                            taskbar: taskbar_now(),
                         },
                     )
                 });
