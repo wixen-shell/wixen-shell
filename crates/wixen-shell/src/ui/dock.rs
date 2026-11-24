@@ -4,8 +4,10 @@
 //! [`hide`]). A click goes to the application ([`drain`]: its window, or a new one), a drag
 //! reorders the icons, and an icon dragged out of the dock is unpinned. A mark under an icon
 //! shows the application has windows ([`set_running`]), and a right click opens a menu (new
-//! window, close its windows, file location, unpin). The hovered application's name shows
-//! above it (`ui::label`). The pins live in
+//! window, close its windows, file location, unpin). The other applications with windows
+//! follow the pins, past a separator (a click or the menu, no drag; the menu pins them). The
+//! hovered icon grows, and its name shows above it (`ui::label`).
+//! The pins live in
 //! `%APPDATA%\Wixen-Shell\dock-pins.txt`, one application id per line, in dock order.
 
 use std::cell::RefCell;
@@ -45,6 +47,12 @@ const PAD: f32 = 8.0;
 const MARGIN: f32 = 10.0;
 /// How far a pressed icon moves before it is dragged.
 const DRAG: f32 = 4.0;
+/// Between the pins and the other applications, with a line in the middle.
+const SEP: f32 = 13.0;
+/// The hovered icon grows this much, bottom edge in place.
+const MAG: f32 = 1.25;
+/// Time constant of that growth.
+const MAG_MS: f32 = 45.0;
 
 // ── Pins ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -161,13 +169,19 @@ struct State {
     /// The pressed icon is being dragged: the cursor.
     drag: Option<(i32, i32)>,
     gfx: Option<Surface<Gfx>>,
-    bitmaps: HashMap<String, Option<ID2D1Bitmap>>,
+    /// By parsing name and pixel size.
+    bitmaps: HashMap<(String, u32), Option<ID2D1Bitmap>>,
     /// The clicked application, pulsing since then.
     pulse: Option<(String, Instant)>,
     /// The slot whose name the label shows.
     label_slot: Option<usize>,
-    /// Pinned applications with windows, and whether one of them has the focus.
+    /// Applications with windows, and whether one of them has the focus.
     running: HashMap<String, bool>,
+    /// The other applications with windows (id, name), after the pins.
+    others: Vec<(String, String)>,
+    /// Growth of each slot (1 = none), easing towards the hover, as of `mag_at`.
+    mag: Vec<f32>,
+    mag_at: Instant,
 }
 
 /// Run `f` on the state unless it is already borrowed (re-entrant window messages).
@@ -184,12 +198,27 @@ fn visible(st: &State) -> f32 {
     st.from + (st.to - st.from) * (1.0 - (1.0 - t).powi(3))
 }
 
-/// Size and position for the current pins, centred at the bottom of the work area.
+/// Left edge of slot `i` (DIPs, unscaled): the `np` pins, then the others past the separator.
+fn left(np: usize, i: usize) -> f32 {
+    PAD + i as f32 * CELL + if i >= np { SEP } else { 0.0 }
+}
+
+/// The application of slot `i`: a pin or one of the others.
+fn item_id(st: &State, i: usize) -> Option<String> {
+    let pins = pins();
+    match i.checked_sub(pins.len()) {
+        None => pins.get(i).cloned(),
+        Some(j) => st.others.get(j).map(|o| o.0.clone()),
+    }
+}
+
+/// Size and position for the current items, centred at the bottom of the work area.
 fn place(st: &mut State) {
     let s = scale(st);
-    let n = pins().len() as f32;
+    let n = (pins().len() + st.others.len()) as f32;
+    let sep = if st.others.is_empty() { 0.0 } else { SEP };
     let (w, h) = (
-        ((PAD * 2.0 + n * CELL) * s).round() as i32,
+        ((PAD * 2.0 + n * CELL + sep) * s).round() as i32,
         ((PAD * 2.0 + CELL) * s).round() as i32,
     );
     st.size = (w, h);
@@ -242,6 +271,9 @@ pub fn show(work: Rect, dpi: u32, icon: u32, bar: &BarConfig, blur: bool) {
                 pulse: None,
                 label_slot: None,
                 running: HashMap::new(),
+                others: Vec::new(),
+                mag: Vec::new(),
+                mag_at: Instant::now(),
             })
         });
     }
@@ -367,10 +399,11 @@ fn tick(h: HWND) {
         }
         let slid = st.since.elapsed().as_secs_f32() * 1000.0 >= ANIM_MS;
         let gone = st.to == 0.0;
+        let grown = grow(st);
         (
             st.pos,
             offset(st, visible(st)),
-            slid && (gone || st.pulse.is_none()),
+            slid && (gone || (st.pulse.is_none() && grown)),
             gone,
         )
     }) else {
@@ -390,6 +423,37 @@ fn tick(h: HWND) {
     if done {
         update_label();
     }
+}
+
+/// How much slot `i` grows with the slot `hover` under the mouse: `MAG` for that one only.
+fn mag_target(hover: Option<usize>, i: usize) -> f32 {
+    if hover == Some(i) {
+        MAG
+    } else {
+        1.0
+    }
+}
+
+/// Ease the icons' growth towards the hover (none while dragging or hidden). True once settled.
+fn grow(st: &mut State) -> bool {
+    let n = pins().len() + st.others.len();
+    let hover = st.hover.filter(|_| st.drag.is_none() && st.to == 1.0);
+    // (Capped: the first step after a pause does not jump.)
+    let dt = st.mag_at.elapsed().as_secs_f32().min(0.03) * 1000.0;
+    st.mag_at = Instant::now();
+    let k = 1.0 - (-dt / MAG_MS).exp();
+    st.mag.resize(n, 1.0);
+    let mut settled = true;
+    for (i, m) in st.mag.iter_mut().enumerate() {
+        let target = mag_target(hover, i);
+        *m += (target - *m) * k;
+        if (target - *m).abs() < 0.002 {
+            *m = target;
+        } else {
+            settled = false;
+        }
+    }
+    settled
 }
 
 /// Icon scale of application `id`: 1, or less while it pulses (two beats).
@@ -413,7 +477,7 @@ fn app_name(id: &str) -> Option<String> {
 
 /// The screen point centred a little above icon `i` (its label, its menu).
 fn above(st: &State, i: usize) -> (i32, i32) {
-    let cx = st.pos.0 + ((PAD + (i as f32 + 0.5) * CELL) * scale(st)) as i32;
+    let cx = st.pos.0 + ((left(pins().len(), i) + CELL / 2.0) * scale(st)) as i32;
     (cx, st.pos.1 - (6.0 * st.dpi as f32 / 96.0) as i32)
 }
 
@@ -422,20 +486,22 @@ unsafe fn show_menu(h: HWND, i: usize) {
     const ID_NEW: usize = 1;
     const ID_CLOSE: usize = 2;
     const ID_REVEAL: usize = 3;
-    const ID_UNPIN: usize = 4;
-    let Some(id) = pins().get(i).cloned() else { return };
+    const ID_PIN: usize = 4;
+    let pinned = i < pins().len();
     // The label would cover the menu.
-    let Some((running, (x, y))) = with(|st| {
+    let Some((Some(id), (x, y), work)) = with(|st| {
         st.hover = None;
-        (st.running.contains_key(&id), above(st, i))
+        (item_id(st, i), above(st, i), st.work)
     }) else {
         return;
     };
+    let running = with(|st| st.running.contains_key(&id)).unwrap_or(false);
     update_label();
-    let target = crate::ui::launcher::app_list()
-        .into_iter()
-        .find(|a| a.id == id)
-        .and_then(|a| a.target);
+    // (An application without a shortcut is its executable.)
+    let target = match crate::ui::launcher::app_list().into_iter().find(|a| a.id == id) {
+        Some(a) => a.target,
+        None => id.to_lowercase().ends_with(".exe").then(|| id.clone()),
+    };
     let Ok(menu) = CreatePopupMenu() else { return };
     let item = |cmd: usize, text: &str, on: bool| {
         let t = win32::wide(text);
@@ -447,7 +513,7 @@ unsafe fn show_menu(h: HWND, i: usize) {
     // (Store apps have no file.)
     item(ID_REVEAL, t.dock_reveal, target.is_some());
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-    item(ID_UNPIN, t.dock_unpin, true);
+    item(ID_PIN, if pinned { t.dock_unpin } else { t.dock_pin }, true);
     // The menu closes on a click elsewhere only if its window is in the foreground: give the
     // foreground back afterwards.
     let previous = GetForegroundWindow();
@@ -478,8 +544,9 @@ unsafe fn show_menu(h: HWND, i: usize) {
                 }
             }
         }
-        ID_UNPIN => {
-            toggle_pin(&id);
+        ID_PIN if !toggle_pin(&id) => {
+            let full = crate::i18n::tr().dock_full.into();
+            crate::ui::notify::show(&[full], crate::ui::notify::Kind::Info, work, 3);
         }
         _ => {}
     }
@@ -494,7 +561,11 @@ fn update_label() {
             return None;
         }
         st.label_slot = slot;
-        let name = slot.and_then(|i| app_name(pins().get(i)?));
+        let np = pins().len();
+        let name = slot.and_then(|i| match i.checked_sub(np) {
+            None => app_name(pins().get(i)?),
+            Some(j) => st.others.get(j).map(|o| o.1.clone()),
+        });
         Some(
             slot.zip(name)
                 .map(|(i, name)| (name, above(st, i), st.work, st.bar.clone(), st.blur, st.dpi)),
@@ -514,12 +585,13 @@ fn slot_at(st: &State, x: i32, n: usize) -> usize {
     (((x as f32 - PAD * s) / (CELL * s)).floor().max(0.0) as usize).min(n.saturating_sub(1))
 }
 
-/// Icon under the client point.
+/// Icon (slot) under the client point.
 fn icon_at(st: &State, x: i32, y: i32) -> Option<usize> {
-    let s = scale(st);
-    let n = pins().len();
-    let inside = x as f32 >= PAD * s && (x as f32) < (PAD + n as f32 * CELL) * s && y >= 0 && y < st.size.1;
-    inside.then(|| slot_at(st, x, n))
+    let (np, x) = (pins().len(), x as f32 / scale(st));
+    if y < 0 || y >= st.size.1 {
+        return None;
+    }
+    (0..np + st.others.len()).find(|&i| (left(np, i)..left(np, i) + CELL).contains(&x))
 }
 
 /// A dragged icon this far from the row is unpinned when dropped.
@@ -531,17 +603,19 @@ fn client_point(lp: LPARAM) -> (i32, i32) {
     ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32)
 }
 
-/// Button released: a click goes to the application (`new`: a new window), a drag moves or
-/// unpins it.
+/// Button released: a click goes to the application (`new`: a new window), a drag (of a pin)
+/// moves or unpins it.
 fn release(x: i32, y: i32, new: bool) {
-    let Some((press, drag, under, to, out)) = with(|st| {
+    let Some((press, drag, under, to, out, id)) = with(|st| {
         let n = pins().len();
+        let press = st.press.take();
         (
-            st.press.take(),
+            press,
             st.drag.take(),
             icon_at(st, x, y),
             slot_at(st, x, n),
             dragged_out(st, y),
+            press.and_then(|(from, ..)| item_id(st, from)),
         )
     }) else {
         return;
@@ -550,14 +624,12 @@ fn release(x: i32, y: i32, new: bool) {
     unsafe {
         let _ = ReleaseCapture();
     }
-    let Some((from, ..)) = press else { return };
-    let pins = pins();
-    let Some(id) = pins.get(from).cloned() else { return };
+    let (Some((from, ..)), Some(id)) = (press, id) else { return };
     match drag {
         Some(_) if out => {
             toggle_pin(&id);
         }
-        Some(_) if to != from => set_pins(moved(pins, from, to)),
+        Some(_) if to != from => set_pins(moved(pins(), from, to)),
         Some(_) => {}
         None if under == Some(from) => OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id, new))),
         None => {}
@@ -578,10 +650,20 @@ pub fn pulse(id: &str) {
     }
 }
 
-/// The pinned applications that have windows (pin id → one of them has the focus).
-pub fn set_running(running: HashMap<String, bool>) {
-    let changed = with(|st| std::mem::replace(&mut st.running, running.clone()) != running).unwrap_or(false);
-    if let Some(h) = with(|st| st.hwnd).filter(|_| changed) {
+/// The applications that have windows (id → one of them has the focus), and those of them not
+/// pinned (id, name) to show after the pins.
+pub fn set_running(running: HashMap<String, bool>, others: Vec<(String, String)>) {
+    let Some((h, changed, resized)) = with(|st| {
+        let resized = st.others != others;
+        let changed = resized || st.running != running;
+        (st.running, st.others) = (running, others);
+        (st.hwnd, changed, resized)
+    }) else {
+        return;
+    };
+    if resized {
+        relayout();
+    } else if changed {
         // SAFETY: repaints our own window.
         unsafe {
             let _ = InvalidateRect(Some(h), None, false);
@@ -625,21 +707,28 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 dwHoverTime: 0,
             };
             let _ = TrackMouseEvent(&mut track);
-            with(|st| {
-                if let Some((_, px, py)) = st.press {
+            let moved = with(|st| {
+                // (Only the pins are dragged: the others follow the windows.)
+                if let Some((_, px, py)) = st.press.filter(|p| p.0 < pins().len()) {
                     let far = (((x - px).pow(2) + (y - py).pow(2)) as f32).sqrt() > DRAG * scale(st);
                     if st.drag.is_some() || far {
                         st.drag = Some((x, y));
                     }
                 }
-                st.hover = icon_at(st, x, y);
+                let hover = icon_at(st, x, y);
+                std::mem::replace(&mut st.hover, hover) != hover || st.drag.is_some()
             });
+            if moved == Some(true) {
+                // The icons grow towards the hover.
+                let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
+            }
             update_label();
             let _ = InvalidateRect(Some(h), None, false);
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
             with(|st| st.hover = None);
+            let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
             update_label();
             let _ = InvalidateRect(Some(h), None, false);
             LRESULT(0)
@@ -660,10 +749,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_MBUTTONUP => {
             let (x, y) = client_point(lp);
-            if let Some(Some(i)) = with(|st| icon_at(st, x, y).filter(|_| st.press.is_none())) {
-                if let Some(id) = pins().get(i).cloned() {
-                    OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id, true)));
-                }
+            let id = with(|st| icon_at(st, x, y).filter(|_| st.press.is_none()).and_then(|i| item_id(st, i)));
+            if let Some(Some(id)) = id {
+                OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id, true)));
             }
             LRESULT(0)
         }
@@ -739,11 +827,21 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
         (Some((from, ..)), Some((x, _))) => (Some(from), moved(order, from, slot_at(st, x, pins.len()))),
         _ => (None, order),
     };
-    for (slot, &i) in order.iter().enumerate() {
-        if Some(i) == dragged {
-            continue;
-        }
-        let x = (PAD + slot as f32 * CELL) * s;
+    let np = pins.len();
+    // The pins in their (dragged) order, then the others.
+    let mut shown: Vec<(usize, String)> = order
+        .iter()
+        .enumerate()
+        .filter(|(_, &i)| Some(i) != dragged)
+        .map(|(slot, &i)| (slot, pins[i].clone()))
+        .collect();
+    shown.extend(st.others.iter().enumerate().map(|(j, o)| (np + j, o.0.clone())));
+    if !st.others.is_empty() {
+        let x = ((left(np, np) - SEP / 2.0) * s).round();
+        canvas.fill(gfx::rect(x, (PAD + 12.0) * s, x + s.max(1.0), (PAD + CELL - 12.0) * s), 0.0, c.text, 0.25);
+    }
+    for (slot, id) in shown {
+        let x = left(np, slot) * s;
         if dragged.is_none() && st.hover == Some(slot) {
             let cell = gfx::rect(
                 x + 2.0 * s,
@@ -753,16 +851,17 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
             );
             canvas.fill(cell, 10.0 * s, c.text, if st.press.is_some() { 0.16 } else { 0.09 });
         }
-        draw_icon(st, rt, &canvas, g, &pins[i], x, 1.0);
+        let mag = st.mag.get(slot).copied().unwrap_or(1.0);
+        draw_icon(st, rt, &canvas, g, &id, x, mag, 1.0);
         // It has windows: a dot under the icon, a longer accent mark when one has the focus.
-        if let Some(&focused) = st.running.get(&pins[i]) {
+        if let Some(&focused) = st.running.get(&id) {
             let (cx, cy, r) = (x + CELL * s / 2.0, (PAD + CELL - 3.0) * s, 2.0 * s);
             let half = if focused { 3.0 * r } else { r };
             let (color, alpha) = if focused { (c.accent, 1.0) } else { (c.text, 0.6) };
             canvas.fill(gfx::rect(cx - half, cy - r, cx + half, cy + r), r, color, alpha);
         }
         // Its `dock N` number (1 to 9, then 0), on the corner of the icon.
-        if st.numbers && dragged.is_none() {
+        if st.numbers && dragged.is_none() && slot < np {
             let (r, center) = (9.0 * s, (x + (CELL - 11.0) * s, (PAD + CELL - 11.0) * s));
             canvas.fill_circle(center, r, c.accent, 1.0);
             if let Some((layout, m)) = canvas.layout(&((slot + 1) % 10).to_string(), &g.text, 2.0 * r) {
@@ -773,15 +872,17 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
     }
     // (get: the pins may have changed during the drag, from the launcher.)
     if let (Some(pin), Some((x, y))) = (dragged.and_then(|i| pins.get(i)), st.drag) {
-        let left = (x as f32 - CELL * s / 2.0).clamp(0.0, w - CELL * s);
+        let cell = (x as f32 - CELL * s / 2.0).clamp(0.0, w - CELL * s);
         // Dimmed while dropping it would unpin it.
         let alpha = if dragged_out(st, y) { 0.35 } else { 1.0 };
-        draw_icon(st, rt, &canvas, g, pin, left, alpha);
+        draw_icon(st, rt, &canvas, g, pin, cell, 1.0, alpha);
     }
     rt.EndDraw(None, None).is_ok()
 }
 
-/// Application `id`'s icon in the cell starting at `x`, on whole pixels (drawn 1:1).
+/// Application `id`'s icon in the cell starting at `x`, grown by `mag` from its bottom edge,
+/// on whole pixels (drawn 1:1 when not grown).
+#[allow(clippy::too_many_arguments)]
 unsafe fn draw_icon(
     st: &mut State,
     rt: &ID2D1RenderTarget,
@@ -789,24 +890,25 @@ unsafe fn draw_icon(
     g: &Surface<Gfx>,
     id: &str,
     x: f32,
+    mag: f32,
     alpha: f32,
 ) {
     let s = g.scale;
     let full = (ICON * s).round();
-    // Smaller while it pulses (scaled from the full-size bitmap).
-    let size = (full * zoom(st, id)).round();
-    let (left, top) = (
-        (x + (CELL * s - size) / 2.0).round(),
-        (PAD * s + (CELL * s - size) / 2.0).round(),
-    );
+    // Smaller while it pulses.
+    let size = (full * mag * zoom(st, id)).round();
+    let bottom = (PAD * s + (CELL * s + full) / 2.0).round();
+    let (left, top) = ((x + (CELL * s - size) / 2.0).round(), bottom - size);
     let r = gfx::rect(left, top, left + size, top + size);
-    let src = crate::ui::launcher::parsing_name(id);
-    let bitmap = match st.bitmaps.get(&src) {
+    // A grown icon comes from the largest bitmap, scaled down (sharper than scaled up).
+    let px = if size > full { (full * MAG).round() } else { full } as u32;
+    let key = (crate::ui::launcher::parsing_name(id), px);
+    let bitmap = match st.bitmaps.get(&key) {
         Some(b) => b.clone(),
         None => {
-            let b = crate::ui::launcher::icon(&src, full as u32).and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
+            let b = crate::ui::launcher::icon(&key.0, px).and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
             if b.is_some() {
-                st.bitmaps.insert(src, b.clone());
+                st.bitmaps.insert(key, b.clone());
             }
             b
         }
@@ -849,5 +951,15 @@ mod tests {
         assert_eq!(moved(vec![1, 2, 3], 0, 2), [2, 3, 1]);
         assert_eq!(moved(vec![1, 2, 3], 2, 0), [3, 1, 2]);
         assert_eq!(moved(vec![1, 2, 3], 1, 9), [1, 3, 2]);
+    }
+
+    #[test]
+    fn layout() {
+        // Two pins, then the others past the separator.
+        assert_eq!(left(2, 1), PAD + CELL);
+        assert_eq!(left(2, 2), PAD + 2.0 * CELL + SEP);
+        assert_eq!(mag_target(Some(3), 3), MAG);
+        assert_eq!(mag_target(Some(3), 4), 1.0);
+        assert_eq!(mag_target(None, 0), 1.0);
     }
 }

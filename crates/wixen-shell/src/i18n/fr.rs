@@ -112,6 +112,7 @@ pub static TEXTS: Texts = Texts {
     dock_close_windows: "Fermer toutes les fenêtres",
     dock_reveal: "Ouvrir l'emplacement du fichier",
     dock_unpin: "Désépingler du dock",
+    dock_pin: "Épingler au dock",
     key_hints: &[
         ("Entrée", "ouvrir"),
         ("Ctrl+Entrée", "admin"),

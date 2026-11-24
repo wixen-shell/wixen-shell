@@ -8,15 +8,37 @@ const DOCK_EMPTY_DELAY: Duration = Duration::from_millis(300);
 /// What the dock's running marks follow: the managed windows, the focused one, the pins.
 pub(super) type DockRunning = (Vec<u64>, Option<u64>, Vec<String>);
 
-/// The pinned applications' executable names (lowercase), when known (not for Store apps).
+/// A managed window as the dock sees it.
+struct WinApp {
+    id: u64,
+    /// Executable name, lowercase (empty if access is denied).
+    exe: String,
+    app_id: Option<String>,
+}
+
+impl WinApp {
+    /// It belongs to dock application `id` (an AppUserModelID or a shortcut), whose executable
+    /// is `exe` when known.
+    fn is(&self, id: &str, exe: Option<&str>) -> bool {
+        self.app_id.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(id)) || exe == Some(self.exe.as_str())
+    }
+}
+
+/// The executable name of `path`, lowercase (`C:\...\Code.exe` → `code`).
+fn exe_of(path: &str) -> Option<String> {
+    Some(std::path::Path::new(path.trim_matches('"')).file_stem()?.to_string_lossy().to_lowercase())
+}
+
+/// The dock applications' executable names (lowercase), when known: from the application's
+/// shortcut, or the id itself when it is an executable (a running application without one).
+/// Not for Store apps.
 /// shortcut: an application started through a launcher exe (Squirrel's Update.exe) never
 /// matches its windows; match the AppUserModelID if such pins matter.
-fn pin_exes(ids: &[String]) -> Vec<Option<String>> {
-    let apps = launcher::app_list();
+fn pin_exes(apps: &[launcher::App], ids: &[String]) -> Vec<Option<String>> {
     ids.iter()
-        .map(|id| {
-            let target = apps.iter().find(|a| &a.id == id)?.target.as_deref()?;
-            Some(std::path::Path::new(target).file_stem()?.to_string_lossy().to_lowercase())
+        .map(|id| match apps.iter().find(|a| &a.id == id) {
+            Some(a) => exe_of(a.target.as_deref()?),
+            None => id.to_lowercase().ends_with(".exe").then(|| exe_of(id)).flatten(),
         })
         .collect()
 }
@@ -249,8 +271,9 @@ impl App {
         (settled || self.dock_mon == Some(m)).then_some(m)
     }
 
-    /// Marks the pinned applications that have windows on the dock: again when the windows, the
-    /// focus or the pins change, and every few seconds (the application index loads late).
+    /// Marks the pinned applications that have windows on the dock, and lists the other
+    /// applications with windows after them: again when the windows, the focus or the pins
+    /// change, and every few seconds (the application index loads late).
     fn update_dock_running(&mut self) {
         let mut ids: Vec<_> = self.wm.windows.keys().copied().collect();
         ids.sort_unstable();
@@ -262,35 +285,80 @@ impl App {
         {
             return;
         }
-        let by_exe = self.windows_by_exe();
-        let running = key
-            .2
-            .iter()
-            .zip(pin_exes(&key.2))
-            .filter_map(|(id, exe)| {
-                let windows = by_exe.get(&exe?)?;
-                Some((id.clone(), windows.iter().any(|w| Some(*w) == self.wm.focused)))
+        let apps = launcher::app_list();
+        let windows = self.window_apps();
+        let focused = |ids: &[u64]| ids.iter().any(|w| Some(*w) == self.wm.focused);
+        let mut running: HashMap<String, bool> = HashMap::new();
+        let mut taken: HashSet<u64> = HashSet::new();
+        for (id, exe) in key.2.iter().zip(pin_exes(&apps, &key.2)) {
+            let mine: Vec<u64> = windows.iter().filter(|w| w.is(id, exe.as_deref())).map(|w| w.id).collect();
+            if !mine.is_empty() {
+                running.insert(id.clone(), focused(&mine));
+                taken.extend(mine);
+            }
+        }
+        // The other windows by application, in the order of their first window: the launcher's
+        // entry for their AppUserModelID or executable, else the executable itself (its icon,
+        // launched as is).
+        let mut others: Vec<(String, String, Vec<u64>)> = Vec::new();
+        for w in windows.iter().filter(|w| !taken.contains(&w.id) && !w.exe.is_empty()) {
+            let app = w
+                .app_id
+                .as_ref()
+                .and_then(|a| apps.iter().find(|app| app.id.eq_ignore_ascii_case(a)))
+                .or_else(|| apps.iter().find(|a| a.target.as_deref().and_then(exe_of).as_ref() == Some(&w.exe)));
+            let (id, name) = match app {
+                Some(a) => (a.id.clone(), a.name.clone()),
+                // shortcut: a UWP window unknown to the index has nothing to show it with.
+                None if w.exe == "applicationframehost" => continue,
+                None => {
+                    let win = Win::from_id(w.id);
+                    (win.exe_path(), win.exe_stem())
+                }
+            };
+            match others.iter_mut().find(|o| o.0 == id) {
+                Some(o) => o.2.push(w.id),
+                None => others.push((id, name, vec![w.id])),
+            }
+        }
+        // shortcut: at most 10, past that the dock would outgrow a small screen.
+        let others = others
+            .into_iter()
+            .take(10)
+            .map(|(id, name, ids)| {
+                running.insert(id.clone(), focused(&ids));
+                (id, name)
             })
             .collect();
-        dock::set_running(running);
+        dock::set_running(running, others);
         self.dock_running = Some((key, Instant::now()));
     }
 
-    /// The managed windows by lowercase executable name, in a stable order (to cycle through).
-    fn windows_by_exe(&self) -> HashMap<String, Vec<u64>> {
+    /// The managed windows, in a stable order (to cycle through), with their application.
+    fn window_apps(&self) -> Vec<WinApp> {
         let mut ids: Vec<u64> = self.wm.windows.keys().copied().collect();
         ids.sort_unstable();
-        let mut by_exe: HashMap<String, Vec<u64>> = HashMap::new();
-        for id in ids {
-            by_exe.entry(Win::from_id(id).exe_stem().to_lowercase()).or_default().push(id);
-        }
-        by_exe
+        ids.into_iter()
+            .map(|id| {
+                let w = Win::from_id(id);
+                WinApp {
+                    id,
+                    exe: w.exe_stem().to_lowercase(),
+                    app_id: w.app_id(),
+                }
+            })
+            .collect()
     }
 
-    /// Pinned application `id`'s executable name (if known) and managed windows, in a stable order.
+    /// Dock application `id`'s executable name (if known) and managed windows, in a stable order.
     pub(super) fn pinned_windows(&self, id: &str) -> (Option<String>, Vec<u64>) {
-        let exe = pin_exes(&[id.to_string()]).pop().flatten();
-        let windows = exe.as_ref().and_then(|e| self.windows_by_exe().remove(e)).unwrap_or_default();
+        let exe = pin_exes(&launcher::app_list(), &[id.to_string()]).pop().flatten();
+        let windows = self
+            .window_apps()
+            .into_iter()
+            .filter(|w| w.is(id, exe.as_deref()))
+            .map(|w| w.id)
+            .collect();
         (exe, windows)
     }
 
@@ -546,5 +614,23 @@ pub(super) fn exec(cmd: &str) {
     info!("exec {cmd}");
     if let Err(e) = autostart::launch(cmd) {
         warn!("exec '{cmd}' failed: {e:#}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dock_matches_windows() {
+        let teams = WinApp {
+            id: 1,
+            exe: "ms-teams".into(),
+            app_id: Some("MSTeams_8wekyb3d8bbwe!MSTeams".into()),
+        };
+        assert!(teams.is("msteams_8wekyb3d8bbwe!MSTeams", None));
+        assert!(!teams.is("Microsoft.Windows.Explorer", None));
+        assert!(teams.is("some shortcut", Some("ms-teams")));
+        assert_eq!(exe_of(r#""C:\Apps\Code.exe""#).as_deref(), Some("code"));
     }
 }

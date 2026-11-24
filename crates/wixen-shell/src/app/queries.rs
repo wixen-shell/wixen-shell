@@ -22,6 +22,7 @@ impl App {
             "class": class,
             "title": w.title(),
             "wclass": w.class(),
+            "app_id": w.app_id(),
             "pid": w.pid(),
             "monitor": pos.map(|p| p.0),
             "workspace": { "id": s.ws, "name": pos.map(|p| p.1.to_string()) },

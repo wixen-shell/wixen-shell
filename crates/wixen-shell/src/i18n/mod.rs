@@ -136,6 +136,7 @@ pub struct Texts {
     pub dock_close_windows: &'static str,
     pub dock_reveal: &'static str,
     pub dock_unpin: &'static str,
+    pub dock_pin: &'static str,
     /// Footer hints of the keys: (key, what it does).
     pub key_hints: &'static [(&'static str, &'static str)],
 

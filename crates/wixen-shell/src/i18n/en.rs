@@ -109,6 +109,7 @@ pub static TEXTS: Texts = Texts {
     dock_close_windows: "Close all windows",
     dock_reveal: "Open file location",
     dock_unpin: "Unpin from the dock",
+    dock_pin: "Pin to the dock",
     key_hints: &[
         ("Enter", "open"),
         ("Ctrl+Enter", "admin"),
