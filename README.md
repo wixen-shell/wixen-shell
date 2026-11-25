@@ -42,7 +42,8 @@ options that make no sense on Windows are accepted and ignored, and there are no
 - **Launcher** (`Win` alone): applications, open windows, Wixen-Shell commands,
   system actions, calculator, web searches and your own entries, with fuzzy search ranked by use.
 - **Dock**: the applications starred in the launcher, at the bottom of the screen on an empty
-  workspace or with the mouse on the bottom edge; a dot marks the running ones, the other
+  workspace or with the mouse on the bottom edge; a dot marks the running ones (an icon bounces
+  when its application asks for attention), the other
   running applications follow past a separator, and the hovered icon grows. A click goes to
   the application's window (again: the next one) or opens one; middle or Shift+click opens a new
   window; right click for a menu (new window, close its windows, file location, pin or unpin); drag to

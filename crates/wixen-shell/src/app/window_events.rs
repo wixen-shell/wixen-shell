@@ -304,10 +304,11 @@ impl App {
         self.last_fg = Some(w);
         // The application just opened from the dock activates its existing window (single
         // instance): the user asked for it, follow it to its workspace.
-        // shortcut: a Store app (exe unknown) takes the first activation within the wait, match
-        // its AppUserModelID if another window steals that.
-        let from_dock = self.dock_launch.take_if(|(exe, at)| {
-            at.elapsed() < Duration::from_secs(5) && exe.as_ref().is_none_or(|e| w.exe_stem().eq_ignore_ascii_case(e))
+        // (By its executable, or its AppUserModelID: Store apps, Explorer.)
+        let from_dock = self.dock_launch.take_if(|(id, exe, at)| {
+            at.elapsed() < Duration::from_secs(5)
+                && (exe.as_ref().is_some_and(|e| w.exe_stem().eq_ignore_ascii_case(e))
+                    || w.app_id().is_some_and(|a| a.eq_ignore_ascii_case(id)))
         });
         // A window sent to another workspace by a `silent` rule activates itself on open.
         let was_silent = self.silent_new.remove(&w);

@@ -5,8 +5,9 @@ use super::*;
 /// How long a workspace stays shown and empty before the dock comes up on it.
 const DOCK_EMPTY_DELAY: Duration = Duration::from_millis(300);
 
-/// What the dock's running marks follow: the managed windows, the focused one, the pins.
-pub(super) type DockRunning = (Vec<u64>, Option<u64>, Vec<String>);
+/// What the dock's running marks follow: the managed windows, the focused one, the pins, the
+/// windows asking for attention.
+pub(super) type DockRunning = (Vec<u64>, Option<u64>, Vec<String>, Vec<Win>);
 
 /// A managed window as the dock sees it.
 struct WinApp {
@@ -232,7 +233,8 @@ impl App {
             || overview::is_open()
             || self.drag.is_some()
             || self.ws_drag.is_some()
-            || dock::pins().is_empty()
+            // (Without pins it still shows the applications with windows.)
+            || (dock::pins().is_empty() && self.wm.windows.is_empty())
         {
             return None;
         }
@@ -277,7 +279,7 @@ impl App {
     fn update_dock_running(&mut self) {
         let mut ids: Vec<_> = self.wm.windows.keys().copied().collect();
         ids.sort_unstable();
-        let key = (ids, self.wm.focused, dock::pins());
+        let key = (ids, self.wm.focused, dock::pins(), self.urgent.clone());
         if self
             .dock_running
             .as_ref()
@@ -287,13 +289,21 @@ impl App {
         }
         let apps = launcher::app_list();
         let windows = self.window_apps();
-        let focused = |ids: &[u64]| ids.iter().any(|w| Some(*w) == self.wm.focused);
-        let mut running: HashMap<String, bool> = HashMap::new();
+        let mark = |ids: &[u64]| {
+            if ids.iter().any(|w| self.urgent.contains(&Win::from_id(*w))) {
+                dock::Mark::Urgent
+            } else if ids.iter().any(|w| Some(*w) == self.wm.focused) {
+                dock::Mark::Focused
+            } else {
+                dock::Mark::Open
+            }
+        };
+        let mut running: HashMap<String, dock::Mark> = HashMap::new();
         let mut taken: HashSet<u64> = HashSet::new();
         for (id, exe) in key.2.iter().zip(pin_exes(&apps, &key.2)) {
             let mine: Vec<u64> = windows.iter().filter(|w| w.is(id, exe.as_deref())).map(|w| w.id).collect();
             if !mine.is_empty() {
-                running.insert(id.clone(), focused(&mine));
+                running.insert(id.clone(), mark(&mine));
                 taken.extend(mine);
             }
         }
@@ -326,7 +336,7 @@ impl App {
             .into_iter()
             .take(10)
             .map(|(id, name, ids)| {
-                running.insert(id.clone(), focused(&ids));
+                running.insert(id.clone(), mark(&ids));
                 (id, name)
             })
             .collect();
@@ -391,7 +401,7 @@ impl App {
         if let Some(m) = self.dock_mon {
             self.wm.focused_monitor = m;
         }
-        self.dock_launch = Some((exe, Instant::now()));
+        self.dock_launch = Some((id.to_string(), exe, Instant::now()));
         // Wixen-Shell got the click or key: let the application bring its existing window to the
         // front (else Windows only flashes it, and there is nothing to follow).
         // SAFETY: no pointers.

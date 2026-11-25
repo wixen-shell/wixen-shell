@@ -37,6 +37,8 @@ const MK_SHIFT: usize = 0x0004;
 const ANIM_MS: f32 = 160.0;
 /// A clicked icon pulses this long (the application may take a while to show).
 const PULSE_MS: f32 = 900.0;
+/// An application asking for attention bounces this long (three hops, lower and lower).
+const BOUNCE_MS: f32 = 1200.0;
 
 // Layout, in DIPs (scaled by the monitor DPI), for icons of `ICON`: all of it scales with the
 // configured size (`dock { size = ... }`).
@@ -125,6 +127,16 @@ pub fn toggle_pin(id: &str) -> bool {
     true
 }
 
+/// How an application's windows stand: the mark under its icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Open,
+    /// One of them has the focus.
+    Focused,
+    /// One of them asks for attention (it flashes): the icon also bounces when it starts.
+    Urgent,
+}
+
 /// What the dock asks of the app, for a pinned application.
 pub enum DockCmd {
     /// Clicked: go to its window, or open a new one (`true`: middle or Shift+click, menu).
@@ -175,8 +187,10 @@ struct State {
     pulse: Option<(String, Instant)>,
     /// The slot whose name the label shows.
     label_slot: Option<usize>,
-    /// Applications with windows, and whether one of them has the focus.
-    running: HashMap<String, bool>,
+    /// Applications with windows, and how they stand.
+    running: HashMap<String, Mark>,
+    /// Applications that started asking for attention, bouncing since then.
+    bounce: HashMap<String, Instant>,
     /// The other applications with windows (id, name), after the pins.
     others: Vec<(String, String)>,
     /// Growth of each slot (1 = none), easing towards the hover, as of `mag_at`.
@@ -271,6 +285,7 @@ pub fn show(work: Rect, dpi: u32, icon: u32, bar: &BarConfig, blur: bool) {
                 pulse: None,
                 label_slot: None,
                 running: HashMap::new(),
+                bounce: HashMap::new(),
                 others: Vec::new(),
                 mag: Vec::new(),
                 mag_at: Instant::now(),
@@ -400,10 +415,11 @@ fn tick(h: HWND) {
         let slid = st.since.elapsed().as_secs_f32() * 1000.0 >= ANIM_MS;
         let gone = st.to == 0.0;
         let grown = grow(st);
+        st.bounce.retain(|_, t| t.elapsed().as_secs_f32() * 1000.0 < BOUNCE_MS);
         (
             st.pos,
             offset(st, visible(st)),
-            slid && (gone || (st.pulse.is_none() && grown)),
+            slid && (gone || (st.pulse.is_none() && grown && st.bounce.is_empty())),
             gone,
         )
     }) else {
@@ -454,6 +470,13 @@ fn grow(st: &mut State) -> bool {
         }
     }
     settled
+}
+
+/// Height (DIPs) of application `id`'s icon above its place while it bounces.
+fn hop(st: &State, id: &str) -> f32 {
+    let Some(since) = st.bounce.get(id) else { return 0.0 };
+    let t = (since.elapsed().as_secs_f32() * 1000.0 / BOUNCE_MS).min(1.0);
+    8.0 * (1.0 - t) * (t * 3.0 * std::f32::consts::PI).sin().abs()
 }
 
 /// Icon scale of application `id`: 1, or less while it pulses (two beats).
@@ -650,17 +673,30 @@ pub fn pulse(id: &str) {
     }
 }
 
-/// The applications that have windows (id → one of them has the focus), and those of them not
-/// pinned (id, name) to show after the pins.
-pub fn set_running(running: HashMap<String, bool>, others: Vec<(String, String)>) {
-    let Some((h, changed, resized)) = with(|st| {
+/// The applications that have windows (id → how they stand), and those of them not pinned
+/// (id, name) to show after the pins.
+pub fn set_running(running: HashMap<String, Mark>, others: Vec<(String, String)>) {
+    let Some((h, changed, resized, bounce)) = with(|st| {
         let resized = st.others != others;
         let changed = resized || st.running != running;
+        let mut bounce = false;
+        for (id, mark) in &running {
+            if *mark == Mark::Urgent && st.running.get(id) != Some(&Mark::Urgent) {
+                st.bounce.insert(id.clone(), Instant::now());
+                bounce = true;
+            }
+        }
         (st.running, st.others) = (running, others);
-        (st.hwnd, changed, resized)
+        (st.hwnd, changed, resized, bounce)
     }) else {
         return;
     };
+    if bounce {
+        // SAFETY: a timer on our own window.
+        unsafe {
+            let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
+        }
+    }
     if resized {
         relayout();
     } else if changed {
@@ -853,11 +889,15 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
         }
         let mag = st.mag.get(slot).copied().unwrap_or(1.0);
         draw_icon(st, rt, &canvas, g, &id, x, mag, 1.0);
-        // It has windows: a dot under the icon, a longer accent mark when one has the focus.
-        if let Some(&focused) = st.running.get(&id) {
+        // It has windows: a dot under the icon, a longer mark when one has the focus (accent) or
+        // asks for attention (warning colour, as in the bar).
+        if let Some(&mark) = st.running.get(&id) {
             let (cx, cy, r) = (x + CELL * s / 2.0, (PAD + CELL - 3.0) * s, 2.0 * s);
-            let half = if focused { 3.0 * r } else { r };
-            let (color, alpha) = if focused { (c.accent, 1.0) } else { (c.text, 0.6) };
+            let (half, color, alpha) = match mark {
+                Mark::Open => (r, c.text, 0.6),
+                Mark::Focused => (3.0 * r, c.accent, 1.0),
+                Mark::Urgent => (3.0 * r, c.warning, 1.0),
+            };
             canvas.fill(gfx::rect(cx - half, cy - r, cx + half, cy + r), r, color, alpha);
         }
         // Its `dock N` number (1 to 9, then 0), on the corner of the icon.
@@ -897,7 +937,7 @@ unsafe fn draw_icon(
     let full = (ICON * s).round();
     // Smaller while it pulses.
     let size = (full * mag * zoom(st, id)).round();
-    let bottom = (PAD * s + (CELL * s + full) / 2.0).round();
+    let bottom = (PAD * s + (CELL * s + full) / 2.0 - hop(st, id) * s).round();
     let (left, top) = ((x + (CELL * s - size) / 2.0).round(), bottom - size);
     let r = gfx::rect(left, top, left + size, top + size);
     // A grown icon comes from the largest bitmap, scaled down (sharper than scaled up).

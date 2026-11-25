@@ -180,9 +180,10 @@ struct App {
     dock_empty: Option<(wixen_core::wm::WsId, Instant)>,
     /// Wakes the loop while the dock waits (numbers, an empty workspace settling).
     dock_timer: usize,
-    /// Application just opened from the dock (its exe name if known) and when: a single-instance
-    /// application activating its existing window instead is followed to its workspace.
-    dock_launch: Option<(Option<String>, Instant)>,
+    /// Application just opened from the dock (its dock id, its exe name if known) and when: a
+    /// single-instance application activating its existing window instead is followed to its
+    /// workspace.
+    dock_launch: Option<(String, Option<String>, Instant)>,
     /// What the dock's running marks were computed from (windows, focus, pins), and when.
     dock_running: Option<(ui::DockRunning, Instant)>,
     /// Minimized windows Wixen-Shell does not manage, and when they were listed (each listing
