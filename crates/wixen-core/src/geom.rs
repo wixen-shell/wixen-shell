@@ -120,6 +120,11 @@ impl Rect {
         let (x, y) = (f(self.x, cx), f(self.y, cy));
         Rect::from_ltrb(x, y, f(self.right(), cx).max(x + 1), f(self.bottom(), cy).max(y + 1))
     }
+    /// At most `w` x `h`, centered where it was.
+    pub fn at_most(&self, w: i32, h: i32) -> Rect {
+        let (nw, nh) = (self.w.min(w), self.h.min(h));
+        Rect::new(self.x + (self.w - nw) / 2, self.y + (self.h - nh) / 2, nw, nh)
+    }
 }
 
 /// Pick the best candidate in direction `dir` from `cur`, Hyprland-style:
@@ -191,6 +196,13 @@ mod tests {
         let c = (500, 250);
         assert_eq!(Rect::new(0, 0, 500, 500).scale_around(c, 0.8), Rect::new(100, 50, 400, 400));
         assert_eq!(Rect::new(500, 0, 500, 500).scale_around(c, 0.8), Rect::new(500, 50, 400, 400));
+    }
+
+    #[test]
+    fn at_most_shrinks_centered() {
+        let r = Rect::new(-1910, 48, 1900, 1022);
+        assert_eq!(r.at_most(1892, 1008), Rect::new(-1906, 55, 1892, 1008));
+        assert_eq!(r.at_most(4000, 4000), r);
     }
 
     #[test]

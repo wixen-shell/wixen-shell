@@ -116,6 +116,9 @@ struct App {
     parked: HashMap<Win, Rect>,
     /// Screen x beyond every monitor where hidden windows are parked.
     park_x: i32,
+    /// Largest window rect each window accepts, when smaller than a monitor (mstsc: its session
+    /// size): a larger one is refused whole, position included.
+    max_sizes: HashMap<Win, (i32, i32)>,
     /// Workspace slides waiting for the next `apply`.
     slides: Vec<Slide>,
     /// Workspace going around in a rotation, for the next `apply` (`Effects::wrap`).
@@ -401,6 +404,7 @@ impl App {
             anim,
             parked: HashMap::new(),
             park_x,
+            max_sizes: HashMap::new(),
             slides: Vec::new(),
             wrap: None,
             opening: HashSet::new(),

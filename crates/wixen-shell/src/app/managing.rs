@@ -390,6 +390,14 @@ impl App {
                 self.wm.note_min_size(w.id(), mw, mh);
                 debug!("min size {:?} '{}': {mw}x{mh} (asked)", w, title);
             }
+            // shortcut: only a window limited when managed is followed (re-read on each placement);
+            // one limited later is not. Check every window then, at a cost on each layout.
+            if let Some((mw, mh)) =
+                win::max_window_size(w).filter(|(mw, mh)| self.mons.iter().any(|m| *mw < m.rect.w || *mh < m.rect.h))
+            {
+                self.max_sizes.insert(w, (mw, mh));
+                debug!("max size {:?} '{}': {mw}x{mh} (asked)", w, title);
+            }
             self.decorate(w, false);
             // A tiled window is never above the floating ones. One born always-on-top is often
             // an application restoring it (VS Code saves it, made so while it was floating):

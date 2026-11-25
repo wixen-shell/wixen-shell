@@ -470,6 +470,24 @@ pub fn hit_test(w: Win, x: i32, y: i32) -> i64 {
 /// across processes), if it says. Many do (Teams, Settings, WinUI, Electron); some enforce their
 /// minimum another way and answer nothing (Firefox): those are learnt when they refuse a size.
 pub fn min_frame_size(w: Win) -> Option<(i32, i32)> {
+    let mmi = min_max_info(w)?;
+    let (x, y) = (mmi.ptMinTrackSize.x, mmi.ptMinTrackSize.y);
+    // Below that it is no real constraint (or the system's own defaults).
+    if x < 200 && y < 150 {
+        return None;
+    }
+    let b = w.invisible_borders();
+    Some(((x - b.l - b.r).max(0), (y - b.t - b.b).max(0)))
+}
+
+/// Largest window rect (w, h) the application allows (WM_GETMINMAXINFO), if it says.
+pub fn max_window_size(w: Win) -> Option<(i32, i32)> {
+    let mmi = min_max_info(w)?;
+    let (x, y) = (mmi.ptMaxTrackSize.x, mmi.ptMaxTrackSize.y);
+    (x > 0 && y > 0).then_some((x, y))
+}
+
+fn min_max_info(w: Win) -> Option<MINMAXINFO> {
     let mut mmi = MINMAXINFO::default();
     let mut res = 0usize;
     let ok = unsafe {
@@ -483,13 +501,7 @@ pub fn min_frame_size(w: Win) -> Option<(i32, i32)> {
             Some(&mut res),
         )
     };
-    let (x, y) = (mmi.ptMinTrackSize.x, mmi.ptMinTrackSize.y);
-    // Below that it is no real constraint (or the system's own defaults).
-    if ok.0 == 0 || (x < 200 && y < 150) {
-        return None;
-    }
-    let b = w.invisible_borders();
-    Some(((x - b.l - b.r).max(0), (y - b.t - b.b).max(0)))
+    (ok.0 != 0).then_some(mmi)
 }
 
 /// Add or remove the style `bits` of `w` (`notitle`: title bar and resize frame). Windows that

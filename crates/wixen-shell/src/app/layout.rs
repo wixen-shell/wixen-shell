@@ -269,6 +269,14 @@ impl App {
             return;
         }
         let to = w.window_rect_for(frame);
+        // Read again each time: it changes (mstsc: maximized at first, then its session size).
+        let to = match self.max_sizes.get_mut(&w) {
+            Some(max) => {
+                *max = win::max_window_size(w).unwrap_or(*max);
+                to.at_most(max.0, max.1)
+            }
+            None => to,
+        };
         let was_parked = self.parked.remove(&w).is_some();
         if was_parked {
             recovery::unpark(w);
