@@ -94,9 +94,12 @@ impl App {
             for w in crate::ui::alert::drain() {
                 self.focus_urgent(Some(w));
             }
-            // A window picked above its dock icon.
-            for w in crate::ui::peek::drain() {
-                self.focus_urgent(Some(Win::from_id(w)));
+            // A window picked (or closed) above its dock icon.
+            for c in crate::ui::peek::drain() {
+                match c {
+                    crate::ui::peek::PeekCmd::Go(w) => self.focus_urgent(Some(Win::from_id(w))),
+                    crate::ui::peek::PeekCmd::Close(w) => win::close_window(Win::from_id(w)),
+                }
             }
             for e in bar::drain() {
                 let (m, a) = match e {

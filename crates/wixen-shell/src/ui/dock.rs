@@ -597,13 +597,15 @@ fn update_label() {
         st.label_slot = slot;
         let np = pins().len();
         let what = slot.and_then(|i| {
-            let windows = item_id(st, i)
-                .and_then(|id| st.running.get(&id))
-                .map(|r| r.windows.clone())
-                .filter(|w| !w.is_empty());
+            let id = item_id(st, i)?;
+            let windows = st
+                .running
+                .get(&id)
+                .map(|r| (id.clone(), r.windows.clone()))
+                .filter(|(_, w)| !w.is_empty());
             let name = match (&windows, i.checked_sub(np)) {
                 (Some(_), _) => None,
-                (None, None) => app_name(pins().get(i)?),
+                (None, None) => app_name(&id),
                 (None, Some(j)) => st.others.get(j).map(|o| o.1.clone()),
             };
             Some((windows, name, above(st, i)))
@@ -614,9 +616,9 @@ fn update_label() {
         return;
     };
     match what {
-        Some((Some(windows), _, at, work, bar, blur, dpi)) => {
+        Some((Some((id, windows)), _, at, work, bar, blur, dpi)) => {
             crate::ui::label::hide();
-            crate::ui::peek::show(&windows, at, work, &bar, blur, dpi);
+            crate::ui::peek::show(&id, &windows, at, work, &bar, blur, dpi);
         }
         Some((None, Some(name), at, work, bar, blur, dpi)) => {
             crate::ui::peek::hide_now();
@@ -732,9 +734,16 @@ pub fn set_running(running: HashMap<String, Running>, others: Vec<(String, Strin
         unsafe {
             let _ = InvalidateRect(Some(h), None, false);
         }
-        // The hovered application's windows shown above it may have changed.
-        with(|st| st.label_slot = None);
-        update_label();
+        // The windows shown above an icon follow (the mouse may be on them, not on the icon).
+        if let Some(app) = crate::ui::peek::app() {
+            let windows = with(|st| st.running.get(&app).map(|r| r.windows.clone())).flatten();
+            crate::ui::peek::update(&app, windows.as_deref());
+        }
+        // What the hovered icon shows may have changed.
+        if with(|st| st.hover.is_some()) == Some(true) {
+            with(|st| st.label_slot = None);
+            update_label();
+        }
     }
 }
 

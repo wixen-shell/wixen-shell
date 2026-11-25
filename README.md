@@ -45,7 +45,7 @@ options that make no sense on Windows are accepted and ignored, and there are no
   workspace or with the mouse on the bottom edge; a dot marks the running ones (an icon bounces
   when its application asks for attention), the other
   running applications follow past a separator, and the hovered icon grows and shows its
-  windows as live thumbnails (click one to go to it). A click opens a new window or instance
+  windows as live thumbnails (click one to go to it; its × button or a middle click closes it). A click opens a new window or instance
   (a single-instance application shows its window); right click for a menu (new window, close its windows, file location, pin or unpin); drag to
   reorder.
 - **Overview** (`Win+Space`): every workspace of a monitor as live miniatures; drag a window to
