@@ -113,6 +113,7 @@ pub static TEXTS: Texts = Texts {
     dock_reveal: "Ouvrir l'emplacement du fichier",
     dock_unpin: "Désépingler du dock",
     dock_pin: "Épingler au dock",
+    peek_minimized: "Réduite",
     key_hints: &[
         ("Entrée", "ouvrir"),
         ("Ctrl+Entrée", "admin"),

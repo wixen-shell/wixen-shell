@@ -80,9 +80,9 @@ impl App {
             }
             for c in dock::drain() {
                 match c {
-                    dock::DockCmd::Open(id, new) => self.launch_pinned(&id, new),
+                    dock::DockCmd::Open(id) => self.launch_pinned(&id),
                     dock::DockCmd::Close(id) => {
-                        for w in self.pinned_windows(&id).1 {
+                        for w in self.pinned_windows(&id) {
                             win::close_window(Win::from_id(w));
                         }
                     }
@@ -93,6 +93,10 @@ impl App {
             }
             for w in crate::ui::alert::drain() {
                 self.focus_urgent(Some(w));
+            }
+            // A window picked above its dock icon.
+            for w in crate::ui::peek::drain() {
+                self.focus_urgent(Some(Win::from_id(w)));
             }
             for e in bar::drain() {
                 let (m, a) = match e {
@@ -405,7 +409,7 @@ impl App {
         }
         if let Action::Dock(n) = a {
             if let Some(id) = dock::pins().get(n - 1) {
-                self.launch_pinned(id, false);
+                self.launch_pinned(id);
             }
             return;
         }

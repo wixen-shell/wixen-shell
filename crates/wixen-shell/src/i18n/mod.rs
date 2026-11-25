@@ -137,6 +137,8 @@ pub struct Texts {
     pub dock_reveal: &'static str,
     pub dock_unpin: &'static str,
     pub dock_pin: &'static str,
+    /// Under the icon of a minimized window, in the windows shown above a dock icon.
+    pub peek_minimized: &'static str,
     /// Footer hints of the keys: (key, what it does).
     pub key_hints: &'static [(&'static str, &'static str)],
 

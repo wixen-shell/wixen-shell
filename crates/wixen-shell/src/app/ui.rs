@@ -256,7 +256,11 @@ impl App {
         if let Some(m) = edge.filter(|&m| !fullscreen(m)) {
             return Some(m);
         }
-        if dock::hot_area().is_some_and(|r| r.contains(x, y)) {
+        if dock::hot_area()
+            .into_iter()
+            .chain(crate::ui::peek::area())
+            .any(|r| r.contains(x, y))
+        {
             return self.dock_mon;
         }
         let m = focused?;
@@ -289,22 +293,23 @@ impl App {
         }
         let apps = launcher::app_list();
         let windows = self.window_apps();
-        let mark = |ids: &[u64]| {
-            if ids.iter().any(|w| self.urgent.contains(&Win::from_id(*w))) {
+        let mark = |ids: Vec<u64>| dock::Running {
+            mark: if ids.iter().any(|w| self.urgent.contains(&Win::from_id(*w))) {
                 dock::Mark::Urgent
             } else if ids.iter().any(|w| Some(*w) == self.wm.focused) {
                 dock::Mark::Focused
             } else {
                 dock::Mark::Open
-            }
+            },
+            windows: ids,
         };
-        let mut running: HashMap<String, dock::Mark> = HashMap::new();
+        let mut running: HashMap<String, dock::Running> = HashMap::new();
         let mut taken: HashSet<u64> = HashSet::new();
         for (id, exe) in key.2.iter().zip(pin_exes(&apps, &key.2)) {
             let mine: Vec<u64> = windows.iter().filter(|w| w.is(id, exe.as_deref())).map(|w| w.id).collect();
             if !mine.is_empty() {
-                running.insert(id.clone(), mark(&mine));
-                taken.extend(mine);
+                taken.extend(&mine);
+                running.insert(id.clone(), mark(mine));
             }
         }
         // The other windows by application, in the order of their first window: the launcher's
@@ -336,7 +341,7 @@ impl App {
             .into_iter()
             .take(10)
             .map(|(id, name, ids)| {
-                running.insert(id.clone(), mark(&ids));
+                running.insert(id.clone(), mark(ids));
                 (id, name)
             })
             .collect();
@@ -360,43 +365,22 @@ impl App {
             .collect()
     }
 
-    /// Dock application `id`'s executable name (if known) and managed windows, in a stable order.
-    pub(super) fn pinned_windows(&self, id: &str) -> (Option<String>, Vec<u64>) {
+    /// Dock application `id`'s managed windows, in a stable order.
+    pub(super) fn pinned_windows(&self, id: &str) -> Vec<u64> {
         let exe = pin_exes(&launcher::app_list(), &[id.to_string()]).pop().flatten();
-        let windows = self
-            .window_apps()
+        self.window_apps()
             .into_iter()
             .filter(|w| w.is(id, exe.as_deref()))
             .map(|w| w.id)
-            .collect();
-        (exe, windows)
+            .collect()
     }
 
-    /// A dock icon was clicked or its `dock N` key pressed: the application's window (the next
-    /// one when one of them has the focus, else preferably one on screen), or a new window on
-    /// the dock's monitor when it has none or `new` asks for one.
-    pub(super) fn launch_pinned(&mut self, id: &str, new: bool) {
-        let (exe, mine) = self.pinned_windows(id);
-        if !new {
-            let next = match mine.iter().position(|&w| Some(w) == self.wm.focused) {
-                Some(i) => mine.get((i + 1) % mine.len()).copied(),
-                None => mine
-                    .iter()
-                    .copied()
-                    .find(|w| {
-                        self.wm
-                            .windows
-                            .get(w)
-                            .is_some_and(|s| !s.minimized && self.wm.is_ws_visible(s.ws))
-                    })
-                    .or(mine.first().copied()),
-            };
-            if let Some(w) = next {
-                // (Focuses it wherever it is: its workspace shown, restored if minimized.)
-                self.focus_urgent(Some(Win::from_id(w)));
-                return;
-            }
-        }
+    /// A dock icon was clicked or its `dock N` key pressed: a new window or instance of the
+    /// application, on the dock's monitor. A single-instance application shows its window
+    /// instead, followed to its workspace (`dock_launch`). Its other windows are picked above
+    /// the icon (`ui::peek`).
+    pub(super) fn launch_pinned(&mut self, id: &str) {
+        let exe = pin_exes(&launcher::app_list(), &[id.to_string()]).pop().flatten();
         dock::pulse(id);
         if let Some(m) = self.dock_mon {
             self.wm.focused_monitor = m;

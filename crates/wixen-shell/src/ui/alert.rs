@@ -1,5 +1,6 @@
 //! A hidden window asking for attention (flashing: Teams, Outlook...) shows for a few seconds in a
-//! corner of the focused monitor: its icon, its title and a live thumbnail (none while minimized).
+//! corner of the focused monitor: its icon, its title and a live thumbnail (its last picture
+//! while minimized).
 //! A click goes to the window, on its workspace; a right click dismisses it. Like the banner, it
 //! uses the bar's font and colours and fades in and out; it is never activated.
 
@@ -214,7 +215,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     }
 }
 
-fn thumb_props(dest: Rect, opacity: f32) -> DWM_THUMBNAIL_PROPERTIES {
+/// A DWM thumbnail of the whole window (frame included) shown at `dest`, `opacity` 0-255.
+pub(crate) fn thumb_props(dest: Rect, opacity: f32) -> DWM_THUMBNAIL_PROPERTIES {
     let opacity = opacity.clamp(0.0, 255.0).round() as u8;
     DWM_THUMBNAIL_PROPERTIES {
         dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
@@ -272,14 +274,18 @@ pub fn show(w: Win, area: Rect, corner: ScreenCorner) {
         let width = px(WIDTH);
         let header = px(PAD + ICON);
         // The live picture, as wide as the popup's content and in the window's proportions.
-        let thumb = if w.is_minimized() {
-            0
+        let mut thumb = DwmRegisterThumbnail(hwnd, w.hwnd()).unwrap_or(0);
+        let src = if thumb != 0 {
+            DwmQueryThumbnailSourceSize(thumb).unwrap_or_default()
         } else {
-            DwmRegisterThumbnail(hwnd, w.hwnd()).unwrap_or(0)
+            Default::default()
         };
+        // A minimized window gives its last picture, unless DWM only has its collapsed caption.
+        if thumb != 0 && w.is_minimized() && src.cy < crate::ui::peek::MIN_THUMB_H {
+            let _ = DwmUnregisterThumbnail(std::mem::take(&mut thumb));
+        }
         let mut thumb_rect = Rect::default();
         if thumb != 0 {
-            let src = DwmQueryThumbnailSourceSize(thumb).unwrap_or_default();
             let max_w = width - px(ACCENT_W + 2.0 * PAD);
             let (tw, th) = if src.cx > 0 && src.cy > 0 {
                 let th = (max_w as f32 * src.cy as f32 / src.cx as f32).min(THUMB_MAX_H * s);

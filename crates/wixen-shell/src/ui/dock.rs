@@ -1,12 +1,13 @@
 //! The dock: the applications starred in the launcher, in a row at the bottom of one monitor.
 //!
 //! The app shows it on an empty workspace or with the mouse on the bottom edge ([`show`] /
-//! [`hide`]). A click goes to the application ([`drain`]: its window, or a new one), a drag
-//! reorders the icons, and an icon dragged out of the dock is unpinned. A mark under an icon
+//! [`hide`]). A click opens a new window or instance of the application ([`drain`]; a
+//! single-instance one shows its window), a drag reorders the icons, and an icon dragged out of the dock is unpinned. A mark under an icon
 //! shows the application has windows ([`set_running`]), and a right click opens a menu (new
 //! window, close its windows, file location, unpin). The other applications with windows
 //! follow the pins, past a separator (a click or the menu, no drag; the menu pins them). The
-//! hovered icon grows, and its name shows above it (`ui::label`).
+//! hovered icon grows, and above it show its application's windows (`ui::peek`), or its name
+//! when it has none (`ui::label`).
 //! The pins live in
 //! `%APPDATA%\Wixen-Shell\dock-pins.txt`, one application id per line, in dock order.
 
@@ -32,8 +33,6 @@ use crate::ui::gfx::{self, Canvas, Surface};
 const CLASS: PCWSTR = w!("WixenDock");
 const TIMER_ANIM: usize = 1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
-/// Shift held, in a mouse message's WPARAM.
-const MK_SHIFT: usize = 0x0004;
 const ANIM_MS: f32 = 160.0;
 /// A clicked icon pulses this long (the application may take a while to show).
 const PULSE_MS: f32 = 900.0;
@@ -137,10 +136,18 @@ pub enum Mark {
     Urgent,
 }
 
+/// An application with windows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Running {
+    pub mark: Mark,
+    /// Its windows, shown above its icon when hovered (`ui::peek`).
+    pub windows: Vec<u64>,
+}
+
 /// What the dock asks of the app, for a pinned application.
 pub enum DockCmd {
-    /// Clicked: go to its window, or open a new one (`true`: middle or Shift+click, menu).
-    Open(String, bool),
+    /// Clicked (or "New window" in its menu): a new window or instance.
+    Open(String),
     /// From the menu: close all its windows.
     Close(String),
 }
@@ -188,7 +195,7 @@ struct State {
     /// The slot whose name the label shows.
     label_slot: Option<usize>,
     /// Applications with windows, and how they stand.
-    running: HashMap<String, Mark>,
+    running: HashMap<String, Running>,
     /// Applications that started asking for attention, bouncing since then.
     bounce: HashMap<String, Instant>,
     /// The other applications with windows (id, name), after the pins.
@@ -347,12 +354,14 @@ pub fn hide() {
             let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
         }
         update_label();
+        crate::ui::peek::hide_now();
     }
 }
 
 /// Back above everything: the animation overlays and the always-on-top floating windows.
 pub fn raise() {
-    for h in with(|st| st.hwnd).into_iter().chain(crate::ui::label::window()) {
+    let ours = with(|st| st.hwnd).into_iter().chain(crate::ui::label::window());
+    for h in ours.chain(crate::ui::peek::window()) {
         // SAFETY: plain window calls on our own windows.
         unsafe {
             if IsWindowVisible(h).as_bool() {
@@ -384,6 +393,7 @@ pub fn hot_area() -> Option<Rect> {
 pub fn release_graphics() {
     ST.with(|s| s.borrow_mut().take());
     crate::ui::label::release_graphics();
+    crate::ui::peek::release_graphics();
 }
 
 /// The pins changed: resize and repaint.
@@ -557,7 +567,7 @@ unsafe fn show_menu(h: HWND, i: usize) {
         let _ = SetForegroundWindow(previous);
     }
     match cmd.0 as usize {
-        ID_NEW => OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id, true))),
+        ID_NEW => OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id))),
         ID_CLOSE => OUT.with(|o| o.borrow_mut().push(DockCmd::Close(id))),
         ID_REVEAL => {
             if let Some(t) = target {
@@ -575,9 +585,10 @@ unsafe fn show_menu(h: HWND, i: usize) {
     }
 }
 
-/// Show the hovered application's name above its icon (once the dock stands still), or hide it.
+/// Above the hovered icon (once the dock stands still): its application's windows if it has
+/// some (`ui::peek`), else its name; or nothing.
 fn update_label() {
-    let Some(Some(label)) = with(|st| {
+    let Some(what) = with(|st| {
         let still = st.to == 1.0 && visible(st) >= 1.0 && st.drag.is_none();
         let slot = st.hover.filter(|_| still);
         if slot == st.label_slot {
@@ -585,20 +596,37 @@ fn update_label() {
         }
         st.label_slot = slot;
         let np = pins().len();
-        let name = slot.and_then(|i| match i.checked_sub(np) {
-            None => app_name(pins().get(i)?),
-            Some(j) => st.others.get(j).map(|o| o.1.clone()),
+        let what = slot.and_then(|i| {
+            let windows = item_id(st, i)
+                .and_then(|id| st.running.get(&id))
+                .map(|r| r.windows.clone())
+                .filter(|w| !w.is_empty());
+            let name = match (&windows, i.checked_sub(np)) {
+                (Some(_), _) => None,
+                (None, None) => app_name(pins().get(i)?),
+                (None, Some(j)) => st.others.get(j).map(|o| o.1.clone()),
+            };
+            Some((windows, name, above(st, i)))
         });
-        Some(
-            slot.zip(name)
-                .map(|(i, name)| (name, above(st, i), st.work, st.bar.clone(), st.blur, st.dpi)),
-        )
-    }) else {
+        Some(what.map(|(windows, name, at)| (windows, name, at, st.work, st.bar.clone(), st.blur, st.dpi)))
+    })
+    .flatten() else {
         return;
     };
-    match label {
-        Some((name, at, work, bar, blur, dpi)) => crate::ui::label::show(&name, at, true, work, &bar, blur, dpi),
-        None => crate::ui::label::hide(),
+    match what {
+        Some((Some(windows), _, at, work, bar, blur, dpi)) => {
+            crate::ui::label::hide();
+            crate::ui::peek::show(&windows, at, work, &bar, blur, dpi);
+        }
+        Some((None, Some(name), at, work, bar, blur, dpi)) => {
+            crate::ui::peek::hide_now();
+            crate::ui::label::show(&name, at, true, work, &bar, blur, dpi);
+        }
+        // (The mouse may be on its way to the windows: they stay a moment.)
+        _ => {
+            crate::ui::label::hide();
+            crate::ui::peek::hide_soon();
+        }
     }
 }
 
@@ -626,9 +654,9 @@ fn client_point(lp: LPARAM) -> (i32, i32) {
     ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32)
 }
 
-/// Button released: a click goes to the application (`new`: a new window), a drag (of a pin)
-/// moves or unpins it.
-fn release(x: i32, y: i32, new: bool) {
+/// Button released: a click opens a new window of the application, a drag (of a pin) moves or
+/// unpins it.
+fn release(x: i32, y: i32) {
     let Some((press, drag, under, to, out, id)) = with(|st| {
         let n = pins().len();
         let press = st.press.take();
@@ -654,7 +682,7 @@ fn release(x: i32, y: i32, new: bool) {
         }
         Some(_) if to != from => set_pins(moved(pins(), from, to)),
         Some(_) => {}
-        None if under == Some(from) => OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id, new))),
+        None if under == Some(from) => OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id))),
         None => {}
     }
     update_label();
@@ -675,13 +703,13 @@ pub fn pulse(id: &str) {
 
 /// The applications that have windows (id → how they stand), and those of them not pinned
 /// (id, name) to show after the pins.
-pub fn set_running(running: HashMap<String, Mark>, others: Vec<(String, String)>) {
+pub fn set_running(running: HashMap<String, Running>, others: Vec<(String, String)>) {
     let Some((h, changed, resized, bounce)) = with(|st| {
         let resized = st.others != others;
         let changed = resized || st.running != running;
         let mut bounce = false;
-        for (id, mark) in &running {
-            if *mark == Mark::Urgent && st.running.get(id) != Some(&Mark::Urgent) {
+        for (id, r) in &running {
+            if r.mark == Mark::Urgent && st.running.get(id).map(|r| r.mark) != Some(Mark::Urgent) {
                 st.bounce.insert(id.clone(), Instant::now());
                 bounce = true;
             }
@@ -704,6 +732,9 @@ pub fn set_running(running: HashMap<String, Mark>, others: Vec<(String, String)>
         unsafe {
             let _ = InvalidateRect(Some(h), None, false);
         }
+        // The hovered application's windows shown above it may have changed.
+        with(|st| st.label_slot = None);
+        update_label();
     }
 }
 
@@ -779,16 +810,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_LBUTTONUP => {
             let (x, y) = client_point(lp);
-            release(x, y, wp.0 & MK_SHIFT != 0);
+            release(x, y);
             let _ = InvalidateRect(Some(h), None, false);
-            LRESULT(0)
-        }
-        WM_MBUTTONUP => {
-            let (x, y) = client_point(lp);
-            let id = with(|st| icon_at(st, x, y).filter(|_| st.press.is_none()).and_then(|i| item_id(st, i)));
-            if let Some(Some(id)) = id {
-                OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id, true)));
-            }
             LRESULT(0)
         }
         WM_RBUTTONUP => {
@@ -891,7 +914,7 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
         draw_icon(st, rt, &canvas, g, &id, x, mag, 1.0);
         // It has windows: a dot under the icon, a longer mark when one has the focus (accent) or
         // asks for attention (warning colour, as in the bar).
-        if let Some(&mark) = st.running.get(&id) {
+        if let Some(mark) = st.running.get(&id).map(|r| r.mark) {
             let (cx, cy, r) = (x + CELL * s / 2.0, (PAD + CELL - 3.0) * s, 2.0 * s);
             let (half, color, alpha) = match mark {
                 Mark::Open => (r, c.text, 0.6),
