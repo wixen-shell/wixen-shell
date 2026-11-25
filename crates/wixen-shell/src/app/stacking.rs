@@ -106,8 +106,8 @@ impl App {
 
     /// Hyprland keeps floating windows above tiled ones. Raising them is not enough on Windows (the
     /// activated tiled window jumps back above), so a shown floating window is made always-on-top
-    /// while it floats on a shown workspace with no fullscreen window; that is undone when it is
-    /// tiled / hidden / unmanaged and on exit. Windows already topmost by the user are left alone.
+    /// while it floats on a workspace with no fullscreen window; that is undone when it is
+    /// tiled / unmanaged / under a fullscreen window and on exit. Windows already topmost by the user are left alone.
     pub(super) fn raise_floating(&mut self) {
         if self.anim.active() {
             // Not during an animation: SetWindowPos is asynchronous, so a window made topmost now
@@ -149,11 +149,21 @@ impl App {
         if let Some(m) = modal.filter(|_| !want.is_empty()) {
             want.push(m.id());
         }
+        // A floating window only minimized or on a hidden workspace (parked off-screen) keeps it:
+        // some apps (Teams) refuse it back while inactive, and their restore / workspace switch
+        // rarely leaves them active. Not on a workspace with a fullscreen window: it would cover it.
+        // (Minimized, it is no longer in its workspace's floating list: read its own state.)
+        let keep = |id: u64| {
+            self.wm
+                .windows
+                .get(&id)
+                .is_some_and(|s| s.floating && self.wm.workspaces.get(&s.ws).is_some_and(|ws| ws.fullscreen.is_none()))
+        };
         let stale: Vec<Win> = self
             .stacking
             .topmost
             .iter()
-            .filter(|w| !want.contains(&w.id()))
+            .filter(|w| !want.contains(&w.id()) && !keep(w.id()))
             .copied()
             .collect();
         for w in &stale {
@@ -181,6 +191,15 @@ impl App {
         if stale.is_empty() && want == self.stacking.order && fullscreen.is_empty() && kept {
             return;
         }
+        debug!(
+            "raise floating: topmost {:?} (was {:?}, kept={kept}), cleared {stale:?}, fullscreen {fullscreen:?}",
+            want.iter().map(|id| Win::from_id(*id)).collect::<Vec<_>>(),
+            self.stacking
+                .order
+                .iter()
+                .map(|id| Win::from_id(*id))
+                .collect::<Vec<_>>()
+        );
         for id in &want {
             let w = Win::from_id(*id);
             // Already always-on-top on its own (or born so: owned by a topmost window): not ours
