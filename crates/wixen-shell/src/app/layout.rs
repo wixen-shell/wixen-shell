@@ -299,10 +299,7 @@ impl App {
         }
         let from = if was_parked {
             // Incoming workspace slides in from the opposite side.
-            match self.window_slide_offset(w, slides) {
-                Some((ox, oy)) => to.translate(-ox, -oy),
-                None => to,
-            }
+            self.slid_rect(w, slides, to, -1).unwrap_or(to)
         } else {
             shown
         };
@@ -327,18 +324,25 @@ impl App {
                 recovery::tab_hidden(w);
             }
             plan.parks.push((w, self.park_x, rect.y));
-            if let Some((ox, oy)) = self.window_slide_offset(w, slides) {
-                let shown = self.anim.displayed(w).unwrap_or(rect);
-                plan.moves.push(Move::new(w, shown, shown.translate(ox, oy)));
+            let shown = self.anim.displayed(w).unwrap_or(rect);
+            if let Some(out) = self.slid_rect(w, slides, shown, 1) {
+                plan.moves.push(Move::new(w, shown, out));
             }
         }
     }
 
-    /// Offset by which the workspace of `w` slides out in this change, if its monitor slides.
-    fn window_slide_offset(&self, w: Win, slides: &[Slide]) -> Option<(i32, i32)> {
+    /// Rect `r` of `w` with its workspace slid out of the screen in this change (`side` 1: the
+    /// side it leaves by, -1: the side it comes in from), if its monitor slides. `slidevert` also
+    /// shrinks the whole workspace around its center, so it zooms back to full size as it lands.
+    fn slid_rect(&self, w: Win, slides: &[Slide], r: Rect, side: i32) -> Option<Rect> {
         let monitor = self.win_monitor(w)?;
         let direction = slide_direction(slides, monitor)?;
-        self.slide_offset(monitor, direction)
+        let (ox, oy) = self.slide_offset(monitor, direction)?;
+        let r = match self.cfg.ws_style {
+            WsAnimStyle::SlideVert => r.scale_around(self.cover(self.mons.get(monitor)?).center(), SLIDE_ZOOM),
+            _ => r,
+        };
+        Some(r.translate(side * ox, side * oy))
     }
 
     /// Minimized windows are not parked, but their taskbar button follows their workspace too.
@@ -426,6 +430,9 @@ struct Plan {
     /// A new window pops in.
     has_open: bool,
 }
+
+/// Size of a workspace out of the screen in a `slidevert` switch (it zooms to full size as it lands).
+const SLIDE_ZOOM: f64 = 0.8;
 
 /// Direction in which `monitor` switches workspaces in this change (the last slide wins), if it does.
 fn slide_direction(slides: &[Slide], monitor: usize) -> Option<i32> {

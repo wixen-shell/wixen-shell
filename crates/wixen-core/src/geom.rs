@@ -114,6 +114,12 @@ impl Rect {
         let h = (self.h as f64 * factor).round().max(1.0) as i32;
         Rect::new(cx - w / 2, cy - h / 2, w, h)
     }
+    /// Scale around the point (cx, cy): several rects scaled around one point keep their arrangement.
+    pub fn scale_around(&self, (cx, cy): (i32, i32), factor: f64) -> Rect {
+        let f = |v: i32, c: i32| c + ((v - c) as f64 * factor).round() as i32;
+        let (x, y) = (f(self.x, cx), f(self.y, cy));
+        Rect::from_ltrb(x, y, f(self.right(), cx).max(x + 1), f(self.bottom(), cy).max(y + 1))
+    }
 }
 
 /// Pick the best candidate in direction `dir` from `cur`, Hyprland-style:
@@ -177,6 +183,14 @@ mod tests {
         assert_eq!(Rect::lerp(&a, &b, 0.0), a);
         assert_eq!(Rect::lerp(&a, &b, 1.0), b);
         assert_eq!(Rect::lerp(&a, &b, 0.5), Rect::new(100, 25, 200, 250));
+    }
+
+    #[test]
+    fn scale_around_keeps_arrangement() {
+        // Two halves of a 1000x500 screen at 80% around its center stay side by side.
+        let c = (500, 250);
+        assert_eq!(Rect::new(0, 0, 500, 500).scale_around(c, 0.8), Rect::new(100, 50, 400, 400));
+        assert_eq!(Rect::new(500, 0, 500, 500).scale_around(c, 0.8), Rect::new(500, 50, 400, 400));
     }
 
     #[test]
