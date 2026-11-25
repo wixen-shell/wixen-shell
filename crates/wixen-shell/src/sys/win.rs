@@ -229,7 +229,10 @@ impl Win {
             return self.measured_borders();
         };
         if self.is_minimized() {
-            return shown.get(&self.id()).copied().unwrap_or_else(|| self.measured_borders());
+            return shown
+                .get(&self.id())
+                .copied()
+                .unwrap_or_else(|| self.measured_borders());
         }
         let b = self.measured_borders();
         shown.insert(self.id(), b);

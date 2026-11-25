@@ -194,8 +194,14 @@ mod tests {
     fn scale_around_keeps_arrangement() {
         // Two halves of a 1000x500 screen at 80% around its center stay side by side.
         let c = (500, 250);
-        assert_eq!(Rect::new(0, 0, 500, 500).scale_around(c, 0.8), Rect::new(100, 50, 400, 400));
-        assert_eq!(Rect::new(500, 0, 500, 500).scale_around(c, 0.8), Rect::new(500, 50, 400, 400));
+        assert_eq!(
+            Rect::new(0, 0, 500, 500).scale_around(c, 0.8),
+            Rect::new(100, 50, 400, 400)
+        );
+        assert_eq!(
+            Rect::new(500, 0, 500, 500).scale_around(c, 0.8),
+            Rect::new(500, 50, 400, 400)
+        );
     }
 
     #[test]
