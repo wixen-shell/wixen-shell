@@ -380,6 +380,13 @@ impl App {
     /// instead, followed to its workspace (`dock_launch`). Its other windows are picked above
     /// the icon (`ui::peek`).
     pub(super) fn launch_pinned(&mut self, id: &str) {
+        // All its windows minimized: the most recent one comes back (animated), as from the bar.
+        let mine = self.pinned_windows(id);
+        if mine.iter().all(|w| Win::from_id(*w).is_minimized())
+            && mine.first().is_some_and(|w| self.restore_animated(Win::from_id(*w)))
+        {
+            return;
+        }
         let exe = pin_exes(&launcher::app_list(), &[id.to_string()]).pop().flatten();
         dock::pulse(id);
         if let Some(m) = self.dock_mon {

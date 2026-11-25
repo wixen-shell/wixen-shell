@@ -119,6 +119,10 @@ struct App {
     /// Largest window rect each window accepts, when smaller than a monitor (mstsc: its session
     /// size): a larger one is refused whole, position included.
     max_sizes: HashMap<Win, (i32, i32)>,
+    /// A window restored by `restore_animated`, focused once its pop-in is over.
+    focus_after_anim: Option<u64>,
+    /// Minimized windows `restore_animated` restores at their slot in the next placement.
+    restoring: HashSet<Win>,
     /// Workspace slides waiting for the next `apply`.
     slides: Vec<Slide>,
     /// Workspace going around in a rotation, for the next `apply` (`Effects::wrap`).
@@ -405,6 +409,8 @@ impl App {
             parked: HashMap::new(),
             park_x,
             max_sizes: HashMap::new(),
+            focus_after_anim: None,
+            restoring: HashSet::new(),
             slides: Vec::new(),
             wrap: None,
             opening: HashSet::new(),

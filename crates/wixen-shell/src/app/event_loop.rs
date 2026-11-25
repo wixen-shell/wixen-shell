@@ -108,6 +108,9 @@ impl App {
                     bar::BarEvent::Restore(id) => {
                         // Restoring makes Windows report the end of the minimize (and the
                         // foreground), which brings it back into the layout.
+                        if self.restore_animated(Win::from_id(id)) {
+                            continue;
+                        }
                         if self.wm.is_managed(id) {
                             self.handle(Effects {
                                 focus: Some(id),
@@ -181,6 +184,7 @@ impl App {
             self.check_closing();
             self.check_candidates();
             self.check_pending_tabs();
+            self.focus_restored();
             self.check_raises();
         }
     }

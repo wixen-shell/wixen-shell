@@ -225,6 +225,10 @@ impl App {
     /// A managed window is restored from minimized.
     fn on_minimize_end(&mut self, w: Win) {
         debug!("restore {:?} '{}'", w, w.title());
+        // Restored by `restore_animated`: already back in the layout, at its slot.
+        if self.wm.windows.get(&w.id()).is_some_and(|s| !s.minimized) {
+            return;
+        }
         // A floating window stays where Windows restores it: its float place may be approximate
         // (managed while minimized), and moving it now would animate, delaying its raise.
         let r = w.frame_rect();
@@ -235,6 +239,51 @@ impl App {
         self.opening.insert(w);
         let fx = self.wm.set_minimized(w.id(), false);
         self.handle(fx);
+    }
+
+    /// Restore minimized `w` from Wixen-Shell (dock, bar): it pops in at its slot as when opened,
+    /// really restored there once the animation covers it (`run_placements`). Restored first, as
+    /// Windows does, it would show at its place before. False (nothing done) unless it is
+    /// managed, on a shown workspace, with the open animation on.
+    pub(super) fn restore_animated(&mut self, w: Win) -> bool {
+        let id = w.id();
+        let shown = self
+            .wm
+            .windows
+            .get(&id)
+            .is_some_and(|s| s.minimized && self.wm.is_ws_visible(s.ws));
+        if !shown || !w.is_minimized() || !self.cfg.open_anim.enabled || overview::is_open() {
+            return false;
+        }
+        debug!("restore {:?} '{}' under its pop-in", w, w.title());
+        self.opening.insert(w);
+        self.restoring.insert(w);
+        let fx = self.wm.set_minimized(id, false);
+        self.handle(fx);
+        // Not placed after all (the animation failed...): restored the usual way.
+        for w in self.restoring.drain() {
+            if w.is_minimized() {
+                win::restore_window(w);
+            }
+        }
+        // Focused once in place: activated, an always-on-top window (Teams) jumps above the
+        // animation and shows at its slot before it.
+        self.focus_after_anim = Some(id);
+        self.focus_restored();
+        true
+    }
+
+    /// Focus the window `restore_animated` brought back, once no animation is running.
+    pub(super) fn focus_restored(&mut self) {
+        if self.anim.active() {
+            return;
+        }
+        if let Some(id) = self.focus_after_anim.take().filter(|id| self.wm.is_managed(*id)) {
+            self.handle(Effects {
+                focus: Some(id),
+                ..Default::default()
+            });
+        }
     }
 
     /// A window became the foreground window: follow it, or refuse an activation that would

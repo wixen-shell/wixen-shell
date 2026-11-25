@@ -218,7 +218,25 @@ impl Win {
     }
 
     /// Invisible border thickness between the window rect and the visible frame.
+    /// Minimized, its rects are those of its minimized caption (no invisible borders): the ones
+    /// it had when last measured shown, which it gets back once restored.
     pub fn invisible_borders(self) -> Insets {
+        // shortcut: entries of closed windows are never removed (a few bytes each), fine for
+        // a session; prune on EVENT_OBJECT_DESTROY if it ever matters.
+        static SHOWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<u64, Insets>>> =
+            std::sync::LazyLock::new(Default::default);
+        let Ok(mut shown) = SHOWN.lock() else {
+            return self.measured_borders();
+        };
+        if self.is_minimized() {
+            return shown.get(&self.id()).copied().unwrap_or_else(|| self.measured_borders());
+        }
+        let b = self.measured_borders();
+        shown.insert(self.id(), b);
+        b
+    }
+
+    fn measured_borders(self) -> Insets {
         let w = self.window_rect();
         let f = self.frame_rect();
         Insets {
@@ -590,6 +608,29 @@ pub fn restore_window(w: Win) {
         if !IsHungAppWindow(w.hwnd()).as_bool() {
             let _ = ShowWindow(w.hwnd(), SW_RESTORE);
         }
+    }
+}
+
+/// Restore minimized `w` without activating it, straight at window rect `r` (in workspace
+/// coordinates, see `normal_rect`), unless the app is hung (the call would wait for it).
+/// (Not off-screen: Windows brings such a window back onto the main monitor.)
+pub fn restore_to(w: Win, r: Rect) {
+    unsafe {
+        if IsHungAppWindow(w.hwnd()).as_bool() {
+            return;
+        }
+        let mut p = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        if GetWindowPlacement(w.hwnd(), &mut p).is_err() {
+            return;
+        }
+        p.rcNormalPosition = to_rect(r);
+        p.showCmd = SW_SHOWNOACTIVATE.0 as u32;
+        // Back to its normal rect, never maximized.
+        p.flags = WINDOWPLACEMENT_FLAGS(0);
+        let _ = SetWindowPlacement(w.hwnd(), &p);
     }
 }
 

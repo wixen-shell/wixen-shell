@@ -382,7 +382,11 @@ impl App {
     fn final_rects(&self, plan: &Plan) -> Vec<(Win, Rect)> {
         plan.moves
             .iter()
-            .filter(|m| !plan.hidden.contains(&m.win) && !self.closing.contains(&m.win) && !m.win.is_minimized())
+            .filter(|m| {
+                !plan.hidden.contains(&m.win)
+                    && !self.closing.contains(&m.win)
+                    && (!m.win.is_minimized() || self.restoring.contains(&m.win))
+            })
             .map(|m| (m.win, m.to))
             .collect()
     }
@@ -408,13 +412,28 @@ impl App {
         let Plan {
             moves, hidden, parks, ..
         } = plan;
+        // Minimized windows brought back by `restore_animated`: restored at their slot once the
+        // overlay covers it (workspace coordinates: from the main monitor's work area).
+        let origin = self.mons.iter().find(|m| m.primary).map_or(Rect::default(), |m| m.work);
+        let restores: Vec<(Win, Rect)> = final_rects
+            .iter()
+            .filter(|(w, _)| self.restoring.contains(w))
+            .map(|(w, r)| (*w, r.translate(-origin.x, -origin.y)))
+            .collect();
         let commit = || {
+            for (w, r) in &restores {
+                win::restore_to(*w, *r);
+            }
             win::set_window_rects(&final_rects, true);
             win::move_windows(&parks);
         };
         if animate && self.anim.spec.enabled {
             if let Err(e) = self.anim.start(moves, &hidden, commit) {
                 warn!("animation failed: {e:#}");
+            }
+            // Restored always-on-top (Teams), it can be above the overlay.
+            if !restores.is_empty() && self.anim.active() {
+                self.anim.raise();
             }
         } else {
             commit();
