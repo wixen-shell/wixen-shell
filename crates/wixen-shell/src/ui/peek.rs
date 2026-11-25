@@ -263,7 +263,15 @@ pub fn show(app: &str, windows: &[u64], at: (i32, i32), area: Rect, bar: &BarCon
                     let (tw, th) = (src.cx as f32 * k, src.cy as f32 * k);
                     let left = (card_left(i) + PAD) * ds + (bw - tw) / 2.0;
                     let top = (PAD + TITLE_H) * ds + (bh - th) / 2.0;
-                    (t, Rect::new(left.round() as i32, top.round() as i32, tw.round() as i32, th.round() as i32))
+                    (
+                        t,
+                        Rect::new(
+                            left.round() as i32,
+                            top.round() as i32,
+                            tw.round() as i32,
+                            th.round() as i32,
+                        ),
+                    )
                 }
             };
             st.thumbs.push(t);
@@ -392,7 +400,9 @@ fn paint() {
         let (size, hwnd) = (st.size, st.hwnd);
         let a = alpha(st).0;
         let Some(g) = st.gfx.as_mut() else { return };
-        let Some((rt, fresh)) = g.target(hwnd, size) else { return };
+        let Some((rt, fresh)) = g.target(hwnd, size) else {
+            return;
+        };
         if fresh {
             // Bitmaps belonged to the previous target.
             st.bitmaps.clear();
@@ -407,7 +417,12 @@ fn paint() {
             rt.BeginDraw();
             rt.Clear(Some(&gfx::color(0, 0.0)));
             let opacity = if st.blur { 0.72 } else { 0.98 };
-            back.fill(gfx::rect(0.0, 0.0, size.0 as f32, size.1 as f32), 0.0, c.background, opacity);
+            back.fill(
+                gfx::rect(0.0, 0.0, size.0 as f32, size.1 as f32),
+                0.0,
+                c.background,
+                opacity,
+            );
             for (i, title) in st.titles.iter().enumerate() {
                 let x = card_left(i) * s;
                 let card = gfx::rect(x, PAD * s, x + CARD_W * s, (PAD + TITLE_H + THUMB_H) * s);
@@ -418,7 +433,10 @@ fn paint() {
                 // (Room left for the close button.)
                 let width = (CARD_W - 2.0 * PAD - CLOSE) * s;
                 if let Some((layout, m)) = p.layout(title, &g.text, width) {
-                    let at = ((x + PAD * s).round(), (PAD * s + (TITLE_H * s - m.height) / 2.0).round());
+                    let at = (
+                        (x + PAD * s).round(),
+                        (PAD * s + (TITLE_H * s - m.height) / 2.0).round(),
+                    );
                     p.draw_text(&layout, at, c.text, 1.0);
                 }
                 // The close button, on the hovered card: red under the mouse, as in Windows.
@@ -439,7 +457,12 @@ fn paint() {
                 // No picture (minimized): the application's icon in a frame, and why.
                 if st.thumbs.get(i) == Some(&0) {
                     let (top, h) = ((PAD + TITLE_H) * s, (THUMB_H - PAD) * s);
-                    p.fill(gfx::rect(x + PAD * s, top, x + (CARD_W - PAD) * s, top + h), 6.0 * s, c.text, 0.06);
+                    p.fill(
+                        gfx::rect(x + PAD * s, top, x + (CARD_W - PAD) * s, top + h),
+                        6.0 * s,
+                        c.text,
+                        0.06,
+                    );
                     let minimized = st.windows.get(i).is_some_and(|&w| Win::from_id(w).is_minimized());
                     let note = minimized
                         .then(|| p.layout(crate::i18n::tr().peek_minimized, &g.text, width))
@@ -453,7 +476,8 @@ fn paint() {
                         .bitmaps
                         .entry(exe)
                         .or_insert_with_key(|exe| {
-                            crate::ui::launcher::icon(exe, size as u32).and_then(|ic| gfx::bitmap(&rt, ic.size, &ic.bgra))
+                            crate::ui::launcher::icon(exe, size as u32)
+                                .and_then(|ic| gfx::bitmap(&rt, ic.size, &ic.bgra))
                         })
                         .clone();
                     if let Some(b) = bitmap {

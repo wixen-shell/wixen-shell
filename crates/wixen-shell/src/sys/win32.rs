@@ -30,7 +30,9 @@ pub fn dark_menus(owner: HWND) {
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     // SAFETY: the exports have had these signatures since 1903; a missing one is skipped.
     unsafe {
-        let Ok(ux) = LoadLibraryW(w!("uxtheme.dll")) else { return };
+        let Ok(ux) = LoadLibraryW(w!("uxtheme.dll")) else {
+            return;
+        };
         let export = |ordinal: usize| GetProcAddress(ux, PCSTR(ordinal as *const u8));
         if let Some(f) = export(135) {
             let set_app_mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(f);

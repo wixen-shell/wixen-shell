@@ -27,7 +27,12 @@ impl WinApp {
 
 /// The executable name of `path`, lowercase (`C:\...\Code.exe` → `code`).
 fn exe_of(path: &str) -> Option<String> {
-    Some(std::path::Path::new(path.trim_matches('"')).file_stem()?.to_string_lossy().to_lowercase())
+    Some(
+        std::path::Path::new(path.trim_matches('"'))
+            .file_stem()?
+            .to_string_lossy()
+            .to_lowercase(),
+    )
 }
 
 /// The dock applications' executable names (lowercase), when known: from the application's
@@ -306,7 +311,11 @@ impl App {
         let mut running: HashMap<String, dock::Running> = HashMap::new();
         let mut taken: HashSet<u64> = HashSet::new();
         for (id, exe) in key.2.iter().zip(pin_exes(&apps, &key.2)) {
-            let mine: Vec<u64> = windows.iter().filter(|w| w.is(id, exe.as_deref())).map(|w| w.id).collect();
+            let mine: Vec<u64> = windows
+                .iter()
+                .filter(|w| w.is(id, exe.as_deref()))
+                .map(|w| w.id)
+                .collect();
             if !mine.is_empty() {
                 taken.extend(&mine);
                 running.insert(id.clone(), mark(mine));
@@ -321,7 +330,10 @@ impl App {
                 .app_id
                 .as_ref()
                 .and_then(|a| apps.iter().find(|app| app.id.eq_ignore_ascii_case(a)))
-                .or_else(|| apps.iter().find(|a| a.target.as_deref().and_then(exe_of).as_ref() == Some(&w.exe)));
+                .or_else(|| {
+                    apps.iter()
+                        .find(|a| a.target.as_deref().and_then(exe_of).as_ref() == Some(&w.exe))
+                });
             let (id, name) = match app {
                 Some(a) => (a.id.clone(), a.name.clone()),
                 // shortcut: a UWP window unknown to the index has nothing to show it with.

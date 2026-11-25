@@ -538,7 +538,12 @@ unsafe fn show_menu(h: HWND, i: usize) {
     let Ok(menu) = CreatePopupMenu() else { return };
     let item = |cmd: usize, text: &str, on: bool| {
         let t = win32::wide(text);
-        let _ = AppendMenuW(menu, MF_STRING | if on { MF_ENABLED } else { MF_GRAYED }, cmd, PCWSTR(t.as_ptr()));
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING | if on { MF_ENABLED } else { MF_GRAYED },
+            cmd,
+            PCWSTR(t.as_ptr()),
+        );
     };
     let t = crate::i18n::tr();
     item(ID_NEW, t.dock_new_window, true);
@@ -677,7 +682,9 @@ fn release(x: i32, y: i32) {
     unsafe {
         let _ = ReleaseCapture();
     }
-    let (Some((from, ..)), Some(id)) = (press, id) else { return };
+    let (Some((from, ..)), Some(id)) = (press, id) else {
+        return;
+    };
     match drag {
         Some(_) if out => {
             toggle_pin(&id);
@@ -906,7 +913,12 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
     shown.extend(st.others.iter().enumerate().map(|(j, o)| (np + j, o.0.clone())));
     if !st.others.is_empty() {
         let x = ((left(np, np) - SEP / 2.0) * s).round();
-        canvas.fill(gfx::rect(x, (PAD + 12.0) * s, x + s.max(1.0), (PAD + CELL - 12.0) * s), 0.0, c.text, 0.25);
+        canvas.fill(
+            gfx::rect(x, (PAD + 12.0) * s, x + s.max(1.0), (PAD + CELL - 12.0) * s),
+            0.0,
+            c.text,
+            0.25,
+        );
     }
     for (slot, id) in shown {
         let x = left(np, slot) * s;
