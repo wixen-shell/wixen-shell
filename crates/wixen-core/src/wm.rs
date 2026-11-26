@@ -471,16 +471,35 @@ impl Wm {
         }
     }
 
-    /// Tile or float `w`; floating, it takes 85% of its last frame, centred on it.
+    /// Tile or float `w`; floating, it takes 85% of its last frame, centred on it. Tiled again,
+    /// it splits the tile under its centre (the nearest one), on its centre's side, as a new
+    /// window does at the mouse.
     fn set_floating(&mut self, w: WinId, floating: bool) {
         let last = self.last_rects.get(&w).copied();
+        let ws = self.windows[&w].ws;
+        let at = (!floating)
+            .then(|| last.unwrap_or(self.windows[&w].float_rect))
+            .and_then(|r| self.nearest_tile_point(ws, r.center()));
         self.detach(w);
         let s = self.windows.get_mut(&w).unwrap();
         s.floating = floating;
         if let Some(r) = last.filter(|_| floating) {
             s.float_rect = r.scale_center(0.85);
         }
-        self.attach(w);
+        self.attach_at(w, at);
+    }
+
+    /// The point of a tile of `ws` nearest to (x, y): (x, y) itself when it is on a tile.
+    fn nearest_tile_point(&self, ws: WsId, (x, y): (i32, i32)) -> Option<(i32, i32)> {
+        self.workspaces
+            .get(&ws)?
+            .tree
+            .windows()
+            .into_iter()
+            .filter_map(|t| self.last_rects.get(&t))
+            .filter(|r| !r.is_empty())
+            .map(|r| (x.clamp(r.x, r.right() - 1), y.clamp(r.y, r.bottom() - 1)))
+            .min_by_key(|(px, py)| (*px as i64 - x as i64).pow(2) + (*py as i64 - y as i64).pow(2))
     }
 
     /// Delete `ws` if it is empty and not shown; the channel closes up behind it.
@@ -1615,6 +1634,30 @@ mod tests {
         // No mouse: the focused window is split, the new one after it, as before.
         wm.add_window_at(5, false, Rect::default(), AddPlace::Focused, None);
         assert_eq!(next_to(&wm, 2), 5);
+    }
+
+    #[test]
+    fn a_floating_window_tiles_again_where_it_floats() {
+        let mut wm = two_monitors();
+        for w in 1..=3 {
+            wm.add_window(w, false, Rect::default(), AddPlace::Focused);
+        }
+        let ws = wm.current_ws();
+        wm.on_focus(3);
+        d(&mut wm, "togglefloating", "");
+        let shown = wm.placements();
+        let (r1, r2) = (vis(&shown, 1).unwrap(), vis(&shown, 2).unwrap());
+        // Centre over the top-left part of 1: it goes before 1.
+        wm.windows.get_mut(&3).unwrap().float_rect = Rect::new(r1.x, r1.y, 200, 200);
+        wm.placements();
+        d(&mut wm, "togglefloating", "");
+        assert_eq!(wm.workspaces[&ws].tree.windows(), vec![3, 1, 2]);
+        // Centre past the bottom-right corner of 2 (off its monitor): the nearest tile, 2, after it.
+        d(&mut wm, "togglefloating", "");
+        wm.windows.get_mut(&3).unwrap().float_rect = Rect::new(r2.right() + 100, r2.bottom() - 50, 200, 200);
+        wm.placements();
+        d(&mut wm, "togglefloating", "");
+        assert_eq!(wm.workspaces[&ws].tree.windows(), vec![1, 2, 3]);
     }
 
     #[test]
