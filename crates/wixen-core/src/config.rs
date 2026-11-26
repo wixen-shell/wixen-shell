@@ -327,6 +327,9 @@ pub struct Config {
     /// `binds:drag_threshold`: pixels the cursor must move before a button held for a `bindm`
     /// starts dragging; below that, releasing it is a click (`bindc`).
     pub drag_threshold: i32,
+    /// `binds:scroll_event_delay`: ms without wheel events before the next one runs a bind again
+    /// (a burst of a free-spinning wheel or a touchpad runs it once).
+    pub scroll_event_delay: u32,
     pub rules: Vec<WindowRule>,
     pub exec_once: Vec<String>,
     pub exec: Vec<String>,
@@ -375,6 +378,7 @@ impl Default for Config {
             click_binds: Vec::new(),
             // (Hyprland's default is 0, which leaves no room for a click with a hand-held mouse.)
             drag_threshold: 5,
+            scroll_event_delay: 300,
             rules: Vec::new(),
             exec_once: Vec::new(),
             exec: Vec::new(),
@@ -821,6 +825,7 @@ impl Parser<'_> {
             "cursor:no_warps" => self.cfg.no_warps = boolean!(self, key, v),
             "misc:focus_on_activate" => self.cfg.focus_on_activate = boolean!(self, key, v),
             "binds:drag_threshold" => self.cfg.drag_threshold = int!(self, key, v).clamp(0, 100),
+            "binds:scroll_event_delay" => self.cfg.scroll_event_delay = int!(self, key, v).clamp(0, 2000) as u32,
             _ => return false,
         }
         true
@@ -1498,7 +1503,7 @@ mod tests {
         let r = p("$mod = SUPER\n$t = wt.exe -p \"PS\"\ngeneral {\n  gaps_in = 3 # comment\n}\ngeneral:gaps_out = 7\n\
                    bind = $mod SHIFT, 2, movetoworkspace, 2\nbind = $mod, Q, exec, $t, extra\nbinde = $mod, L, resizeactive, 10 0\n\
                    bindm = $mod, mouse:273, resizewindow\nbindc = $mod, mouse:273, minimize\nbindc = $mod, mouse:272, pin\n\
-                   binds {\n drag_threshold = 8\n}\n");
+                   binds {\n drag_threshold = 8\n scroll_event_delay = 150\n}\n");
         assert_eq!(
             r.diags.len(),
             0,
@@ -1519,6 +1524,7 @@ mod tests {
         );
         assert_eq!(c.click_binds[1].action, Action::Pin);
         assert_eq!(c.drag_threshold, 8);
+        assert_eq!(c.scroll_event_delay, 150);
     }
 
     #[test]

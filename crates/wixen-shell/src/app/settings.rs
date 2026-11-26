@@ -74,6 +74,7 @@ impl App {
                 cfg.mouse_binds.clone(),
                 cfg.click_binds.clone(),
                 cfg.drag_threshold,
+                cfg.scroll_event_delay,
             );
             input::set_close_intercept(cfg.animate_system_close);
         }

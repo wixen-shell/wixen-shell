@@ -1552,6 +1552,7 @@ unsafe fn on_wheel(h: HWND, wp: WPARAM, lp: LPARAM) {
             crate::sys::audio::step(if delta > 0 { 0.02 } else { -0.02 });
             refresh_soon();
         }
+        _ if crate::sys::input::wheel_burst(GetMessageTime() as u32) => {}
         _ => {
             if let Some(monitor) = bar_monitor(h) {
                 push(BarEvent::Scroll {

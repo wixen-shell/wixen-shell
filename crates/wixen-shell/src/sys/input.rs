@@ -51,6 +51,9 @@ static MOUSE_BINDS: Mutex<Vec<MouseBind>> = Mutex::new(Vec::new());
 static CLICK_BINDS: Mutex<Vec<ClickBind>> = Mutex::new(Vec::new());
 /// `binds:drag_threshold` (pixels).
 static DRAG_THRESHOLD: AtomicI32 = AtomicI32::new(5);
+/// `binds:scroll_event_delay` (ms), and the tick of the last wheel event.
+static SCROLL_DELAY: AtomicU32 = AtomicU32::new(300);
+static LAST_WHEEL: AtomicU32 = AtomicU32::new(0);
 /// Modifiers of the `dock N` binds (0: none).
 static DOCK_MODS: AtomicU8 = AtomicU8::new(0);
 static SINK: OnceLock<Sink> = OnceLock::new();
@@ -135,13 +138,25 @@ struct PendingPress {
     click: Action,
 }
 
-pub fn set_binds(b: Vec<Bind>, m: Vec<MouseBind>, c: Vec<ClickBind>, drag_threshold: i32) {
+pub fn set_binds(b: Vec<Bind>, m: Vec<MouseBind>, c: Vec<ClickBind>, drag_threshold: i32, scroll_delay: u32) {
     let dock = b.iter().find(|b| matches!(b.action, Action::Dock(_)));
     DOCK_MODS.store(dock.map_or(0, |b| b.mods), Ordering::Relaxed);
     *BINDS.lock().unwrap() = b;
     *MOUSE_BINDS.lock().unwrap() = m;
     *CLICK_BINDS.lock().unwrap() = c;
     DRAG_THRESHOLD.store(drag_threshold, Ordering::Relaxed);
+    SCROLL_DELAY.store(scroll_delay, Ordering::Relaxed);
+}
+
+/// A wheel event at `tick` (message time) comes less than `binds:scroll_event_delay` after the
+/// previous one: part of a burst, it runs nothing (Hyprland's rule: every event restarts the delay).
+pub fn wheel_burst(tick: u32) -> bool {
+    in_burst(LAST_WHEEL.swap(tick, Ordering::Relaxed), tick, SCROLL_DELAY.load(Ordering::Relaxed))
+}
+
+/// `tick` less than `delay` ms after `last` (ticks wrap after 49 days).
+fn in_burst(last: u32, tick: u32, delay: u32) -> bool {
+    tick.wrapping_sub(last) < delay
 }
 
 /// Grabbed button moved to (x, y): past the threshold, a pending click becomes a drag.
@@ -455,7 +470,10 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
             let mods = current_mods();
             if let Some(b) = find_bind(vk, mods) {
                 mark_win_used(mods);
-                emit(InputEvent::Action(b.action, Some((x, y))));
+                // (A burst is still swallowed: the window under the cursor must not scroll.)
+                if !wheel_burst(ms.time) {
+                    emit(InputEvent::Action(b.action, Some((x, y))));
+                }
                 return LRESULT(1);
             }
         }
@@ -531,6 +549,15 @@ pub fn start(sink: impl Fn(InputEvent) + Send + Sync + 'static) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wheel_burst_across_the_tick_wrap() {
+        use super::in_burst;
+        assert!(in_burst(1_000, 1_200, 300));
+        assert!(!in_burst(1_000, 1_300, 300));
+        assert!(in_burst(u32::MAX - 100, 50, 300));
+        assert!(!in_burst(1_000, 1_000, 0));
+    }
+
     #[test]
     fn missed_input_across_the_tick_wrap() {
         use super::missed;
