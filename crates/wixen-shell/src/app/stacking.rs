@@ -177,17 +177,26 @@ impl App {
         // activating one window of a multi-window app such as Firefox can put its other windows
         // above the topmost ones while they keep the WS_EX_TOPMOST flag.)
         let mut normal_above = false;
-        let kept = win::enum_windows()
+        let mut kept = true;
+        for w in win::enum_windows()
             .into_iter()
             .filter(|w| w.is_visible() && !w.is_cloaked())
-            .all(|w| {
-                let topmost = w.ex_style().contains(WS_EX_TOPMOST);
-                if want.contains(&w.id()) {
-                    return topmost && !normal_above;
-                }
+        {
+            let topmost = w.ex_style().contains(WS_EX_TOPMOST);
+            if want.contains(&w.id()) {
+                kept &= topmost && !normal_above;
+            } else if topmost
+                && !self.stacking.held.contains(&w)
+                && self.wm.windows.get(&w.id()).is_some_and(|s| !s.floating)
+            {
+                // A tiled window made always-on-top by its application after it was managed
+                // (Visual Studio does, again and again): it would cover the floating ones.
+                debug!("always-on-top cleared on tiled {:?} '{}'", w, w.title());
+                win::set_topmost(w, false, true);
+            } else {
                 normal_above |= !topmost;
-                true
-            });
+            }
+        }
         if stale.is_empty() && want == self.stacking.order && fullscreen.is_empty() && kept {
             return;
         }
