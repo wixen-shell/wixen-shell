@@ -129,7 +129,50 @@ impl App {
                 RuleEffect::Monitor(m) if *m < self.mons.len() => Some(*m),
                 _ => None,
             });
-        rule_mon.unwrap_or_else(|| self.open_monitor())
+        rule_mon
+            .or_else(|| {
+                self.caller_ws(w)
+                    .and_then(|ws| self.wm.workspaces.get(&ws))
+                    .map(|x| x.monitor)
+            })
+            .unwrap_or_else(|| self.open_monitor())
+    }
+
+    /// The workspace of the application that opened new window `w` (Visual Studio starting the
+    /// program it debugs, its browser, its console in Windows Terminal), when it is not the one
+    /// new windows open on: up the tree of `w`'s process if it just started (an application's
+    /// new window opens where the user is), or the program whose console Windows Terminal was
+    /// just handed. Not for what the shell, Explorer or Wixen-Shell launched.
+    fn caller_ws(&self, w: Win) -> Option<wixen_core::wm::WsId> {
+        use crate::sys::process::{self, Caller};
+        let (procs, now) = process::list();
+        let mut ws_of: HashMap<u32, wixen_core::wm::WsId> = HashMap::new();
+        for (id, s) in &self.wm.windows {
+            ws_of.entry(Win::from_id(*id).pid()).or_insert(s.ws);
+        }
+        // (An application with windows on several workspaces: the focused one's.)
+        if let Some((f, s)) = self.wm.focused.and_then(|f| Some((f, self.wm.windows.get(&f)?))) {
+            ws_of.insert(Win::from_id(f).pid(), s.ws);
+        }
+        let known = |pid| ws_of.get(&pid).copied();
+        let own = std::process::id();
+        let pid = w.pid();
+        let fresh = procs
+            .get(&pid)
+            .and_then(|p| p.created)
+            .is_some_and(|c| now.saturating_sub(c) < 10 * 10_000_000);
+        let ws = match process::caller(&procs, pid, own, known) {
+            Caller::Found(ws) if fresh => ws,
+            Caller::Com => match process::handed_console(&procs, now, Duration::from_secs(5))
+                .map(|c| process::caller(&procs, c, own, known))
+            {
+                Some(Caller::Found(ws)) => ws,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let here = self.wm.monitors.get(self.open_monitor()).map(|m| m.active_ws);
+        (Some(ws) != here).then_some(ws)
     }
 
     /// Keep `w` cloaked by the shell until it is on monitor `target` (see `check_held`).
@@ -428,8 +471,20 @@ impl App {
                 index: None,
             };
         }
-        // A dialog floats, on its owner's workspace (it goes with it).
+        // Opened by another application: on its workspace, without taking the focus there.
         let dialog = w.owner().is_some();
+        let caller = (new_window && !dialog).then(|| self.caller_ws(w)).flatten();
+        if let Some((ws, m)) = caller.and_then(|ws| Some((ws, self.wm.workspaces.get(&ws)?.monitor))) {
+            debug!(
+                "{:?} '{}' opened by an application on monitor {m}: on its workspace",
+                w,
+                w.title()
+            );
+            place = AddPlace::Ws(ws);
+            target_mon = m;
+            silent = true;
+        }
+        // A dialog floats, on its owner's workspace (it goes with it).
         if dialog {
             floating = true;
             let owner_ws = w.owner().and_then(|o| self.wm.windows.get(&o.id())).map(|s| s.ws);

@@ -11,6 +11,7 @@ pub mod ipc;
 pub mod monitor;
 pub mod net;
 pub mod notifications;
+pub mod process;
 pub mod recovery;
 pub mod session;
 pub mod shellcloak;
