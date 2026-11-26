@@ -164,8 +164,9 @@ impl App {
 
     /// A window was hidden or cloaked: stop managing it, unless it is only minimized.
     fn on_hidden(&mut self, w: Win, managed: bool) {
-        // Cloaked by us until it reaches its monitor (`preplace_cloaked`): it stays.
-        if self.candidates.held.contains_key(&w) {
+        // Cloaked by us until it reaches its monitor (`preplace_cloaked`): it stays. (Really
+        // hidden, it goes.)
+        if self.candidates.held.contains_key(&w) && w.is_visible() {
             return;
         }
         let id = w.id();

@@ -166,8 +166,7 @@ impl App {
             if w.cloak_flags() & shellcloak::SHELL == 0 {
                 held.tried = true;
                 recovery::shell_cloaked(*w, true);
-                let ok = shellcloak::set(*w, true);
-                debug!("held {:?}: cloak asked, ok={ok}, now {}", w, w.cloak_flags());
+                shellcloak::set(*w, true);
             }
         }
         for w in done {
@@ -184,7 +183,10 @@ impl App {
             );
             // (Even when it does not look cloaked: a cloak asked earlier may still be on its way.)
             if held.tried {
-                shellcloak::set(w, false);
+                // (Not a destroyed one: the failed call would drop the shell's cached collection.)
+                if w.exists() {
+                    shellcloak::set(w, false);
+                }
                 recovery::shell_cloaked(w, false);
             }
         }
