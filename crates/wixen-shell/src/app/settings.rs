@@ -59,6 +59,7 @@ impl App {
                 &mut cfg.move_anim,
                 &mut cfg.open_anim,
                 &mut cfg.close_anim,
+                &mut cfg.cycle_anim,
                 &mut cfg.ws_anim,
             ] {
                 a.duration_ms = s * 100.0;

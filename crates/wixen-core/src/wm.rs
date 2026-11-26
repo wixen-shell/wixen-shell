@@ -1057,6 +1057,26 @@ impl Wm {
                 let next = if *prev { pos - 1 } else { pos + 1 };
                 fx.focus = Some(order[((next % n + n) % n) as usize]);
             }
+            Action::CycleFloating { prev } => {
+                let ws = self.current_ws();
+                let Some(deck) = self.workspaces.get_mut(&ws).map(|w| &mut w.floating) else {
+                    return fx;
+                };
+                if deck.len() < 2 {
+                    return fx;
+                }
+                // As shown (`raise_floating`): bottom to top, the focused one on top.
+                if let Some(i) = focused.and_then(|f| deck.iter().position(|x| *x == f)) {
+                    let f = deck.remove(i);
+                    deck.push(f);
+                }
+                if *prev {
+                    deck.rotate_left(1);
+                } else {
+                    deck.rotate_right(1);
+                }
+                fx.focus = deck.last().copied();
+            }
             // Handled by the platform layer (a window of its own).
             Action::Pin => {
                 let Some(w) = focused else { return fx };
@@ -1517,6 +1537,24 @@ mod tests {
         assert_eq!(wm.focused, Some(order[0]));
         d(&mut wm, "cyclenext", "prev");
         assert_eq!(wm.focused, Some(order[2]));
+    }
+
+    #[test]
+    fn cyclefloating_turns_the_pile() {
+        let mut wm = two_monitors();
+        for w in 1..=3 {
+            wm.add_window(w, true, Rect::new(100, 100, 500, 500), AddPlace::ByRect);
+        }
+        let ws = wm.current_ws();
+        assert_eq!(wm.workspaces[&ws].floating, vec![1, 2, 3]);
+        // The focused one counts as the top of the pile.
+        wm.on_focus(2);
+        d(&mut wm, "cyclefloating", "");
+        assert_eq!(wm.workspaces[&ws].floating, vec![2, 1, 3]);
+        assert_eq!(wm.focused, Some(3));
+        d(&mut wm, "cyclefloating", "prev");
+        assert_eq!(wm.workspaces[&ws].floating, vec![1, 3, 2]);
+        assert_eq!(wm.focused, Some(2));
     }
 
     #[test]

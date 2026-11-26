@@ -275,6 +275,8 @@ pub struct Config {
     pub move_anim: AnimSpec,
     pub open_anim: AnimSpec,
     pub close_anim: AnimSpec,
+    /// `cyclefloating` (windowsCycle): the whole shuffle, each half with the curve.
+    pub cycle_anim: AnimSpec,
     /// Border colour fade on focus change.
     pub border_anim: AnimSpec,
     pub ws_anim: AnimSpec,
@@ -347,6 +349,7 @@ impl Default for Config {
             move_anim: a,
             open_anim: a,
             close_anim: a,
+            cycle_anim: a,
             border_anim: a,
             ws_anim: a,
             dim_inactive: false,
@@ -567,7 +570,7 @@ const RULE_PREFIXES: [&str; 6] = [
 fn anim_parent(name: &str) -> Option<&'static str> {
     Some(match name {
         "global" => return None,
-        "windowsIn" | "windowsOut" | "windowsMove" => "windows",
+        "windowsIn" | "windowsOut" | "windowsMove" | "windowsCycle" => "windows",
         "fadeIn" | "fadeOut" | "fadeSwitch" | "fadeShadow" | "fadeDim" | "fadeLayers" | "fadeLayersIn"
         | "fadeLayersOut" | "fadePopups" | "fadePopupsIn" | "fadePopupsOut" | "fadeDpms" => "fade",
         "borderangle" => "border",
@@ -1345,6 +1348,17 @@ impl Parser<'_> {
         self.cfg.move_anim = self.anim_spec("windowsMove");
         self.cfg.open_anim = self.anim_spec("windowsIn");
         self.cfg.close_anim = self.anim_spec("windowsOut");
+        // Not set: windowsMove a bit longer, slow at both ends (the cards turn back without a
+        // jolt; curves such as easeOutQuint start at full speed).
+        self.cfg.cycle_anim = if self.anims.contains_key("windowsCycle") {
+            self.anim_spec("windowsCycle")
+        } else {
+            AnimSpec {
+                duration_ms: self.cfg.move_anim.duration_ms * 1.2,
+                curve: CubicBezier::new(0.37, 0.0, 0.63, 1.0),
+                ..self.cfg.move_anim
+            }
+        };
         self.cfg.border_anim = self.anim_spec("border");
         self.cfg.ws_anim = self.anim_spec("workspaces");
         let style = self.resolve_anim("workspaces").and_then(|e| e.style.clone());
@@ -1562,7 +1576,19 @@ mod tests {
             "windowsMove inherits windows"
         );
         assert_eq!(c.move_anim.curve, CubicBezier::new(0.1, 0.2, 0.3, 1.0));
+        assert!(
+            (c.cycle_anim.duration_ms - 360.0).abs() < 1e-6,
+            "windowsCycle unset: from windowsMove"
+        );
+        assert_eq!(c.cycle_anim.curve, CubicBezier::new(0.37, 0.0, 0.63, 1.0));
         assert_eq!(c.ws_style, WsAnimStyle::None);
+        let r = p("animations {
+ bezier = q, 0.1, 0.2, 0.3, 1
+ animation = windowsCycle, 1, 8, q
+}
+");
+        assert!((r.config.cycle_anim.duration_ms - 800.0).abs() < 1e-6);
+        assert_eq!(r.config.cycle_anim.curve, CubicBezier::new(0.1, 0.2, 0.3, 1.0));
         let r = p("animations {\n enabled = no\n}\n");
         assert!(!r.config.move_anim.enabled);
     }

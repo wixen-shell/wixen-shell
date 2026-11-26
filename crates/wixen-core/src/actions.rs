@@ -42,6 +42,11 @@ pub enum Action {
     CycleNext {
         prev: bool,
     },
+    /// `cyclefloating`: the floating window on top of the workspace's pile goes to the bottom, the
+    /// next one gets the focus (`prev`: the bottom one comes back on top), like a deck of cards.
+    CycleFloating {
+        prev: bool,
+    },
     /// Open (or close) the launcher, with this text already typed (`launcher`, `launcher =`...).
     Launcher(String),
     /// Show Windows' hidden taskbar for a moment (`wixen:hide_taskbar`), or hide it again.
@@ -166,6 +171,7 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
             MonTarget::Index(arg.parse().map_err(|_| format!("bad monitor '{arg}'"))?)
         }),
         "cyclenext" => Action::CycleNext { prev: arg == "prev" },
+        "cyclefloating" => Action::CycleFloating { prev: arg == "prev" },
         "launcher" => Action::Launcher(arg.to_string()),
         "toggletaskbar" => Action::ToggleTaskbar,
         "pin" => Action::Pin,
@@ -215,6 +221,7 @@ mod tests {
         assert_eq!(parse("toggleclassic", ""), Ok(Action::ToggleClassic));
         assert_eq!(parse("overview", ""), Ok(Action::Overview));
         assert_eq!(parse("focusurgent", ""), Ok(Action::FocusUrgent));
+        assert_eq!(parse("cyclefloating", "prev"), Ok(Action::CycleFloating { prev: true }));
         assert_eq!(parse("rotateworkspaces", "+1"), Ok(Action::RotateWorkspaces(1)));
         assert_eq!(parse("rotateworkspaces", "-1"), Ok(Action::RotateWorkspaces(-1)));
         assert_eq!(parse("dock", "10"), Ok(Action::Dock(10)));

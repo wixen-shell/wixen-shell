@@ -114,6 +114,7 @@ The log is `%APPDATA%\Wixen-Shell\wixen-shell.log` (recreated at each start).
 | `Win+Q` / `Alt+F4` | close the window (animated) |
 | `Win+arrows` / `Win+Shift+arrows` / `Win+Ctrl+arrows` | focus / move / resize |
 | `Win+V` / `Win+Shift+V` | float / pin (shown on every workspace of its monitor) |
+| `Win+C` / `Win+Shift+C` | turn the pile of floating windows like a deck of cards (`cyclefloating`) |
 | `Win+J` / `Win+F` / `Win+Shift+F` | toggle split / maximize / fullscreen |
 | `Win+1..0` | N-th application of the dock (hold `Win` to see the numbers) |
 | `Win+Shift+1..0` | move the window to the N-th workspace of the monitor |

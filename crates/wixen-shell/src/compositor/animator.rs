@@ -82,6 +82,23 @@ impl Item {
     }
 }
 
+/// Put the windows of `hint` in its order (bottom to top) among the places they hold in `z_order`.
+fn restack(z_order: &mut [Win], hint: &[Win]) {
+    let slots: Vec<usize> = (0..z_order.len()).filter(|i| hint.contains(&z_order[*i])).collect();
+    let wins: Vec<Win> = hint.iter().filter(|w| z_order.contains(w)).copied().collect();
+    for (i, w) in slots.into_iter().zip(wins) {
+        z_order[i] = w;
+    }
+}
+
+/// The existing windows of `order` (bottom to top) are in that order in the real z-order.
+fn in_order(order: &[Win]) -> bool {
+    let mut z: Vec<Win> = enum_windows().into_iter().filter(|w| order.contains(w)).collect();
+    z.reverse();
+    let want: Vec<Win> = order.iter().copied().filter(|w| w.exists()).collect();
+    z == want
+}
+
 fn lerp_alpha(a: u8, b: u8, e: f64) -> u8 {
     (a as f64 + (b as f64 - a as f64) * e).round().clamp(0.0, 255.0) as u8
 }
@@ -122,6 +139,12 @@ pub struct Animator {
     settle_until: Option<Instant>,
     /// Windows made always-on-top under the last frame (`wait_topmost`).
     topmost_wait: Vec<Win>,
+    /// For the next `start` only: the order (bottom to top) these windows were just given, which
+    /// the asynchronous SetWindowPos may not have applied yet (`cyclefloating`).
+    pub order_hint: Vec<Win>,
+    /// Bottom to top: at the end, the images stay until the real windows are in that order
+    /// (asynchronous SetWindowPos; the old order would flash).
+    pub order_wait: Vec<Win>,
 }
 
 /// How long the images may wait at the end for the real windows to take their size.
@@ -179,6 +202,8 @@ impl Animator {
             steps: Vec::new(),
             settle_until: None,
             topmost_wait: Vec::new(),
+            order_hint: Vec::new(),
+            order_wait: Vec::new(),
         };
         a.set_areas(areas)?;
         Ok(a)
@@ -257,7 +282,8 @@ impl Animator {
         let fresh = self.retarget_items(moves, hidden, now);
         self.settle_until = None;
 
-        let scan = self.scan(&fresh, hidden);
+        let mut scan = self.scan(&fresh, hidden);
+        restack(&mut scan.z_order, &std::mem::take(&mut self.order_hint));
         let t_scan = now.elapsed();
         let overlays = self.prepare_overlays(&scan, hidden, now)?;
         let t_prep = now.elapsed();
@@ -556,7 +582,8 @@ impl Animator {
             || self
                 .topmost_wait
                 .iter()
-                .any(|w| w.exists() && !w.ex_style().contains(WS_EX_TOPMOST));
+                .any(|w| w.exists() && !w.ex_style().contains(WS_EX_TOPMOST))
+            || !self.order_wait.is_empty() && !in_order(&self.order_wait);
         if unsettled && Instant::now() < until {
             return;
         }
@@ -610,6 +637,7 @@ impl Animator {
         self.hold.clear();
         self.hold_until = None;
         self.topmost_wait.clear();
+        self.order_wait.clear();
         self.items.clear();
         self.manual = false;
         self.manual_release = None;
@@ -620,6 +648,15 @@ impl Animator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restack_keeps_the_other_windows_in_place() {
+        let w = |i: isize| Win(i);
+        // 1 and 3 are tiled, 2 / 4 / 5 the floating pile; the top card (5) went to the bottom.
+        let mut z = vec![w(1), w(2), w(3), w(4), w(5)];
+        restack(&mut z, &[w(5), w(2), w(4), w(9)]);
+        assert_eq!(z, vec![w(1), w(5), w(3), w(2), w(4)]);
+    }
 
     #[test]
     fn a_wrapping_image_leaves_on_one_side_and_comes_in_on_the_other() {

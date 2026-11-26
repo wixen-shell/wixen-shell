@@ -173,6 +173,15 @@ impl App {
             }
             let overview_moving = overview::frame();
             if self.anim.active() {
+                if !self.stacking.shuffle.is_empty() && self.anim.at_end() {
+                    self.shuffle_back();
+                } else if self.stacking.focus_after.is_some() && self.anim.at_end() {
+                    // Under the last frame (above the overlay at their place changes nothing): the
+                    // pile in its new order, then the top card activated.
+                    self.stacking.sync_once = true;
+                    self.raise_floating();
+                    self.activate_after_shuffle();
+                }
                 if self.stacking.pending && self.anim.at_end() {
                     self.raise_floating();
                     self.raise_held();
@@ -198,7 +207,18 @@ impl App {
     /// Animation over: note the tiled windows that are larger than their slot (an application
     /// refusing to be that small: Teams, Outlook, Settings...). Confirmed a moment later (a slow
     /// application may still be resizing), they become their minimum and the layout adapts.
+    /// The card `cyclefloating` focused gets activated (unless the focus went elsewhere meanwhile).
+    fn activate_after_shuffle(&mut self) {
+        if let Some(w) = self.stacking.focus_after.take() {
+            if self.wm.focused == Some(w.id()) {
+                win::focus_window(w);
+            }
+        }
+    }
+
     pub(super) fn on_anim_end(&mut self) {
+        // (Ended early: by another animation, a workspace switch...)
+        self.activate_after_shuffle();
         let confirm = Instant::now() + Duration::from_millis(300);
         let fullscreen: HashSet<u64> = self
             .wm
@@ -452,11 +472,25 @@ impl App {
         fx.merge(self.wm.dispatch(&a));
         debug!("dispatch {a:?} -> {fx:?}");
         let before = self.wm.focused;
+        let cycle = matches!(a, Action::CycleFloating { .. });
+        if let Action::CycleFloating { prev } = a {
+            if self.shuffle_out(prev) {
+                if let Some(f) = fx.focus.take() {
+                    let _ = self.wm.on_focus(f);
+                    self.stacking.focus_after = Some(Win::from_id(f));
+                }
+            }
+        }
         self.handle(fx);
-        // Keyboard binds (not the mouse wheel) that moved the focus bring the cursor along.
+        // Keyboard binds (not the mouse wheel) that moved the focus bring the cursor along; to the
+        // middle of the new top card (the cursor may be on a card now under it).
         if at.is_none() && self.wm.focused != before {
             if let Some(f) = self.wm.focused {
-                self.warp_cursor_to(f);
+                if cycle {
+                    self.warp_cursor_center(f);
+                } else {
+                    self.warp_cursor_to(f);
+                }
             }
         }
         debug!("{}", self.summary());

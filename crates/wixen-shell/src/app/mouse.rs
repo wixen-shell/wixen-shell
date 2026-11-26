@@ -611,7 +611,9 @@ impl App {
             stop_timer(&mut self.hover.timer);
             return;
         };
-        if since.elapsed() < Duration::from_millis(self.cfg.follow_mouse_delay_ms as u64) {
+        // During an animation the windows under the overlay are not where they show (a window
+        // just floated, not yet on top): decide once it is over.
+        if since.elapsed() < Duration::from_millis(self.cfg.follow_mouse_delay_ms as u64) || self.anim.active() {
             return;
         }
         self.hover.pending = None;
@@ -627,16 +629,25 @@ impl App {
     /// the cursor is not over → put the cursor at its centre, so focus-follows-mouse does not
     /// hand the focus straight back to the window under the cursor.
     pub(super) fn warp_cursor_to(&self, id: u64) {
+        let (x, y) = win::cursor_pos();
+        if self.warp_rect(id).contains(x, y) {
+            return;
+        }
+        self.warp_cursor_center(id);
+    }
+
+    /// Where the layout puts `id` (it may still be sliding in).
+    fn warp_rect(&self, id: u64) -> Rect {
+        self.wm.last_rect(id).unwrap_or_else(|| Win::from_id(id).frame_rect())
+    }
+
+    /// The cursor goes to the middle of `id` (unless `cursor:no_warps`).
+    pub(super) fn warp_cursor_center(&self, id: u64) {
         if self.cfg.no_warps || self.only_test {
             return;
         }
-        // Where the layout puts it (it may still be sliding in).
-        let r = self.wm.last_rect(id).unwrap_or_else(|| Win::from_id(id).frame_rect());
+        let r = self.warp_rect(id);
         if r.is_empty() {
-            return;
-        }
-        let (x, y) = win::cursor_pos();
-        if r.contains(x, y) {
             return;
         }
         let (cx, cy) = r.center();
