@@ -77,19 +77,20 @@ impl RuleSubject {
     }
 }
 impl App {
-    /// A window still cloaked that will be managed once shown (Windows Terminal, Firefox...):
-    /// Windows or its application put it on some monitor (its last place, the main one...) and
-    /// Wixen-Shell will open it on the current one. Moved there now, and kept cloaked until
-    /// there, so it does not appear on the wrong monitor before the open animation covers it.
+    /// A window still cloaked (Windows Terminal, Firefox...) or not visible yet (File Explorer,
+    /// activated before it shows) that will be managed once shown: Windows or its application
+    /// put it on some monitor (its last place, the main one...) and Wixen-Shell will open it on
+    /// the current one. Moved there now, and kept cloaked until there, so it does not appear on
+    /// the wrong monitor before the open animation covers it.
     /// (A window shown right away is covered by the animation's overlay where it is: see
     /// `probe_sizes`. Moving it would land later, its thread busy painting.)
     pub(super) fn preplace_cloaked(&mut self, w: Win) {
-        if !w.is_cloaked()
+        if (w.is_visible() && !w.is_cloaked())
             || self.candidates.preplaced.contains(&w)
             || self.candidates.held.contains_key(&w)
             || self.overlays.contains(&w)
             || w.is_minimized()
-            || !w.is_app_window_once_shown()
+            || !w.is_app_window_once_visible()
             || self.only_test != (w.class() == TEST_CLASS)
         {
             return;
@@ -109,7 +110,7 @@ impl App {
         // Same place relative to the monitor, kept inside it.
         let x = (dest.x + r.x - from.work.x).clamp(dest.x, (dest.right() - r.w).max(dest.x));
         let y = (dest.y + r.y - from.work.y).clamp(dest.y, (dest.bottom() - r.h).max(dest.y));
-        debug!("preplace cloaked {:?} '{}' on monitor {target}", w, w.title());
+        debug!("preplace hidden {:?} '{}' on monitor {target}", w, w.title());
         win::move_windows(&[(w, x, y)]);
         // The application takes the move when its thread next reads its messages: often after
         // it uncloaks itself (Firefox: ~60 ms later), flashing on its old monitor meanwhile.

@@ -300,6 +300,16 @@ impl Win {
         if !self.is_visible() {
             return Some("not visible");
         }
+        self.not_app_window_once_visible_because()
+    }
+
+    /// `is_app_window_once_shown`, for a window not visible yet (File Explorer's new window takes
+    /// the foreground ~200 ms before it shows).
+    pub fn is_app_window_once_visible(self) -> bool {
+        self.not_app_window_once_visible_because().is_none()
+    }
+
+    fn not_app_window_once_visible_because(self) -> Option<&'static str> {
         if self.owner().is_some() {
             return Some("owned");
         }
