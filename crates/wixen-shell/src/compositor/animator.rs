@@ -120,6 +120,8 @@ pub struct Animator {
     steps: Vec<f32>,
     /// Animation over: until when to wait for the real windows to reach their slot.
     settle_until: Option<Instant>,
+    /// Windows made always-on-top under the last frame (`wait_topmost`).
+    topmost_wait: Vec<Win>,
 }
 
 /// How long the images may wait at the end for the real windows to take their size.
@@ -176,6 +178,7 @@ impl Animator {
             last_frame: None,
             steps: Vec::new(),
             settle_until: None,
+            topmost_wait: Vec::new(),
         };
         a.set_areas(areas)?;
         Ok(a)
@@ -450,6 +453,19 @@ impl Animator {
     }
 
     /// Render one frame (blocks until the next composition).
+    /// The images reached their final place: the overlays show the last frame (until the windows
+    /// settle), so what changes under them now no longer shows.
+    pub fn at_end(&self) -> bool {
+        let t = super::next_present();
+        self.active && !self.manual && self.manual_release.is_none() && self.items.values().all(|it| it.progress(t).1)
+    }
+
+    /// `w` was just made always-on-top (asynchronously: when its application reads its messages):
+    /// the overlays stay until it is, not to show it under the tiled windows meanwhile.
+    pub fn wait_topmost(&mut self, w: Win) {
+        self.topmost_wait.push(w);
+    }
+
     pub fn frame(&mut self) {
         if !self.active {
             return;
@@ -536,7 +552,11 @@ impl Animator {
         let unsettled = self
             .items
             .iter()
-            .any(|(w, it)| it.settle && !self.live.contains(w) && w.exists() && !near(w.window_rect(), it.to));
+            .any(|(w, it)| it.settle && !self.live.contains(w) && w.exists() && !near(w.window_rect(), it.to))
+            || self
+                .topmost_wait
+                .iter()
+                .any(|w| w.exists() && !w.ex_style().contains(WS_EX_TOPMOST));
         if unsettled && Instant::now() < until {
             return;
         }
@@ -589,6 +609,7 @@ impl Animator {
         }
         self.hold.clear();
         self.hold_until = None;
+        self.topmost_wait.clear();
         self.items.clear();
         self.manual = false;
         self.manual_release = None;

@@ -173,6 +173,10 @@ impl App {
             }
             let overview_moving = overview::frame();
             if self.anim.active() {
+                if self.stacking.pending && self.anim.at_end() {
+                    self.raise_floating();
+                    self.raise_held();
+                }
                 self.anim.frame();
                 if !self.anim.active() {
                     self.on_anim_end();

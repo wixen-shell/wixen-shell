@@ -109,11 +109,12 @@ impl App {
     /// while it floats on a workspace with no fullscreen window; that is undone when it is
     /// tiled / unmanaged / under a fullscreen window and on exit. Windows already topmost by the user are left alone.
     pub(super) fn raise_floating(&mut self) {
-        if self.anim.active() {
+        if self.anim.active() && !self.anim.at_end() {
             // Not during an animation: SetWindowPos is asynchronous, so a window made topmost now
             // lands above the overlay (raised again meanwhile), shown at its final place while its
-            // animation plays below it (a window just made floating). Once it is over: the overlay
-            // covers the windows until then anyway.
+            // animation plays below it (a window just made floating). On its last frame: landing
+            // above the overlay changes nothing, and the overlay waits for it (not to show it
+            // under the tiles until its application applies it, ~100 ms).
             self.stacking.pending = true;
             return;
         }
@@ -216,6 +217,9 @@ impl App {
             if !self.stacking.topmost.contains(&w) && !w.ex_style().contains(WS_EX_TOPMOST) {
                 self.stacking.topmost.insert(w);
                 recovery::topmost_set(w);
+                if self.anim.active() {
+                    self.anim.wait_topmost(w);
+                }
             }
             win::set_topmost(w, true, true);
         }
