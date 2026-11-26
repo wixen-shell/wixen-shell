@@ -128,6 +128,26 @@ fn restore_topmost() {
     }
 }
 
+/// New windows we cloaked through the shell until they reach their monitor (shown again on exit
+/// or crash: they would stay invisible).
+static SHELL_CLOAKED: Mutex<BTreeSet<Win>> = Mutex::new(BTreeSet::new());
+
+pub fn shell_cloaked(w: Win, cloaked: bool) {
+    let mut set = SHELL_CLOAKED.lock().unwrap_or_else(PoisonError::into_inner);
+    if cloaked {
+        set.insert(w);
+    } else {
+        set.remove(&w);
+    }
+}
+
+fn restore_shell_cloaks() {
+    let set = std::mem::take(&mut *SHELL_CLOAKED.lock().unwrap_or_else(PoisonError::into_inner));
+    for w in set.into_iter().filter(|w| w.exists()) {
+        crate::sys::shellcloak::set(w, false);
+    }
+}
+
 static DECORATED: Mutex<BTreeSet<Win>> = Mutex::new(BTreeSet::new());
 
 /// Remember that we changed `w`'s border colour / corners (reset on exit or crash).
@@ -138,6 +158,7 @@ pub fn decorated(w: Win) {
 /// `w` is destroyed: its handle may be reused by a window that is not ours to reset.
 pub fn destroyed(w: Win) {
     DECORATED.lock().unwrap_or_else(PoisonError::into_inner).remove(&w);
+    SHELL_CLOAKED.lock().unwrap_or_else(PoisonError::into_inner).remove(&w);
 }
 
 fn restore_decorations() {
@@ -280,6 +301,7 @@ pub fn restore_all() {
         .map(|(w, r)| (w, on_screen(r, &mons)))
         .collect();
     set_window_rects(&items, true);
+    restore_shell_cloaks();
     restore_topmost();
     crate::ui::bar::remove_all_appbars();
     restore_tabs();

@@ -174,10 +174,14 @@ impl Win {
 
     /// Cloaked by DWM: on another virtual desktop, suspended UWP app, etc.
     pub fn is_cloaked(self) -> bool {
+        self.cloak_flags() != 0
+    }
+
+    /// Who cloaks it (`DWMWA_CLOAKED` bits, see `shellcloak`): 0 when not cloaked.
+    pub fn cloak_flags(self) -> u32 {
         let mut v = 0u32;
-        unsafe {
-            DwmGetWindowAttribute(self.hwnd(), DWMWA_CLOAKED, &mut v as *mut _ as *mut c_void, 4).is_ok() && v != 0
-        }
+        let _ = unsafe { DwmGetWindowAttribute(self.hwnd(), DWMWA_CLOAKED, &mut v as *mut _ as *mut c_void, 4) };
+        v
     }
 
     /// Full window rect, including the invisible resize borders.

@@ -8,11 +8,45 @@ pub(super) struct Candidates {
     /// Each window and until when to look at it again (see `check_candidates`).
     pub(super) waiting: HashMap<Win, Instant>,
     pub(super) timer: usize,
-    /// Cloaked windows already moved to the monitor they will open on (see `preplace_cloaked`).
+    /// New windows already moved to the monitor they will open on (see `preplace_cloaked`).
     pub(super) preplaced: HashSet<Win>,
     /// Windows just managed, and until when one moving itself to another monitor (restoring its
     /// last position: Firefox...) is put back (see `on_settling_moved`).
     pub(super) settling: HashMap<Win, Instant>,
+    /// Preplaced windows kept cloaked until they reach their monitor (see `check_held`).
+    pub(super) held: HashMap<Win, Held>,
+    pub(super) held_timer: usize,
+}
+
+/// A new window going to another monitor, hidden by the shell until it is there.
+pub(super) struct Held {
+    /// The monitor it goes to.
+    target: usize,
+    /// Shown anyway from then on (an application that never takes the move).
+    until: Instant,
+    /// We asked the shell to cloak it (to uncloak): a call that fails may still take effect.
+    tried: bool,
+}
+
+/// How long a new window may stay hidden waiting for its move.
+const HOLD_MAX: Duration = Duration::from_millis(500);
+
+/// Size limits (min frame, max window rect) of new windows, asked by `probe_sizes`.
+type Probed = (Win, Option<(i32, i32)>, Option<(i32, i32)>);
+static PROBED: std::sync::Mutex<Vec<Probed>> = std::sync::Mutex::new(Vec::new());
+
+/// Ask `w` its size limits (WM_GETMINMAXINFO) on another thread, then wake the main loop, which
+/// applies them (`apply_probed_sizes`).
+fn probe_sizes(w: Win) {
+    let wake = waker(unsafe { GetCurrentThreadId() });
+    std::thread::spawn(move || {
+        let found = (w, win::min_frame_size(w), win::max_window_size(w));
+        PROBED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(found);
+        wake();
+    });
 }
 /// What window rules look at in a window.
 struct RuleSubject {
@@ -43,13 +77,16 @@ impl RuleSubject {
     }
 }
 impl App {
-    /// A window still cloaked that will be managed once shown (Windows Terminal...): Windows put
-    /// it on some monitor (often the main one) and Wixen-Shell will open it on the current one. Move
-    /// it there now, while nobody sees it, so it does not appear on the wrong monitor for a frame
-    /// before the open animation covers it.
+    /// A window still cloaked that will be managed once shown (Windows Terminal, Firefox...):
+    /// Windows or its application put it on some monitor (its last place, the main one...) and
+    /// Wixen-Shell will open it on the current one. Moved there now, and kept cloaked until
+    /// there, so it does not appear on the wrong monitor before the open animation covers it.
+    /// (A window shown right away is covered by the animation's overlay where it is: see
+    /// `probe_sizes`. Moving it would land later, its thread busy painting.)
     pub(super) fn preplace_cloaked(&mut self, w: Win) {
         if !w.is_cloaked()
             || self.candidates.preplaced.contains(&w)
+            || self.candidates.held.contains_key(&w)
             || self.overlays.contains(&w)
             || w.is_minimized()
             || !w.is_app_window_once_shown()
@@ -58,19 +95,7 @@ impl App {
             return;
         }
         self.candidates.preplaced.insert(w);
-        // The monitor `manage` will pick: a `monitor` rule, else the one under the mouse
-        // (follow_mouse) or the focused one.
-        let floating = !w.app_style().contains(WS_THICKFRAME);
-        let rule_mon = self
-            .cfg
-            .rules_for(&RuleSubject::of(w).info(floating))
-            .iter()
-            .rev()
-            .find_map(|e| match e {
-                RuleEffect::Monitor(m) if *m < self.mons.len() => Some(*m),
-                _ => None,
-            });
-        let target = rule_mon.unwrap_or_else(|| self.open_monitor());
+        let target = self.new_window_monitor(w);
         let r = w.window_rect();
         let (Some(dest), Some(from)) = (
             self.wm.monitors.get(target).map(|m| m.work),
@@ -86,6 +111,83 @@ impl App {
         let y = (dest.y + r.y - from.work.y).clamp(dest.y, (dest.bottom() - r.h).max(dest.y));
         debug!("preplace cloaked {:?} '{}' on monitor {target}", w, w.title());
         win::move_windows(&[(w, x, y)]);
+        // The application takes the move when its thread next reads its messages: often after
+        // it uncloaks itself (Firefox: ~60 ms later), flashing on its old monitor meanwhile.
+        self.hold_cloaked(w, target);
+    }
+
+    /// The monitor `manage` puts a new window on: a `monitor` rule, else the one under the
+    /// mouse (follow_mouse) or the focused one.
+    fn new_window_monitor(&self, w: Win) -> usize {
+        let floating = !w.app_style().contains(WS_THICKFRAME);
+        let rule_mon = self
+            .cfg
+            .rules_for(&RuleSubject::of(w).info(floating))
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                RuleEffect::Monitor(m) if *m < self.mons.len() => Some(*m),
+                _ => None,
+            });
+        rule_mon.unwrap_or_else(|| self.open_monitor())
+    }
+
+    /// Keep `w` cloaked by the shell until it is on monitor `target` (see `check_held`).
+    fn hold_cloaked(&mut self, w: Win, target: usize) {
+        // (Never replaced: it would forget that we cloaked it.)
+        self.candidates.held.entry(w).or_insert(Held {
+            target,
+            until: Instant::now() + HOLD_MAX,
+            tried: false,
+        });
+        self.check_held();
+        if self.candidates.held_timer == 0 {
+            self.candidates.held_timer = unsafe { SetTimer(None, 0, 10, None) };
+        }
+    }
+
+    /// Keep the new windows going to another monitor cloaked by the shell until they are on it
+    /// (then uncloaked: they show, and get managed if not yet), or `HOLD_MAX` at most.
+    pub(super) fn check_held(&mut self) {
+        if self.candidates.held.is_empty() {
+            stop_timer(&mut self.candidates.held_timer);
+            return;
+        }
+        let now = Instant::now();
+        let mut done = Vec::new();
+        for (w, held) in self.candidates.held.iter_mut() {
+            let arrived = self.wm.monitor_at(w.window_rect()) == held.target;
+            if !w.exists() || arrived || now >= held.until {
+                done.push(*w);
+                continue;
+            }
+            // Retried until the shell cloaks it: it knows a window only a few ms after it
+            // shows, and a cloak asked right then may not take.
+            if w.cloak_flags() & shellcloak::SHELL == 0 {
+                held.tried = true;
+                recovery::shell_cloaked(*w, true);
+                let ok = shellcloak::set(*w, true);
+                debug!("held {:?}: cloak asked, ok={ok}, now {}", w, w.cloak_flags());
+            }
+        }
+        for w in done {
+            let Some(held) = self.candidates.held.remove(&w) else {
+                continue;
+            };
+            let cloaked = w.cloak_flags() & shellcloak::SHELL != 0;
+            debug!(
+                "held {:?} '{}' released (tried: {}, cloaked: {cloaked}, arrived: {})",
+                w,
+                w.title(),
+                held.tried,
+                self.wm.monitor_at(w.window_rect()) == held.target
+            );
+            // (Even when it does not look cloaked: a cloak asked earlier may still be on its way.)
+            if held.tried {
+                shellcloak::set(w, false);
+                recovery::shell_cloaked(w, false);
+            }
+        }
     }
 
     /// The monitor new windows open on: the one under the mouse (follow_mouse) or the focused one.
@@ -396,18 +498,13 @@ impl App {
                 "manage {:?} '{}' [{}] class={class} floating={floating} rules={effects:?} mouse={mouse:?}",
                 w, title, wclass
             );
-            // Its minimum size if it tells: the layout never gives it less.
-            if let Some((mw, mh)) = win::min_frame_size(w) {
-                self.wm.note_min_size(w.id(), mw, mh);
-                debug!("min size {:?} '{}': {mw}x{mh} (asked)", w, title);
-            }
-            // shortcut: only a window limited when managed is followed (re-read on each placement);
-            // one limited later is not. Check every window then, at a cost on each layout.
-            if let Some((mw, mh)) =
-                win::max_window_size(w).filter(|(mw, mh)| self.mons.iter().any(|m| *mw < m.rect.w || *mh < m.rect.h))
-            {
-                self.max_sizes.insert(w, (mw, mh));
-                debug!("max size {:?} '{}': {mw}x{mh} (asked)", w, title);
+            // Its size limits, if it tells. A window just opened may take ~100 ms to answer
+            // (VS Code starting): asked on another thread, or the open animation, which hides it
+            // where Windows put it (often another monitor), would wait for it.
+            if new_window {
+                probe_sizes(w);
+            } else {
+                self.apply_sizes(w, win::min_frame_size(w), win::max_window_size(w));
             }
             self.decorate(w, false);
             // A tiled window is never above the floating ones. One born always-on-top is often
@@ -429,6 +526,40 @@ impl App {
             }
         }
         added
+    }
+
+    /// `w`'s size limits, as it told them: the layout never gives it less than `min` (frame) nor
+    /// more than `max` (window rect). Returns whether that changes the layout.
+    fn apply_sizes(&mut self, w: Win, min: Option<(i32, i32)>, max: Option<(i32, i32)>) -> bool {
+        let mut changed = false;
+        if let Some((mw, mh)) = min {
+            changed |= self.wm.note_min_size(w.id(), mw, mh);
+            debug!("min size {:?} '{}': {mw}x{mh} (asked)", w, w.title());
+        }
+        // shortcut: only a window limited when managed is followed (re-read on each placement);
+        // one limited later is not. Check every window then, at a cost on each layout.
+        if let Some((mw, mh)) = max.filter(|(mw, mh)| self.mons.iter().any(|m| *mw < m.rect.w || *mh < m.rect.h)) {
+            changed |= self.max_sizes.insert(w, (mw, mh)) != Some((mw, mh));
+            debug!("max size {:?} '{}': {mw}x{mh} (asked)", w, w.title());
+        }
+        changed
+    }
+
+    /// Size limits `probe_sizes` got: applied, relaid out if they change the layout.
+    pub(super) fn apply_probed_sizes(&mut self) {
+        let found = std::mem::take(&mut *PROBED.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        let mut relayout = false;
+        for (w, min, max) in found {
+            if self.wm.is_managed(w.id()) {
+                relayout |= self.apply_sizes(w, min, max);
+            }
+        }
+        if relayout {
+            self.handle(Effects {
+                relayout: true,
+                ..Default::default()
+            });
+        }
     }
 
     pub(super) fn startup(&mut self) {

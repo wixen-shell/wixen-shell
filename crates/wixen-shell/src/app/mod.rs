@@ -42,7 +42,7 @@ use crate::sys::win::{self, BorderColor, Win};
 use crate::ui::notify;
 use crate::{
     conf, dev::testwin, sys::autostart, sys::capture, sys::events, sys::input, sys::ipc, sys::recovery, sys::session,
-    sys::taskbar, ui::bar, ui::dim, ui::dock, ui::launcher, ui::overview, ui::tray,
+    sys::shellcloak, sys::taskbar, ui::bar, ui::dim, ui::dock, ui::launcher, ui::overview, ui::tray,
 };
 
 pub struct Opts {

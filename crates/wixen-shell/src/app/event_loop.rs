@@ -182,6 +182,8 @@ impl App {
             }
             self.check_min_sizes();
             self.check_closing();
+            self.check_held();
+            self.apply_probed_sizes();
             self.check_candidates();
             self.check_pending_tabs();
             self.focus_restored();

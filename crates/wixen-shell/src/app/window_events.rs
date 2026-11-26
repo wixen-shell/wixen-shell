@@ -127,6 +127,7 @@ impl App {
         self.candidates.preplaced.remove(&w);
         self.candidates.waiting.remove(&w);
         self.candidates.settling.remove(&w);
+        self.candidates.held.remove(&w);
         self.opening.remove(&w);
         self.silent_new.remove(&w);
         self.borders.colors.remove(&w);
@@ -163,6 +164,10 @@ impl App {
 
     /// A window was hidden or cloaked: stop managing it, unless it is only minimized.
     fn on_hidden(&mut self, w: Win, managed: bool) {
+        // Cloaked by us until it reaches its monitor (`preplace_cloaked`): it stays.
+        if self.candidates.held.contains_key(&w) {
+            return;
+        }
         let id = w.id();
         // Windows hides / cloaks some apps when they are minimized (UWP / XAML: Settings,
         // Terminal, Explorer...): they still exist and stay on their workspace.

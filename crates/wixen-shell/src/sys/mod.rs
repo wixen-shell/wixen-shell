@@ -13,6 +13,7 @@ pub mod net;
 pub mod notifications;
 pub mod recovery;
 pub mod session;
+pub mod shellcloak;
 pub mod stats;
 pub mod systray;
 pub mod taskbar;
