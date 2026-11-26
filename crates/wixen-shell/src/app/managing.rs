@@ -299,6 +299,7 @@ impl App {
         let subject = RuleSubject::of(w);
         let effects = self.cfg.rules_for(&subject.info(floating));
         let RuleSubject { class, title, wclass } = subject;
+        let new_window = place == AddPlace::Focused;
         let mut place = place;
         let mut rect = w.frame_rect();
         // Minimized: its frame is off-screen and tiny; where it will be restored instead.
@@ -379,10 +380,20 @@ impl App {
         if effects.contains(&RuleEffect::NoTitle) {
             recovery::remove_title(w);
         }
-        let added = self.wm.add_window(w.id(), floating, rect, place);
+        // Opened by a keyboard shortcut: it splits the tile under the mouse, on the mouse's side
+        // (Hyprland). Not from a click on the dock or the launcher: the mouse is on them.
+        // (Kept for the next window while this one floats: a splash screen.)
+        let mouse = if new_window && !floating {
+            self.key_launch
+                .take_if(|at| at.elapsed() < EXEC_WAIT)
+                .map(|_| win::cursor_pos())
+        } else {
+            None
+        };
+        let added = self.wm.add_window_at(w.id(), floating, rect, place, mouse);
         if added {
             debug!(
-                "manage {:?} '{}' [{}] class={class} floating={floating} rules={effects:?}",
+                "manage {:?} '{}' [{}] class={class} floating={floating} rules={effects:?} mouse={mouse:?}",
                 w, title, wclass
             );
             // Its minimum size if it tells: the layout never gives it less.
@@ -535,6 +546,10 @@ impl App {
             .map(|s| s.ws)
             .filter(|ws| self.wm.is_ws_visible(*ws));
         let fx = self.wm.remove_window(id);
+        // The focused window of a shown workspace went away: see `handle`.
+        if fx.focus.is_some() && before.is_some() {
+            self.refocus_cursor = true;
+        }
         if let Some(ws) = before {
             let empty = !self.wm.windows.values().any(|s| s.ws == ws && !s.minimized);
             if let Some(m) = self.wm.workspaces.get(&ws).map(|x| x.monitor) {

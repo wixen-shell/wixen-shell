@@ -191,6 +191,13 @@ struct App {
     /// single-instance application activating its existing window instead is followed to its
     /// workspace.
     dock_launch: Option<(String, Option<String>, Instant)>,
+    /// When a keyboard shortcut (`exec`, `dock N`; or wxm's `exec`) last launched something:
+    /// the next new tiled window splits the tile under the mouse (see `manage`). Not for a
+    /// click on the dock or the launcher: the mouse is on them.
+    key_launch: Option<Instant>,
+    /// The focused window just left a shown workspace: the next `handle` focuses the window
+    /// under the cursor (follow_mouse).
+    refocus_cursor: bool,
     /// What the dock's running marks were computed from (windows, focus, pins), and when.
     dock_running: Option<(ui::DockRunning, Instant)>,
     /// Minimized windows Wixen-Shell does not manage, and when they were listed (each listing
@@ -213,6 +220,9 @@ struct App {
 /// How long a window refused when it showed up is looked at again: some become normal
 /// application windows only a moment later (Visual Studio 2026's main window), with no event.
 const CANDIDATE_WAIT: Duration = Duration::from_secs(10);
+
+/// How long after a keyboard shortcut a new window counts as opened by it.
+const EXEC_WAIT: Duration = Duration::from_secs(10);
 
 /// Wakes the main loop (a message to its thread `tid`).
 /// Pixels a window may differ from its slot without counting as resized by the application.
@@ -446,6 +456,8 @@ impl App {
             dock_empty: None,
             dock_timer: 0,
             dock_launch: None,
+            key_launch: None,
+            refocus_cursor: false,
             dock_running: None,
             unmanaged_min: Vec::new(),
             unmanaged_min_at: None,

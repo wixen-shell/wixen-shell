@@ -7,6 +7,7 @@ impl App {
     pub(super) fn handle(&mut self, mut fx: Effects) {
         for cmd in fx.exec.drain(..) {
             exec(&cmd);
+            self.key_launch = Some(Instant::now());
         }
         if let Some(c) = fx.close {
             let w = Win::from_id(c);
@@ -90,6 +91,19 @@ impl App {
             if fg_hidden {
                 debug!("empty workspace: focus goes to the desktop");
                 win::focus_desktop();
+            }
+        }
+        // The focused window closed: with follow_mouse, the focus goes to the window the layout
+        // now puts under the cursor (Hyprland), not the one focused before it. Otherwise the
+        // next `killactive` closes a window the mouse is not on (the mouse did not move).
+        if std::mem::take(&mut self.refocus_cursor) && self.cfg.follow_mouse && self.drag.is_none() {
+            let (x, y) = win::cursor_pos();
+            // (Never a window disabled by its open modal dialog: it would go above that dialog.)
+            let under = self.wm.window_at(x, y).filter(|t| Win::from_id(*t).is_enabled());
+            if let Some(t) = under.filter(|t| fx.focus != Some(*t)) {
+                debug!("focused window gone: focus to {:?} under the cursor", Win::from_id(t));
+                let _ = self.wm.on_focus(t);
+                fx.focus = Some(t);
             }
         }
         // Focus after the relayout so the target is already on screen (unparked).

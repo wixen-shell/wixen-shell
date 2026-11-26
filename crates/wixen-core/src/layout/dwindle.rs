@@ -122,6 +122,12 @@ impl Dwindle {
 
     /// Insert `w` by splitting `target` (or the last inserted window). New window goes right/bottom.
     pub fn insert(&mut self, w: WinId, target: Option<WinId>) {
+        self.insert_toward(w, target, None);
+    }
+
+    /// `insert`, the new window going on the half of the split box `at` (the mouse) is in:
+    /// left/top or right/bottom (Hyprland's `force_split = 0`).
+    pub fn insert_toward(&mut self, w: WinId, target: Option<WinId>, at: Option<(i32, i32)>) {
         if self.contains(w) {
             return;
         }
@@ -143,17 +149,25 @@ impl Dwindle {
             let n = self.node(t);
             (n.kind.clone(), n.bbox)
         };
-        let a = self.alloc(Node {
+        let old = self.alloc(Node {
             parent: Some(t),
             kind: old_kind,
             bbox,
         });
-        let b = self.alloc(Node {
+        let new = self.alloc(Node {
             parent: Some(t),
             kind: Kind::Leaf(w),
             bbox,
         });
         let horizontal = self.auto_orientation(bbox);
+        let first = at.is_some_and(|(x, y)| {
+            if horizontal {
+                x < bbox.x + bbox.w / 2
+            } else {
+                y < bbox.y + bbox.h / 2
+            }
+        });
+        let (a, b) = if first { (new, old) } else { (old, new) };
         self.node_mut(t).kind = Kind::Split {
             a,
             b,
@@ -478,6 +492,27 @@ mod tests {
         let mut d = Dwindle::new();
         d.insert(1, None);
         assert_eq!(d.layout(AREA, NOGAPS), vec![(1, AREA)]);
+    }
+
+    #[test]
+    fn new_window_goes_on_the_mouse_side() {
+        let mut d = Dwindle::new();
+        d.insert(1, None);
+        d.layout(AREA, NOGAPS);
+        // Mouse on the left half: the new window takes the left.
+        d.insert_toward(2, Some(1), Some((100, 500)));
+        let l = d.layout(AREA, NOGAPS);
+        assert_eq!(rect_of(&l, 2), Rect::new(0, 0, 960, 1080));
+        assert_eq!(rect_of(&l, 1), Rect::new(960, 0, 960, 1080));
+        // 1 (right half, portrait): split top/bottom, mouse on the top half.
+        d.insert_toward(3, Some(1), Some((1500, 100)));
+        let l = d.layout(AREA, NOGAPS);
+        assert_eq!(rect_of(&l, 3), Rect::new(960, 0, 960, 540));
+        assert_eq!(rect_of(&l, 1), Rect::new(960, 540, 960, 540));
+        // Right / bottom half: as without the mouse.
+        d.insert_toward(4, Some(2), Some((900, 1000)));
+        let l = d.layout(AREA, NOGAPS);
+        assert_eq!(rect_of(&l, 4), Rect::new(0, 540, 960, 540));
     }
 
     #[test]

@@ -80,7 +80,7 @@ impl App {
             }
             for c in dock::drain() {
                 match c {
-                    dock::DockCmd::Open(id) => self.launch_pinned(&id),
+                    dock::DockCmd::Open(id) => self.launch_pinned(&id, false),
                     dock::DockCmd::Close(id) => {
                         for w in self.pinned_windows(&id) {
                             win::close_window(Win::from_id(w));
@@ -416,7 +416,7 @@ impl App {
         }
         if let Action::Dock(n) = a {
             if let Some(id) = dock::pins().get(n - 1) {
-                self.launch_pinned(id);
+                self.launch_pinned(id, true);
             }
             return;
         }

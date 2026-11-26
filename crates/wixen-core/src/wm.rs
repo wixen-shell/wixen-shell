@@ -429,15 +429,24 @@ impl Wm {
     }
 
     fn attach(&mut self, w: WinId) {
+        self.attach_at(w, None);
+    }
+
+    /// `attach`, tiled by splitting the tile under `at` (the mouse) on the mouse's side, when it
+    /// is a tile of the same workspace (else the focused window, else the most recent one).
+    fn attach_at(&mut self, w: WinId, at: Option<(i32, i32)>) {
         let Some(st) = self.windows.get(&w).cloned() else {
             return;
         };
         if st.minimized {
             return;
         }
-        let target = self
-            .focused
-            .filter(|f| *f != w && self.windows.get(f).is_some_and(|s| s.ws == st.ws && !s.floating));
+        let tile_here = |t: &WinId| *t != w && self.windows.get(t).is_some_and(|s| s.ws == st.ws && !s.floating);
+        let split = at
+            .and_then(|(x, y)| self.ws_window_at(self.workspaces.get(&st.ws)?, x, y, false))
+            .filter(tile_here);
+        let at = at.filter(|_| split.is_some());
+        let target = split.or_else(|| self.focused.filter(tile_here));
         let target = target.or_else(|| self.mru_on(st.ws, true, Some(w)));
         let Some(ws) = self.workspaces.get_mut(&st.ws) else {
             return;
@@ -447,7 +456,7 @@ impl Wm {
                 ws.floating.push(w);
             }
         } else {
-            ws.tree.insert(w, target);
+            ws.tree.insert_toward(w, target, at);
         }
     }
 
@@ -488,6 +497,19 @@ impl Wm {
     }
 
     pub fn add_window(&mut self, w: WinId, floating: bool, rect: Rect, place: AddPlace) -> bool {
+        self.add_window_at(w, floating, rect, place, None)
+    }
+
+    /// `add_window`, tiled by splitting the tile under `at` (the mouse), on the mouse's side,
+    /// rather than the focused window, when that tile is on the workspace it lands on.
+    pub fn add_window_at(
+        &mut self,
+        w: WinId,
+        floating: bool,
+        rect: Rect,
+        place: AddPlace,
+        at: Option<(i32, i32)>,
+    ) -> bool {
         if self.windows.contains_key(&w) {
             return false;
         }
@@ -518,8 +540,27 @@ impl Wm {
                 pin_floated: false,
             },
         );
-        self.attach(w);
+        self.attach_at(w, at);
         true
+    }
+
+    /// The window shown at (`x`, `y`) on a shown workspace (by its last placement), if any.
+    pub fn window_at(&self, x: i32, y: i32) -> Option<WinId> {
+        self.monitors
+            .iter()
+            .filter_map(|m| self.workspaces.get(&m.active_ws))
+            .find_map(|ws| self.ws_window_at(ws, x, y, true))
+    }
+
+    /// The window of `ws` placed at (`x`, `y`): its fullscreen one, which covers the others; else
+    /// a floating one when `floating` (the last one added on top); else a tile.
+    fn ws_window_at(&self, ws: &Workspace, x: i32, y: i32, floating: bool) -> Option<WinId> {
+        let at = |w: &WinId| self.last_rects.get(w).is_some_and(|r| r.contains(x, y));
+        if let Some((f, _)) = ws.fullscreen {
+            return at(&f).then_some(f);
+        }
+        let floating = floating.then(|| ws.floating.iter().rev().copied().find(at)).flatten();
+        floating.or_else(|| ws.tree.windows().into_iter().find(at))
     }
 
     pub fn remove_window(&mut self, w: WinId) -> Effects {
@@ -1508,6 +1549,51 @@ mod tests {
         // Nothing changed by asking.
         assert_ne!(wm.current_ws(), 1);
         assert!(vis(&wm.placements(), 1).is_none());
+    }
+
+    #[test]
+    fn new_window_splits_the_tile_under_the_mouse() {
+        let mut wm = two_monitors();
+        for w in 1..=3 {
+            wm.add_window(w, false, Rect::default(), AddPlace::Focused);
+        }
+        let shown = wm.placements();
+        let r1 = vis(&shown, 1).unwrap();
+        assert_eq!(wm.window_at(r1.x + 10, r1.y + 10), Some(1));
+        let next_to = |wm: &Wm, w: WinId| {
+            let order = wm.workspaces[&wm.current_ws()].tree.windows();
+            order[order.iter().position(|x| *x == w).unwrap() + 1]
+        };
+        // Focus on 2, mouse in 1's top-left corner: the new window goes before 1 (left or top).
+        wm.on_focus(2);
+        wm.add_window_at(
+            4,
+            false,
+            Rect::default(),
+            AddPlace::Focused,
+            Some((r1.x + 10, r1.y + 10)),
+        );
+        assert_eq!(next_to(&wm, 4), 1);
+        // No mouse: the focused window is split, the new one after it, as before.
+        wm.add_window_at(5, false, Rect::default(), AddPlace::Focused, None);
+        assert_eq!(next_to(&wm, 2), 5);
+    }
+
+    #[test]
+    fn window_at_sees_floating_then_fullscreen_windows_first() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(2, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(3, true, Rect::new(100, 100, 300, 200), AddPlace::Focused);
+        let r1 = vis(&wm.placements(), 1).unwrap();
+        // Over the floating window (above tile 1), then beside it.
+        assert_eq!(wm.window_at(150, 150), Some(3));
+        assert_eq!(wm.window_at(r1.x + 10, r1.bottom() - 10), Some(1));
+        // 2 fullscreen covers 1, whose last rect is still its tile's.
+        wm.on_focus(2);
+        d(&mut wm, "fullscreen", "0");
+        wm.placements();
+        assert_eq!(wm.window_at(r1.x + 10, r1.bottom() - 10), Some(2));
     }
 
     #[test]

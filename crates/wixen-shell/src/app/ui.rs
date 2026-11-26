@@ -133,6 +133,7 @@ impl App {
             launcher::hide(false);
             return;
         }
+        self.key_launch = None;
         // Anything launched opens on the chosen workspace: show it first.
         if let Some(t) = ws {
             self.dispatch(Action::Workspace(t), None);
@@ -391,7 +392,7 @@ impl App {
     /// application, on the dock's monitor. A single-instance application shows its window
     /// instead, followed to its workspace (`dock_launch`). Its other windows are picked above
     /// the icon (`ui::peek`).
-    pub(super) fn launch_pinned(&mut self, id: &str) {
+    pub(super) fn launch_pinned(&mut self, id: &str, by_key: bool) {
         // All its windows minimized: the most recent one comes back (animated), as from the bar.
         let mine = self.pinned_windows(id);
         if mine.iter().all(|w| Win::from_id(*w).is_minimized())
@@ -405,6 +406,7 @@ impl App {
             self.wm.focused_monitor = m;
         }
         self.dock_launch = Some((id.to_string(), exe, Instant::now()));
+        self.key_launch = by_key.then(Instant::now);
         // Wixen-Shell got the click or key: let the application bring its existing window to the
         // front (else Windows only flashes it, and there is nothing to follow).
         // SAFETY: no pointers.
