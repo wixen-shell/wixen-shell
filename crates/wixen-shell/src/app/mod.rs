@@ -125,6 +125,8 @@ struct App {
     focus_after_anim: Option<u64>,
     /// Minimized windows `restore_animated` restores at their slot in the next placement.
     restoring: HashSet<Win>,
+    /// Windows `minimize_animated` minimizes once the overlay covers them, in the next placement.
+    minimizing: Vec<Win>,
     /// Workspace slides waiting for the next `apply`.
     slides: Vec<Slide>,
     /// Workspace going around in a rotation, for the next `apply` (`Effects::wrap`).
@@ -443,6 +445,7 @@ impl App {
             max_sizes: HashMap::new(),
             focus_after_anim: None,
             restoring: HashSet::new(),
+            minimizing: Vec::new(),
             slides: Vec::new(),
             wrap: None,
             opening: HashSet::new(),

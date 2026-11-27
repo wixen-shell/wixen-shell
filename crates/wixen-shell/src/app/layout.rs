@@ -434,9 +434,15 @@ impl App {
             .filter(|(w, _)| self.restoring.contains(w))
             .map(|(w, r)| (*w, r.translate(-origin.x, -origin.y)))
             .collect();
+        // Windows minimized by `minimize_animated`: asked once the overlay covers them (Windows
+        // hides a window the moment it minimizes, before its pop-out could start).
+        let minimize = std::mem::take(&mut self.minimizing);
         let commit = || {
             for (w, r) in &restores {
                 win::restore_to(*w, *r);
+            }
+            for w in &minimize {
+                win::minimize_window(*w);
             }
             win::set_window_rects(&final_rects, true);
             win::move_windows(&parks);

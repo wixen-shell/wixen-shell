@@ -463,9 +463,8 @@ impl App {
             return;
         }
         if a == Action::Minimize {
-            // Windows reports it back (EVENT_SYSTEM_MINIMIZESTART), which updates the layout.
             if let Some(f) = self.wm.focused {
-                win::minimize_window(Win::from_id(f));
+                self.minimize_animated(Win::from_id(f));
             }
             return;
         }

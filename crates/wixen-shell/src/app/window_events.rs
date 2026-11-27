@@ -199,8 +199,30 @@ impl App {
         self.parked.remove(&w)
     }
 
-    /// A managed window starts minimizing.
+    /// Minimize `w` from Wixen-Shell (bind, dock, bar): its pop-out starts first, and Windows is
+    /// asked to minimize it once the overlay covers it (`run_placements`). Asked first, Windows
+    /// hides it at once: gone for a few frames before the pop-out shows it again.
+    pub(super) fn minimize_animated(&mut self, w: Win) {
+        let shown = self
+            .wm
+            .windows
+            .get(&w.id())
+            .is_some_and(|s| !s.minimized && self.wm.is_ws_visible(s.ws));
+        if !shown || !self.cfg.close_anim.enabled || overview::is_open() || w.is_minimized() {
+            win::minimize_window(w);
+            return;
+        }
+        debug!("minimize {:?} '{}' under its pop-out", w, w.title());
+        self.minimizing.push(w);
+        self.on_minimize_start(w);
+    }
+
+    /// A managed window starts minimizing (or is about to, see `minimize_animated`).
     fn on_minimize_start(&mut self, w: Win) {
+        // (Minimized by `minimize_animated`: its pop-out already played or plays.)
+        if self.wm.windows.get(&w.id()).is_some_and(|s| s.minimized) {
+            return;
+        }
         debug!("minimize {:?} '{}'", w, w.title());
         // Windows' own animation is off (see `decorate`): it pops out as when closed, drawn from
         // its last image (DWM keeps it while minimized).
@@ -239,8 +261,12 @@ impl App {
         if self.is_floating(w) && self.mons.iter().any(|m| m.rect.intersects(&r)) {
             self.wm.set_float_rect(w.id(), r);
         }
-        // It pops in as when opened.
-        self.opening.insert(w);
+        // Restored by Windows (taskbar, Alt+Tab), it shows at its place before this event: a
+        // pop-in now would hide it again for a moment. It stays; the others make room. (Not
+        // shown yet, it pops in as when opened.)
+        if !w.is_drawable() {
+            self.opening.insert(w);
+        }
         let fx = self.wm.set_minimized(w.id(), false);
         self.handle(fx);
     }
