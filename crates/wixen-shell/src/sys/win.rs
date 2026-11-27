@@ -495,6 +495,8 @@ pub fn is_close_button(w: Win, x: i32, y: i32) -> bool {
 }
 
 pub const HTCLOSE: i64 = 20;
+pub const HTMINBUTTON: i64 = 8;
+pub const HTMAXBUTTON: i64 = 9;
 pub const HIT_NO_ANSWER: i64 = -999;
 
 /// WM_NCHITTEST result at (x, y), HIT_NO_ANSWER on timeout.
@@ -628,6 +630,12 @@ pub fn close_window(w: Win) {
 }
 
 /// Like the title bar's minimize button (posted: a hung app cannot block us).
+pub fn maximize_window(w: Win) {
+    unsafe {
+        let _ = PostMessageW(Some(w.hwnd()), WM_SYSCOMMAND, WPARAM(SC_MAXIMIZE as usize), LPARAM(0));
+    }
+}
+
 pub fn minimize_window(w: Win) {
     unsafe {
         let _ = PostMessageW(Some(w.hwnd()), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));

@@ -453,14 +453,24 @@ impl App {
         let Some(ws) = self.wm.windows.get(&id).map(|s| s.ws) else {
             return;
         };
-        // `fullscreen 1` is a toggle: already in it (maximized again by the user), or on a hidden
-        // workspace (it maximized itself), the window is only put back in its place.
-        let already = self.wm.workspaces.get(&ws).and_then(|x| x.fullscreen) == Some((id, FullscreenMode::Maximize));
-        if already || !self.wm.is_ws_visible(ws) {
+        // On a hidden workspace (it maximized itself), the window is only put back in its place.
+        if !self.wm.is_ws_visible(ws) {
             self.handle(Effects {
                 relayout: true,
                 ..Default::default()
             });
+            return;
+        }
+        // (Maximized again while in it: out of it, as with its title-bar button.)
+        self.toggle_maximized(w);
+    }
+
+    /// The title-bar maximize button of `w` (or Windows maximizing it): `fullscreen 1`, a toggle,
+    /// so that the same button puts it back in its tile.
+    pub(super) fn toggle_maximized(&mut self, w: Win) {
+        let id = w.id();
+        if !self.wm.is_managed(id) {
+            win::maximize_window(w);
             return;
         }
         self.wm.on_focus(id);

@@ -602,9 +602,6 @@ impl App {
 
     /// Tell the input hook whether the cursor is over a managed window's close button.
     fn track_close_button(&mut self, target: Option<Win>, x: i32, y: i32) {
-        if !self.cfg.animate_system_close {
-            return;
-        }
         // Asking can block up to 30 ms: never during an animation, nor for 1 s after a window
         // did not answer.
         let slow = self
@@ -619,22 +616,20 @@ impl App {
             if y < f.y + 80 && x > f.right() - 320 {
                 match win::hit_test(w, x, y) {
                     win::HIT_NO_ANSWER => self.hover.slow = Some((w, Instant::now())),
-                    win::HTCLOSE => hot = Some(w),
+                    win::HTCLOSE => hot = Some((w, input::TitleButton::Close)),
+                    win::HTMINBUTTON => hot = Some((w, input::TitleButton::Minimize)),
+                    win::HTMAXBUTTON => hot = Some((w, input::TitleButton::Maximize)),
                     _ => {}
                 }
             }
         }
-        if let Some(w) = hot {
-            debug!("close button of {:?} under the cursor", w);
+        if let Some((w, button)) = hot {
+            debug!("{button:?} button of {:?} under the cursor", w);
         }
-        input::set_close_hot(hot.map(|w| (w.0, x, y)));
+        input::set_close_hot(hot.map(|(w, button)| (w.0, x, y, button)));
     }
 
     pub(super) fn on_hover(&mut self, (x, y): (i32, i32)) {
-        let follow = self.cfg.follow_mouse && self.drag.is_none();
-        if !follow && !self.cfg.animate_system_close {
-            return;
-        }
         // One walk of the z-order for both.
         let target = self.hover_target(x, y);
         self.track_close_button(target, x, y);

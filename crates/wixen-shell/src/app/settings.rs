@@ -77,7 +77,6 @@ impl App {
                 cfg.drag_threshold,
                 cfg.scroll_event_delay,
             );
-            input::set_close_intercept(cfg.animate_system_close);
         }
         if !cfg.taskbar_per_workspace {
             recovery::restore_tabs();

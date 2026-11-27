@@ -39,10 +39,15 @@ pub(super) fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Se
                         Err(e) => warn!("{e:#}"),
                     }
                 }
-                "closereq" if a.len() == 1 => {
+                // Title-bar button clicks as the input hook reports them.
+                "closereq" | "minbtn" | "maxbtn" if a.len() == 1 => {
                     info!("script: {item}");
                     if let Some(w) = find_test_window(a[0] as usize) {
-                        send(Cmd::Input(InputEvent::CloseRequest(w.0)));
+                        send(Cmd::Input(match head {
+                            "minbtn" => InputEvent::MinimizeRequest(w.0),
+                            "maxbtn" => InputEvent::MaximizeRequest(w.0),
+                            _ => InputEvent::CloseRequest(w.0),
+                        }));
                     }
                 }
                 "zorder" => {

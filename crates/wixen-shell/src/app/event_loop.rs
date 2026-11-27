@@ -389,6 +389,14 @@ impl App {
                     win::close_window(Win(h));
                 }
             }
+            Cmd::Input(InputEvent::MinimizeRequest(h)) => {
+                if self.wm.is_managed(Win(h).id()) {
+                    self.minimize_animated(Win(h));
+                } else {
+                    win::minimize_window(Win(h));
+                }
+            }
+            Cmd::Input(InputEvent::MaximizeRequest(h)) => self.toggle_maximized(Win(h)),
             Cmd::Input(InputEvent::VolumeKey) => bar::refresh_soon(),
             Cmd::Input(InputEvent::DockHint(on)) => self.dock_hint = on.then(Instant::now),
             Cmd::Quit => self.exit = true,

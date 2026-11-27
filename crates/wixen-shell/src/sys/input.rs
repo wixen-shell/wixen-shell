@@ -34,6 +34,10 @@ pub enum InputEvent {
     Hover(i32, i32),
     /// The title-bar X was clicked or Alt+F4 pressed on a managed window (animated close).
     CloseRequest(isize),
+    /// The title-bar minimize button was clicked (animated minimize).
+    MinimizeRequest(isize),
+    /// The title-bar maximize button was clicked (fullscreen 1, toggled).
+    MaximizeRequest(isize),
     /// A volume key (up / down / mute) was pressed: the bar shows the new level.
     VolumeKey,
     /// The modifiers of the `dock N` binds are held alone (true), or no longer (false).
@@ -57,12 +61,18 @@ static LAST_WHEEL: AtomicU32 = AtomicU32::new(0);
 /// Modifiers of the `dock N` binds (0: none).
 static DOCK_MODS: AtomicU8 = AtomicU8::new(0);
 static SINK: OnceLock<Sink> = OnceLock::new();
-/// Intercept title-bar X clicks and Alt+F4 on managed windows (wixen:animate_system_close).
-static CLOSE_INTERCEPT: AtomicBool = AtomicBool::new(false);
 /// Managed windows (Alt+F4 is only intercepted for those).
 static MANAGED: Mutex<Option<HashSet<isize>>> = Mutex::new(None);
-/// Window whose close button is under the cursor, with the point where that was checked.
-static CLOSE_HOT: Mutex<Option<(isize, i32, i32)>> = Mutex::new(None);
+/// A title-bar button Wixen-Shell plays itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitleButton {
+    Close,
+    Minimize,
+    Maximize,
+}
+
+/// Window whose title-bar button is under the cursor, with the point where that was checked.
+static CLOSE_HOT: Mutex<Option<(isize, i32, i32, TitleButton)>> = Mutex::new(None);
 
 /// Classic Windows mode (`toggleclassic`): every key and button goes to Windows, except the
 /// binds that switch back.
@@ -76,24 +86,20 @@ fn classic() -> bool {
     CLASSIC.load(Ordering::Relaxed)
 }
 
-pub fn set_close_intercept(on: bool) {
-    CLOSE_INTERCEPT.store(on, Ordering::Relaxed);
-}
-
 pub fn set_managed(set: HashSet<isize>) {
     *MANAGED.lock().unwrap() = Some(set);
 }
 
 /// Set by the main thread after hit-testing the window under the cursor.
-pub fn set_close_hot(hot: Option<(isize, i32, i32)>) {
+pub fn set_close_hot(hot: Option<(isize, i32, i32, TitleButton)>) {
     *CLOSE_HOT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = hot;
 }
 
-fn close_hot_at(x: i32, y: i32) -> Option<isize> {
+fn close_hot_at(x: i32, y: i32) -> Option<(isize, TitleButton)> {
     let g = CLOSE_HOT.lock().ok()?;
-    // No expiry: every hover recomputes it, and users often pause on the X (tooltip) before clicking.
-    let (h, hx, hy) = (*g)?;
-    ((x - hx).abs() <= 6 && (y - hy).abs() <= 6).then_some(h)
+    // No expiry: every hover recomputes it, and users often pause on a button (tooltip) before clicking.
+    let (h, hx, hy, button) = (*g)?;
+    ((x - hx).abs() <= 6 && (y - hy).abs() <= 6).then_some((h, button))
 }
 
 fn is_managed(h: isize) -> bool {
@@ -356,7 +362,7 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
         let mods = current_mods();
         // Alt+F4 on a managed window: animated close instead of the app closing at once.
         const VK_F4: u32 = 0x73;
-        if vk == VK_F4 && mods == MOD_ALT && CLOSE_INTERCEPT.load(Ordering::Relaxed) && !classic() {
+        if vk == VK_F4 && mods == MOD_ALT && !classic() {
             let fg = GetForegroundWindow().0 as isize;
             if is_managed(fg) {
                 if HELD.with(|h| h.borrow_mut().insert(vk)) {
@@ -417,11 +423,16 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
             cancel_win_tap();
             let button = if m == WM_LBUTTONDOWN { BTN_LEFT } else { BTN_RIGHT };
             let mods = current_mods();
-            // Plain click on a managed window's title-bar X: animated close.
-            if m == WM_LBUTTONDOWN && mods == 0 && CLOSE_INTERCEPT.load(Ordering::Relaxed) {
-                if let Some(h) = close_hot_at(x, y) {
+            // Plain click on a managed window's title-bar X, minimize or maximize button: played by
+            // Wixen-Shell (animated close / minimize, fullscreen 1 toggled).
+            if m == WM_LBUTTONDOWN && mods == 0 {
+                if let Some((h, button)) = close_hot_at(x, y) {
                     SWALLOW_LUP.with(|s| s.set(true));
-                    emit(InputEvent::CloseRequest(h));
+                    emit(match button {
+                        TitleButton::Close => InputEvent::CloseRequest(h),
+                        TitleButton::Minimize => InputEvent::MinimizeRequest(h),
+                        TitleButton::Maximize => InputEvent::MaximizeRequest(h),
+                    });
                     return LRESULT(1);
                 }
             }

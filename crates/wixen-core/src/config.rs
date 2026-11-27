@@ -303,8 +303,6 @@ pub struct Config {
     pub launcher: LauncherConfig,
     /// `dock:size`: icon size of the dock (pixels at 100 % scaling).
     pub dock_size: u32,
-    /// `wixen:animate_system_close`: animate closes through the title-bar X and Alt+F4 too.
-    pub animate_system_close: bool,
     /// `wixen:drag_size`: size of a tiled window while dragged with the mouse bind.
     pub drag_size: (Dim, Dim),
     pub binds: Vec<Bind>,
@@ -351,7 +349,6 @@ impl Default for Config {
             no_warps: false,
             disable_windows_focus_tracking: true,
             drag_size: (Dim::Pct(40.0), Dim::Pct(40.0)),
-            animate_system_close: true,
             focus_on_activate: false,
             taskbar_per_workspace: true,
             taskbar_where_window_open: true,
@@ -834,7 +831,10 @@ impl Parser<'_> {
             },
             "follow_mouse_delay" => self.cfg.follow_mouse_delay_ms = int!(self, key, v).clamp(0, 5000) as u32,
             "disable_windows_focus_tracking" => self.cfg.disable_windows_focus_tracking = boolean!(self, key, v),
-            "animate_system_close" => self.cfg.animate_system_close = boolean!(self, key, v),
+            // (Former option: the title-bar buttons and Alt+F4 are always played by Wixen-Shell.)
+            "animate_system_close" => self.ignored(format!(
+                "{key} is no longer an option: the title-bar buttons and Alt+F4 always animate"
+            )),
             "taskbar_per_workspace" => self.cfg.taskbar_per_workspace = boolean!(self, key, v),
             "taskbar_where_window_open" => self.cfg.taskbar_where_window_open = boolean!(self, key, v),
             "hide_taskbar" => self.cfg.hide_taskbar = boolean!(self, key, v),
@@ -1524,11 +1524,10 @@ mod tests {
     }
 
     #[test]
-    fn former_windows_effects_option_is_only_ignored() {
-        let r = p("wixen:windows_effects = minimal
-");
-        assert_eq!(r.diags.len(), 1);
-        assert_eq!(r.diags[0].severity, Severity::Ignored);
+    fn former_options_are_only_ignored() {
+        let r = p("wixen:windows_effects = minimal\nwixen:animate_system_close = false\n");
+        assert_eq!(r.diags.len(), 2);
+        assert!(r.diags.iter().all(|d| d.severity == Severity::Ignored));
     }
 
     #[test]
