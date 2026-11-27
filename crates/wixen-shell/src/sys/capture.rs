@@ -9,6 +9,11 @@ use windows::Win32::Graphics::Gdi::*;
 use wixen_core::geom::Rect;
 
 pub fn screenshot_bmp(area: Rect, path: &Path) -> Result<()> {
+    write_bmp(area.w, area.h, &capture(area)?, path)
+}
+
+/// The composed desktop in `area`, as top-down BGRA rows.
+pub fn capture(area: Rect) -> Result<Vec<u8>> {
     let (w, h) = (area.w, area.h);
     let mut buf = vec![0u8; (w * h * 4) as usize];
     unsafe {
@@ -44,6 +49,11 @@ pub fn screenshot_bmp(area: Rect, path: &Path) -> Result<()> {
         ReleaseDC(None, screen);
         blt?;
     }
+    Ok(buf)
+}
+
+/// Write top-down BGRA rows as a .bmp file.
+pub fn write_bmp(w: i32, h: i32, buf: &[u8], path: &Path) -> Result<()> {
     let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
     let data_len = buf.len() as u32;
     f.write_all(b"BM")?;
@@ -56,6 +66,6 @@ pub fn screenshot_bmp(area: Rect, path: &Path) -> Result<()> {
     f.write_all(&1u16.to_le_bytes())?;
     f.write_all(&32u16.to_le_bytes())?;
     f.write_all(&[0u8; 24])?;
-    f.write_all(&buf)?;
+    f.write_all(buf)?;
     Ok(())
 }
