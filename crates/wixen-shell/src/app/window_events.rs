@@ -45,8 +45,12 @@ impl App {
                 self.on_drag_motion(w)
             }
             EVENT_OBJECT_LOCATIONCHANGE if managed && self.drag.is_none() && w.is_maximized() => self.on_maximized(w),
+            // (Not while a workspace is dragged: it moves its windows on purpose.)
             EVENT_OBJECT_LOCATIONCHANGE
-                if managed && self.drag.is_none() && self.candidates.settling.contains_key(&w) =>
+                if managed
+                    && self.drag.is_none()
+                    && self.ws_drag.is_none()
+                    && self.candidates.settling.contains_key(&w) =>
             {
                 self.on_settling_moved(w)
             }

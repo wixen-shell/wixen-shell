@@ -33,6 +33,9 @@ pub(super) struct HoverFocus {
     pub(super) slow: Option<(Win, Instant)>,
 }
 
+/// How long after grabbing a workspace the real sizes of its windows are checked.
+const WS_DRAG_CHECK: Duration = Duration::from_millis(120);
+
 /// The shown workspace of a monitor dragged with the mouse (bindm moveworkspace).
 pub(super) struct WsDrag {
     pub(super) from: usize,
@@ -40,6 +43,12 @@ pub(super) struct WsDrag {
     pub(super) grab: (i32, i32),
     /// Its windows (pinned ones stay on the monitor) and their window rects once shrunk.
     pub(super) wins: Vec<(Win, Rect)>,
+    /// Their frames when grabbed (to shrink them again, see `ws_drag_rects`).
+    pub(super) frames: Vec<(Win, Rect)>,
+    /// When grabbed, and whether the windows' real sizes were checked since: some refuse to be
+    /// that small without saying so beforehand (Firefox).
+    pub(super) since: Instant,
+    pub(super) checked: bool,
 }
 
 impl App {
@@ -244,24 +253,12 @@ impl App {
             let grabbed: Vec<Win> = win::enum_windows().into_iter().rev().filter(taken).collect();
             for w in &grabbed {
                 self.hold(*w);
+                // (Moved on purpose: not a new window taking itself elsewhere, `on_settling_moved`.)
+                self.candidates.settling.remove(w);
             }
-            // The whole workspace shrinks around the cursor to drag_size (as a window being
-            // moved), so it is easy to aim where to drop it.
-            let wk = self.wm.monitors[from].work;
-            let scale = |d: wixen_core::config::Dim, total: i32| {
-                (d.resolve(total) as f64 / total.max(1) as f64).clamp(0.05, 1.0)
-            };
-            let (sx, sy) = (scale(self.cfg.drag_size.0, wk.w), scale(self.cfg.drag_size.1, wk.h));
-            let shrink = |f: Rect| {
-                let x0 = x + ((f.x - x) as f64 * sx) as i32;
-                let y0 = y + ((f.y - y) as f64 * sy) as i32;
-                Rect::new(x0, y0, (f.w as f64 * sx) as i32, (f.h as f64 * sy) as i32)
-            };
-            let moves: Vec<Move> = grabbed
-                .iter()
-                .map(|w| Move::new(*w, w.window_rect(), w.window_rect_for(shrink(w.frame_rect()))))
-                .collect();
-            let wins: Vec<(Win, Rect)> = moves.iter().map(|m| (m.win, m.to)).collect();
+            let frames: Vec<(Win, Rect)> = grabbed.iter().map(|w| (*w, w.frame_rect())).collect();
+            let wins = self.ws_drag_rects(from, (x, y), &frames);
+            let moves: Vec<Move> = wins.iter().map(|(w, r)| Move::new(*w, w.window_rect(), *r)).collect();
             self.anim.spec = self.cfg.move_anim;
             self.anim.live = grabbed;
             self.anim.live_from = Some((moves.iter().map(|m| (m.win, m.from)).collect(), Instant::now()));
@@ -280,6 +277,9 @@ impl App {
                 from,
                 grab: (x, y),
                 wins,
+                frames,
+                since: Instant::now(),
+                checked: false,
             });
             return;
         }
@@ -304,8 +304,10 @@ impl App {
                     // Shrink to drag_size (never larger than the window), keeping the cursor at the
                     // same relative spot, so it is easy to aim where to drop it.
                     let wk = self.mons.get(self.wm.monitor_at(f)).map(|m| m.work).unwrap_or(f);
-                    let dw = self.cfg.drag_size.0.resolve(wk.w).clamp(MIN_W, f.w.max(MIN_W));
-                    let dh = self.cfg.drag_size.1.resolve(wk.h).clamp(MIN_H, f.h.max(MIN_H));
+                    // (Never below its own minimum size: it would stay larger, off the cursor.)
+                    let (mw, mh) = self.wm.min_size(id).unwrap_or((0, 0));
+                    let dw = self.cfg.drag_size.0.resolve(wk.w).max(mw).clamp(MIN_W, f.w.max(MIN_W));
+                    let dh = self.cfg.drag_size.1.resolve(wk.h).max(mh).clamp(MIN_H, f.h.max(MIN_H));
                     let (rx, ry) = (
                         (x - f.x) as f64 / f.w.max(1) as f64,
                         (y - f.y) as f64 / f.h.max(1) as f64,
@@ -342,6 +344,58 @@ impl App {
         self.hold_on_top();
     }
 
+    /// Window rects of a workspace grabbed at `grab` on monitor `from` (`frames`: its windows'
+    /// frames then), shrunk around the cursor to drag_size (as a window being moved) so that it
+    /// is easy to aim where to drop it. Never smaller than one of its windows accepts (its
+    /// minimum size: Claude, Teams, Firefox...): that one would stay larger than its slot and
+    /// overlap the others. The whole workspace shrinks less then, keeping drag_size's proportions.
+    fn ws_drag_rects(&self, from: usize, (x, y): (i32, i32), frames: &[(Win, Rect)]) -> Vec<(Win, Rect)> {
+        let wk = self.wm.monitors[from].work;
+        let scale =
+            |d: wixen_core::config::Dim, total: i32| (d.resolve(total) as f64 / total.max(1) as f64).clamp(0.05, 1.0);
+        let (sx, sy) = (scale(self.cfg.drag_size.0, wk.w), scale(self.cfg.drag_size.1, wk.h));
+        let k = frames
+            .iter()
+            .filter_map(|(w, f)| Some((*f, self.wm.min_size(w.id())?)))
+            .map(|(f, (mw, mh))| (mw as f64 / (f.w.max(1) as f64 * sx)).max(mh as f64 / (f.h.max(1) as f64 * sy)))
+            .fold(1.0, f64::max);
+        let (sx, sy) = ((sx * k).min(1.0), (sy * k).min(1.0));
+        frames
+            .iter()
+            .map(|(w, f)| {
+                let x0 = x + ((f.x - x) as f64 * sx) as i32;
+                let y0 = y + ((f.y - y) as f64 * sy) as i32;
+                let small = Rect::new(x0, y0, (f.w as f64 * sx) as i32, (f.h as f64 * sy) as i32);
+                (*w, w.window_rect_for(small))
+            })
+            .collect()
+    }
+
+    /// Windows that kept a larger frame than the window rect asked (`asked`): their minimum size
+    /// is noted (the layout and the next drags respect it). Returns whether there were any.
+    fn learn_drag_refusals(&mut self, asked: &[(Win, Rect)]) -> bool {
+        let mut refused = false;
+        for (w, r) in asked {
+            let (real, want) = (w.frame_rect(), r.inset(w.invisible_borders()));
+            let mw = if real.w > want.w + 2 { real.w } else { 0 };
+            let mh = if real.h > want.h + 2 { real.h } else { 0 };
+            if mw > 0 || mh > 0 {
+                debug!(
+                    "drag: {:?} '{}' stays {}x{} (asked {}x{}): its minimum size",
+                    w,
+                    w.title(),
+                    real.w,
+                    real.h,
+                    want.w,
+                    want.h
+                );
+                self.wm.note_min_size(w.id(), mw, mh);
+                refused = true;
+            }
+        }
+        refused
+    }
+
     /// The window just lifted goes on top now and again a moment later (`apply` does it only
     /// when other windows move: not for the only window of its workspace).
     fn hold_on_top(&mut self) {
@@ -350,10 +404,18 @@ impl App {
     }
 
     pub(super) fn on_mouse_move(&mut self, (x, y): (i32, i32)) {
-        if let Some(d) = &self.ws_drag {
+        if let Some(mut d) = self.ws_drag.take() {
+            if !d.checked && d.since.elapsed() >= WS_DRAG_CHECK {
+                d.checked = true;
+                if self.learn_drag_refusals(&d.wins) {
+                    d.wins = self.ws_drag_rects(d.from, d.grab, &d.frames);
+                    win::set_window_rects(&d.wins, true);
+                }
+            }
             let (dx, dy) = (x - d.grab.0, y - d.grab.1);
             let moved: Vec<(Win, i32, i32)> = d.wins.iter().map(|(w, r)| (*w, r.x + dx, r.y + dy)).collect();
             win::move_windows(&moved);
+            self.ws_drag = Some(d);
             return;
         }
         let Some(mut d) = self.drag.filter(|d| d.by_bind) else {

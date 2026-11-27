@@ -406,6 +406,11 @@ impl Wm {
         changed
     }
 
+    /// The smallest frame `w` accepts, as far as known (0: no minimum that way).
+    pub fn min_size(&self, w: WinId) -> Option<(i32, i32)> {
+        self.min_sizes.get(&w).copied()
+    }
+
     /// Most recently focused window on `ws`, optionally tiled only.
     fn mru_on(&self, ws: WsId, tiled_only: bool, except: Option<WinId>) -> Option<WinId> {
         self.history
