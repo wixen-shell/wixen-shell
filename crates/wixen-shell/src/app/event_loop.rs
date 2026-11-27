@@ -44,6 +44,8 @@ impl App {
         launcher::release_graphics();
         dock::release_graphics();
         recovery::restore_all();
+        // Now, not by the thread-local destructors at exit: that call to Explorer deadlocks.
+        shellcloak::release();
         self.parked.clear();
         info!("bye");
     }

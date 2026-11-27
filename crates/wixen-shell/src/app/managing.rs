@@ -621,6 +621,8 @@ impl App {
     }
 
     pub(super) fn startup(&mut self) {
+        // The first shell cloak would otherwise wait ~15-20 ms for it, while a new window shows.
+        shellcloak::warm_up();
         // Where the windows were when Wixen-Shell last stopped (test runs start from scratch).
         let saved = if self.only_test {
             session::Session::default()

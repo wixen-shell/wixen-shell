@@ -31,6 +31,18 @@ thread_local! {
     static VIEWS: RefCell<Option<IUnknown>> = const { RefCell::new(None) };
 }
 
+/// Drop this thread's view collection. Before the process exits: released by the thread-local
+/// destructors instead, its cross-process call deadlocks under the loader lock.
+pub fn release() {
+    VIEWS.with(|cell| cell.borrow_mut().take());
+}
+
+/// Connect to Explorer now: the first call costs ~15-20 ms, too much for a window that just
+/// showed.
+pub fn warm_up() -> bool {
+    views().is_some()
+}
+
 fn views() -> Option<IUnknown> {
     VIEWS.with(|cell| {
         if cell.borrow().is_none() {
