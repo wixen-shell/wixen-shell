@@ -8,28 +8,14 @@ pub(super) struct Candidates {
     /// Each window and until when to look at it again (see `check_candidates`).
     pub(super) waiting: HashMap<Win, Instant>,
     pub(super) timer: usize,
-    /// New windows already moved to the monitor they will open on (see `preplace_cloaked`).
+    /// Popups already centered on the monitor they belong on (see `place_popup`).
     pub(super) preplaced: HashSet<Win>,
     /// Windows just managed, and until when one moving itself to another monitor (restoring its
     /// last position: Firefox...) is put back (see `on_settling_moved`).
     pub(super) settling: HashMap<Win, Instant>,
-    /// Preplaced windows kept cloaked until they reach their monitor (see `check_held`).
-    pub(super) held: HashMap<Win, Held>,
-    pub(super) held_timer: usize,
+    /// Wakes the loop while veiled windows wait to become manageable (see `check_veils`).
+    pub(super) veil_timer: usize,
 }
-
-/// A new window going to another monitor, hidden by the shell until it is there.
-pub(super) struct Held {
-    /// The monitor it goes to.
-    target: usize,
-    /// Shown anyway from then on (an application that never takes the move).
-    until: Instant,
-    /// We asked the shell to cloak it (to uncloak): a call that fails may still take effect.
-    tried: bool,
-}
-
-/// How long a new window may stay hidden waiting for its move.
-const HOLD_MAX: Duration = Duration::from_millis(500);
 
 /// Size limits (min frame, max window rect) of new windows, asked by `probe_sizes`.
 type Probed = (Win, Option<(i32, i32)>, Option<(i32, i32)>);
@@ -77,68 +63,6 @@ impl RuleSubject {
     }
 }
 impl App {
-    /// A window still cloaked (Windows Terminal, Firefox...) or not visible yet (File Explorer,
-    /// activated before it shows) that will be managed once shown: Windows or its application
-    /// put it on some monitor (its last place, the main one...) and Wixen-Shell will open it on
-    /// the current one. Moved there now, and kept cloaked until there, so it does not appear on
-    /// the wrong monitor before the open animation covers it.
-    /// (A window shown right away is covered by the animation's overlay where it is: see
-    /// `probe_sizes`. Moving it would land later, its thread busy painting.)
-    pub(super) fn preplace_cloaked(&mut self, w: Win) {
-        if (w.is_visible() && !w.is_cloaked())
-            || self.candidates.preplaced.contains(&w)
-            || self.candidates.held.contains_key(&w)
-            || self.overlays.contains(&w)
-            || w.is_minimized()
-            || !w.is_app_window_once_visible()
-            || self.only_test != (w.class() == TEST_CLASS)
-        {
-            return;
-        }
-        self.candidates.preplaced.insert(w);
-        let target = self.new_window_monitor(w);
-        let r = w.window_rect();
-        let (Some(dest), Some(from)) = (
-            self.wm.monitors.get(target).map(|m| m.work),
-            self.wm.monitors.get(self.wm.monitor_at(r)),
-        ) else {
-            return;
-        };
-        if from.work == dest {
-            return;
-        }
-        // Same place relative to the monitor, kept inside it.
-        let x = (dest.x + r.x - from.work.x).clamp(dest.x, (dest.right() - r.w).max(dest.x));
-        let y = (dest.y + r.y - from.work.y).clamp(dest.y, (dest.bottom() - r.h).max(dest.y));
-        debug!("preplace hidden {:?} '{}' on monitor {target}", w, w.title());
-        win::move_windows(&[(w, x, y)]);
-        // The application takes the move when its thread next reads its messages: often after
-        // it uncloaks itself (Firefox: ~60 ms later), flashing on its old monitor meanwhile.
-        self.hold_cloaked(w, target);
-    }
-
-    /// The monitor `manage` puts a new window on: a `monitor` rule, else the one under the
-    /// mouse (follow_mouse) or the focused one.
-    fn new_window_monitor(&self, w: Win) -> usize {
-        let floating = !w.app_style().contains(WS_THICKFRAME);
-        let rule_mon = self
-            .cfg
-            .rules_for(&RuleSubject::of(w).info(floating))
-            .iter()
-            .rev()
-            .find_map(|e| match e {
-                RuleEffect::Monitor(m) if *m < self.mons.len() => Some(*m),
-                _ => None,
-            });
-        rule_mon
-            .or_else(|| {
-                self.caller_ws(w)
-                    .and_then(|ws| self.wm.workspaces.get(&ws))
-                    .map(|x| x.monitor)
-            })
-            .unwrap_or_else(|| self.open_monitor())
-    }
-
     /// The workspace of the application that opened new window `w` (Visual Studio starting the
     /// program it debugs, its browser, its console in Windows Terminal), when it is not the one
     /// new windows open on: up the tree of `w`'s process if it just started (an application's
@@ -174,66 +98,6 @@ impl App {
         };
         let here = self.wm.monitors.get(self.open_monitor()).map(|m| m.active_ws);
         (Some(ws) != here).then_some(ws)
-    }
-
-    /// Keep `w` cloaked by the shell until it is on monitor `target` (see `check_held`).
-    fn hold_cloaked(&mut self, w: Win, target: usize) {
-        // (Never replaced: it would forget that we cloaked it.)
-        self.candidates.held.entry(w).or_insert(Held {
-            target,
-            until: Instant::now() + HOLD_MAX,
-            tried: false,
-        });
-        self.check_held();
-        if self.candidates.held_timer == 0 {
-            self.candidates.held_timer = unsafe { SetTimer(None, 0, 10, None) };
-        }
-    }
-
-    /// Keep the new windows going to another monitor cloaked by the shell until they are on it
-    /// (then uncloaked: they show, and get managed if not yet), or `HOLD_MAX` at most.
-    pub(super) fn check_held(&mut self) {
-        if self.candidates.held.is_empty() {
-            stop_timer(&mut self.candidates.held_timer);
-            return;
-        }
-        let now = Instant::now();
-        let mut done = Vec::new();
-        for (w, held) in self.candidates.held.iter_mut() {
-            let arrived = self.wm.monitor_at(w.window_rect()) == held.target;
-            if !w.exists() || arrived || now >= held.until {
-                done.push(*w);
-                continue;
-            }
-            // Retried until the shell cloaks it: it knows a window only a few ms after it
-            // shows, and a cloak asked right then may not take.
-            if w.cloak_flags() & shellcloak::SHELL == 0 {
-                held.tried = true;
-                recovery::shell_cloaked(*w, true);
-                shellcloak::set(*w, true);
-            }
-        }
-        for w in done {
-            let Some(held) = self.candidates.held.remove(&w) else {
-                continue;
-            };
-            let cloaked = w.cloak_flags() & shellcloak::SHELL != 0;
-            debug!(
-                "held {:?} '{}' released (tried: {}, cloaked: {cloaked}, arrived: {})",
-                w,
-                w.title(),
-                held.tried,
-                self.wm.monitor_at(w.window_rect()) == held.target
-            );
-            // (Even when it does not look cloaked: a cloak asked earlier may still be on its way.)
-            if held.tried {
-                // (Not a destroyed one: the failed call would drop the shell's cached collection.)
-                if w.exists() {
-                    shellcloak::set(w, false);
-                }
-                recovery::shell_cloaked(w, false);
-            }
-        }
     }
 
     /// The monitor new windows open on: the one under the mouse (follow_mouse) or the focused one.
@@ -387,6 +251,89 @@ impl App {
         // it (a floating / pinned one would end up under the others): raise again later.
         if self.is_floating(w) {
             self.schedule_raise();
+        }
+    }
+
+    /// The veil thread hid new window `w` (`sys::veil`): manage it now if it can be (it pops
+    /// in from its veil), or show it again.
+    pub(super) fn on_veiled(&mut self, w: Win) {
+        if self.wm.is_managed(w.id()) || !w.exists() {
+            return;
+        }
+        if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
+            self.adopt(w, true);
+        } else {
+            self.lift_refused(w);
+        }
+    }
+
+    /// `w`, veiled when it showed, is not managed: shown again, unless it is about to become
+    /// manageable (see `still_coming`): it pops in from its veil then.
+    pub(super) fn lift_refused(&mut self, w: Win) {
+        if !veil::is_veiled(w) || still_coming(w).is_some() {
+            return;
+        }
+        // (Read again: it may have become manageable since it was refused, its frame or title
+        // just set. Then `check_veils` takes it in, soon.)
+        if self.should_manage(w) {
+            self.wake_for_veils();
+        } else {
+            veil::lift(w, None);
+        }
+    }
+
+    fn wake_for_veils(&mut self) {
+        if self.candidates.veil_timer == 0 {
+            self.candidates.veil_timer = unsafe { SetTimer(None, 0, 10, None) };
+        }
+    }
+
+    /// Veiled managed windows no animation shows: unveiled once at their slot (no animation,
+    /// under the overview, a workspace not shown...). Those animated are unveiled at its end.
+    pub(super) fn check_veils(&mut self) {
+        let mut waiting = false;
+        for w in veil::veiled() {
+            if !self.wm.is_managed(w.id()) {
+                if self.should_manage(w) {
+                    // Became manageable without telling (its title or frame came, see `still_coming`).
+                    self.on_veiled(w);
+                } else {
+                    match still_coming(w) {
+                        Some(wait) if veil::age(w).is_none_or(|a| a <= wait) => waiting = true,
+                        // (Manageable since `should_manage` above: taken in next time.)
+                        _ if self.should_manage(w) => waiting = true,
+                        // Still not manageable after a moment: it stays as it is (a splash screen...).
+                        _ => self.lift_refused_now(w),
+                    }
+                }
+                continue;
+            }
+            if self.anim.animates(w) {
+                continue;
+            }
+            let slot = self
+                .wm
+                .placements()
+                .into_iter()
+                .find(|(id, _)| *id == w.id())
+                .and_then(|(_, p)| match p {
+                    Placement::Visible(frame) => Some(w.window_rect_for(frame)),
+                    Placement::Hidden => None,
+                });
+            veil::lift(w, slot);
+        }
+        // Their styles and titles change without any event: looked at often meanwhile.
+        if waiting {
+            self.wake_for_veils();
+        } else {
+            stop_timer(&mut self.candidates.veil_timer);
+        }
+    }
+
+    fn lift_refused_now(&self, w: Win) {
+        // (Its application still cloaking it: the veil thread lifts it at VEIL_MAX at most.)
+        if w.cloak_flags() & !shellcloak::SHELL == 0 {
+            veil::lift(w, None);
         }
     }
 
@@ -552,6 +499,7 @@ impl App {
         };
         let added = self.wm.add_window_at(w.id(), floating, rect, place, mouse);
         if added {
+            veil::set_managed(w, true);
             debug!(
                 "manage {:?} '{}' [{}] class={class} floating={floating} rules={effects:?} mouse={mouse:?}",
                 w, title, wclass
@@ -737,6 +685,7 @@ impl App {
             .map(|s| s.ws)
             .filter(|ws| self.wm.is_ws_visible(*ws));
         let fx = self.wm.remove_window(id);
+        veil::set_managed(Win::from_id(id), false);
         // The focused window of a shown workspace went away: see `handle`.
         if fx.focus.is_some() && before.is_some() {
             self.refocus_cursor = true;
@@ -750,5 +699,20 @@ impl App {
             }
         }
         fx
+    }
+}
+
+/// Veiled `w` is not manageable yet but may soon be, and how long it is waited for then: its
+/// application still cloaks it (WinUI apps, until their window is ready), it lacks its title
+/// (Firefox titles its first window a few hundred ms after showing it) or its frame (Visual
+/// Studio's main window gets its border ~35 ms after showing).
+fn still_coming(w: Win) -> Option<Duration> {
+    if w.cloak_flags() & !shellcloak::SHELL != 0 {
+        return Some(veil::VEIL_MAX);
+    }
+    match w.not_app_window_because() {
+        Some("no title") => Some(Duration::from_millis(1000)),
+        Some("no title bar or border") => Some(Duration::from_millis(250)),
+        _ => None,
     }
 }

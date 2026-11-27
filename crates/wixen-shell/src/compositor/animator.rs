@@ -13,6 +13,7 @@ use wixen_core::anim::AnimSpec;
 use wixen_core::geom::Rect;
 
 use super::{wait_vblank, ThumbOverlay};
+use crate::sys::veil;
 use crate::sys::win::{close_window, enum_windows, is_shell_class, Win};
 
 pub struct Move {
@@ -145,6 +146,9 @@ pub struct Animator {
     /// Bottom to top: at the end, the images stay until the real windows are in that order
     /// (asynchronous SetWindowPos; the old order would flash).
     pub order_wait: Vec<Win>,
+    /// Veiled windows (`sys::veil`) to unveil once the overlay covering them has been on screen
+    /// for that many more frames.
+    unveil: Vec<(Win, u8)>,
 }
 
 /// How long the images may wait at the end for the real windows to take their size.
@@ -204,6 +208,7 @@ impl Animator {
             topmost_wait: Vec::new(),
             order_hint: Vec::new(),
             order_wait: Vec::new(),
+            unveil: Vec::new(),
         };
         a.set_areas(areas)?;
         Ok(a)
@@ -267,6 +272,11 @@ impl Animator {
     }
 
     /// Where `w` is currently drawn if it is being animated.
+    /// `w` is in the running animation.
+    pub fn animates(&self, w: Win) -> bool {
+        self.active && self.items.contains_key(&w)
+    }
+
     pub fn displayed(&self, w: Win) -> Option<Rect> {
         if !self.active {
             return None;
@@ -291,6 +301,18 @@ impl Animator {
             wait_vblank();
         }
         commit();
+        // The overlay covers the veiled windows (`sys::veil`): their veil goes as soon as it is
+        // surely on screen (a layered window can be composed a frame late), so that they are
+        // cloaked as briefly as possible (Firefox, seeing its window cloaked, opens another
+        // one). Not an always-on-top one: activated, it can pass above the overlay again; its
+        // veil goes at the end.
+        if overlays.any_shown {
+            for &w in &fresh {
+                if veil::is_veiled(w) && !w.ex_style().contains(WS_EX_TOPMOST) {
+                    self.unveil.push((w, 2));
+                }
+            }
+        }
         let total = now.elapsed();
         log_slow_start(n_moves, t_scan, t_prep, total, overlays.newly_shown);
         self.restart_clocks(&fresh);
@@ -539,6 +561,7 @@ impl Animator {
             }
         }
         wait_vblank();
+        self.unveil_covered();
         let done = if self.manual {
             false
         } else if let Some(t) = self.manual_release {
@@ -575,10 +598,22 @@ impl Animator {
         let near = |a: Rect, b: Rect| {
             (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1 && (a.w - b.w).abs() <= 1 && (a.h - b.h).abs() <= 1
         };
-        let unsettled = self
+        // Veiled windows (`sys::veil`) come back once at their slot, under the last frame: the
+        // images go only after that (asked again each frame: a no-op once asked).
+        let veiled: Vec<(Win, Rect)> = self
             .items
             .iter()
-            .any(|(w, it)| it.settle && !self.live.contains(w) && w.exists() && !near(w.window_rect(), it.to))
+            .filter(|(w, it)| it.settle && veil::is_veiled(**w))
+            .map(|(w, it)| (*w, it.to))
+            .collect();
+        for (w, to) in &veiled {
+            veil::lift(*w, Some(*to));
+        }
+        let unsettled = !veiled.is_empty()
+            || self
+                .items
+                .iter()
+                .any(|(w, it)| it.settle && !self.live.contains(w) && w.exists() && !near(w.window_rect(), it.to))
             || self
                 .topmost_wait
                 .iter()
@@ -595,6 +630,16 @@ impl Animator {
                 if unsettled { " (gave up)" } else { "" }
             );
         }
+        // Given up: the veiled windows come back where they are, before the images go.
+        if !veiled.is_empty() {
+            for (w, _) in &veiled {
+                veil::lift(*w, None);
+            }
+            let end = Instant::now() + Duration::from_millis(30);
+            while Instant::now() < end && veiled.iter().any(|(w, _)| veil::is_veiled(*w)) {
+                std::thread::yield_now();
+            }
+        }
         // One extra composition so late repaints land before we reveal the real windows.
         wait_vblank();
         self.finish_now();
@@ -609,6 +654,28 @@ impl Animator {
         }
         crate::ui::dock::raise();
         crate::ui::bar::raise();
+    }
+
+    /// One more frame on screen: unveil the windows whose overlay has been shown long enough.
+    fn unveil_covered(&mut self) {
+        if self.unveil.is_empty() {
+            return;
+        }
+        let mut ready = Vec::new();
+        self.unveil.retain_mut(|(w, frames)| {
+            *frames = frames.saturating_sub(1);
+            if *frames == 0 {
+                ready.push(*w);
+            }
+            *frames > 0
+        });
+        if !ready.is_empty() {
+            // (Above them, in case one was activated meanwhile.)
+            self.raise();
+            for w in ready {
+                veil::lift(w, None);
+            }
+        }
     }
 
     pub fn finish_now(&mut self) {
@@ -638,6 +705,7 @@ impl Animator {
         self.hold_until = None;
         self.topmost_wait.clear();
         self.order_wait.clear();
+        self.unveil.clear();
         self.items.clear();
         self.manual = false;
         self.manual_release = None;

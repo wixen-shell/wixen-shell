@@ -43,6 +43,7 @@ impl App {
         overview::release_graphics();
         launcher::release_graphics();
         dock::release_graphics();
+        veil::stop();
         recovery::restore_all();
         // Now, not by the thread-local destructors at exit: that call to Explorer deadlocks.
         shellcloak::release();
@@ -197,7 +198,7 @@ impl App {
             }
             self.check_min_sizes();
             self.check_closing();
-            self.check_held();
+            self.check_veils();
             self.apply_probed_sizes();
             self.check_candidates();
             self.check_pending_tabs();
@@ -410,6 +411,7 @@ impl App {
                 };
                 self.apply_monitors(mons);
             }
+            Cmd::Veiled(w) => self.on_veiled(w),
             Cmd::SimDragStart(i) => {
                 if let Some(w) = self.test_window(i) {
                     self.on_event(EVENT_SYSTEM_MOVESIZESTART, w);

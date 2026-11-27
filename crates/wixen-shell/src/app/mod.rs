@@ -42,7 +42,7 @@ use crate::sys::win::{self, BorderColor, Win};
 use crate::ui::notify;
 use crate::{
     conf, dev::testwin, sys::autostart, sys::capture, sys::events, sys::input, sys::ipc, sys::recovery, sys::session,
-    sys::shellcloak, sys::taskbar, ui::bar, ui::dim, ui::dock, ui::launcher, ui::overview, ui::tray,
+    sys::shellcloak, sys::taskbar, sys::veil, ui::bar, ui::dim, ui::dock, ui::launcher, ui::overview, ui::tray,
 };
 
 pub struct Opts {
@@ -71,6 +71,8 @@ pub enum Cmd {
     SimDragStart(usize),
     /// Test only: like EVENT_SYSTEM_MOVESIZEEND on test window N with the cursor at (x, y).
     SimDragEnd(usize, i32, i32),
+    /// The veil thread hid this new window as it showed (`sys::veil`).
+    Veiled(Win),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +100,7 @@ struct Drag {
     edges: (i32, i32),
 }
 
-const TEST_CLASS: &str = "WixenTestWin";
+use crate::sys::win::TEST_CLASS;
 
 const MIN_W: i32 = 120;
 const MIN_H: i32 = 80;
@@ -322,6 +324,14 @@ pub fn run(opts: Opts) -> Result<()> {
         SetTimer(None, 0, 500, None);
     }
     let _hooks = events::install();
+    // (WIXEN_NO_VEIL, test runs: without it, to compare with flashwatch.)
+    if !(test && std::env::var_os("WIXEN_NO_VEIL").is_some()) {
+        let (tx, wake) = (tx.clone(), wake.clone());
+        veil::start(test, move |w| {
+            let _ = tx.send(Cmd::Veiled(w));
+            wake();
+        });
+    }
     // No tray icon for test runs.
     let _tray = if !test || std::env::var_os("WIXEN_TEST_TRAY").is_some() {
         tray::Tray::create()

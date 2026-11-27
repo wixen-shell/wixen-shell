@@ -55,6 +55,10 @@ unsafe extern "system" fn on_event(
     if event != EVENT_OBJECT_DESTROY && GetAncestor(hwnd, GA_ROOT) != hwnd {
         return;
     }
+    // Titles change all the time: only those of veiled windows (waiting for one) matter.
+    if event == EVENT_OBJECT_NAMECHANGE && !crate::sys::veil::is_veiled(crate::sys::win::Win::from_hwnd(hwnd)) {
+        return;
+    }
     push(event, hwnd);
 }
 
@@ -115,7 +119,7 @@ pub fn install() -> Hooks {
         (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
         (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
         (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
-        (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
+        (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE),
         (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
     ];
     let hooks = ranges

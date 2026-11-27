@@ -128,24 +128,64 @@ fn restore_topmost() {
     }
 }
 
-/// New windows we cloaked through the shell until they reach their monitor (shown again on exit
-/// or crash: they would stay invisible).
+/// Windows we cloaked through the shell (`sys::veil`): shown again on exit or crash, and kept
+/// on disk (`hwnd pid` lines) for a start after a hard kill: they would stay invisible.
 static SHELL_CLOAKED: Mutex<BTreeSet<Win>> = Mutex::new(BTreeSet::new());
 
 pub fn shell_cloaked(w: Win, cloaked: bool) {
     let mut set = SHELL_CLOAKED.lock().unwrap_or_else(PoisonError::into_inner);
-    if cloaked {
-        set.insert(w);
-    } else {
-        set.remove(&w);
+    let changed = if cloaked { set.insert(w) } else { set.remove(&w) };
+    if changed {
+        save_cloaks(&set);
+    }
+}
+
+fn cloaks_file() -> std::path::PathBuf {
+    // Test runs keep their own: they must never show (or forget) the real session's windows.
+    let test = std::env::args().any(|a| a == "--test");
+    crate::conf::default_path().with_file_name(if test { "cloaks-test.saved" } else { "cloaks.saved" })
+}
+
+fn save_cloaks(set: &BTreeSet<Win>) {
+    if set.is_empty() {
+        let _ = std::fs::remove_file(cloaks_file());
+        return;
+    }
+    let text: String = set.iter().map(|w| format!("{} {}\n", w.0, w.pid())).collect();
+    if let Err(e) = crate::conf::write_atomic(&cloaks_file(), text) {
+        tracing::warn!("veil: cannot save the cloaked windows: {e}");
     }
 }
 
 fn restore_shell_cloaks() {
+    crate::sys::veil::disable();
     let set = std::mem::take(&mut *SHELL_CLOAKED.lock().unwrap_or_else(PoisonError::into_inner));
+    save_cloaks(&BTreeSet::new());
     for w in set.into_iter().filter(|w| w.exists()) {
         crate::sys::shellcloak::set(w, false);
     }
+}
+
+/// Windows left cloaked by a Wixen-Shell that was killed: shown again (same handle and same
+/// process: a reused handle is left alone).
+pub fn recover_shell_cloaks() {
+    let Ok(text) = std::fs::read_to_string(cloaks_file()) else {
+        return;
+    };
+    let mut n = 0;
+    for line in text.lines() {
+        let mut f = line.split_whitespace();
+        let (Some(Ok(h)), Some(Ok(pid))) = (f.next().map(str::parse::<isize>), f.next().map(str::parse::<u32>)) else {
+            continue;
+        };
+        let w = Win(h);
+        if w.exists() && w.pid() == pid {
+            crate::sys::shellcloak::set(w, false);
+            n += 1;
+        }
+    }
+    let _ = std::fs::remove_file(cloaks_file());
+    tracing::info!("veil: {n} window(s) left cloaked by an unclean exit shown again");
 }
 
 static DECORATED: Mutex<BTreeSet<Win>> = Mutex::new(BTreeSet::new());

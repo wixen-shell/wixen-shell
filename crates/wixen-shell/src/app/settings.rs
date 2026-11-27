@@ -82,6 +82,10 @@ impl App {
         if !cfg.taskbar_per_workspace {
             recovery::restore_tabs();
         }
+        if first {
+            // (Its own file in test runs.)
+            recovery::recover_shell_cloaks();
+        }
         if first && !self.only_test {
             // Taskbar settings left changed by a Wixen-Shell that was killed.
             crate::sys::effects::recover();
@@ -229,6 +233,7 @@ impl App {
         self.classic = false;
         input::set_classic(false);
         tray::set_classic(false);
+        veil::set_enabled(true);
         self.reset_wm(monitor::enumerate());
         let cfg = self.cfg.clone();
         self.apply_system(&cfg, true);

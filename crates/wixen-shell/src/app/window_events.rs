@@ -29,8 +29,10 @@ impl App {
         }
         match ev {
             events::EVENT_FLASH => self.on_flash(w, managed),
-            EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED => self.on_shown(ev, w, managed),
+            EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED => self.on_shown(w, managed),
             EVENT_OBJECT_DESTROY => self.on_destroyed(w, managed),
+            // A veiled window waiting for its title (Firefox's first one) is managed at once.
+            EVENT_OBJECT_NAMECHANGE if !managed && veil::is_veiled(w) => self.on_shown(w, false),
             EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED => self.on_hidden(w, managed),
             EVENT_SYSTEM_MINIMIZESTART if managed => self.on_minimize_start(w),
             EVENT_SYSTEM_MINIMIZEEND if managed => self.on_minimize_end(w),
@@ -68,16 +70,14 @@ impl App {
     }
 
     /// A window was shown or uncloaked: manage it if it qualifies, otherwise check it again later.
-    fn on_shown(&mut self, ev: u32, w: Win, managed: bool) {
+    fn on_shown(&mut self, w: Win, managed: bool) {
         if managed {
             return;
-        }
-        if ev == EVENT_OBJECT_SHOW {
-            self.preplace_cloaked(w);
         }
         if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
             self.adopt(w, true);
         } else {
+            self.lift_refused(w);
             self.place_popup(w);
             self.consider_later(w);
         }
@@ -127,7 +127,6 @@ impl App {
         self.candidates.preplaced.remove(&w);
         self.candidates.waiting.remove(&w);
         self.candidates.settling.remove(&w);
-        self.candidates.held.remove(&w);
         self.opening.remove(&w);
         self.silent_new.remove(&w);
         self.borders.colors.remove(&w);
@@ -164,11 +163,6 @@ impl App {
 
     /// A window was hidden or cloaked: stop managing it, unless it is only minimized.
     fn on_hidden(&mut self, w: Win, managed: bool) {
-        // Cloaked by us until it reaches its monitor (`preplace_cloaked`): it stays. (Really
-        // hidden, it goes.)
-        if self.candidates.held.contains_key(&w) && w.is_visible() {
-            return;
-        }
         let id = w.id();
         // Windows hides / cloaks some apps when they are minimized (UWP / XAML: Settings,
         // Terminal, Explorer...): they still exist and stay on their workspace.
@@ -332,7 +326,7 @@ impl App {
         } else if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
             self.adopt(w, true);
         } else {
-            self.preplace_cloaked(w);
+            self.lift_refused(w);
             self.consider_later(w);
             // A modal window of an application goes above the floating windows (see `raise_floating`).
             self.raise_floating();

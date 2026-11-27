@@ -172,9 +172,14 @@ impl Win {
             .filter(|o| !o.window_rect().is_empty())
     }
 
-    /// Cloaked by DWM: on another virtual desktop, suspended UWP app, etc.
+    /// Cloaked by DWM: on another virtual desktop, suspended UWP app, etc. Not by our own veil
+    /// (`sys::veil`): a veiled window is shown by the overlay and stays manageable.
     pub fn is_cloaked(self) -> bool {
-        self.cloak_flags() != 0
+        let flags = self.cloak_flags();
+        if flags & crate::sys::shellcloak::SHELL != 0 && crate::sys::veil::is_veiled(self) {
+            return flags & !crate::sys::shellcloak::SHELL != 0;
+        }
+        flags != 0
     }
 
     /// Who cloaks it (`DWMWA_CLOAKED` bits, see `shellcloak`): 0 when not cloaked.
@@ -303,12 +308,8 @@ impl Win {
         self.not_app_window_once_visible_because()
     }
 
-    /// `is_app_window_once_shown`, for a window not visible yet (File Explorer's new window takes
-    /// the foreground ~200 ms before it shows).
-    pub fn is_app_window_once_visible(self) -> bool {
-        self.not_app_window_once_visible_because().is_none()
-    }
-
+    /// Why a window would not be an application window once visible (File Explorer's new window
+    /// takes the foreground ~200 ms before it shows).
     fn not_app_window_once_visible_because(self) -> Option<&'static str> {
         if self.owner().is_some() {
             return Some("owned");
@@ -369,6 +370,9 @@ pub fn is_shell_class(class: &str) -> bool {
 }
 
 /// All top-level windows, in z-order from top to bottom.
+/// Class of the synthetic test windows (`--test`).
+pub const TEST_CLASS: &str = "WixenTestWin";
+
 pub fn enum_windows() -> Vec<Win> {
     unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> BOOL {
         let v = &mut *(lp.0 as *mut Vec<Win>);
