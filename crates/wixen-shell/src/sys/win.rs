@@ -308,6 +308,20 @@ impl Win {
         self.not_app_window_once_visible_because()
     }
 
+    /// Can never become an application window Wixen-Shell manages, whatever it does next (its
+    /// title, frame and cloak may still change): ours, a tool window, a child, a shell window,
+    /// or an owned popup without a title bar (menus, drop-downs).
+    pub fn never_app_window(self) -> bool {
+        let ex = self.ex_style();
+        let st = self.app_style();
+        (self.pid() == unsafe { GetCurrentProcessId() } && !self.class().starts_with("WixenTest"))
+            || ex.contains(WS_EX_TOOLWINDOW)
+            || ex.contains(WS_EX_NOACTIVATE)
+            || st.contains(WS_CHILD)
+            || (self.owner().is_some() && !st.contains(WS_CAPTION))
+            || is_shell_class(&self.class())
+    }
+
     /// Why a window would not be an application window once visible (File Explorer's new window
     /// takes the foreground ~200 ms before it shows).
     fn not_app_window_once_visible_because(self) -> Option<&'static str> {

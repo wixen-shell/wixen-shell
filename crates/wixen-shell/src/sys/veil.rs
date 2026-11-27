@@ -165,17 +165,24 @@ fn cloak(w: Win) -> bool {
     shellcloak::set(w, true) && w.cloak_flags() & shellcloak::SHELL != 0
 }
 
-/// An application window Wixen-Shell will manage once it shows.
-/// (Untitled too: Firefox shows its first window without a title, set a moment later. And
-/// frameless: Visual Studio's main window gets its border ~35 ms after showing, white meanwhile.)
+/// A window that may be, or become, one Wixen-Shell manages: every top-level window but those
+/// that never can (`never_app_window`), too small to be one, or owned without being a dialog
+/// now. What it lacks yet does not matter (applications finish their window after showing it:
+/// Firefox titles it later, Visual Studio frames it later, WinUI apps uncloak it later): the
+/// main loop takes it in as soon as it is manageable, or shows it again after a moment.
 fn candidate(w: Win, only_test: bool) -> bool {
+    let r = w.window_rect();
     !w.is_minimized()
         && only_test == (w.class() == crate::sys::win::TEST_CLASS)
-        && matches!(
-            w.not_app_window_because(),
-            None | Some("no title") | Some("no title bar or border")
-        )
+        && r.w >= MIN_W
+        && r.h >= MIN_H
+        && !w.never_app_window()
+        && (w.owner().is_none() || w.is_dialog())
 }
+
+/// Smaller windows are never veiled (popups, notifications).
+const MIN_W: i32 = 160;
+const MIN_H: i32 = 80;
 
 fn veil_now(w: Win, reason: &'static str, event_at: Instant) {
     let fresh = with(|s| {

@@ -25,6 +25,8 @@ const STEP: usize = 4;
 const MOVED: i32 = 3;
 /// A color seen on fewer sampled pixels is noise (antialiasing, blends).
 const MIN_PIXELS: usize = 40;
+/// Matching pixels a row or column needs to be an edge of a window's region.
+const EDGE_PIXELS: u32 = 3;
 /// Longest flash looked for, in frames.
 const MAX_FLASH: usize = 3;
 
@@ -163,7 +165,12 @@ fn classify(px: &[u8], w: usize, ms: f64) -> Frame {
         .iter()
         .map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8])
         .collect();
-    let mut colors: Vec<Option<Seen>> = vec![None; refs.len()];
+    let h = px.len() / 3 / w.max(1);
+    // Per color, how many of its pixels each row and column has: its region's edges are the
+    // first / last rows and columns with a few (a stray matching pixel moves no edge).
+    let mut rows = vec![vec![0u32; h]; refs.len()];
+    let mut cols = vec![vec![0u32; w]; refs.len()];
+    let mut counts = vec![0usize; refs.len()];
     let mut black = 0;
     for (i, p) in px.as_chunks::<3>().0.iter().enumerate() {
         if p[0] < 6 && p[1] < 6 && p[2] < 6 {
@@ -176,19 +183,25 @@ fn classify(px: &[u8], w: usize, ms: f64) -> Frame {
         else {
             continue;
         };
-        let (x, y) = ((i % w) as i32, (i / w) as i32);
-        let s = colors[k].get_or_insert(Seen {
-            count: 0,
-            bbox: (x, y, x, y),
-        });
-        s.count += 1;
-        s.bbox = (s.bbox.0.min(x), s.bbox.1.min(y), s.bbox.2.max(x), s.bbox.3.max(y));
+        rows[k][i / w] += 1;
+        cols[k][i % w] += 1;
+        counts[k] += 1;
     }
-    for c in &mut colors {
-        if c.is_some_and(|s| s.count < MIN_PIXELS) {
-            *c = None;
-        }
-    }
+    let edges = |v: &[u32]| {
+        let first = v.iter().position(|n| *n >= EDGE_PIXELS)?;
+        let last = v.iter().rposition(|n| *n >= EDGE_PIXELS)?;
+        Some((first as i32, last as i32))
+    };
+    let colors: Vec<Option<Seen>> = (0..refs.len())
+        .map(|k| {
+            let (top, bottom) = edges(&rows[k])?;
+            let (left, right) = edges(&cols[k])?;
+            (counts[k] >= MIN_PIXELS).then_some(Seen {
+                count: counts[k],
+                bbox: (left, top, right, bottom),
+            })
+        })
+        .collect();
     Frame {
         ms,
         colors,

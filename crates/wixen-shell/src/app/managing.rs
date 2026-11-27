@@ -333,6 +333,13 @@ impl App {
     fn lift_refused_now(&self, w: Win) {
         // (Its application still cloaking it: the veil thread lifts it at VEIL_MAX at most.)
         if w.cloak_flags() & !shellcloak::SHELL == 0 {
+            debug!(
+                "veil {:?} '{}' [{}]: never manageable ({}), shown as it is",
+                w,
+                w.title(),
+                w.class(),
+                w.not_app_window_because().unwrap_or("refused")
+            );
             veil::lift(w, None);
         }
     }
@@ -702,17 +709,21 @@ impl App {
     }
 }
 
-/// Veiled `w` is not manageable yet but may soon be, and how long it is waited for then: its
-/// application still cloaks it (WinUI apps, until their window is ready), it lacks its title
-/// (Firefox titles its first window a few hundred ms after showing it) or its frame (Visual
-/// Studio's main window gets its border ~35 ms after showing).
+/// How long a veiled window refused for now is waited for to become manageable: applications
+/// finish their window after showing it (Firefox titles its first one ~350 ms later, Visual
+/// Studio frames its main window ~35 ms later). One that never does (a splash screen) shows
+/// that much later, without a flash.
+const PENDING_WAIT: Duration = Duration::from_millis(500);
+
+/// Veiled `w` is not manageable yet but may become so, and how long it is waited for then:
+/// as long as its application still cloaks it itself (WinUI apps, until their window is
+/// ready), else `PENDING_WAIT`. None: it never will.
 fn still_coming(w: Win) -> Option<Duration> {
     if w.cloak_flags() & !shellcloak::SHELL != 0 {
-        return Some(veil::VEIL_MAX);
-    }
-    match w.not_app_window_because() {
-        Some("no title") => Some(Duration::from_millis(1000)),
-        Some("no title bar or border") => Some(Duration::from_millis(250)),
-        _ => None,
+        Some(veil::VEIL_MAX)
+    } else if w.never_app_window() {
+        None
+    } else {
+        Some(PENDING_WAIT)
     }
 }

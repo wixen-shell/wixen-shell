@@ -102,6 +102,11 @@ fn main() -> Result<()> {
         let arg = |i| std::env::args().nth(i).unwrap_or_default();
         return autostart::shell_runas(&arg(2), &arg(3));
     }
+    if std::env::args().nth(1).as_deref() == Some("flashbench") {
+        // Flash regression suite (test runs on the rightmost monitor). Before the logging: it
+        // must not recreate the session's log.
+        return dev::flashbench::cli(&std::env::args().skip(2).collect::<Vec<_>>());
+    }
     if std::env::args().nth(1).as_deref() == Some("probe-cloak") {
         // Diagnostic: shell cloak + thumbnails (flash-free animations). Before the logging: it
         // must not recreate the session's log.
