@@ -30,6 +30,12 @@ impl App {
                 if let Some((old, ..)) = self.ghosts.insert(w, (g, frame, until)) {
                     win::close_window(old);
                 }
+                // The image covers the window before it is asked to close: gone first, it would
+                // show what is behind for a few frames until the pop-out starts. (Held until it
+                // is gone, refuses with a "save changes?" or takes too long: `check_closing`.)
+                if !overview::is_open() && self.anim.manual_begin_at(&[(g, frame)]).is_ok() && self.anim.is_manual() {
+                    self.close_hold = Some((w, Instant::now()));
+                }
                 win::close_window(w);
             } else if self.cfg.close_anim.enabled && shown_ws && w.is_visible() {
                 // Pop out through the overlay, then WM_CLOSE (sent by the animator at the end);

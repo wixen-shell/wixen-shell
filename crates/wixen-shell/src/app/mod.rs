@@ -123,6 +123,8 @@ struct App {
     max_sizes: HashMap<Win, (i32, i32)>,
     /// A window restored by `restore_animated`, focused once its pop-in is over.
     focus_after_anim: Option<u64>,
+    /// A window asked to close with its still image held over it (see `check_closing`), and since when.
+    close_hold: Option<(Win, Instant)>,
     /// Minimized windows `restore_animated` restores at their slot in the next placement.
     restoring: HashSet<Win>,
     /// Windows `minimize_animated` minimizes once the overlay covers them, in the next placement.
@@ -224,6 +226,9 @@ struct App {
 /// How long a window refused when it showed up is looked at again: some become normal
 /// application windows only a moment later (Visual Studio 2026's main window), with no event.
 const CANDIDATE_WAIT: Duration = Duration::from_secs(10);
+
+/// Longest the still image of a window asked to close is held over it, waiting for it to go.
+const CLOSE_HOLD_MAX: Duration = Duration::from_millis(1000);
 
 /// How long after a keyboard shortcut a new window counts as opened by it.
 const EXEC_WAIT: Duration = Duration::from_secs(10);
@@ -444,6 +449,7 @@ impl App {
             park_x,
             max_sizes: HashMap::new(),
             focus_after_anim: None,
+            close_hold: None,
             restoring: HashSet::new(),
             minimizing: Vec::new(),
             slides: Vec::new(),

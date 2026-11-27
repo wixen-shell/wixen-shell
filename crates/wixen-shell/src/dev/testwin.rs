@@ -58,6 +58,7 @@ fn test_min_w(h: HWND) -> Option<(i32, bool)> {
 const TIMER_UNCLOAK: usize = 7;
 const TIMER_TITLE: usize = 8;
 const TIMER_FRAME: usize = 9;
+const TIMER_DESTROY: usize = 10;
 
 unsafe fn set_cloak(h: HWND, on: bool) {
     crate::sys::win32::dwm_set(
@@ -80,6 +81,25 @@ pub const COLORS: [u32; 6] = [
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => LRESULT(1),
+        // WIXEN_TEST_SLOWCLOSE=ms: gone that long after being asked to close (an application
+        // saving its state). WIXEN_TEST_ASKCLOSE: asks "save changes?" first (closes on OK).
+        WM_CLOSE => {
+            if std::env::var_os("WIXEN_TEST_ASKCLOSE").is_some() {
+                let r = MessageBoxW(Some(h), w!("Save changes?"), w!("wixen test"), MB_OKCANCEL);
+                if r == IDOK {
+                    let _ = DestroyWindow(h);
+                }
+            } else if let Some(ms) = std::env::var("WIXEN_TEST_SLOWCLOSE").ok().and_then(|v| v.parse().ok()) {
+                SetTimer(Some(h), TIMER_DESTROY, ms, None);
+            } else {
+                let _ = DestroyWindow(h);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_DESTROY => {
+            let _ = DestroyWindow(h);
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == TIMER_FRAME => {
             let _ = KillTimer(Some(h), TIMER_FRAME);
             SetWindowLongPtrW(h, GWL_STYLE, (WS_OVERLAPPEDWINDOW | WS_VISIBLE).0 as isize);

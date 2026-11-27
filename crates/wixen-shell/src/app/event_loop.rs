@@ -345,6 +345,32 @@ impl App {
     /// Windows whose close animation ran but which are still there (e.g. "save changes?"):
     /// manage them again.
     pub(super) fn check_closing(&mut self) {
+        // The image held over a window asked to close: let go when it refuses ("save changes?"
+        // disables it: the prompt must show), or takes too long to go.
+        if let Some((w, since)) = self.close_hold {
+            if !w.exists() || !w.is_enabled() || since.elapsed() > CLOSE_HOLD_MAX {
+                debug!(
+                    "close: image over {:?} let go after {} ms ({})",
+                    w,
+                    since.elapsed().as_millis(),
+                    if !w.exists() {
+                        "gone"
+                    } else if !w.is_enabled() {
+                        "refused: a prompt"
+                    } else {
+                        "too slow"
+                    }
+                );
+                self.close_hold = None;
+                // (Refused or slow: the window is still there, shown again at once, its prompt
+                // included. Gone: its pop-out takes over, see `ghost_out`.)
+                if w.exists() {
+                    self.anim.finish_now();
+                } else {
+                    self.anim.manual_end();
+                }
+            }
+        }
         // Still there after a while ("save changes?" answered or not): its still image goes.
         let now = Instant::now();
         self.ghosts.retain(|w, (g, _, until)| {

@@ -153,6 +153,10 @@ impl App {
         let Some((g, from, _)) = self.ghosts.remove(&w) else {
             return false;
         };
+        // (Its image held over it since the close request: the pop-out takes over from there.)
+        if self.close_hold.take_if(|(h, _)| *h == w).is_some() {
+            self.anim.manual_end();
+        }
         self.closing.insert(g);
         self.extra_moves.push(Move {
             win: g,

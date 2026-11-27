@@ -254,6 +254,15 @@ impl Animator {
         Ok(())
     }
 
+    /// Show `items` (window, rect) as they are and keep the overlay up until `manual_end`.
+    pub fn manual_begin_at(&mut self, items: &[(Win, Rect)]) -> Result<()> {
+        let moves: Vec<Move> = items.iter().map(|(w, r)| Move::new(*w, *r, *r)).collect();
+        self.start(moves, &HashSet::new(), || {})?;
+        self.manual = self.active;
+        self.manual_release = None;
+        Ok(())
+    }
+
     pub fn manual_set(&mut self, rects: &[(Win, Rect)]) {
         for (w, r) in rects {
             if let Some(it) = self.items.get_mut(w) {
@@ -361,7 +370,11 @@ impl Animator {
             Some(it) if m.alpha.0 == 255 => it.at(now).1,
             _ => m.alpha.0,
         };
-        let settle = !hidden.contains(&m.win) && m.alpha.1 > 0 && !self.close_at_end.contains(&m.win);
+        // (A still image of ours never moves to its place: nothing to wait for.)
+        let settle = !hidden.contains(&m.win)
+            && m.alpha.1 > 0
+            && !self.close_at_end.contains(&m.win)
+            && m.win.class() != "WixenGhost";
         Item {
             from: m.from,
             to: m.to,
