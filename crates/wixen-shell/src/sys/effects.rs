@@ -1,9 +1,10 @@
-//! `wixen:windows_effects`: Windows visual effects turned off while Wixen-Shell runs.
+//! The Windows settings that suit Wixen-Shell, applied while it runs (not an option: each one
+//! either fights its animations or is done by Wixen-Shell itself).
 //!
 //! System parameters are changed for the session only (never written to the user's profile)
 //! and put back on exit, Ctrl+C or panic. The two taskbar settings are registry values: their
 //! original values are saved in a file first, so that after a hard kill the next start puts
-//! them back.
+//! them back. Animations inside applications (menus, tooltips, lists) are left as they are.
 
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -11,38 +12,38 @@ use std::sync::Mutex;
 
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use wixen_core::config::WindowsEffects;
 
 use crate::sys::win32::{broadcast_tray, get_dword, set_dword};
 
-/// A boolean system parameter: (get, set, name for the log).
-struct Spi(
-    SYSTEM_PARAMETERS_INFO_ACTION,
-    SYSTEM_PARAMETERS_INFO_ACTION,
-    &'static str,
-);
+/// A boolean system parameter and the value Wixen-Shell wants.
+struct Spi {
+    get: SYSTEM_PARAMETERS_INFO_ACTION,
+    set: SYSTEM_PARAMETERS_INFO_ACTION,
+    want: bool,
+    /// The value is passed in uiParam (not pvParam).
+    by_ui: bool,
+    name: &'static str,
+}
 
-/// Turned off by `minimal` (animations inside applications, window shadows).
-const MINIMAL: [Spi; 7] = [
-    Spi(
-        SPI_GETCLIENTAREAANIMATION,
-        SPI_SETCLIENTAREAANIMATION,
-        "controls animation",
-    ),
-    Spi(SPI_GETMENUANIMATION, SPI_SETMENUANIMATION, "menu animation"),
-    Spi(SPI_GETSELECTIONFADE, SPI_SETSELECTIONFADE, "menu selection fade"),
-    Spi(SPI_GETTOOLTIPANIMATION, SPI_SETTOOLTIPANIMATION, "tooltip animation"),
-    Spi(
-        SPI_GETCOMBOBOXANIMATION,
-        SPI_SETCOMBOBOXANIMATION,
-        "combo box animation",
-    ),
-    Spi(
-        SPI_GETLISTBOXSMOOTHSCROLLING,
-        SPI_SETLISTBOXSMOOTHSCROLLING,
-        "list smooth scrolling",
-    ),
-    Spi(SPI_GETDROPSHADOW, SPI_SETDROPSHADOW, "window shadows"),
+const SETTINGS: [Spi; 2] = [
+    // Not in the DWM thumbnails the animations show: they would pop in when the real window
+    // comes back at the end.
+    Spi {
+        get: SPI_GETDROPSHADOW,
+        set: SPI_SETDROPSHADOW,
+        want: false,
+        by_ui: false,
+        name: "window shadows",
+    },
+    // Off, Windows moves / resizes a window only once the title bar or border is released:
+    // no live lift, drop preview or neighbours following the border.
+    Spi {
+        get: SPI_GETDRAGFULLWINDOWS,
+        set: SPI_SETDRAGFULLWINDOWS,
+        want: true,
+        by_ui: true,
+        name: "window contents while dragging",
+    },
 ];
 
 /// Registry values about the taskbar (hidden by Wixen-Shell): (key, value).
@@ -58,8 +59,8 @@ const TASKBAR: [(PCWSTR, PCWSTR); 2] = [
 struct Saved {
     /// Minimize / maximize animation was on.
     min_anim: Option<bool>,
-    /// Boolean parameters we turned off (their set action).
-    spi: Vec<SYSTEM_PARAMETERS_INFO_ACTION>,
+    /// Boolean parameters we changed: (index in SETTINGS, original value).
+    spi: Vec<(usize, bool)>,
     /// Registry values we changed: (index in TASKBAR, original value, None = absent).
     reg: Vec<(usize, Option<u32>)>,
 }
@@ -85,9 +86,13 @@ fn get_bool(get: SYSTEM_PARAMETERS_INFO_ACTION) -> Option<bool> {
 }
 
 /// Session only (no SPIF_UPDATEINIFILE), but announced to the running applications.
-fn set_bool(set: SYSTEM_PARAMETERS_INFO_ACTION, on: bool) {
+fn set_bool(s: &Spi, on: bool) {
     unsafe {
-        let _ = SystemParametersInfoW(set, 0, Some(on as usize as *mut c_void), SPIF_SENDCHANGE);
+        let _ = if s.by_ui {
+            SystemParametersInfoW(s.set, on as u32, None, SPIF_SENDCHANGE)
+        } else {
+            SystemParametersInfoW(s.set, 0, Some(on as usize as *mut c_void), SPIF_SENDCHANGE)
+        };
     }
 }
 
@@ -156,12 +161,9 @@ pub fn recover() {
     tracing::info!("windows effects: taskbar settings put back after an unclean exit");
 }
 
-/// Apply `level` (what an earlier level changed and this one does not is put back first).
-pub fn apply(level: WindowsEffects) {
+/// Apply them (once: what an earlier call changed is put back first).
+pub fn apply() {
     restore();
-    if level == WindowsEffects::Keep {
-        return;
-    }
     let mut saved = Saved::default();
     if get_min_anim() == Some(true) {
         saved.min_anim = Some(true);
@@ -182,17 +184,15 @@ pub fn apply(level: WindowsEffects) {
         }
         broadcast_tray();
     }
-    if level == WindowsEffects::Minimal {
-        for s in &MINIMAL {
-            if get_bool(s.0) == Some(true) {
-                set_bool(s.1, false);
-                saved.spi.push(s.1);
-                tracing::debug!("windows effects: {} off", s.2);
-            }
+    for (i, s) in SETTINGS.iter().enumerate() {
+        if get_bool(s.get) == Some(!s.want) {
+            set_bool(s, s.want);
+            saved.spi.push((i, !s.want));
+            tracing::debug!("windows effects: {} {}", s.name, if s.want { "on" } else { "off" });
         }
     }
     tracing::info!(
-        "windows effects ({level:?}): {} turned off while Wixen-Shell runs",
+        "windows effects: {} changed while Wixen-Shell runs",
         saved.min_anim.iter().count() + saved.reg.len() + saved.spi.len()
     );
     *SAVED.lock().unwrap_or_else(|p| p.into_inner()) = Some(saved);
@@ -205,8 +205,8 @@ pub fn restore() {
     if let Some(on) = saved.min_anim {
         set_min_anim(on);
     }
-    for set in saved.spi {
-        set_bool(set, true);
+    for (i, was) in saved.spi {
+        set_bool(&SETTINGS[i], was);
     }
     if !saved.reg.is_empty() {
         for &(i, v) in &saved.reg {

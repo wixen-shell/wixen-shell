@@ -50,8 +50,10 @@ options that make no sense on Windows are accepted and ignored, and there are no
   reorder.
 - **Overview** (`Win+Space`): every workspace of a monitor as live miniatures; drag a window to
   another workspace.
-- **Windows integration**: optional hiding of the Windows taskbar, Windows Snap and visual
-  effects turned off while it runs, everything put back when it stops (even after a crash).
+- **Windows integration**: optional hiding of the Windows taskbar, Windows Snap turned off and
+  the Windows settings that would fight its animations adjusted (minimize / maximize animation,
+  window shadows, window contents while dragging) while it runs, everything put back when it
+  stops (even after a crash).
 - **English and French**, following the language of Windows.
 - **`wxm`**, a command-line client to drive it from scripts.
 
@@ -95,7 +97,6 @@ Some options of Wixen-Shell itself (section `wixen { ... }`):
 |---|---|
 | `language = auto \| en \| fr` | Language of the menus, launcher and messages (`auto`: the language of Windows) |
 | `hide_taskbar = true` | Hide the Windows taskbar while Wixen-Shell runs (`Win+B` shows it for a moment) |
-| `windows_effects = keep \| standard \| minimal` | Windows visual effects turned off while it runs |
 | `follow_mouse_delay = 40` | Delay (ms) before the hovered window gets the focus |
 | `drag_size = 60% 60%` | Size of a tiled window while it is dragged |
 | `urgent_popup = bottom_right` | Corner where a hidden window asking for attention shows its thumbnail (`top_left`, `top_right`, `bottom_left`, `bottom_right`, `none`) |

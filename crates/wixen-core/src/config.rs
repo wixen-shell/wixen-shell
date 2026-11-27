@@ -52,19 +52,6 @@ pub enum Language {
     French,
 }
 
-/// `wixen:windows_effects`: Windows visual effects Wixen-Shell turns off while it runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WindowsEffects {
-    /// Leave them all as they are.
-    Keep,
-    /// Off: what Wixen-Shell does itself (minimize / maximize animation) and what concerns the
-    /// taskbar it hides (taskbar animations, Peek).
-    Standard,
-    /// Also the animations inside applications (menus, tooltips, lists, controls) and the
-    /// shadows under windows. Font smoothing stays.
-    Minimal,
-}
-
 /// `wixen:urgent_popup`: corner of the focused monitor where a window asking for attention
 /// shows its thumbnail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -287,8 +274,6 @@ pub struct Config {
     pub preserve_split: bool,
     pub split_width_multiplier: f64,
     pub disable_windows_snap: bool,
-    /// `wixen:windows_effects = keep | standard | minimal`.
-    pub windows_effects: WindowsEffects,
     /// `wixen:language = auto | en | fr`.
     pub language: Language,
     /// `input:follow_mouse = 1`: the window under the cursor gets the focus.
@@ -358,7 +343,6 @@ impl Default for Config {
             preserve_split: true,
             split_width_multiplier: 1.0,
             disable_windows_snap: true,
-            windows_effects: WindowsEffects::Standard,
             language: Language::Auto,
             // Hyprland's default.
             follow_mouse: true,
@@ -838,12 +822,10 @@ impl Parser<'_> {
     fn set_wixen(&mut self, key: &str, name: &str, v: &str) -> bool {
         match name {
             "disable_windows_snap" => self.cfg.disable_windows_snap = boolean!(self, key, v),
-            "windows_effects" => match v.trim() {
-                "keep" => self.cfg.windows_effects = WindowsEffects::Keep,
-                "standard" => self.cfg.windows_effects = WindowsEffects::Standard,
-                "minimal" => self.cfg.windows_effects = WindowsEffects::Minimal,
-                other => self.error(format!("{key}: expected keep, standard or minimal, got '{other}'")),
-            },
+            // (Former option: Wixen-Shell now always applies the settings that suit it.)
+            "windows_effects" => self.ignored(format!(
+                "{key} is no longer an option: Wixen-Shell applies the Windows settings it needs"
+            )),
             "language" => match v.trim() {
                 "auto" => self.cfg.language = Language::Auto,
                 "en" => self.cfg.language = Language::English,
@@ -1539,6 +1521,14 @@ mod tests {
         assert_eq!(c.click_binds[1].action, Action::Pin);
         assert_eq!(c.drag_threshold, 8);
         assert_eq!(c.scroll_event_delay, 150);
+    }
+
+    #[test]
+    fn former_windows_effects_option_is_only_ignored() {
+        let r = p("wixen:windows_effects = minimal
+");
+        assert_eq!(r.diags.len(), 1);
+        assert_eq!(r.diags[0].severity, Severity::Ignored);
     }
 
     #[test]

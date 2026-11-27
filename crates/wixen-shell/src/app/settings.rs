@@ -91,8 +91,7 @@ impl App {
         }
         // (Classic Windows mode: Windows keeps its own settings until Wixen-Shell takes over again.)
         if !self.classic {
-            let effects = first || cfg.windows_effects != self.cfg.windows_effects;
-            self.apply_system(&cfg, effects);
+            self.apply_system(&cfg, first);
         }
         if first {
             cfg.exec_once.iter().for_each(|c| exec(c));
@@ -124,7 +123,7 @@ impl App {
     }
 
     /// The Windows settings Wixen-Shell changes while it runs (taskbar, Snap, focus tracking,
-    /// effects), from `cfg`. `effects`: apply `windows_effects` too.
+    /// effects), from `cfg`. `effects`: the Windows effects too (once: they do not depend on it).
     pub(super) fn apply_system(&self, cfg: &Config, effects: bool) {
         if self.only_test {
             return;
@@ -158,7 +157,7 @@ impl App {
             recovery::restore_snap();
         }
         if effects {
-            crate::sys::effects::apply(cfg.windows_effects);
+            crate::sys::effects::apply();
         }
     }
 

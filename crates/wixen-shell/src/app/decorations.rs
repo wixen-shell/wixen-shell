@@ -123,9 +123,8 @@ impl App {
             self.borders.colors.insert(window, rgb);
         }
         win::set_border_color(window, color);
-        if self.cfg.animate_system_close {
-            win::set_transitions_disabled(window, true);
-        }
+        // Windows' own open / close fade would play after Wixen-Shell's animation.
+        win::set_transitions_disabled(window, true);
         if self.cfg.corners.is_some() || self.borders.square.contains(&window) {
             win::set_corner_preference(window, self.corner_preference(window));
         }
