@@ -56,6 +56,8 @@ fn test_min_w(h: HWND) -> Option<(i32, bool)> {
 }
 
 const TIMER_UNCLOAK: usize = 7;
+const TIMER_TITLE: usize = 8;
+const TIMER_FRAME: usize = 9;
 
 unsafe fn set_cloak(h: HWND, on: bool) {
     crate::sys::win32::dwm_set(
@@ -65,7 +67,8 @@ unsafe fn set_cloak(h: HWND, on: bool) {
     );
 }
 
-const COLORS: [u32; 6] = [
+/// Fill color of each test window (COLORREF), told apart by `flashwatch`.
+pub const COLORS: [u32; 6] = [
     0x00A0_5A33,
     0x0036_7D4C,
     0x0080_3D7A,
@@ -77,6 +80,27 @@ const COLORS: [u32; 6] = [
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => LRESULT(1),
+        WM_TIMER if wp.0 == TIMER_FRAME => {
+            let _ = KillTimer(Some(h), TIMER_FRAME);
+            SetWindowLongPtrW(h, GWL_STYLE, (WS_OVERLAPPEDWINDOW | WS_VISIBLE).0 as isize);
+            let _ = SetWindowPos(
+                h,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_TITLE => {
+            let _ = KillTimer(Some(h), TIMER_TITLE);
+            let idx = GetWindowLongPtrW(h, GWLP_USERDATA);
+            let title: Vec<u16> = format!("wixen test {idx}\0").encode_utf16().collect();
+            let _ = SetWindowTextW(h, windows::core::PCWSTR(title.as_ptr()));
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == TIMER_UNCLOAK => {
             let _ = KillTimer(Some(h), TIMER_UNCLOAK);
             let r = crate::sys::win::Win::from_hwnd(h).frame_rect();
@@ -199,14 +223,21 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
             // WIXEN_TEST_CLOAK: windows opened later show cloaked and uncloak 80 ms after, like
             // WinUI apps (Windows Terminal).
             let cloak = i > 0 && std::env::var_os("WIXEN_TEST_CLOAK").is_some();
+            // WIXEN_TEST_UNTITLED: windows opened later have no title for 300 ms (Firefox's
+            // first window).
+            let untitled = i > 0 && std::env::var_os("WIXEN_TEST_UNTITLED").is_some();
+            // WIXEN_TEST_FRAMELESS: windows opened later have no frame for 35 ms (Visual Studio's
+            // main window).
+            let frameless = i > 0 && std::env::var_os("WIXEN_TEST_FRAMELESS").is_some();
+            let title: Vec<u16> = if untitled { vec![0] } else { title };
             if let Ok(h) = CreateWindowExW(
                 ex,
                 w!("WixenTestWin"),
                 windows::core::PCWSTR(title.as_ptr()),
-                if cloak {
-                    WS_OVERLAPPEDWINDOW
-                } else {
-                    WS_OVERLAPPEDWINDOW | WS_VISIBLE
+                match (cloak, frameless) {
+                    (_, true) => WS_POPUP | WS_VISIBLE,
+                    (true, false) => WS_OVERLAPPEDWINDOW,
+                    (false, false) => WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                 },
                 area.x + 100 + off,
                 area.y + 100 + off,
@@ -218,6 +249,12 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
                 None,
             ) {
                 SetWindowLongPtrW(h, GWLP_USERDATA, i as isize);
+                if untitled {
+                    SetTimer(Some(h), TIMER_TITLE, 300, None);
+                }
+                if frameless {
+                    SetTimer(Some(h), TIMER_FRAME, 35, None);
+                }
                 if cloak {
                     set_cloak(h, true);
                     let _ = ShowWindow(h, SW_SHOW);

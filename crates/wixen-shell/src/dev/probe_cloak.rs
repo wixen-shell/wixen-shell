@@ -57,6 +57,28 @@ fn run(cmd: Option<&str>, rest: &[&String]) -> Result<()> {
         Some("launch") if !rest.is_empty() => launch(rest),
         Some("transitions") => transitions(rest.first().map_or(Ok(3), |n| n.parse())?),
         Some("window") if !rest.is_empty() => window(rest[0]),
+        // (Recovery tests: prints `hwnd pid`.)
+        Some("cloak") if !rest.is_empty() => {
+            let w = find(rest[0])?;
+            let vdm: Option<windows::Win32::UI::Shell::IVirtualDesktopManager> = unsafe {
+                windows::Win32::System::Com::CoCreateInstance(
+                    &windows::Win32::UI::Shell::VirtualDesktopManager,
+                    None,
+                    windows::Win32::System::Com::CLSCTX_ALL,
+                )
+                .ok()
+            };
+            let on_desktop = || unsafe { vdm.as_ref().map(|v| v.IsWindowOnCurrentVirtualDesktop(w.hwnd()).map(|b| b.as_bool())) };
+            let before = on_desktop();
+            let ok = cloak_now(w, Duration::from_millis(500)).is_some();
+            println!(
+                "{} {} cloaked {ok} (on the current virtual desktop: before {before:?}, after {:?})",
+                w.0,
+                w.pid(),
+                on_desktop()
+            );
+            Ok(())
+        }
         Some("uncloak") if !rest.is_empty() => {
             let w = find(rest[0])?;
             println!("uncloak {:?} '{}': {}", w, w.title(), shellcloak::set(w, false));
@@ -137,12 +159,10 @@ fn find(title: &str) -> Result<Win> {
     let t = title.to_lowercase();
     let all = win::enum_windows();
     // ("class:X": by window class, for titles a command line mangles.)
-    let found = all.iter().copied().find(|w| {
-        w.is_manageable()
-            && match t.strip_prefix("class:") {
-                Some(c) => w.class().to_lowercase() == c,
-                None => w.title().to_lowercase().contains(&t),
-            }
+    // (By class: any visible window, an untitled one included.)
+    let found = all.iter().copied().find(|w| match t.strip_prefix("class:") {
+        Some(c) => w.is_visible() && w.class().to_lowercase() == c,
+        None => w.is_manageable() && w.title().to_lowercase().contains(&t),
     });
     if found.is_none() {
         for w in all.iter().filter(|w| w.title().to_lowercase().contains(&t)) {

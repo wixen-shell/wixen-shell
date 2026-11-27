@@ -23,6 +23,8 @@ pub(super) fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Se
             wake();
         };
         std::thread::sleep(Duration::from_millis(800));
+        // Running `flashwatch`es (joined by `flashwait` and before `quit`).
+        let mut watches: Vec<std::thread::JoinHandle<()>> = Vec::new();
         for item in script.split(';').map(str::trim).filter(|s| !s.is_empty()) {
             let (head, rest) = item.split_once(' ').unwrap_or((item, ""));
             let words: Vec<&str> = rest.split_whitespace().collect();
@@ -90,7 +92,25 @@ pub(super) fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Se
                     info!("script: {item}");
                     testwin::spawn_one();
                 }
+                // `flashwatch MS LABEL`: watch the test monitor for flashes while the next
+                // commands run (see dev::flashwatch).
+                "flashwatch" => {
+                    info!("script: {item}");
+                    let ms = words.first().and_then(|v| v.parse().ok()).unwrap_or(1000);
+                    let label = words.get(1).unwrap_or(&"watch").to_string();
+                    watches.push(std::thread::spawn(move || {
+                        if let Err(e) = crate::dev::flashwatch::watch(snap_area, ms, &label) {
+                            warn!("flashwatch {label}: {e:#}");
+                        }
+                    }));
+                }
+                "flashwait" => watches.drain(..).for_each(|t| {
+                    let _ = t.join();
+                }),
                 "quit" => {
+                    watches.drain(..).for_each(|t| {
+                        let _ = t.join();
+                    });
                     send(Cmd::Quit);
                     return;
                 }

@@ -290,9 +290,17 @@ pub fn run(opts: Opts) -> Result<()> {
     if !test {
         recovery::rescue_offscreen(&mons);
     }
+    // Test runs happen on the rightmost monitor only, away from the screen the user works on
+    // (script `monitors all` gives them every monitor back).
+    let all_mons = mons.clone();
+    let mons = if test {
+        let right = mons.iter().max_by_key(|m| m.rect.right()).unwrap_or(&mons[0]).clone();
+        vec![right]
+    } else {
+        mons
+    };
     let _test_windows = if test {
-        let primary = mons.iter().find(|m| m.primary).unwrap_or(&mons[0]);
-        Some(testwin::spawn(opts.test, opts.heavy, primary.work)?)
+        Some(testwin::spawn(opts.test, opts.heavy, mons[0].work)?)
     } else {
         None
     };
@@ -303,6 +311,10 @@ pub fn run(opts: Opts) -> Result<()> {
     start_command_sources(&opts, &mons, &tx, &wake)?;
 
     let mut app = App::new(&opts, mons)?;
+    if test {
+        app.monitor_watch.simulated = true;
+        app.monitor_watch.all = all_mons;
+    }
     app.load_config(true);
     // SAFETY: a thread timer without callback; its messages only wake the loop.
     unsafe {
