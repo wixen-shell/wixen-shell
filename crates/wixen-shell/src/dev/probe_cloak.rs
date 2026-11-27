@@ -55,6 +55,7 @@ fn run(cmd: Option<&str>, rest: &[&String]) -> Result<()> {
     match cmd {
         Some("race") => race(rest.first().map_or(Ok(10), |n| n.parse())?),
         Some("launch") if !rest.is_empty() => launch(rest),
+        Some("transitions") => transitions(rest.first().map_or(Ok(3), |n| n.parse())?),
         Some("window") if !rest.is_empty() => window(rest[0]),
         Some("uncloak") if !rest.is_empty() => {
             let w = find(rest[0])?;
@@ -282,8 +283,8 @@ impl Watch {
             let dc = GetDC(None);
             let (t0, mut n, mut seen, mut last) = (qpc(), 0u32, None, None);
             while !flag.load(Ordering::Relaxed) {
-                // (Child at 200,200 800x600: see `child`.)
-                let c = GetPixel(dc, 600, 500).0;
+                let (x, y) = child_origin();
+                let c = GetPixel(dc, x + 400, y + 300).0;
                 n += 1;
                 if last != Some(c) {
                     last = Some(c);
@@ -494,11 +495,129 @@ fn launch(cmd: &[&String]) -> Result<()> {
     Ok(())
 }
 
+/// Windows' own open / close animations of the child window (nothing cloaked): the screen at
+/// its center from before it opens to after it is gone. A fade shows as a ramp of colors.
+fn transitions(n: usize) -> Result<()> {
+    // WIXEN_PROBE_ANIM=0/1: "animate controls and elements inside windows" for the run (put back after).
+    let set_anim = |on: bool| unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_SETCLIENTAREAANIMATION,
+            0,
+            Some(on as usize as *mut std::ffi::c_void),
+            SPIF_SENDCHANGE,
+        );
+    };
+    let mut was = BOOL(0);
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(&mut was as *mut _ as *mut std::ffi::c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+    let want = std::env::var("WIXEN_PROBE_ANIM").ok().map(|v| v == "1");
+    if let Some(on) = want {
+        set_anim(on);
+    }
+    // WIXEN_PROBE_MINANIM=0/1: "animate windows when minimizing and maximizing" for the run.
+    let min_anim = |set: Option<bool>| unsafe {
+        let mut ai = ANIMATIONINFO {
+            cbSize: std::mem::size_of::<ANIMATIONINFO>() as u32,
+            iMinAnimate: set.unwrap_or(false) as i32,
+        };
+        let (action, flags) = match set {
+            Some(_) => (SPI_SETANIMATION, SPIF_SENDCHANGE),
+            None => (SPI_GETANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)),
+        };
+        let _ = SystemParametersInfoW(
+            action,
+            ai.cbSize,
+            Some(&mut ai as *mut _ as *mut std::ffi::c_void),
+            flags,
+        );
+        ai.iMinAnimate != 0
+    };
+    let min_was = min_anim(None);
+    let min_want = std::env::var("WIXEN_PROBE_MINANIM").ok().map(|v| v == "1");
+    if let Some(on) = min_want {
+        min_anim(Some(on));
+    }
+    println!(
+        "client area animation: {}, min/max animation: {}",
+        want.unwrap_or(was.as_bool()),
+        min_want.unwrap_or(min_was)
+    );
+    let result = transitions_runs(n);
+    if want.is_some() {
+        set_anim(was.as_bool());
+    }
+    if min_want.is_some() {
+        min_anim(Some(min_was));
+    }
+    result
+}
+
+fn transitions_runs(n: usize) -> Result<()> {
+    let exe = std::env::current_exe()?;
+    for i in 0..n {
+        let watch = Watch::start();
+        // A normal window (Windows animates those) left alone by a running Wixen-Shell: no
+        // title. Its timestamps come on its stdout instead.
+        let mut child = std::process::Command::new(&exe)
+            .args(["probe-cloak", "child"])
+            .env("WIXEN_PROBE_LIFE", "700")
+            .env("WIXEN_PROBE_NOTITLE", "1")
+            .stdout(std::process::Stdio::piped())
+            .spawn()?;
+        let mut line = String::new();
+        if let Some(out) = child.stdout.take() {
+            let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(out), &mut line);
+        }
+        let show = line
+            .split("show=")
+            .nth(1)
+            .and_then(|v| v.split(' ').next()?.trim().parse::<i64>().ok());
+        let _ = child.wait();
+        let gone = qpc();
+        let end = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < end {
+            pump(5);
+        }
+        let (_, samples, period, timeline) = watch.stop();
+        let Some(show) = show else {
+            println!("{i}: no window");
+            continue;
+        };
+        let line: Vec<String> = timeline
+            .iter()
+            .filter(|(_, what)| what.starts_with("pixel"))
+            .map(|(t, what)| format!("{:+.0} {}", ms(t - show), &what[6..]))
+            .collect();
+        println!(
+            "{i}: closed at {:+.0} ms; screen every {period:.1} ms ({samples}): {}",
+            ms(gone - show),
+            line.join(" ")
+        );
+    }
+    Ok(())
+}
+
+/// Where the child window opens: on the rightmost monitor, away from the screen the user works on.
+fn child_origin() -> (i32, i32) {
+    let right = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) };
+    (right - 1720, 200)
+}
+
 /// The synthetic window of `race`: solid magenta, timestamps of its show / first paint in its
 /// title, gone after 5 s.
 fn child() -> Result<()> {
     unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-        if msg == WM_DESTROY || msg == WM_TIMER {
+        if msg == WM_TIMER {
+            let _ = DestroyWindow(h);
+            return LRESULT(0);
+        }
+        if msg == WM_DESTROY {
             PostQuitMessage(0);
             return LRESULT(0);
         }
@@ -515,13 +634,23 @@ fn child() -> Result<()> {
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             ..Default::default()
         });
+        // WIXEN_PROBE_TOOL: a tool window, which a running Wixen-Shell leaves alone.
+        let ex = if std::env::var_os("WIXEN_PROBE_TOOL").is_some() {
+            WS_EX_TOOLWINDOW
+        } else {
+            WINDOW_EX_STYLE(0)
+        };
         let h = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
+            ex,
             CHILD_CLASS,
-            w!("probe"),
+            if std::env::var_os("WIXEN_PROBE_NOTITLE").is_some() {
+                w!("")
+            } else {
+                w!("probe")
+            },
             WS_OVERLAPPEDWINDOW,
-            200,
-            200,
+            child_origin().0,
+            child_origin().1,
             800,
             600,
             None,
@@ -529,12 +658,26 @@ fn child() -> Result<()> {
             Some(hinst.into()),
             None,
         )?;
+        // WIXEN_PROBE_NOTRANS: without Windows' own open / close animation.
+        if std::env::var_os("WIXEN_PROBE_NOTRANS").is_some() {
+            win::set_transitions_disabled(Win::from_hwnd(h), true);
+        }
         let show = qpc();
         let _ = ShowWindow(h, SW_SHOWNORMAL);
         let _ = UpdateWindow(h);
         let painted = qpc();
-        let _ = SetWindowTextW(h, &HSTRING::from(format!("probe show={show} painted={painted} ")));
-        SetTimer(Some(h), 1, 5000, None);
+        if std::env::var_os("WIXEN_PROBE_NOTITLE").is_some() {
+            use std::io::Write;
+            println!("show={show} painted={painted}");
+            let _ = std::io::stdout().flush();
+        } else {
+            let _ = SetWindowTextW(h, &HSTRING::from(format!("probe show={show} painted={painted} ")));
+        }
+        let life = std::env::var("WIXEN_PROBE_LIFE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(5000);
+        SetTimer(Some(h), 1, life, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             DispatchMessageW(&msg);
