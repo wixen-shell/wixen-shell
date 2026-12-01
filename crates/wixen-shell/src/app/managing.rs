@@ -147,6 +147,11 @@ impl App {
         if from == target || (cx - sx).abs() > 48 || (cy - sy).abs() > 48 {
             return;
         }
+        // Covering its whole monitor: one of a per-monitor set (Snipping Tool's overlay, one per
+        // screen), not a popup opened in the wrong place.
+        if r.intersection(&src.full) == src.full {
+            return;
+        }
         self.candidates.preplaced.insert(w);
         let (dx, dy) = dest.work.center();
         let wr = w.window_rect();
