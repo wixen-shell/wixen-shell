@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// How long a workspace stays shown and empty before the dock comes up on it.
+/// How long a workspace stays shown with the dock's place free before the dock comes up on it.
 const DOCK_EMPTY_DELAY: Duration = Duration::from_millis(300);
 
 /// What the dock's running marks follow: the managed windows, the focused one, the pins, the
@@ -232,12 +232,13 @@ impl App {
 
     /// The monitor the dock belongs on: the focused one while its numbers show, the one whose
     /// bottom edge the mouse touches (unless a window is fullscreen there), the one it is on
-    /// while the mouse stays over it, or the focused one when its workspace has been empty for a
-    /// moment.
+    /// while the mouse stays over it, or the focused one when no window of its workspace has
+    /// covered the dock's place for a moment. While a window is moved or resized, only that last
+    /// rule holds, with the window where it is now.
     fn dock_target(&mut self) -> Option<usize> {
+        let dragged = self.drag.map(|d| d.win);
         if self.classic
             || overview::is_open()
-            || self.drag.is_some()
             || self.ws_drag.is_some()
             // (Without pins it still shows the applications with windows.)
             || (dock::pins().is_empty() && self.wm.windows.is_empty())
@@ -245,7 +246,8 @@ impl App {
             return None;
         }
         let focused = Some(self.wm.focused_monitor).filter(|&m| m < self.mons.len());
-        if self.dock_hint.is_some_and(|t| t.elapsed() >= input::HINT_DELAY) {
+        // (While dragging, the window dragged decides even with the modifiers held.)
+        if dragged.is_none() && self.dock_hint.is_some_and(|t| t.elapsed() >= input::HINT_DELAY) {
             return focused;
         }
         let (x, y) = win::cursor_pos();
@@ -259,19 +261,36 @@ impl App {
         let edge = self.mons.iter().position(|m| {
             m.rect.contains(x, y) && y >= m.rect.bottom() - 1 && !self.mons.iter().any(|o| o.rect.contains(x, y + 1))
         });
-        if let Some(m) = edge.filter(|&m| !fullscreen(m)) {
+        // (Not while dragging: the mouse there carries a window, it does not call the dock.)
+        if let Some(m) = edge.filter(|&m| !fullscreen(m) && dragged.is_none()) {
             return Some(m);
         }
-        if dock::hot_area()
-            .into_iter()
-            .chain(crate::ui::peek::area())
-            .any(|r| r.contains(x, y))
+        if dragged.is_none()
+            && dock::hot_area()
+                .into_iter()
+                .chain(crate::ui::peek::area())
+                .any(|r| r.contains(x, y))
         {
             return self.dock_mon;
         }
-        let m = focused?;
+        // While dragging, the focus stays put: the dock follows the mouse's monitor instead.
+        let m = match dragged {
+            Some(_) => self.mons.iter().position(|mon| mon.rect.contains(x, y)).or(focused)?,
+            None => focused?,
+        };
         let ws = active(m)?;
-        if self.wm.windows.values().any(|s| s.ws == ws && !s.minimized) {
+        let mon = self.mons.get(m)?;
+        let spot = dock::spot(mon.work, mon.dpi, self.cfg.dock_size);
+        // A window where it goes (its frame as laid out, or as dragged: wherever it is carried)
+        // leaves it no room.
+        let covered = self.wm.windows.iter().any(|(id, s)| {
+            let (r, here) = match dragged.filter(|w| w.id() == *id) {
+                Some(w) => (w.frame_rect(), true),
+                None => (self.wm.last_rect(*id).unwrap_or(s.float_rect), s.ws == ws),
+            };
+            here && !s.minimized && !r.intersection(&spot).is_empty()
+        });
+        if covered {
             self.dock_empty = None;
             return None;
         }

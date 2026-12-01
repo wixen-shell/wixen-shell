@@ -41,8 +41,8 @@ options that make no sense on Windows are accepted and ignored, and there are no
   minimized windows with their badges (unread counts...). Network and volume open panels.
 - **Launcher** (`Win` alone): applications, open windows, Wixen-Shell commands,
   system actions, calculator, web searches and your own entries, with fuzzy search ranked by use.
-- **Dock**: the applications starred in the launcher, at the bottom of the screen on an empty
-  workspace or with the mouse on the bottom edge; a dot marks the running ones (an icon bounces
+- **Dock**: the applications starred in the launcher, at the bottom of the screen while no
+  window covers its place, or with the mouse on the bottom edge; a dot marks the running ones (an icon bounces
   when its application asks for attention), the other
   running applications follow past a separator, and the hovered icon grows and shows its
   windows as live thumbnails (click one to go to it; its × button or a middle click closes it). A click opens a new window or instance

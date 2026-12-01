@@ -189,9 +189,9 @@ struct App {
     dock_mon: Option<usize>,
     /// Since when the `dock N` modifiers are held alone.
     dock_hint: Option<Instant>,
-    /// Empty workspace shown on the focused monitor, and since when.
+    /// Workspace of the focused monitor leaving the dock's place free, and since when.
     dock_empty: Option<(wixen_core::wm::WsId, Instant)>,
-    /// Wakes the loop while the dock waits (numbers, an empty workspace settling).
+    /// Wakes the loop while the dock waits (numbers, a free workspace settling).
     dock_timer: usize,
     /// Application just opened from the dock (its dock id, its exe name if known) and when: a
     /// single-instance application activating its existing window instead is followed to its

@@ -1,6 +1,7 @@
 //! The dock: the applications starred in the launcher, in a row at the bottom of one monitor.
 //!
-//! The app shows it on an empty workspace or with the mouse on the bottom edge ([`show`] /
+//! The app shows it while no window covers its place ([`spot`]) or with the mouse on the
+//! bottom edge ([`show`] /
 //! [`hide`]). A click opens a new window or instance of the application ([`drain`]; a
 //! single-instance one shows its window), a drag reorders the icons, and an icon dragged out of the dock is unpinned. A mark under an icon
 //! shows the application has windows ([`set_running`]), and a right click opens a menu (new
@@ -235,18 +236,34 @@ fn item_id(st: &State, i: usize) -> Option<String> {
 
 /// Size and position for the current items, centred at the bottom of the work area.
 fn place(st: &mut State) {
-    let s = scale(st);
-    let n = (pins().len() + st.others.len()) as f32;
-    let sep = if st.others.is_empty() { 0.0 } else { SEP };
+    let r = rect_in(st.work, scale(st), pins().len(), st.others.len());
+    (st.pos, st.size) = ((r.x, r.y), (r.w, r.h));
+}
+
+/// The dock at scale `s` with `pins` pins and `others` other applications, centred at the
+/// bottom of `work`.
+fn rect_in(work: Rect, s: f32, pins: usize, others: usize) -> Rect {
+    let sep = if others == 0 { 0.0 } else { SEP };
     let (w, h) = (
-        ((PAD * 2.0 + n * CELL + sep) * s).round() as i32,
+        ((PAD * 2.0 + (pins + others) as f32 * CELL + sep) * s).round() as i32,
         ((PAD * 2.0 + CELL) * s).round() as i32,
     );
-    st.size = (w, h);
-    st.pos = (
-        st.work.x + (st.work.w - w) / 2,
-        st.work.bottom() - (MARGIN * s).round() as i32 - h,
-    );
+    Rect::new(
+        work.x + (work.w - w) / 2,
+        work.bottom() - (MARGIN * s).round() as i32 - h,
+        w,
+        h,
+    )
+}
+
+/// Where the dock goes at the bottom of `work` (monitor DPI `dpi`, icons of `icon`), down to
+/// the bottom of the work area, even while it is hidden: a window there leaves it no room.
+/// shortcut: while hidden, the other applications counted are those of its last showing.
+pub fn spot(work: Rect, dpi: u32, icon: u32) -> Rect {
+    let s = dpi as f32 / 96.0 * icon as f32 / ICON;
+    let others = with(|st| st.others.len()).unwrap_or(0);
+    let r = rect_in(work, s, pins().len(), others);
+    Rect::from_ltrb(r.x, r.y, r.right(), work.bottom())
 }
 
 /// Pixels below its place for the shown fraction `v`: it slides in whole from under the
@@ -1045,5 +1062,10 @@ mod tests {
         assert_eq!(mag_target(Some(3), 3), MAG);
         assert_eq!(mag_target(Some(3), 4), 1.0);
         assert_eq!(mag_target(None, 0), 1.0);
+        // Centred at the bottom of the work area, its margin below; wider past the separator.
+        let work = Rect::new(0, 0, 1000, 800);
+        let r = rect_in(work, 1.0, 2, 0);
+        assert_eq!((r.x * 2 + r.w, r.bottom()), (1000, 800 - MARGIN as i32));
+        assert_eq!(rect_in(work, 1.0, 2, 1).w, r.w + (CELL + SEP) as i32);
     }
 }

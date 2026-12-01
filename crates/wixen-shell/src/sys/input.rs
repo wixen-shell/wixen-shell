@@ -131,6 +131,8 @@ thread_local! {
     static SWALLOW_LUP: Cell<bool> = const { Cell::new(false) };
     /// The `dock N` modifiers are held alone (last DockHint sent).
     static HINT: Cell<bool> = const { Cell::new(false) };
+    /// Since when (the dock shows its numbers after `HINT_DELAY`).
+    static HINT_AT: Cell<Option<Instant>> = const { Cell::new(None) };
     /// When the Win key went down.
     static WIN_DOWN_AT: Cell<Option<Instant>> = const { Cell::new(None) };
 }
@@ -272,9 +274,19 @@ fn cancel_win_tap() {
     set_hint(false);
 }
 
+/// A mouse button or the wheel while the Win key is held: not a tap any more. Once the dock
+/// shows its numbers, it stays until the modifiers are released (Mod+drag, Mod+click).
+fn cancel_win_tap_mouse() {
+    WIN_ALONE.with(|a| a.set(false));
+    if !HINT_AT.with(|t| t.get()).is_some_and(|t| t.elapsed() >= HINT_DELAY) {
+        set_hint(false);
+    }
+}
+
 /// Tell the app whether the `dock N` modifiers are held alone (only when that changes).
 fn set_hint(on: bool) {
     if HINT.with(|h| h.replace(on)) != on {
+        HINT_AT.with(|t| t.set(on.then(Instant::now)));
         emit(InputEvent::DockHint(on));
     }
 }
@@ -418,9 +430,9 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
                 emit(InputEvent::Hover(x, y));
             }
         }
-        WM_MBUTTONDOWN | WM_XBUTTONDOWN => cancel_win_tap(),
+        WM_MBUTTONDOWN | WM_XBUTTONDOWN => cancel_win_tap_mouse(),
         m @ (WM_LBUTTONDOWN | WM_RBUTTONDOWN) => {
-            cancel_win_tap();
+            cancel_win_tap_mouse();
             let button = if m == WM_LBUTTONDOWN { BTN_LEFT } else { BTN_RIGHT };
             let mods = current_mods();
             // Plain click on a managed window's title-bar X, minimize or maximize button: played by
@@ -479,7 +491,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
             }
         }
         WM_MOUSEWHEEL => {
-            cancel_win_tap();
+            cancel_win_tap_mouse();
             let delta = (ms.mouseData >> 16) as u16 as i16;
             let vk = if delta < 0 { VK_WHEEL_DOWN } else { VK_WHEEL_UP };
             let mods = current_mods();
