@@ -29,6 +29,8 @@ pub(super) struct HoverFocus {
     /// Hovered window waiting for the delay before getting the focus.
     pub(super) pending: Option<(Win, Instant)>,
     pub(super) timer: usize,
+    /// The mouse moved during an animation: looked at again once it is over.
+    pub(super) after_anim: bool,
     /// Last window that did not answer the close-button hit test, and when.
     pub(super) slow: Option<(Win, Instant)>,
 }
@@ -634,6 +636,12 @@ impl App {
         let target = self.hover_target(x, y);
         self.track_close_button(target, x, y);
         if !self.cfg.follow_mouse || self.drag.is_some() {
+            return;
+        }
+        // Under the overlay the windows are not where they show (a window just floated, the
+        // floating pile being turned): decide once the animation is over.
+        if self.anim.active() {
+            self.hover.after_anim = true;
             return;
         }
         let Some(t) = target else {

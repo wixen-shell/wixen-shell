@@ -222,6 +222,9 @@ impl App {
     pub(super) fn on_anim_end(&mut self) {
         // (Ended early: by another animation, a workspace switch...)
         self.activate_after_shuffle();
+        if std::mem::take(&mut self.hover.after_anim) {
+            self.on_hover(win::cursor_pos());
+        }
         let confirm = Instant::now() + Duration::from_millis(300);
         let fullscreen: HashSet<u64> = self
             .wm
