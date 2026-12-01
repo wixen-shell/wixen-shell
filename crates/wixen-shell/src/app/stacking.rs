@@ -257,8 +257,11 @@ impl App {
         // A window owned by a visible, normal window (a dialog of a tiled window) is not made
         // always-on-top on its own: Windows moves an owner with its owned windows, and pulls such
         // a dialog back under its owner (Visual Studio), flag kept. It stays above its owner anyway.
-        let under_owner =
-            |id: u64| Win::from_id(id).owner().is_some_and(|o| o.is_visible() && !o.ex_style().contains(WS_EX_TOPMOST));
+        let under_owner = |id: u64| {
+            Win::from_id(id)
+                .owner()
+                .is_some_and(|o| o.is_visible() && !o.ex_style().contains(WS_EX_TOPMOST))
+        };
         want.retain(|id| !under_owner(*id));
         // A floating window only minimized or on a hidden workspace (parked off-screen) keeps it:
         // some apps (Teams) refuse it back while inactive, and their restore / workspace switch
