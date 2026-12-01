@@ -254,6 +254,12 @@ impl App {
         if let Some(m) = modal.filter(|_| !want.is_empty()) {
             want.push(m.id());
         }
+        // A window owned by a visible, normal window (a dialog of a tiled window) is not made
+        // always-on-top on its own: Windows moves an owner with its owned windows, and pulls such
+        // a dialog back under its owner (Visual Studio), flag kept. It stays above its owner anyway.
+        let under_owner =
+            |id: u64| Win::from_id(id).owner().is_some_and(|o| o.is_visible() && !o.ex_style().contains(WS_EX_TOPMOST));
+        want.retain(|id| !under_owner(*id));
         // A floating window only minimized or on a hidden workspace (parked off-screen) keeps it:
         // some apps (Teams) refuse it back while inactive, and their restore / workspace switch
         // rarely leaves them active. Not on a workspace with a fullscreen window: it would cover it.
@@ -268,12 +274,12 @@ impl App {
             .stacking
             .topmost
             .iter()
-            .filter(|w| !want.contains(&w.id()) && !keep(w.id()))
+            .filter(|w| !want.contains(&w.id()) && (!keep(w.id()) || under_owner(w.id())))
             .copied()
             .collect();
         for w in &stale {
             if w.exists() {
-                win::set_topmost(*w, false, true);
+                win::set_topmost(*w, false, !sync);
             }
             self.stacking.topmost.remove(w);
             recovery::topmost_cleared(*w);
