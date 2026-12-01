@@ -521,6 +521,13 @@ impl App {
                 }
             }
         }
+        if a == Action::ToggleFloating {
+            // Its new place in the stacking (above / under the floating windows) right away, as a
+            // held window: the animation plays there, no jump at its end.
+            self.stacking.sync_once = true;
+            self.raise_floating();
+            self.stacking.sync_once = false;
+        }
         self.handle(fx);
         // Keyboard binds (not the mouse wheel) that moved the focus bring the cursor along; to the
         // middle of the new top card (the cursor may be on a card now under it).
