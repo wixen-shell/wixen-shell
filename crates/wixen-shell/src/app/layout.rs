@@ -142,11 +142,11 @@ impl App {
             .enumerate()
             .map(|(i, m)| {
                 let ws = self.wm.workspaces.get(&m.active_ws);
-                let title = self
+                let (title, title_exe) = self
                     .wm
                     .focused
                     .filter(|f| self.wm.windows.get(f).is_some_and(|s| s.ws == m.active_ws))
-                    .map(|f| Win::from_id(f).title())
+                    .map(|f| (Win::from_id(f).title(), Win::from_id(f).exe_path()))
                     .unwrap_or_default();
                 bar::BarState {
                     workspaces: m
@@ -163,6 +163,7 @@ impl App {
                         })
                         .collect(),
                     title,
+                    title_exe,
                     focused: self.wm.focused_monitor == i,
                     fullscreen: ws
                         .and_then(|w| w.fullscreen)

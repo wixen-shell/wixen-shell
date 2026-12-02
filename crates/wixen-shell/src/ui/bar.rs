@@ -47,6 +47,8 @@ pub struct BarState {
     /// monitor, in order.
     pub workspaces: Vec<(bool, bool, bool)>,
     pub title: String,
+    /// Executable path of the window whose title is shown (for its icon).
+    pub title_exe: String,
     /// This monitor is the focused one.
     pub focused: bool,
     /// A window is in real fullscreen on this monitor: hide the bar.
@@ -283,6 +285,8 @@ enum Item {
     /// A minimized window: its application icon (executable path), its badge, whether it asks
     /// for attention; clickable.
     WinIcon(u64, String, Option<crate::sys::systray::Overlay>, bool),
+    /// An application icon (executable path), not clickable.
+    AppIcon(String),
     /// A notification-area icon: (key, picture stamp, premultiplied BGRA pixels).
     TrayIcon(String, u64, Vec<u8>),
 }
@@ -405,7 +409,7 @@ fn workspace_items(st: &BarState, anim: &Anim) -> Vec<Item> {
     )]
 }
 
-/// `title` module: the focused window's title, cut at 70 characters.
+/// `title` module: the focused window's application icon and title, cut at 70 characters.
 fn title_items(st: &BarState, c: &BarConfig) -> Vec<Item> {
     if st.title.is_empty() {
         return vec![];
@@ -414,7 +418,13 @@ fn title_items(st: &BarState, c: &BarConfig) -> Vec<Item> {
     if st.title.chars().count() > 70 {
         title.push('…');
     }
-    vec![Item::Text(title, false, if st.focused { c.text } else { c.dim })]
+    let mut items = Vec::new();
+    if !st.title_exe.is_empty() {
+        items.push(Item::AppIcon(st.title_exe.clone()));
+        items.push(Item::Space(WIN_ICON_GAP));
+    }
+    items.push(Item::Text(title, false, if st.focused { c.text } else { c.dim }));
+    items
 }
 
 /// `tray` module, an accordion: a chevron that unfolds the icons to its left.
@@ -557,7 +567,7 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
                 .0
                 .max(back.map(|b| glyph_metrics(sh, b).0).unwrap_or(0.0)),
             Item::Mark(_) => 0.0,
-            Item::WinIcon(..) => WIN_ICON,
+            Item::WinIcon(..) | Item::AppIcon(_) => WIN_ICON,
             Item::TrayIcon(..) => crate::sys::systray::ICON as f32,
             Item::Pills(p) => {
                 let n = p.len();
@@ -637,6 +647,7 @@ fn hash_items(hs: &mut std::collections::hash_map::DefaultHasher, items: &[Item]
             Item::Mark(m) => (8u8, m).hash(hs),
             Item::WinIcon(id, path, badge, urgent) => (9u8, id, path, badge.as_ref().map(|o| o.stamp), urgent).hash(hs),
             Item::TrayIcon(key, stamp, _) => (10u8, key, stamp).hash(hs),
+            Item::AppIcon(path) => (11u8, path).hash(hs),
         }
     }
 }
@@ -677,6 +688,10 @@ unsafe fn draw_items(
         x = match it {
             Item::WinIcon(id, path, badge, urgent) => {
                 painter.window_icon(x, *id, path, badge.as_ref(), *urgent, &mut hits)
+            }
+            Item::AppIcon(path) => {
+                painter.app_icon(x, path);
+                x + WIN_ICON
             }
             Item::Reveal(frac, inner) => painter.reveal(x, *frac, inner, &mut hits),
             Item::TrayIcon(key, stamp, px) => painter.tray_icon(x, key, *stamp, px, &mut hits),
@@ -742,17 +757,8 @@ struct Painter<'a> {
 }
 
 impl Painter<'_> {
-    /// A minimized window: its application icon (a grey square without one) and its badge.
-    unsafe fn window_icon(
-        &mut self,
-        x: f32,
-        id: u64,
-        path: &str,
-        badge: Option<&crate::sys::systray::Overlay>,
-        urgent: bool,
-        hits: &mut Vec<HitZone>,
-    ) -> f32 {
-        let c = &self.sh.cfg;
+    /// The icon of executable `path` at `x` (a grey square without one); returns where it went.
+    unsafe fn app_icon(&mut self, x: f32, path: &str) -> D2D_RECT_F {
         let top = ((self.height - WIN_ICON) / 2.0).round();
         let r = gfx::rect(x.round(), top, x.round() + WIN_ICON, top + WIN_ICON);
         let bitmap = if path.is_empty() {
@@ -767,8 +773,23 @@ impl Painter<'_> {
                     .rt
                     .DrawBitmap(&b, Some(&r), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None)
             }
-            None => self.canvas.fill(r, 4.0, c.dim, 0.8 * self.alpha),
+            None => self.canvas.fill(r, 4.0, self.sh.cfg.dim, 0.8 * self.alpha),
         }
+        r
+    }
+
+    /// A minimized window: its application icon (a grey square without one) and its badge.
+    unsafe fn window_icon(
+        &mut self,
+        x: f32,
+        id: u64,
+        path: &str,
+        badge: Option<&crate::sys::systray::Overlay>,
+        urgent: bool,
+        hits: &mut Vec<HitZone>,
+    ) -> f32 {
+        let c = &self.sh.cfg;
+        let r = self.app_icon(x, path);
         if let Some(overlay) = badge {
             self.badge(id, overlay, &r);
         }
