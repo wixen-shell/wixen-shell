@@ -249,6 +249,10 @@ impl App {
             });
         }
         let fx = self.wm.set_minimized(w.id(), true);
+        // The last one shown: Windows activates a window on another monitor next.
+        if let Some(ws) = self.wm.windows.get(&w.id()).map(|s| s.ws).filter(|_| shown_ws) {
+            self.note_if_emptied(ws);
+        }
         self.handle(fx);
     }
 

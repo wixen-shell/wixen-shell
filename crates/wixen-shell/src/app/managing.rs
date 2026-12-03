@@ -703,14 +703,18 @@ impl App {
             self.refocus_cursor = true;
         }
         if let Some(ws) = before {
-            let empty = !self.wm.windows.values().any(|s| s.ws == ws && !s.minimized);
-            if let Some(m) = self.wm.workspaces.get(&ws).map(|x| x.monitor) {
-                if empty {
-                    self.emptied = Some((m, Instant::now()));
-                }
-            }
+            self.note_if_emptied(ws);
         }
         fx
+    }
+
+    /// Shown workspace `ws` has no window left on screen (the last one closed or minimized):
+    /// remember its monitor for a moment (see `just_emptied_monitor`).
+    pub(super) fn note_if_emptied(&mut self, ws: wixen_core::wm::WsId) {
+        let empty = !self.wm.windows.values().any(|s| s.ws == ws && !s.minimized);
+        if let Some(m) = self.wm.workspaces.get(&ws).map(|x| x.monitor).filter(|_| empty) {
+            self.emptied = Some((m, Instant::now()));
+        }
     }
 }
 
