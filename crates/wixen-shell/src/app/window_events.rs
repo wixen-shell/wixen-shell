@@ -300,11 +300,18 @@ impl App {
                 win::restore_window(w);
             }
         }
-        // Focused now; an always-on-top one (floating, Teams) is activated under the last frame.
-        self.handle(Effects {
-            focus: Some(id),
-            ..Default::default()
-        });
+        // Focused now, activated under the last frame of its pop-in: activated now, a tiled
+        // window flashes before it, an always-on-top one (floating, Teams) shows above it.
+        if self.anim.active() {
+            let _ = self.wm.on_focus(id);
+            self.stacking.focus_after = Some(w);
+            self.handle(Effects::default());
+        } else {
+            self.handle(Effects {
+                focus: Some(id),
+                ..Default::default()
+            });
+        }
         true
     }
 

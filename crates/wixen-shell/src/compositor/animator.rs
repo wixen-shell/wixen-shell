@@ -391,8 +391,16 @@ impl Animator {
     fn scan(&self, fresh: &[Win], hidden: &HashSet<Win>) -> Scan {
         let excluded: HashSet<Win> = self.overlay_wins().into_iter().collect();
         // A window minimizing pops out above the others (minimized, it is at the bottom; DWM
-        // still has its last image).
-        let minimizing: Vec<Win> = self.items.keys().copied().filter(|w| w.is_minimized()).collect();
+        // still has its last image). One restored under its pop-in (still minimized now) and not
+        // always-on-top pops in above the normal windows only: under the floating ones, as it
+        // will be once activated.
+        let (restoring, minimizing): (Vec<Win>, Vec<Win>) = self
+            .items
+            .keys()
+            .copied()
+            .filter(|w| w.is_minimized())
+            .partition(|w| self.items[w].at > 0 && !w.ex_style().contains(WS_EX_TOPMOST));
+        let popping = |w: &Win| minimizing.contains(w) || restoring.contains(w);
         // Windows grabbed to be moved (bindm) go above the others, floating ones included, as
         // they will be once the animation is over: no jump at its end.
         let grabbed: &[Win] = if self.live_from.is_some() { &self.live } else { &[] };
@@ -401,15 +409,16 @@ impl Animator {
         let (normal, topmost): (Vec<Win>, Vec<Win>) = enum_windows()
             .into_iter()
             .rev()
-            .filter(|w| !minimizing.contains(w) && !grabbed.contains(w))
+            .filter(|w| !popping(w) && !grabbed.contains(w))
             .partition(|w| !w.ex_style().contains(WS_EX_TOPMOST));
         let z_order: Vec<Win> = normal
             .into_iter()
+            .chain(restoring.iter().copied())
             .chain(topmost)
             .chain(grabbed.iter().copied())
             .chain(minimizing.iter().copied())
             .filter(|w| {
-                !excluded.contains(w) && (w.is_drawable() || minimizing.contains(w)) && {
+                !excluded.contains(w) && (w.is_drawable() || popping(w)) && {
                     let class = w.class();
                     // A floating bar is under the overlay: drawn in it, it never blinks when the
                     // overlay passes above it for a frame.

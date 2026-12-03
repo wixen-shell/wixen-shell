@@ -183,6 +183,8 @@ impl App {
                     // pile in its new order, then the top card activated.
                     self.stacking.sync_once = true;
                     self.raise_floating();
+                    // (The floating windows just went on top: the held one goes back above them.)
+                    self.raise_held();
                     self.activate_after_shuffle();
                 }
                 if self.stacking.pending && self.anim.at_end() {
