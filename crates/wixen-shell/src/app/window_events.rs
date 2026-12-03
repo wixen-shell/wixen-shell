@@ -326,8 +326,9 @@ impl App {
 
     /// `togglepinned`: minimize the pinned windows shown on the focused monitor and remember them;
     /// none shown, bring back those remembered there that are still pinned and minimized.
-    /// Minimized pinned windows following the focused monitor (`pin_minimized_follow_monitor`),
-    /// one memory for all the monitors: those hidden on another one are here now.
+    /// Pinned windows following the focused monitor (`pin_minimized_follow_monitor`): those shown
+    /// on another monitor come here first, and one memory serves all the monitors (those hidden
+    /// on another one are here now).
     pub(super) fn toggle_pinned(&mut self) {
         let m = self.wm.focused_monitor;
         let Some(ws) = self.wm.monitors.get(m).map(|x| x.active_ws) else {
@@ -350,6 +351,15 @@ impl App {
             }
             self.pinned_hidden.insert(key, shown);
             return;
+        }
+        // Following the focused monitor, those shown on another one come here first.
+        if self.cfg.pin_minimized_follow_monitor {
+            let fx = self.wm.pins_come_to(m);
+            if fx.focus.is_some() {
+                debug!("togglepinned: pinned windows brought to monitor {m}");
+                self.handle(fx);
+                return;
+            }
         }
         let back: Vec<Win> = self
             .pinned_hidden

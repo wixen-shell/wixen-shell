@@ -252,10 +252,7 @@ impl Wm {
         for f in w.floating.clone() {
             if let Some(s) = self.windows.get_mut(&f) {
                 let r = s.float_rect.translate(to_area.x - from_area.x, to_area.y - from_area.y);
-                let (wd, ht) = (r.w.min(to_area.w), r.h.min(to_area.h));
-                let x = r.x.clamp(to_area.x, to_area.right() - wd);
-                let y = r.y.clamp(to_area.y, to_area.bottom() - ht);
-                s.float_rect = Rect::new(x, y, wd, ht);
+                s.float_rect = fit_in(r, to_area);
             }
         }
     }
@@ -774,6 +771,38 @@ impl Wm {
             self.gc_ws(from);
         }
         !pins.is_empty()
+    }
+
+    /// `togglepinned` with `wixen:pin_minimized_follow_monitor`: the pinned windows shown on the
+    /// other monitors come to the workspace shown on monitor `m`, at the same place in its work
+    /// area (moved / shrunk to fit it); the last one gets the focus. No effect if there is none.
+    pub fn pins_come_to(&mut self, m: usize) -> Effects {
+        let mut fx = Effects::default();
+        let Some(ws) = self.monitors.get(m).map(|x| x.active_ws) else {
+            return fx;
+        };
+        let mut pins: Vec<WinId> = self
+            .windows
+            .iter()
+            .filter(|(_, s)| s.pinned && !s.minimized && s.ws != ws && self.is_ws_visible(s.ws))
+            .map(|(w, _)| *w)
+            .collect();
+        pins.sort_unstable();
+        let area = self.monitors[m].work;
+        for w in &pins {
+            let from = self.windows[w].ws;
+            self.move_window_to_ws(*w, ws);
+            let st = self.windows.get_mut(w).unwrap();
+            st.float_rect = fit_in(st.float_rect, area);
+            self.gc_ws(from);
+        }
+        if let Some(last) = pins.last() {
+            self.focused_monitor = m;
+            self.focused = Some(*last);
+            fx.focus = Some(*last);
+            fx.relayout = true;
+        }
+        fx
     }
 
     /// Resolve a target on the focused monitor's channel.
@@ -1445,9 +1474,38 @@ impl Wm {
     }
 }
 
+/// `r` moved (and shrunk if needed) to lie within `area`.
+fn fit_in(r: Rect, area: Rect) -> Rect {
+    let (w, h) = (r.w.min(area.w), r.h.min(area.h));
+    Rect::new(
+        r.x.clamp(area.x, area.right() - w),
+        r.y.clamp(area.y, area.bottom() - h),
+        w,
+        h,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shown_pinned_windows_come_to_the_monitor_asked() {
+        let mut wm = two_monitors();
+        wm.add_window(2, false, Rect::new(100, 100, 400, 300), AddPlace::Focused);
+        wm.on_focus(2);
+        d(&mut wm, "pin", "");
+        // Past the right edge of its monitor: it comes in whole.
+        wm.set_float_rect(2, Rect::new(1700, 100, 400, 300));
+        let fx = wm.pins_come_to(1);
+        assert_eq!(wm.windows[&2].ws, wm.monitors[1].active_ws);
+        assert_eq!(wm.windows[&2].float_rect, Rect::new(3440, 100, 400, 300));
+        assert_eq!((fx.focus, wm.focused_monitor), (Some(2), 1));
+        // Already there (or minimized): nothing to do.
+        assert_eq!(wm.pins_come_to(1).focus, None);
+        wm.set_minimized(2, true);
+        assert_eq!(wm.pins_come_to(0).focus, None);
+    }
     use crate::actions::parse;
 
     fn two_monitors() -> Wm {
