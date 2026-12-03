@@ -49,6 +49,8 @@ pub struct BarState {
     pub title: String,
     /// Executable path of the window whose title is shown (for its icon).
     pub title_exe: String,
+    /// Id of that window (0: none): another one cross-fades the title.
+    pub title_win: u64,
     /// This monitor is the focused one.
     pub focused: bool,
     /// A window is in real fullscreen on this monitor: hide the bar.
@@ -57,6 +59,8 @@ pub struct BarState {
     pub primary: bool,
     /// Minimized windows of the shown workspace: (window id, executable path for the icon).
     pub minimized: Vec<(u64, String)>,
+    /// The pinned ones among them, by id (shown in a container, first).
+    pub pinned: Vec<u64>,
     /// Windows asking for attention (flashing), by id.
     pub urgent: Vec<u64>,
 }
@@ -107,6 +111,10 @@ struct Bar {
     pills: Vec<Tween>,
     /// How unfolded the tray accordion is (0..1).
     tray: Tween,
+    /// Minimized windows' icons, with those fading out (see `sync_fades`).
+    mins: Vec<MinFade>,
+    /// Titles: the shown one last, those of the windows focused before fading out.
+    titles: Vec<TitleFade>,
     /// Fingerprint of what is on screen (None: draw at the next paint).
     drawn: Option<u64>,
     /// Explorer's taskbar the bar is registered with: a new one (Explorer restarted) forgot it.
@@ -166,6 +174,101 @@ impl Tween {
 struct Anim {
     pills: Vec<f32>,
     tray: f32,
+    /// Minimized windows' icons: (window id, executable path, pinned, opacity).
+    mins: Vec<(u64, String, bool, f32)>,
+    /// Titles: (title, executable path, monitor focused, opacity).
+    titles: Vec<(String, String, bool, f32)>,
+}
+
+/// A minimized window's icon, fading in (shown) or out (restored, or its workspace left).
+#[derive(Clone, Debug)]
+struct MinFade {
+    id: u64,
+    path: String,
+    pinned: bool,
+    fade: Tween,
+}
+
+/// The title of a focused window, fading in, or out once another window is focused.
+#[derive(Clone, Debug)]
+struct TitleFade {
+    win: u64,
+    title: String,
+    exe: String,
+    focused: bool,
+    fade: Tween,
+}
+
+/// Point the fades at what `st` shows: new minimized icons and a new title fade in, the others
+/// fade out (an icon in its place) and are dropped once gone.
+fn sync_fades(mins: &mut Vec<MinFade>, titles: &mut Vec<TitleFade>, st: &BarState, ms: f32) {
+    let mut next: Vec<MinFade> = Vec::new();
+    for (id, path) in &st.minimized {
+        let mut m = mins.iter().find(|m| m.id == *id).cloned().unwrap_or(MinFade {
+            id: *id,
+            path: String::new(),
+            pinned: false,
+            fade: Tween::fixed(0.0),
+        });
+        m.path.clone_from(path);
+        m.pinned = st.pinned.contains(id);
+        m.fade.set(1.0, ms);
+        next.push(m);
+    }
+    for (i, m) in mins.iter().enumerate() {
+        if next.iter().any(|n| n.id == m.id) {
+            continue;
+        }
+        let mut m = m.clone();
+        m.fade.set(0.0, ms);
+        if m.fade.done(ms) {
+            continue;
+        }
+        // Right after the icon it followed.
+        let at = i
+            .checked_sub(1)
+            .and_then(|p| next.iter().position(|n| n.id == mins[p].id))
+            .map_or(0, |p| p + 1);
+        next.insert(at, m);
+    }
+    *mins = next;
+
+    let shown = (!st.title.is_empty()).then_some(st.title_win);
+    match titles.last_mut() {
+        // Same window: its title changes in place.
+        Some(t) if Some(t.win) == shown && t.fade.to == 1.0 => {
+            t.title.clone_from(&st.title);
+            t.exe.clone_from(&st.title_exe);
+            t.focused = st.focused;
+        }
+        _ => {
+            for t in titles.iter_mut() {
+                t.fade.set(0.0, ms);
+            }
+            if let Some(win) = shown {
+                let mut fade = Tween::fixed(0.0);
+                fade.set(1.0, ms);
+                titles.push(TitleFade {
+                    win,
+                    title: st.title.clone(),
+                    exe: st.title_exe.clone(),
+                    focused: st.focused,
+                    fade,
+                });
+            }
+        }
+    }
+    titles.retain(|t| t.fade.to > 0.0 || !t.fade.done(ms));
+}
+
+/// Background of a group of icons (pinned windows, tray): the bar's colour a little lighter
+/// on a dark bar, a little darker on a light one.
+fn container_color(bg: u32) -> u32 {
+    let ch = |s: u32| ((bg >> s) & 0xFF) as f32;
+    let luma = (0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)) / 255.0;
+    let (target, t) = if luma < 0.5 { (255.0, 0.08) } else { (0.0, 0.06) };
+    let mix = |s: u32| ((ch(s) + (target - ch(s)) * t).round() as u32) << s;
+    mix(16) | mix(8) | mix(0)
 }
 
 struct Shared {
@@ -289,12 +392,21 @@ enum Item {
     AppIcon(String),
     /// A notification-area icon: (key, picture stamp, premultiplied BGRA pixels).
     TrayIcon(String, u64, Vec<u8>),
+    /// Items at this opacity (0..1), in this fraction of their width (centred in it).
+    Fade(f32, Vec<Item>),
+    /// Layers drawn on top of each other at their opacity (a cross-fade), as wide as the widest.
+    Layers(Vec<(f32, Vec<Item>)>),
+    /// Items on a rounded container (`container_color`), shown by this fraction (0..1).
+    Group(f32, Vec<Item>),
 }
 
 /// Size of a minimized window's icon in the bar.
 const WIN_ICON: f32 = 18.0;
 const WIN_ICON_GAP: f32 = 8.0;
 const TRAY_GAP: f32 = 8.0;
+/// Space between a container's edge and its icons, and its corner radius.
+const GROUP_PAD: f32 = 8.0;
+const GROUP_RADIUS: f32 = 8.0;
 
 /// The `tray` accordion is unfolded.
 static TRAY_OPEN: AtomicBool = AtomicBool::new(false);
@@ -328,7 +440,7 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
     let c = &sh.cfg;
     match name {
         "workspaces" => workspace_items(st, anim),
-        "title" => title_items(st, c),
+        "title" => title_items(c, anim),
         "clock" => vec![Item::Text(format_now(true, &c.time_format), true, c.text)],
         "date" => vec![Item::Text(format_now(false, &c.date_format), false, c.dim)],
         "cpu" => stat_items(
@@ -348,7 +460,7 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
         // System modules: on the main monitor only.
         "volume" | "network" | "notifications" | "tray" if !st.primary => vec![],
         "tray" => tray_items(c, anim),
-        "minimized" => minimized_items(st),
+        "minimized" => minimized_items(st, anim),
         "volume" => volume_items(c, sh.volume),
         "network" => network_items(c),
         // Filled while the notification centre holds some.
@@ -409,22 +521,31 @@ fn workspace_items(st: &BarState, anim: &Anim) -> Vec<Item> {
     )]
 }
 
-/// `title` module: the focused window's application icon and title, cut at 70 characters.
-fn title_items(st: &BarState, c: &BarConfig) -> Vec<Item> {
-    if st.title.is_empty() {
+/// `title` module: the focused window's application icon and title, cut at 70 characters,
+/// cross-fading with the previous window's.
+fn title_items(c: &BarConfig, anim: &Anim) -> Vec<Item> {
+    if anim.titles.is_empty() {
         return vec![];
     }
-    let mut title: String = st.title.chars().take(70).collect();
-    if st.title.chars().count() > 70 {
-        title.push('…');
-    }
-    let mut items = Vec::new();
-    if !st.title_exe.is_empty() {
-        items.push(Item::AppIcon(st.title_exe.clone()));
-        items.push(Item::Space(WIN_ICON_GAP));
-    }
-    items.push(Item::Text(title, false, if st.focused { c.text } else { c.dim }));
-    items
+    let row = |full: &str, exe: &str, focused: bool| {
+        let mut title: String = full.chars().take(70).collect();
+        if full.chars().count() > 70 {
+            title.push('…');
+        }
+        let mut items = Vec::new();
+        if !exe.is_empty() {
+            items.push(Item::AppIcon(exe.to_string()));
+            items.push(Item::Space(WIN_ICON_GAP));
+        }
+        items.push(Item::Text(title, false, if focused { c.text } else { c.dim }));
+        items
+    };
+    vec![Item::Layers(
+        anim.titles
+            .iter()
+            .map(|(title, exe, focused, f)| (*f, row(title, exe, *focused)))
+            .collect(),
+    )]
 }
 
 /// `tray` module, an accordion: a chevron that unfolds the icons to its left.
@@ -450,23 +571,42 @@ fn tray_items(c: &BarConfig, anim: &Anim) -> Vec<Item> {
         glyph::CHEVRON_LEFT
     };
     items.push(Item::icon(chevron, c.dim));
-    items
+    vec![Item::Group(1.0, items)]
 }
 
-/// `minimized` module: the icon of each minimized window, with its badge.
-fn minimized_items(st: &BarState) -> Vec<Item> {
-    let mut items = Vec::new();
-    for (i, (id, path)) in st.minimized.iter().enumerate() {
-        if i > 0 {
-            items.push(Item::Space(WIN_ICON_GAP));
+/// `minimized` module: the icon of each minimized window, with its badge, fading in and out;
+/// the pinned ones first, in a container.
+fn minimized_items(st: &BarState, anim: &Anim) -> Vec<Item> {
+    let row = |pinned: bool| -> (Vec<Item>, f32) {
+        let mut items = Vec::new();
+        let mut prev: Option<f32> = None;
+        for (id, path, _, f) in anim.mins.iter().filter(|m| m.2 == pinned) {
+            // The gap comes and goes with the icons on either side.
+            if let Some(p) = prev {
+                items.push(Item::Space(WIN_ICON_GAP * p.min(*f)));
+            }
+            let icon = Item::WinIcon(
+                *id,
+                path.clone(),
+                crate::sys::systray::overlay(*id as isize),
+                st.urgent.contains(id),
+            );
+            items.push(Item::Fade(*f, vec![icon]));
+            prev = Some(*f);
         }
-        items.push(Item::WinIcon(
-            *id,
-            path.clone(),
-            crate::sys::systray::overlay(*id as isize),
-            st.urgent.contains(id),
-        ));
+        let shown = anim.mins.iter().filter(|m| m.2 == pinned).map(|m| m.3).fold(0.0, f32::max);
+        (items, shown)
+    };
+    let (pinned, pinned_shown) = row(true);
+    let (others, others_shown) = row(false);
+    let mut items = Vec::new();
+    if !pinned.is_empty() {
+        items.push(Item::Group(pinned_shown, pinned));
+        if !others.is_empty() {
+            items.push(Item::Space(WIN_ICON_GAP * pinned_shown.min(others_shown)));
+        }
     }
+    items.extend(others);
     items
 }
 
@@ -576,7 +716,12 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
                     .map(|(i, (w, ..))| w + if i + 1 < n { pill_gap(*w) } else { 0.0 })
                     .sum::<f32>()
             }
-            Item::Reveal(f, inner) => items_width(sh, inner) * f,
+            Item::Reveal(f, inner) | Item::Fade(f, inner) => items_width(sh, inner) * f,
+            Item::Layers(layers) => layers
+                .iter()
+                .map(|(_, inner)| items_width(sh, inner))
+                .fold(0.0, f32::max),
+            Item::Group(f, inner) => items_width(sh, inner) + 2.0 * GROUP_PAD * f,
             Item::Meter(_) => METER_W,
             Item::Space(s) => *s,
         })
@@ -648,17 +793,31 @@ fn hash_items(hs: &mut std::collections::hash_map::DefaultHasher, items: &[Item]
             Item::WinIcon(id, path, badge, urgent) => (9u8, id, path, badge.as_ref().map(|o| o.stamp), urgent).hash(hs),
             Item::TrayIcon(key, stamp, _) => (10u8, key, stamp).hash(hs),
             Item::AppIcon(path) => (11u8, path).hash(hs),
+            Item::Fade(f, inner) | Item::Group(f, inner) => {
+                (12u8, matches!(it, Item::Group(..)), f.to_bits()).hash(hs);
+                hash_items(hs, inner);
+                4u8.hash(hs);
+            }
+            Item::Layers(layers) => {
+                13u8.hash(hs);
+                for (f, inner) in layers {
+                    f.to_bits().hash(hs);
+                    hash_items(hs, inner);
+                    4u8.hash(hs);
+                }
+            }
         }
     }
 }
 
-/// Draw `s` with its left edge at `x`, centred on the bar's height; returns its width.
-fn draw_text(p: &Canvas, sh: &Shared, s: &str, bold: bool, col: u32, x: f32, h: f32) -> f32 {
+/// Draw `s` with its left edge at `x`, centred on the bar's height, at opacity `alpha`; returns
+/// its width.
+fn draw_text(p: &Canvas, sh: &Shared, s: &str, bold: bool, col: u32, (x, h): (f32, f32), alpha: f32) -> f32 {
     let wdt = text_width(sh, s, bold);
     let top = (h / 2.0 - if bold { sh.bold_off } else { sh.normal_off }).round();
     // Clipped one pixel past its width.
     if let Some((layout, _)) = p.layout(s, if bold { &sh.bold } else { &sh.normal }, wdt + 1.0) {
-        p.draw_text(&layout, (x, top), col, 1.0);
+        p.draw_text(&layout, (x, top), col, alpha);
     }
     wdt
 }
@@ -680,33 +839,20 @@ unsafe fn draw_items(
         icons,
         height: h,
         alpha,
+        backdrop: sh.cfg.background,
     };
     let mut hits = Vec::new();
     // Module being drawn: (name, start x).
     let mut module: Option<(&'static str, f32)> = None;
     for it in items {
         x = match it {
-            Item::WinIcon(id, path, badge, urgent) => {
-                painter.window_icon(x, *id, path, badge.as_ref(), *urgent, &mut hits)
-            }
-            Item::AppIcon(path) => {
-                painter.app_icon(x, path);
-                x + WIN_ICON
-            }
-            Item::Reveal(frac, inner) => painter.reveal(x, *frac, inner, &mut hits),
-            Item::TrayIcon(key, stamp, px) => painter.tray_icon(x, key, *stamp, px, &mut hits),
             Item::Mark(name) => {
                 close_module(&mut module, x - MODULE_GAP, &mut hits);
                 // "" = a module that is not clickable.
                 module = (!name.is_empty()).then_some((*name, x));
                 x
             }
-            Item::Glyph { front, back, color } => painter.glyph(x, *front, *back, *color),
-            Item::Text(s, bold, col) => x + draw_text(&painter.canvas, sh, s, *bold, *col, x, h),
-            Item::Num { text, widest, color } => painter.number(x, text, widest, *color),
-            Item::Pills(pills) => painter.pills(x, pills, &mut hits),
-            Item::Meter(frac) => painter.meter(x, *frac),
-            Item::Space(s) => x + s,
+            _ => painter.item(it, x, &mut hits),
         };
     }
     close_module(&mut module, x, &mut hits);
@@ -744,7 +890,7 @@ fn pill_color(c: &BarConfig, width: f32, occupied: bool, urgent: bool) -> D2D1_C
 }
 
 /// What `draw_items` draws with: the canvas, the shared resources, the bitmap cache, the bar's
-/// height and the opacity of the pictures (only they fade: the canvas stays at full opacity).
+/// height, the opacity of what is drawn and the colour behind it (the bar's, or a container's).
 ///
 /// Each `Item` kind has its method: it draws the item with its left edge at `x`, pushes its
 /// clickable areas to `hits`, and returns the x where the next item starts.
@@ -754,9 +900,79 @@ struct Painter<'a> {
     icons: &'a mut HashMap<String, Option<ID2D1Bitmap>>,
     height: f32,
     alpha: f32,
+    backdrop: u32,
 }
 
 impl Painter<'_> {
+    /// Draw `it` (not a module start) at `x`; returns where the next item starts.
+    unsafe fn item(&mut self, it: &Item, x: f32, hits: &mut Vec<HitZone>) -> f32 {
+        match it {
+            Item::WinIcon(id, path, badge, urgent) => self.window_icon(x, *id, path, badge.as_ref(), *urgent, hits),
+            Item::AppIcon(path) => {
+                self.app_icon(x, path);
+                x + WIN_ICON
+            }
+            Item::Reveal(frac, inner) => self.reveal(x, *frac, inner, hits),
+            Item::TrayIcon(key, stamp, px) => self.tray_icon(x, key, *stamp, px, hits),
+            Item::Glyph { front, back, color } => self.glyph(x, *front, *back, *color),
+            Item::Text(s, bold, col) => {
+                x + draw_text(&self.canvas, self.sh, s, *bold, *col, (x, self.height), self.alpha)
+            }
+            Item::Num { text, widest, color } => self.number(x, text, widest, *color),
+            Item::Pills(pills) => self.pills(x, pills, hits),
+            Item::Meter(frac) => self.meter(x, *frac),
+            Item::Space(s) => x + s,
+            Item::Mark(_) => x,
+            Item::Fade(frac, inner) => {
+                let full = items_width(self.sh, inner);
+                let slot = full * frac;
+                // Centred in what is left of its width.
+                self.faded(*frac, inner, x + (slot - full) / 2.0, hits);
+                x + slot
+            }
+            Item::Layers(layers) => {
+                for (alpha, inner) in layers {
+                    self.faded(*alpha, inner, x, hits);
+                }
+                x + items_width(self.sh, std::slice::from_ref(it))
+            }
+            Item::Group(frac, inner) => self.group(x, *frac, inner, hits),
+        }
+    }
+
+    /// Draw `items` from `x`; returns where the next item starts.
+    unsafe fn run(&mut self, items: &[Item], mut x: f32, hits: &mut Vec<HitZone>) -> f32 {
+        for it in items {
+            x = self.item(it, x, hits);
+        }
+        x
+    }
+
+    /// `items` from `x`, at `alpha` times the current opacity.
+    unsafe fn faded(&mut self, alpha: f32, items: &[Item], x: f32, hits: &mut Vec<HitZone>) -> f32 {
+        let saved = self.alpha;
+        self.alpha *= alpha;
+        let end = self.run(items, x, hits);
+        self.alpha = saved;
+        end
+    }
+
+    /// `inner` on a rounded container, which grows its margins and fades in with `frac`.
+    unsafe fn group(&mut self, x: f32, frac: f32, inner: &[Item], hits: &mut Vec<HitZone>) -> f32 {
+        let fill = container_color(self.sh.cfg.background);
+        let pad = GROUP_PAD * frac;
+        let width = items_width(self.sh, inner) + 2.0 * pad;
+        let h = (self.height - 6.0).min(WIN_ICON + 8.0);
+        let top = ((self.height - h) / 2.0).round();
+        self.canvas
+            .fill(gfx::rect(x, top, x + width, top + h), GROUP_RADIUS, fill, frac * self.alpha);
+        let saved = self.backdrop;
+        self.backdrop = fill;
+        self.run(inner, x + pad, hits);
+        self.backdrop = saved;
+        x + width
+    }
+
     /// The icon of executable `path` at `x` (a grey square without one); returns where it went.
     unsafe fn app_icon(&mut self, x: f32, path: &str) -> D2D_RECT_F {
         let top = ((self.height - WIN_ICON) / 2.0).round();
@@ -826,7 +1042,7 @@ impl Painter<'_> {
         let (bx, by) = (icon.right - s + 4.0, icon.bottom - s + 4.0);
         let center = (bx + s / 2.0, by + s / 2.0);
         self.canvas
-            .fill_circle(center, s / 2.0 + 1.5, self.sh.cfg.background, 1.0);
+            .fill_circle(center, s / 2.0 + 1.5, self.backdrop, self.alpha);
         let r = gfx::rect(bx, by, bx + s, by + s);
         self.canvas
             .rt
@@ -843,15 +1059,8 @@ impl Painter<'_> {
             self.canvas.rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
             // Anchored on the right (the chevron): the icons slide out from under it.
             let left = x + shown - full;
-            let sub = draw_items(
-                &self.canvas.rt,
-                self.sh,
-                inner,
-                left,
-                self.height,
-                self.icons,
-                self.alpha * frac,
-            );
+            let mut sub = Vec::new();
+            self.faded(frac, inner, left, &mut sub);
             self.canvas.rt.PopAxisAlignedClip();
             // Clickable once unfolded.
             if frac >= 0.999 {
@@ -898,7 +1107,7 @@ impl Painter<'_> {
         };
         let m = gfx::metrics(&layout);
         let top = ((self.height - m.height) / 2.0).round();
-        self.canvas.draw_text(&layout, (x, top), rgb, opacity);
+        self.canvas.draw_text(&layout, (x, top), rgb, opacity * self.alpha);
         m.widthIncludingTrailingWhitespace
     }
 
@@ -913,8 +1122,8 @@ impl Painter<'_> {
             text,
             false,
             rgb,
-            (x + full - width).round(),
-            self.height,
+            ((x + full - width).round(), self.height),
+            self.alpha,
         );
         x + full
     }
@@ -1048,11 +1257,23 @@ unsafe fn paint(h: HWND) {
             }
             bar.tray
                 .set(if TRAY_OPEN.load(Ordering::Relaxed) { 1.0 } else { 0.0 }, ms);
+            sync_fades(&mut bar.mins, &mut bar.titles, &bar.state, ms);
             let anim = Anim {
                 pills: bar.pills.iter().map(|t| t.value(ms)).collect(),
                 tray: bar.tray.value(ms),
+                mins: bar
+                    .mins
+                    .iter()
+                    .map(|m| (m.id, m.path.clone(), m.pinned, m.fade.value(ms)))
+                    .collect(),
+                titles: bar
+                    .titles
+                    .iter()
+                    .map(|t| (t.title.clone(), t.exe.clone(), t.focused, t.fade.value(ms)))
+                    .collect(),
             };
-            if bar.pills.iter().any(|t| !t.done(ms)) || !bar.tray.done(ms) {
+            let fading = bar.mins.iter().map(|m| &m.fade).chain(bar.titles.iter().map(|t| &t.fade));
+            if bar.pills.iter().chain(fading).any(|t| !t.done(ms)) || !bar.tray.done(ms) {
                 SetTimer(Some(h), TIMER_ANIM, 15, None);
             } else {
                 let _ = KillTimer(Some(h), TIMER_ANIM);
@@ -1894,6 +2115,8 @@ impl Bars {
                             icons: HashMap::new(),
                             pills: Vec::new(),
                             tray: Tween::fixed(if TRAY_OPEN.load(Ordering::Relaxed) { 1.0 } else { 0.0 }),
+                            mins: Vec::new(),
+                            titles: Vec::new(),
                             drawn: None,
                             taskbar: taskbar_now(),
                         },
@@ -1973,5 +2196,36 @@ impl Bars {
 impl Drop for Bars {
     fn drop(&mut self) {
         self.remove();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_container_is_lighter_on_a_dark_bar_and_darker_on_a_light_one() {
+        assert_eq!(container_color(0x000000), 0x141414);
+        assert_eq!(container_color(0xFFFFFF), 0xF0F0F0);
+    }
+
+    #[test]
+    fn a_restored_window_fades_out_in_its_place_and_a_new_title_cross_fades() {
+        let st = |ids: &[u64], title: &str, win: u64| BarState {
+            minimized: ids.iter().map(|i| (*i, String::new())).collect(),
+            title: title.into(),
+            title_win: win,
+            ..Default::default()
+        };
+        let (mut mins, mut titles) = (Vec::new(), Vec::new());
+        sync_fades(&mut mins, &mut titles, &st(&[1, 2, 3], "a", 7), 1000.0);
+        sync_fades(&mut mins, &mut titles, &st(&[1, 3], "b", 8), 1000.0);
+        assert_eq!(mins.iter().map(|m| m.id).collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(mins[1].fade.to, 0.0);
+        assert_eq!(titles.iter().map(|t| (t.win, t.fade.to)).collect::<Vec<_>>(), [(7, 0.0), (8, 1.0)]);
+        // Animations off: gone at once.
+        sync_fades(&mut mins, &mut titles, &st(&[3], "", 0), 0.0);
+        assert_eq!(mins.iter().map(|m| m.id).collect::<Vec<_>>(), [3]);
+        assert!(titles.is_empty());
     }
 }
