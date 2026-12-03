@@ -656,6 +656,33 @@ impl App {
             }
             return;
         };
+        // Floating (and pinned) windows take the focus by a click or `cyclefloating` only, and a
+        // focused one keeps it over the tiled windows of its monitor until one is clicked.
+        let floating_kept = self
+            .wm
+            .focused
+            .map(Win::from_id)
+            .is_some_and(|f| self.is_floating(f) && self.win_monitor(f) == self.win_monitor(t));
+        if !self.cfg.follow_mouse_floating && (self.is_floating(t) || floating_kept) {
+            self.hover.pending = None;
+            return;
+        }
+        // Back on a monitor whose last focused window floats: it gets the focus back, not the
+        // tiled window under the cursor (as on a workspace shown again).
+        let back = self
+            .wm
+            .windows
+            .get(&t.id())
+            .filter(|_| !self.cfg.follow_mouse_floating)
+            .filter(|_| self.wm.focused.and_then(|f| self.win_monitor(Win::from_id(f))) != self.win_monitor(t))
+            .and_then(|s| self.wm.mru_on(s.ws, false, None))
+            .map(Win::from_id)
+            .filter(|w| self.is_floating(*w));
+        if let Some(f) = back {
+            self.hover.pending = None;
+            self.focus_hovered(f);
+            return;
+        }
         if self.wm.focused == Some(t.id()) && win::foreground() == Some(t) {
             self.hover.pending = None;
             // Back from an empty area of another monitor: its monitor is the focused one again.

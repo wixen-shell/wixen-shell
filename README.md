@@ -98,6 +98,7 @@ Some options of Wixen-Shell itself (section `wixen { ... }`):
 | `language = auto \| en \| fr` | Language of the menus, launcher and messages (`auto`: the language of Windows) |
 | `hide_taskbar = true` | Hide the Windows taskbar while Wixen-Shell runs (`Win+B` shows it for a moment) |
 | `follow_mouse_delay = 40` | Delay (ms) before the hovered window gets the focus |
+| `follow_mouse_floating = true` | Hovering a floating (or pinned) window focuses it too (default `false`: a click or `cyclefloating` only, and a focused one keeps the focus over the tiled windows of its monitor until one is clicked) |
 | `drag_size = 60% 60%` | Size of a tiled window while it is dragged |
 | `urgent_popup = bottom_right` | Corner where a hidden window asking for attention shows its thumbnail (`top_left`, `top_right`, `bottom_left`, `bottom_right`, `none`) |
 

@@ -412,7 +412,7 @@ impl Wm {
     }
 
     /// Most recently focused window on `ws`, optionally tiled only.
-    fn mru_on(&self, ws: WsId, tiled_only: bool, except: Option<WinId>) -> Option<WinId> {
+    pub fn mru_on(&self, ws: WsId, tiled_only: bool, except: Option<WinId>) -> Option<WinId> {
         self.history
             .iter()
             .rev()

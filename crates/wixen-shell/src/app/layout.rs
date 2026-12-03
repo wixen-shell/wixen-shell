@@ -105,7 +105,9 @@ impl App {
         if std::mem::take(&mut self.refocus_cursor) && self.cfg.follow_mouse && self.drag.is_none() {
             let (x, y) = win::cursor_pos();
             // (Never a window disabled by its open modal dialog: it would go above that dialog.)
-            let under = self.wm.window_at(x, y).filter(|t| Win::from_id(*t).is_enabled());
+            let under = self.wm.window_at(x, y).filter(|t| {
+                Win::from_id(*t).is_enabled() && (self.cfg.follow_mouse_floating || !self.is_floating(Win::from_id(*t)))
+            });
             if let Some(t) = under.filter(|t| fx.focus != Some(*t)) {
                 debug!("focused window gone: focus to {:?} under the cursor", Win::from_id(t));
                 let _ = self.wm.on_focus(t);
