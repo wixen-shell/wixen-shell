@@ -55,6 +55,9 @@ pub enum Action {
     Pin,
     /// Minimize the focused window (Wixen-Shell; Hyprland has no minimize).
     Minimize,
+    /// `togglepinned`: minimize the pinned windows shown on the focused monitor, or, none shown,
+    /// bring back those it minimized there last time.
+    TogglePinned,
     /// Switch between Wixen-Shell and plain Windows (`toggleclassic`): Wixen-Shell lets go of every
     /// window, the bars and its Windows settings, and takes them back the next time.
     ToggleClassic,
@@ -176,6 +179,7 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         "toggletaskbar" => Action::ToggleTaskbar,
         "pin" => Action::Pin,
         "minimize" => Action::Minimize,
+        "togglepinned" => Action::TogglePinned,
         "toggleclassic" => Action::ToggleClassic,
         "overview" => Action::Overview,
         "focusurgent" => Action::FocusUrgent,
@@ -221,6 +225,7 @@ mod tests {
         assert_eq!(parse("toggleclassic", ""), Ok(Action::ToggleClassic));
         assert_eq!(parse("overview", ""), Ok(Action::Overview));
         assert_eq!(parse("focusurgent", ""), Ok(Action::FocusUrgent));
+        assert_eq!(parse("togglepinned", ""), Ok(Action::TogglePinned));
         assert_eq!(parse("cyclefloating", "prev"), Ok(Action::CycleFloating { prev: true }));
         assert_eq!(parse("rotateworkspaces", "+1"), Ok(Action::RotateWorkspaces(1)));
         assert_eq!(parse("rotateworkspaces", "-1"), Ok(Action::RotateWorkspaces(-1)));

@@ -522,6 +522,10 @@ impl App {
             }
             return;
         }
+        if a == Action::TogglePinned {
+            self.toggle_pinned();
+            return;
+        }
         let mut fx = Effects::default();
         if let Some((x, y)) = at {
             fx.merge(self.wm.focus_monitor_at(x, y));

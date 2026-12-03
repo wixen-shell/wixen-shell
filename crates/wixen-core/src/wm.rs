@@ -1153,6 +1153,7 @@ impl Wm {
             | Action::ToggleTaskbar
             | Action::ToggleClassic
             | Action::Minimize
+            | Action::TogglePinned
             | Action::Overview
             | Action::FocusUrgent
             | Action::Dock(_) => {}

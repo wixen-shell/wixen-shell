@@ -324,6 +324,53 @@ impl App {
         true
     }
 
+    /// `togglepinned`: minimize the pinned windows shown on the focused monitor and remember them;
+    /// none shown, bring back those remembered there that are still pinned and minimized.
+    /// Minimized pinned windows following the focused monitor (`pin_minimized_follow_monitor`),
+    /// one memory for all the monitors: those hidden on another one are here now.
+    pub(super) fn toggle_pinned(&mut self) {
+        let m = self.wm.focused_monitor;
+        let Some(ws) = self.wm.monitors.get(m).map(|x| x.active_ws) else {
+            return;
+        };
+        let key = if self.cfg.pin_minimized_follow_monitor { usize::MAX } else { m };
+        let mut shown: Vec<Win> = self
+            .wm
+            .windows
+            .iter()
+            .filter(|(_, s)| s.pinned && !s.minimized && s.ws == ws)
+            .map(|(id, _)| Win::from_id(*id))
+            .collect();
+        if !shown.is_empty() {
+            // Stable order: restored the same way each time.
+            shown.sort_by_key(|w| w.id());
+            debug!("togglepinned: minimizing {shown:?} on monitor {m}");
+            for w in &shown {
+                self.minimize_animated(*w);
+            }
+            self.pinned_hidden.insert(key, shown);
+            return;
+        }
+        let back: Vec<Win> = self
+            .pinned_hidden
+            .remove(&key)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|w| {
+                self.wm
+                    .windows
+                    .get(&w.id())
+                    .is_some_and(|s| s.pinned && s.minimized && self.wm.is_ws_visible(s.ws))
+            })
+            .collect();
+        debug!("togglepinned: restoring {back:?} on monitor {m}");
+        for w in back {
+            if !self.restore_animated(w) {
+                win::restore_window(w);
+            }
+        }
+    }
+
     /// A window became the foreground window: follow it, or refuse an activation that would
     /// switch workspaces / monitors behind the user's back.
     fn on_foreground(&mut self, w: Win, managed: bool) {
