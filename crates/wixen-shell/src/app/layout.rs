@@ -114,9 +114,18 @@ impl App {
         }
         // Focus after the relayout so the target is already on screen (unparked).
         if let Some(f) = fx.focus {
-            win::focus_window(Win::from_id(f));
-            if self.anim.active() {
-                self.anim.raise();
+            let w = Win::from_id(f);
+            if self.anim.active() && w.ex_style().contains(WS_EX_TOPMOST) {
+                // Activated now, an always-on-top window (a floating one, a workspace shown
+                // again) jumps above the overlay, at its slot before its image: once it is over.
+                self.focus_after_anim = Some(f);
+            } else {
+                // (A newer focus wins over one still waiting for the end of an animation.)
+                self.focus_after_anim = None;
+                win::focus_window(w);
+                if self.anim.active() {
+                    self.anim.raise();
+                }
             }
         }
         self.update_borders();
