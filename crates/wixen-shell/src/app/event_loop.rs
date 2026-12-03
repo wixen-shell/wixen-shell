@@ -223,6 +223,15 @@ impl App {
     pub(super) fn on_anim_end(&mut self) {
         // (Ended early: by another animation, a workspace switch...)
         self.activate_after_shuffle();
+        // Asked to minimize (posted SC_MINIMIZE), a window can ignore it (Teams, now and then):
+        // still shown, it would come back once its pop-out is over. Minimized for good then.
+        for w in std::mem::take(&mut self.minimize_sent) {
+            let minimized = self.wm.windows.get(&w.id()).is_some_and(|s| s.minimized);
+            if minimized && w.is_visible() && !w.is_minimized() {
+                debug!("{:?} '{}' ignored its minimize: forced", w, w.title());
+                win::minimize_now(w);
+            }
+        }
         if std::mem::take(&mut self.hover.after_anim) {
             self.on_hover(win::cursor_pos());
         }

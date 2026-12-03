@@ -469,6 +469,7 @@ impl App {
             if let Err(e) = self.anim.start(moves, &hidden, commit) {
                 warn!("animation failed: {e:#}");
             }
+            self.minimize_sent.extend(&minimize);
             // Restored always-on-top (Teams), it can be above the overlay.
             if !restores.is_empty() && self.anim.active() {
                 self.anim.raise();

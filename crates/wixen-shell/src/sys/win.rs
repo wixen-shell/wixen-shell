@@ -642,6 +642,16 @@ pub fn minimize_window(w: Win) {
     }
 }
 
+/// Minimize `w` whatever its application does with SC_MINIMIZE (asynchronous: never blocks).
+pub fn minimize_now(w: Win) {
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindowAsync(
+            w.hwnd(),
+            windows::Win32::UI::WindowsAndMessaging::SW_MINIMIZE,
+        );
+    }
+}
+
 /// Restore `w` from maximized / minimized, now (callers read its rect right after), unless the app
 /// is hung: the call would wait for it.
 /// shortcut: Windows calls an app hung after ~5 s without answering; one frozen more recently

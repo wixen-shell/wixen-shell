@@ -127,6 +127,8 @@ struct App {
     restoring: HashSet<Win>,
     /// Windows `minimize_animated` minimizes once the overlay covers them, in the next placement.
     minimizing: Vec<Win>,
+    /// Windows asked to minimize under the current animation: checked at its end (`on_anim_end`).
+    minimize_sent: Vec<Win>,
     /// Workspace slides waiting for the next `apply`.
     slides: Vec<Slide>,
     /// Workspace going around in a rotation, for the next `apply` (`Effects::wrap`).
@@ -449,6 +451,7 @@ impl App {
             close_hold: None,
             restoring: HashSet::new(),
             minimizing: Vec::new(),
+            minimize_sent: Vec::new(),
             slides: Vec::new(),
             wrap: None,
             opening: HashSet::new(),
