@@ -410,13 +410,16 @@ impl App {
         }
     }
 
-    /// Final rects of the moved windows that stay on screen (not parked, not closing).
+    /// Final rects of the moved windows that stay on screen (not parked, not closing, not
+    /// minimizing: one `minimize_animated` asks only in the commit would first be shrunk to the
+    /// end of its pop-out, seen when its app is slow to minimize or ignores it, as Teams does).
     fn final_rects(&self, plan: &Plan) -> Vec<(Win, Rect)> {
         plan.moves
             .iter()
             .filter(|m| {
                 !plan.hidden.contains(&m.win)
                     && !self.closing.contains(&m.win)
+                    && !self.minimizing.contains(&m.win)
                     && (!m.win.is_minimized() || self.restoring.contains(&m.win))
             })
             .map(|m| (m.win, m.to))
