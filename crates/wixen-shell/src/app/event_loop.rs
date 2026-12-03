@@ -202,7 +202,6 @@ impl App {
             self.apply_probed_sizes();
             self.check_candidates();
             self.check_pending_tabs();
-            self.focus_restored();
             self.check_raises();
         }
     }

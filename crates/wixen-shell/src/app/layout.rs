@@ -118,10 +118,10 @@ impl App {
             if self.anim.active() && w.ex_style().contains(WS_EX_TOPMOST) {
                 // Activated now, an always-on-top window (a floating one, a workspace shown
                 // again) jumps above the overlay, at its slot before its image: once it is over.
-                self.focus_after_anim = Some(f);
+                self.stacking.focus_after = Some(w);
             } else {
                 // (A newer focus wins over one still waiting for the end of an animation.)
-                self.focus_after_anim = None;
+                self.stacking.focus_after = None;
                 win::focus_window(w);
                 if self.anim.active() {
                     self.anim.raise();

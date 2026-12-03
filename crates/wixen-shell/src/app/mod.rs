@@ -121,8 +121,6 @@ struct App {
     /// Largest window rect each window accepts, when smaller than a monitor (mstsc: its session
     /// size): a larger one is refused whole, position included.
     max_sizes: HashMap<Win, (i32, i32)>,
-    /// A window restored by `restore_animated`, focused once its pop-in is over.
-    focus_after_anim: Option<u64>,
     /// A window asked to close with its still image held over it (see `check_closing`), and since when.
     close_hold: Option<(Win, Instant)>,
     /// Minimized windows `restore_animated` restores at their slot in the next placement.
@@ -448,7 +446,6 @@ impl App {
             parked: HashMap::new(),
             park_x,
             max_sizes: HashMap::new(),
-            focus_after_anim: None,
             close_hold: None,
             restoring: HashSet::new(),
             minimizing: Vec::new(),

@@ -19,8 +19,9 @@ pub(super) struct Stacking {
     /// `cyclefloating`: cards slid out of the pile, coming back in at their new place once the
     /// animation reaches its end (`shuffle_back`).
     pub(super) shuffle: Vec<Win>,
-    /// The card focused by `cyclefloating`, activated when the shuffle is over: activated now, it
-    /// would pop above the overlay, shown at its place on top of its own moving image.
+    /// An always-on-top window focused during an animation (a `cyclefloating` card, a floating
+    /// window restored or shown again), activated under its last frame: activated now, it would
+    /// pop above the overlay, shown at its place on top of its own moving image.
     pub(super) focus_after: Option<Win>,
     /// The next `raise_floating` waits for each window to take its place: posted, the windows
     /// apply it each at their own pace and can end up in the wrong order (`cyclefloating`).

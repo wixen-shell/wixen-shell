@@ -300,24 +300,12 @@ impl App {
                 win::restore_window(w);
             }
         }
-        // Focused once in place: activated, an always-on-top window (Teams) jumps above the
-        // animation and shows at its slot before it.
-        self.focus_after_anim = Some(id);
-        self.focus_restored();
+        // Focused now; an always-on-top one (floating, Teams) is activated under the last frame.
+        self.handle(Effects {
+            focus: Some(id),
+            ..Default::default()
+        });
         true
-    }
-
-    /// Focus the window `restore_animated` brought back, once no animation is running.
-    pub(super) fn focus_restored(&mut self) {
-        if self.anim.active() {
-            return;
-        }
-        if let Some(id) = self.focus_after_anim.take().filter(|id| self.wm.is_managed(*id)) {
-            self.handle(Effects {
-                focus: Some(id),
-                ..Default::default()
-            });
-        }
     }
 
     /// A window became the foreground window: follow it, or refuse an activation that would
