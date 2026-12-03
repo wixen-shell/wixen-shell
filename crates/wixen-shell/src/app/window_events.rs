@@ -260,9 +260,14 @@ impl App {
             return;
         }
         // A floating window stays where Windows restores it: its float place may be approximate
-        // (managed while minimized), and moving it now would animate, delaying its raise.
+        // (managed while minimized), and moving it now would animate, delaying its raise. Not
+        // when its workspace is on another monitor now (a pinned one followed the focus).
         let r = w.frame_rect();
-        if self.is_floating(w) && self.mons.iter().any(|m| m.rect.intersects(&r)) {
+        let home = self
+            .win_monitor(w)
+            .and_then(|m| self.wm.monitors.get(m))
+            .map(|m| m.full);
+        if self.is_floating(w) && home.is_some_and(|m| m.intersects(&r)) {
             self.wm.set_float_rect(w.id(), r);
         }
         // Restored by Windows (taskbar, Alt+Tab), it shows at its place before this event: a

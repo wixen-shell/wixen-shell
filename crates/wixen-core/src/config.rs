@@ -286,6 +286,9 @@ pub struct Config {
     /// Off: those take the focus by a click or `cyclefloating` only, and a focused one keeps it
     /// over the tiled windows of its monitor until one of them is clicked.
     pub follow_mouse_floating: bool,
+    /// `wixen:pin_minimized_follow_monitor`: a minimized pinned window goes to the focused
+    /// monitor (its bar, restored there).
+    pub pin_minimized_follow_monitor: bool,
     /// `wixen:disable_windows_focus_tracking`: turn off Windows' own (slow) "activate on hover".
     pub disable_windows_focus_tracking: bool,
     /// `misc:focus_on_activate`: follow applications that activate themselves (default false,
@@ -350,6 +353,7 @@ impl Default for Config {
             follow_mouse: true,
             follow_mouse_delay_ms: 0,
             follow_mouse_floating: false,
+            pin_minimized_follow_monitor: true,
             // Hyprland's default: warp.
             no_warps: false,
             disable_windows_focus_tracking: true,
@@ -836,6 +840,7 @@ impl Parser<'_> {
             },
             "follow_mouse_delay" => self.cfg.follow_mouse_delay_ms = int!(self, key, v).clamp(0, 5000) as u32,
             "follow_mouse_floating" => self.cfg.follow_mouse_floating = boolean!(self, key, v),
+            "pin_minimized_follow_monitor" => self.cfg.pin_minimized_follow_monitor = boolean!(self, key, v),
             "disable_windows_focus_tracking" => self.cfg.disable_windows_focus_tracking = boolean!(self, key, v),
             // (Former option: the title-bar buttons and Alt+F4 are always played by Wixen-Shell.)
             "animate_system_close" => self.ignored(format!(
@@ -1493,11 +1498,13 @@ mod tests {
         assert_eq!(r.config.corners, Some(Corners::Round));
         assert!(r.config.follow_mouse);
         assert!(!r.config.follow_mouse_floating);
+        assert!(r.config.pin_minimized_follow_monitor);
         assert_eq!(r.config.drag_size, (Dim::Pct(60.0), Dim::Pct(60.0)));
-        let r = p("input:follow_mouse = 0\nwixen:drag_size = 800 500\nwixen:follow_mouse_delay = 40\nwixen:follow_mouse_floating = true\n");
+        let r = p("input:follow_mouse = 0\nwixen:drag_size = 800 500\nwixen:follow_mouse_delay = 40\nwixen:follow_mouse_floating = true\nwixen:pin_minimized_follow_monitor = false\n");
         assert!(r.diags.is_empty());
         assert!(!r.config.follow_mouse);
         assert!(r.config.follow_mouse_floating);
+        assert!(!r.config.pin_minimized_follow_monitor);
         assert_eq!(r.config.drag_size, (Dim::Px(800), Dim::Px(500)));
         assert_eq!(r.config.follow_mouse_delay_ms, 40);
     }

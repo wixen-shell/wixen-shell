@@ -205,6 +205,13 @@ impl App {
             self.check_candidates();
             self.check_pending_tabs();
             self.check_raises();
+            // Minimized pinned windows go to the focused monitor (its bar, restored there).
+            if self.cfg.pin_minimized_follow_monitor && self.wm.pins_follow_monitor(self.wm.focused_monitor) {
+                self.handle(Effects {
+                    relayout: true,
+                    ..Default::default()
+                });
+            }
         }
     }
 

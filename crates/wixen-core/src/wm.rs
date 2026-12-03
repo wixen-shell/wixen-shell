@@ -755,6 +755,27 @@ impl Wm {
         Some(true)
     }
 
+    /// Minimized pinned windows go to the workspace shown on monitor `m`
+    /// (`wixen:pin_minimized_follow_monitor`): restored, they come back there. Returns whether
+    /// one moved.
+    pub fn pins_follow_monitor(&mut self, m: usize) -> bool {
+        let Some(ws) = self.monitors.get(m).map(|x| x.active_ws) else {
+            return false;
+        };
+        let pins: Vec<WinId> = self
+            .windows
+            .iter()
+            .filter(|(_, s)| s.pinned && s.minimized && s.ws != ws)
+            .map(|(w, _)| *w)
+            .collect();
+        for w in &pins {
+            let from = self.windows[w].ws;
+            self.move_window_to_ws(*w, ws);
+            self.gc_ws(from);
+        }
+        !pins.is_empty()
+    }
+
     /// Resolve a target on the focused monitor's channel.
     /// Going past the end creates a workspace only if the current one holds a window
     /// (or if a window is being moved there); there is no wrap-around.
@@ -1796,6 +1817,23 @@ mod tests {
         d(&mut wm, "focusmonitor", "0");
         d(&mut wm, "workspace", "1");
         assert_eq!(wm.windows[&2].ws, here);
+    }
+
+    #[test]
+    fn a_minimized_pinned_window_follows_the_monitor_asked() {
+        let mut wm = two_monitors();
+        wm.add_window(2, false, Rect::new(100, 100, 400, 300), AddPlace::Focused);
+        wm.on_focus(2);
+        d(&mut wm, "pin", "");
+        let (a, b) = (wm.monitors[0].work, wm.monitors[1].work);
+        let rect = wm.windows[&2].float_rect;
+        // Shown, it stays on its monitor.
+        assert!(!wm.pins_follow_monitor(1));
+        wm.set_minimized(2, true);
+        assert!(wm.pins_follow_monitor(1));
+        assert_eq!(wm.windows[&2].ws, wm.monitors[1].active_ws);
+        assert_eq!(wm.windows[&2].float_rect, rect.translate(b.x - a.x, b.y - a.y));
+        assert!(!wm.pins_follow_monitor(1));
     }
 
     #[test]
