@@ -159,6 +159,11 @@ impl App {
         } else {
             recovery::restore_snap();
         }
+        if cfg.hide_desktop_icons {
+            recovery::hide_desktop_icons();
+        } else {
+            recovery::restore_desktop_icons();
+        }
         if effects {
             crate::sys::effects::apply();
         }

@@ -96,6 +96,7 @@ Some options of Wixen-Shell itself (section `wixen { ... }`):
 | Option | Effect |
 |---|---|
 | `language = auto \| en \| fr` | Language of the menus, launcher and messages (`auto`: the language of Windows) |
+| `hide_desktop_icons = false` | Keep the desktop icons (default `true`: hidden while Wixen-Shell runs) |
 | `hide_taskbar = true` | Hide the Windows taskbar while Wixen-Shell runs (`Win+B` shows it for a moment) |
 | `follow_mouse_delay = 40` | Delay (ms) before the hovered window gets the focus |
 | `pin_minimized_follow_monitor = false` | A minimized pinned window stays on its monitor (default `true`: it goes to the focused monitor, in its bar, and is restored there) |

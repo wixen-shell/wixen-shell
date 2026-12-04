@@ -274,6 +274,8 @@ pub struct Config {
     pub preserve_split: bool,
     pub split_width_multiplier: f64,
     pub disable_windows_snap: bool,
+    /// `wixen:hide_desktop_icons`: hide Explorer's desktop icons while Wixen-Shell runs.
+    pub hide_desktop_icons: bool,
     /// `wixen:language = auto | en | fr`.
     pub language: Language,
     /// `input:follow_mouse = 1`: the window under the cursor gets the focus.
@@ -348,6 +350,7 @@ impl Default for Config {
             preserve_split: true,
             split_width_multiplier: 1.0,
             disable_windows_snap: true,
+            hide_desktop_icons: true,
             language: Language::Auto,
             // Hyprland's default.
             follow_mouse: true,
@@ -828,6 +831,7 @@ impl Parser<'_> {
     fn set_wixen(&mut self, key: &str, name: &str, v: &str) -> bool {
         match name {
             "disable_windows_snap" => self.cfg.disable_windows_snap = boolean!(self, key, v),
+            "hide_desktop_icons" => self.cfg.hide_desktop_icons = boolean!(self, key, v),
             // (Former option: Wixen-Shell now always applies the settings that suit it.)
             "windows_effects" => self.ignored(format!(
                 "{key} is no longer an option: Wixen-Shell applies the Windows settings it needs"

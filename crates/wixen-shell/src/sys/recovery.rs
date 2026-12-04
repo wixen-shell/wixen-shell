@@ -5,12 +5,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
 
-use windows::core::BOOL;
+use windows::core::{w, BOOL};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SystemParametersInfoW, SPI_GETACTIVEWINDOWTRACKING, SPI_GETWINARRANGING, SPI_SETACTIVEWINDOWTRACKING,
+    FindWindowExW, ShowWindowAsync, SystemParametersInfoW, SPI_GETACTIVEWINDOWTRACKING, SPI_GETWINARRANGING, SPI_SETACTIVEWINDOWTRACKING,
     SPI_SETWINARRANGING, SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_STYLE, WS_CAPTION,
-    WS_THICKFRAME,
+    SW_HIDE, SW_SHOWNA, WS_THICKFRAME,
 };
 use wixen_core::geom::Rect;
 
@@ -311,6 +312,42 @@ pub fn restore_snap() {
     restore_spi(SPI_SETWINARRANGING, &SNAP_ORIG);
 }
 
+/// Explorer's desktop icons: its `SysListView32`, under Progman or, on some builds, a WorkerW.
+fn desktop_icons() -> Option<HWND> {
+    for class in [w!("Progman"), w!("WorkerW")] {
+        let mut after = None;
+        while let Ok(top) = unsafe { FindWindowExW(None, after, class, None) } {
+            if let Ok(view) = unsafe { FindWindowExW(Some(top), None, w!("SHELLDLL_DefView"), None) } {
+                return unsafe { FindWindowExW(Some(view), None, w!("SysListView32"), None) }.ok();
+            }
+            after = Some(top);
+        }
+    }
+    None
+}
+
+fn show_desktop_icons(show: bool) {
+    if let Some(icons) = desktop_icons() {
+        // Async: Explorer may hang, and this runs on exit too.
+        let _ = unsafe { ShowWindowAsync(icons, if show { SW_SHOWNA } else { SW_HIDE }) };
+    }
+}
+
+/// Hide the desktop icons for this session (Windows' own setting is left as it is).
+pub fn hide_desktop_icons() {
+    show_desktop_icons(false);
+}
+
+/// Back to Windows' own "Show desktop icons" setting (also after a hard kill: it is read, not
+/// remembered).
+pub fn restore_desktop_icons() {
+    let hidden = crate::sys::win32::get_dword(
+        w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
+        w!("HideIcons"),
+    ) == Some(1);
+    show_desktop_icons(!hidden);
+}
+
 pub fn park(w: Win, restore: Rect) {
     PARKED
         .lock()
@@ -348,6 +385,7 @@ pub fn restore_all() {
     crate::sys::taskbar::restore_where_window_open();
     crate::sys::taskbar::restore_taskbars();
     restore_snap();
+    restore_desktop_icons();
     restore_focus_tracking();
     crate::sys::effects::restore();
     restore_decorations();
