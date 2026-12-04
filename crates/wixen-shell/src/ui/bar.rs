@@ -478,8 +478,14 @@ fn stat_tip(module: &str, stats: &crate::sys::stats::Stats) -> Option<String> {
     match module {
         "cpu" => Some(pct("CPU", stats.cpu)),
         "ram" => Some(pct("RAM", stats.ram)),
-        "disks" => Some(stats.disks.iter().map(|d| pct(&d.name, d.used)).collect::<Vec<_>>().join("
-")),
+        "disks" => Some(
+            stats
+                .disks
+                .iter()
+                .map(|d| pct(&d.name, d.used))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
         _ => None,
     }
 }
@@ -577,7 +583,12 @@ fn minimized_items(st: &BarState, anim: &Anim) -> Vec<Item> {
             items.push(Item::Fade(*f, vec![icon]));
             prev = Some(*f);
         }
-        let shown = anim.mins.iter().filter(|m| m.2 == pinned).map(|m| m.3).fold(0.0, f32::max);
+        let shown = anim
+            .mins
+            .iter()
+            .filter(|m| m.2 == pinned)
+            .map(|m| m.3)
+            .fold(0.0, f32::max);
         (items, shown)
     };
     let (pinned, pinned_shown) = row(true);
@@ -941,8 +952,12 @@ impl Painter<'_> {
         let width = items_width(self.sh, inner) + 2.0 * pad;
         let h = (self.height - 6.0).min(WIN_ICON + 8.0);
         let top = ((self.height - h) / 2.0).round();
-        self.canvas
-            .fill(gfx::rect(x, top, x + width, top + h), GROUP_RADIUS, fill, frac * self.alpha);
+        self.canvas.fill(
+            gfx::rect(x, top, x + width, top + h),
+            GROUP_RADIUS,
+            fill,
+            frac * self.alpha,
+        );
         let saved = self.backdrop;
         self.backdrop = fill;
         self.run(inner, x + pad, hits);
@@ -1249,7 +1264,11 @@ unsafe fn paint(h: HWND) {
                     .map(|t| (t.title.clone(), t.exe.clone(), t.focused, t.fade.value(ms)))
                     .collect(),
             };
-            let fading = bar.mins.iter().map(|m| &m.fade).chain(bar.titles.iter().map(|t| &t.fade));
+            let fading = bar
+                .mins
+                .iter()
+                .map(|m| &m.fade)
+                .chain(bar.titles.iter().map(|t| &t.fade));
             if bar.pills.iter().chain(fading).any(|t| !t.done(ms)) || !bar.tray.done(ms) {
                 SetTimer(Some(h), TIMER_ANIM, 15, None);
             } else {
@@ -2217,7 +2236,10 @@ mod tests {
         sync_fades(&mut mins, &mut titles, &st(&[1, 3], "b", 8), 1000.0);
         assert_eq!(mins.iter().map(|m| m.id).collect::<Vec<_>>(), [1, 2, 3]);
         assert_eq!(mins[1].fade.to, 0.0);
-        assert_eq!(titles.iter().map(|t| (t.win, t.fade.to)).collect::<Vec<_>>(), [(7, 0.0), (8, 1.0)]);
+        assert_eq!(
+            titles.iter().map(|t| (t.win, t.fade.to)).collect::<Vec<_>>(),
+            [(7, 0.0), (8, 1.0)]
+        );
         // Animations off: gone at once.
         sync_fades(&mut mins, &mut titles, &st(&[3], "", 0), 0.0);
         assert_eq!(mins.iter().map(|m| m.id).collect::<Vec<_>>(), [3]);

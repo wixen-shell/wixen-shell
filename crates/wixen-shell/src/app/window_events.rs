@@ -334,7 +334,11 @@ impl App {
         let Some(ws) = self.wm.monitors.get(m).map(|x| x.active_ws) else {
             return;
         };
-        let key = if self.cfg.pin_minimized_follow_monitor { usize::MAX } else { m };
+        let key = if self.cfg.pin_minimized_follow_monitor {
+            usize::MAX
+        } else {
+            m
+        };
         // In the pile's order (bottom first), the focused one last: restored in this order, each
         // goes above the others and the last one gets the focus, as they were.
         let mut shown: Vec<Win> = self
