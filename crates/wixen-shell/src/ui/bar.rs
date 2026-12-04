@@ -443,20 +443,8 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
         "title" => title_items(c, anim),
         "clock" => vec![Item::Text(format_now(true, &c.time_format), true, c.text)],
         "date" => vec![Item::Text(format_now(false, &c.date_format), false, c.dim)],
-        "cpu" => stat_items(
-            c,
-            "CPU".into(),
-            format!("{:.0}%", sh.stats.cpu * 100.0),
-            "100%".into(),
-            sh.stats.cpu,
-        ),
-        "ram" => stat_items(
-            c,
-            "RAM".into(),
-            format!("{:.0}%", sh.stats.ram * 100.0),
-            "100%".into(),
-            sh.stats.ram,
-        ),
+        "cpu" => stat_items(c, "CPU".into(), sh.stats.cpu),
+        "ram" => stat_items(c, "RAM".into(), sh.stats.ram),
         // System modules: on the main monitor only.
         "volume" | "network" | "notifications" | "tray" if !st.primary => vec![],
         "tray" => tray_items(c, anim),
@@ -477,28 +465,23 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
     }
 }
 
-/// Colour of a usage figure: the warning colour above 85 %.
-fn usage_color(c: &BarConfig, frac: f64) -> u32 {
-    if frac > 0.85 {
-        c.warning
-    } else {
-        c.text
-    }
+/// A usage statistic: its label (in the warning colour above 85 %) and a meter of `frac`; the
+/// figure is in the module's tooltip.
+fn stat_items(c: &BarConfig, label: String, frac: f64) -> Vec<Item> {
+    let color = if frac > 0.85 { c.warning } else { c.dim };
+    vec![Item::Text(label, false, color), Item::Space(6.0), Item::Meter(frac)]
 }
 
-/// A usage statistic: its label, its value (`text`, as wide as `widest`) and a meter of `frac`.
-fn stat_items(c: &BarConfig, label: String, text: String, widest: String, frac: f64) -> Vec<Item> {
-    vec![
-        Item::Text(label, false, c.dim),
-        Item::Space(3.0),
-        Item::Num {
-            text,
-            widest,
-            color: usage_color(c, frac),
-        },
-        Item::Space(6.0),
-        Item::Meter(frac),
-    ]
+/// The tooltip of a statistics module: its figures, one per line.
+fn stat_tip(module: &str, stats: &crate::sys::stats::Stats) -> Option<String> {
+    let pct = |name: &str, f: f64| format!("{name}  {:.0} %", f * 100.0);
+    match module {
+        "cpu" => Some(pct("CPU", stats.cpu)),
+        "ram" => Some(pct("RAM", stats.ram)),
+        "disks" => Some(stats.disks.iter().map(|d| pct(&d.name, d.used)).collect::<Vec<_>>().join("
+")),
+        _ => None,
+    }
 }
 
 /// `workspaces` module: one pill per workspace, at its animated width.
@@ -668,13 +651,7 @@ fn disk_items(sh: &Shared) -> Vec<Item> {
         if i > 0 {
             items.push(Item::Space(14.0));
         }
-        items.extend(stat_items(
-            c,
-            disk.name.clone(),
-            format!("{:.0}%", disk.used * 100.0),
-            "100%".into(),
-            disk.used,
-        ));
+        items.extend(stat_items(c, disk.name.clone(), disk.used));
     }
     items
 }
@@ -1341,8 +1318,8 @@ unsafe fn paint(h: HWND) {
     });
 }
 
-/// Modules that react to clicks.
-const CLICKABLE: [&str; 4] = ["volume", "network", "notifications", "tray"];
+/// Modules with a hit zone: they react to clicks, or show a tooltip.
+const CLICKABLE: [&str; 7] = ["volume", "network", "notifications", "tray", "cpu", "ram", "disks"];
 const TIMER_SOON: usize = 2;
 /// Animation frames (~60 per second) while a pill or the accordion moves.
 const TIMER_ANIM: usize = 3;
@@ -1351,7 +1328,7 @@ const TIMER_TRAY: usize = 4;
 static TRAY_FOLDING: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
-    /// The tray icon whose name is shown.
+    /// The tray icon whose name is shown, or the statistics tooltip shown.
     static LABELLED: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
@@ -1383,6 +1360,22 @@ fn tray_label(h: HWND, icon: Option<(String, (i32, i32))>) {
             }
             t => t.to_string(),
         });
+    label_under(h, tip, span);
+}
+
+/// Show the figures of statistics module `module` at screen span `span` under bar `h`.
+fn stat_label(h: HWND, module: &str, span: (i32, i32)) {
+    let tip = SHARED.with(|s| s.borrow().as_ref().and_then(|sh| stat_tip(module, &sh.stats)));
+    // Keyed by its text: moving over the module refreshes the figures.
+    let key = tip.clone().map(|t| format!("stat:{t}"));
+    if LABELLED.with(|l| l.replace(key.clone())) == key {
+        return;
+    }
+    label_under(h, tip, span);
+}
+
+/// Show `tip` centred under screen span `span` of bar `h` (hide the label without it).
+fn label_under(h: HWND, tip: Option<String>, span: (i32, i32)) {
     let rect = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect));
     let cfg = SHARED.with(|s| s.borrow().as_ref().map(|sh| sh.cfg.clone()));
     let (Some(tip), Some(rect), Some(cfg)) = (tip, rect, cfg) else {
@@ -1613,9 +1606,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             tray_hover(h, over);
             match hit {
                 Some((_, Hit::Tray(key), span)) => tray_label(h, Some((key, span))),
+                Some((_, Hit::Module(m @ ("cpu" | "ram" | "disks")), span)) => stat_label(h, m, span),
                 _ => tray_label(h, None),
             }
-            if TRAY_OPEN.load(Ordering::Relaxed) {
+            // To fold the accordion, or hide a label, when the mouse leaves the bar.
+            if TRAY_OPEN.load(Ordering::Relaxed) || LABELLED.with(|l| l.borrow().is_some()) {
                 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
                 let mut t = TRACKMOUSEEVENT {
                     cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
