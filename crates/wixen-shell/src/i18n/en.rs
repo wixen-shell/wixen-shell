@@ -1,6 +1,8 @@
 //! English texts.
 
 use super::Texts;
+use wixen_core::actions::{Action, MonTarget, WsTarget};
+use wixen_core::geom::Direction;
 
 /// "1 window", "3 windows".
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -8,6 +10,7 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 pub static TEXTS: Texts = Texts {
+    action,
     already_running: "Wixen-Shell is already running (icon in the notification area).",
     config_errors: |n| {
         format!(
@@ -100,10 +103,12 @@ pub static TEXTS: Texts = Texts {
     mode_command: "Command",
     mode_system: "System",
     mode_windows: "Windows",
+    mode_shortcuts: "Shortcuts",
     hint_calculator: "calculator",
     hint_command: "command",
     hint_system: "system",
     hint_windows: "windows",
+    hint_shortcuts: "shortcuts",
     dock_full: "The dock is full (10 applications): unpin one first",
     dock_new_window: "New window",
     dock_close_windows: "Close all windows",
@@ -139,3 +144,104 @@ pub static TEXTS: Texts = Texts {
     sound_settings: "Sound settings",
     audio_device: "Audio device",
 };
+
+fn workspace(t: &WsTarget) -> String {
+    match t {
+        WsTarget::Id(n) => format!("workspace {n}"),
+        WsTarget::Relative(n) | WsTarget::RelativeExisting(n) if *n > 0 => "the next workspace".into(),
+        WsTarget::Relative(_) | WsTarget::RelativeExisting(_) => "the previous workspace".into(),
+        WsTarget::Previous => "the workspace shown before".into(),
+        WsTarget::Empty => "a new workspace".into(),
+    }
+}
+
+/// A key bind's action, as the launcher's list of shortcuts says it.
+fn action(a: &Action) -> String {
+    let t = &TEXTS;
+    let dir = |d: &Direction, l: &str, r: &str, u: &str, b: &str| -> String {
+        match d {
+            Direction::Left => l,
+            Direction::Right => r,
+            Direction::Up => u,
+            Direction::Down => b,
+        }
+        .into()
+    };
+    match a {
+        Action::Exec(c) => format!("Run {c}"),
+        Action::KillActive => t.close_window.into(),
+        Action::Exit => t.quit.into(),
+        Action::Reload => t.reload_config.into(),
+        Action::Workspace(w) => format!("Go to {}", workspace(w)),
+        Action::MoveToWorkspace(w) => format!("Move the window to {}", workspace(w)),
+        Action::MoveToWorkspaceSilent(w) => format!("Send the window to {} (stay here)", workspace(w)),
+        Action::MoveFocus(d) => dir(
+            d,
+            "Focus the window on the left",
+            "Focus the window on the right",
+            "Focus the window above",
+            "Focus the window below",
+        ),
+        Action::MoveWindow(d) => dir(
+            d,
+            "Move the window left",
+            "Move the window right",
+            "Move the window up",
+            "Move the window down",
+        ),
+        Action::SwapWindow(d) => dir(
+            d,
+            "Swap with the window on the left",
+            "Swap with the window on the right",
+            "Swap with the window above",
+            "Swap with the window below",
+        ),
+        Action::ToggleFloating => t.toggle_floating.into(),
+        Action::Fullscreen(0) => t.fullscreen.into(),
+        Action::Fullscreen(_) => t.maximize.into(),
+        Action::ToggleSplit => t.toggle_split.into(),
+        Action::ResizeActive(x, y) => match (x.signum(), y.signum()) {
+            (-1, 0) => "Make the window narrower",
+            (1, 0) => "Make the window wider",
+            (0, -1) => "Make the window shorter",
+            (0, 1) => "Make the window taller",
+            _ => "Resize the window",
+        }
+        .into(),
+        Action::FocusMonitor(MonTarget::Dir(d)) => dir(
+            d,
+            "Focus the monitor on the left",
+            "Focus the monitor on the right",
+            "Focus the monitor above",
+            "Focus the monitor below",
+        ),
+        Action::FocusMonitor(MonTarget::Index(n)) => format!("Focus monitor {n}"),
+        Action::FocusMonitor(MonTarget::Relative(n)) if *n > 0 => "Focus the next monitor".into(),
+        Action::FocusMonitor(MonTarget::Relative(_)) => "Focus the previous monitor".into(),
+        Action::CycleNext { prev: false } => "Focus the next window".into(),
+        Action::CycleNext { prev: true } => "Focus the previous window".into(),
+        Action::CycleFloating { prev: false } => "Turn the pile of floating windows".into(),
+        Action::CycleFloating { prev: true } => "Turn the floating windows the other way".into(),
+        Action::Launcher(s) => match s.chars().next() {
+            None => "Open the launcher".into(),
+            Some('@') => "Search the open windows".into(),
+            Some('#') => "Show the keyboard shortcuts".into(),
+            Some('=') => "Open the calculator".into(),
+            Some('>') => "Run a command".into(),
+            Some(':') => "Wixen-Shell commands".into(),
+            Some('!') => "System actions".into(),
+            Some('?') => "Search the web".into(),
+            Some(_) => format!("Open the launcher on “{s}”"),
+        },
+        Action::ToggleTaskbar => "Show the Windows taskbar".into(),
+        Action::Pin => "Pin the window to every workspace".into(),
+        Action::Minimize => "Minimize the window".into(),
+        Action::TogglePinned => "Hide or bring back the pinned windows".into(),
+        Action::ToggleClassic => t.classic_windows.into(),
+        Action::Overview => t.workspace_overview.into(),
+        Action::RotateWorkspaces(n) if *n > 0 => "Shift the workspaces one monitor right".into(),
+        Action::RotateWorkspaces(_) => "Shift the workspaces one monitor left".into(),
+        Action::Dock(n) => format!("Open the dock's application {n}"),
+        Action::FocusUrgent => "Go to the window asking for attention".into(),
+    }
+}

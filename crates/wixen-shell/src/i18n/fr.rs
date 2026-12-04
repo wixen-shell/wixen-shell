@@ -1,6 +1,8 @@
 //! Textes français.
 
 use super::Texts;
+use wixen_core::actions::{Action, MonTarget, WsTarget};
+use wixen_core::geom::Direction;
 
 /// « 1 fenêtre », « 3 fenêtres » (0 et 1 au singulier, comme en français).
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -8,6 +10,7 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 pub static TEXTS: Texts = Texts {
+    action,
     already_running: "Wixen-Shell est déjà lancé (icône dans la zone de notification).",
     config_errors: |n| {
         format!(
@@ -103,10 +106,12 @@ pub static TEXTS: Texts = Texts {
     mode_command: "Commande",
     mode_system: "Système",
     mode_windows: "Fenêtres",
+    mode_shortcuts: "Raccourcis",
     hint_calculator: "calcul",
     hint_command: "commande",
     hint_system: "système",
     hint_windows: "fenêtres",
+    hint_shortcuts: "raccourcis",
     dock_full: "Le dock est plein (10 applications) : désépinglez-en une d'abord",
     dock_new_window: "Nouvelle fenêtre",
     dock_close_windows: "Fermer toutes les fenêtres",
@@ -143,3 +148,104 @@ pub static TEXTS: Texts = Texts {
     sound_settings: "Paramètres son",
     audio_device: "Périphérique audio",
 };
+
+fn workspace(t: &WsTarget) -> String {
+    match t {
+        WsTarget::Id(n) => format!("l'espace {n}"),
+        WsTarget::Relative(n) | WsTarget::RelativeExisting(n) if *n > 0 => "l'espace suivant".into(),
+        WsTarget::Relative(_) | WsTarget::RelativeExisting(_) => "l'espace précédent".into(),
+        WsTarget::Previous => "l'espace affiché avant".into(),
+        WsTarget::Empty => "un nouvel espace".into(),
+    }
+}
+
+/// L'action d'un raccourci, telle que la liste des raccourcis du lanceur la dit.
+fn action(a: &Action) -> String {
+    let t = &TEXTS;
+    let dir = |d: &Direction, l: &str, r: &str, u: &str, b: &str| -> String {
+        match d {
+            Direction::Left => l,
+            Direction::Right => r,
+            Direction::Up => u,
+            Direction::Down => b,
+        }
+        .into()
+    };
+    match a {
+        Action::Exec(c) => format!("Lancer {c}"),
+        Action::KillActive => t.close_window.into(),
+        Action::Exit => t.quit.into(),
+        Action::Reload => t.reload_config.into(),
+        Action::Workspace(w) => format!("Aller à {}", workspace(w)),
+        Action::MoveToWorkspace(w) => format!("Déplacer la fenêtre vers {}", workspace(w)),
+        Action::MoveToWorkspaceSilent(w) => format!("Envoyer la fenêtre vers {} (sans la suivre)", workspace(w)),
+        Action::MoveFocus(d) => dir(
+            d,
+            "Activer la fenêtre de gauche",
+            "Activer la fenêtre de droite",
+            "Activer la fenêtre du dessus",
+            "Activer la fenêtre du dessous",
+        ),
+        Action::MoveWindow(d) => dir(
+            d,
+            "Déplacer la fenêtre à gauche",
+            "Déplacer la fenêtre à droite",
+            "Déplacer la fenêtre en haut",
+            "Déplacer la fenêtre en bas",
+        ),
+        Action::SwapWindow(d) => dir(
+            d,
+            "Échanger avec la fenêtre de gauche",
+            "Échanger avec la fenêtre de droite",
+            "Échanger avec la fenêtre du dessus",
+            "Échanger avec la fenêtre du dessous",
+        ),
+        Action::ToggleFloating => t.toggle_floating.into(),
+        Action::Fullscreen(0) => t.fullscreen.into(),
+        Action::Fullscreen(_) => t.maximize.into(),
+        Action::ToggleSplit => t.toggle_split.into(),
+        Action::ResizeActive(x, y) => match (x.signum(), y.signum()) {
+            (-1, 0) => "Rétrécir la fenêtre",
+            (1, 0) => "Élargir la fenêtre",
+            (0, -1) => "Réduire la hauteur de la fenêtre",
+            (0, 1) => "Augmenter la hauteur de la fenêtre",
+            _ => "Redimensionner la fenêtre",
+        }
+        .into(),
+        Action::FocusMonitor(MonTarget::Dir(d)) => dir(
+            d,
+            "Activer l'écran de gauche",
+            "Activer l'écran de droite",
+            "Activer l'écran du dessus",
+            "Activer l'écran du dessous",
+        ),
+        Action::FocusMonitor(MonTarget::Index(n)) => format!("Activer l'écran {n}"),
+        Action::FocusMonitor(MonTarget::Relative(n)) if *n > 0 => "Activer l'écran suivant".into(),
+        Action::FocusMonitor(MonTarget::Relative(_)) => "Activer l'écran précédent".into(),
+        Action::CycleNext { prev: false } => "Activer la fenêtre suivante".into(),
+        Action::CycleNext { prev: true } => "Activer la fenêtre précédente".into(),
+        Action::CycleFloating { prev: false } => "Tourner la pile des fenêtres flottantes".into(),
+        Action::CycleFloating { prev: true } => "Tourner les fenêtres flottantes dans l'autre sens".into(),
+        Action::Launcher(s) => match s.chars().next() {
+            None => "Ouvrir le lanceur".into(),
+            Some('@') => "Chercher parmi les fenêtres ouvertes".into(),
+            Some('#') => "Afficher les raccourcis clavier".into(),
+            Some('=') => "Ouvrir la calculatrice".into(),
+            Some('>') => "Lancer une commande".into(),
+            Some(':') => "Commandes Wixen-Shell".into(),
+            Some('!') => "Actions système".into(),
+            Some('?') => "Chercher sur le web".into(),
+            Some(_) => format!("Ouvrir le lanceur sur « {s} »"),
+        },
+        Action::ToggleTaskbar => "Afficher la barre des tâches Windows".into(),
+        Action::Pin => "Épingler la fenêtre sur tous les espaces".into(),
+        Action::Minimize => "Réduire la fenêtre".into(),
+        Action::TogglePinned => "Masquer ou ramener les fenêtres épinglées".into(),
+        Action::ToggleClassic => t.classic_windows.into(),
+        Action::Overview => t.workspace_overview.into(),
+        Action::RotateWorkspaces(n) if *n > 0 => "Décaler les espaces d'un écran vers la droite".into(),
+        Action::RotateWorkspaces(_) => "Décaler les espaces d'un écran vers la gauche".into(),
+        Action::Dock(n) => format!("Ouvrir l'application {n} du dock"),
+        Action::FocusUrgent => "Aller à la fenêtre qui demande l'attention".into(),
+    }
+}

@@ -31,6 +31,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_ME
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::{BarConfig, LauncherConfig};
 use wixen_core::geom::Rect;
+use wixen_core::keys::Bind;
 use wixen_core::launcher::History;
 
 pub use apps::refresh as refresh_apps;
@@ -48,6 +49,8 @@ pub struct OpenCtx {
     pub dpi: u32,
     pub bar: BarConfig,
     pub cfg: LauncherConfig,
+    /// The key binds (`#` lists them).
+    pub binds: Vec<Bind>,
     /// Workspaces of the focused monitor (Tab cycles through them).
     pub workspaces: usize,
 }
@@ -211,6 +214,7 @@ pub fn open(ctx: OpenCtx) {
                     dpi: ctx.dpi,
                     bar: ctx.bar.clone(),
                     cfg: ctx.cfg.clone(),
+                    binds: Vec::new(),
                     workspaces: 0,
                 },
                 text: Vec::new(),
@@ -333,6 +337,7 @@ fn refresh(st: &mut State) {
     let ctx = items::Ctx {
         windows: &st.ctx.windows,
         entries: &st.ctx.cfg.entries,
+        binds: &st.ctx.binds,
         history: &st.history,
         now: now_secs(),
     };
@@ -1193,6 +1198,7 @@ fn draw_footer(st: &State, frame: &Frame, y: f32, rows: usize, text: &str) {
         (":", "Wixen-Shell"),
         ("!", t.hint_system),
         ("@", t.hint_windows),
+        ("#", t.hint_shortcuts),
         ("?", "web"),
     ];
     let hints: &[(&str, &str)] = if text.is_empty() { &prefix_hints } else { t.key_hints };

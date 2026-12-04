@@ -103,6 +103,7 @@ impl App {
             dpi: mon.dpi,
             bar: self.cfg.bar.clone(),
             cfg: self.cfg.launcher.clone(),
+            binds: self.cfg.binds.clone(),
             workspaces,
         });
     }

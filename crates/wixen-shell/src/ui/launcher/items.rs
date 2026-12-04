@@ -2,6 +2,7 @@
 //! custom entries, plus computed rows (calculator, web, address, path, shell command).
 
 use wixen_core::actions::{self, Action, WsTarget};
+use wixen_core::keys::Bind;
 use wixen_core::launcher::{self as core, History};
 
 use super::apps;
@@ -26,6 +27,7 @@ pub mod glyph {
     pub const STAR: char = '\u{E734}';
     pub const STAR_FILL: char = '\u{E735}';
     pub const DOC: char = '\u{E8A5}';
+    pub const KEYBOARD: char = '\u{E765}';
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +122,7 @@ pub struct WinInfo {
 pub struct Ctx<'a> {
     pub windows: &'a [WinInfo],
     pub entries: &'a [(String, String)],
+    pub binds: &'a [Bind],
     pub history: &'a History,
     pub now: u64,
 }
@@ -230,6 +233,29 @@ fn window_items(ws: &[WinInfo]) -> Vec<Item> {
                 Do::Window(w.id),
             );
             it.badge = w.place.clone();
+            it
+        })
+        .collect()
+}
+
+/// The key binds, in the configuration's order: what they do in words, the bind's own text below
+/// and its keys as badge. Enter runs one (a `launcher` one types its text).
+fn bind_items(binds: &[Bind]) -> Vec<Item> {
+    binds
+        .iter()
+        .map(|b| {
+            let act = match &b.action {
+                Action::Launcher(text) => Do::Complete(text.clone()),
+                a => Do::Action(a.clone()),
+            };
+            let mut it = Item::new(
+                "",
+                (tr().action)(&b.action),
+                b.text.clone(),
+                IconSrc::Glyph(glyph::KEYBOARD),
+                act,
+            );
+            it.badge = b.keys.clone();
             it
         })
         .collect()
@@ -361,6 +387,7 @@ pub fn mode_label(input: &str) -> Option<&'static str> {
         ':' => Some("Wixen-Shell"),
         '!' => Some(tr().mode_system),
         '@' => Some(tr().mode_windows),
+        '#' => Some(tr().mode_shortcuts),
         '?' => Some("Web"),
         _ => None,
     }
@@ -454,6 +481,17 @@ pub fn search(input: &str, ctx: &Ctx) -> Vec<Item> {
                 window_items(ctx.windows)
             } else {
                 rank(window_items(ctx.windows), rest, ctx, |_| 0)
+            };
+            if !rest.is_empty() {
+                sort(&mut v);
+            }
+            v
+        }
+        Some('#') => {
+            let mut v = if rest.is_empty() {
+                bind_items(ctx.binds)
+            } else {
+                rank(bind_items(ctx.binds), rest, ctx, |_| 0)
             };
             if !rest.is_empty() {
                 sort(&mut v);
@@ -586,9 +624,11 @@ mod tests {
     #[test]
     fn prefixes() {
         let h = History::default();
+        let binds = [Bind::new(1, "x", "togglepinned", "").unwrap()];
         let ctx = Ctx {
             windows: &[],
             entries: &[],
+            binds: &binds,
             history: &h,
             now: 0,
         };
@@ -599,6 +639,8 @@ mod tests {
         let d = search(":workspace 3", &ctx);
         assert_eq!(d[0].act, Do::Action(Action::Workspace(WsTarget::Id(3))));
         // (Tests run in English, the default language.)
+        let keys = search("#pinned", &ctx);
+        assert_eq!(keys[0].act, Do::Action(Action::TogglePinned));
         let sys = search("!lock", &ctx);
         assert_eq!(sys[0].act, Do::System(Sys::Lock));
         let w = search("g rust lang", &ctx);

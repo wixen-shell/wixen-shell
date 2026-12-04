@@ -44,6 +44,8 @@ fn windows_is_french() -> bool {
 
 /// Every text of the user interface. Texts with values are functions.
 pub struct Texts {
+    /// A key bind's action in words (the launcher's list of shortcuts).
+    pub action: fn(&wixen_core::actions::Action) -> String,
     // ── Notifications ──
     pub already_running: &'static str,
     pub config_errors: fn(usize) -> String,
@@ -119,16 +121,18 @@ pub struct Texts {
     pub results: fn(usize) -> String,
     pub to_workspace: fn(usize) -> String,
     pub to_new_workspace: &'static str,
-    /// Chip of a prefix mode: calculator, command, system, windows.
+    /// Chip of a prefix mode: calculator, command, system, windows, shortcuts.
     pub mode_calculator: &'static str,
     pub mode_command: &'static str,
     pub mode_system: &'static str,
     pub mode_windows: &'static str,
+    pub mode_shortcuts: &'static str,
     /// Footer hints of the prefixes (lower case).
     pub hint_calculator: &'static str,
     pub hint_command: &'static str,
     pub hint_system: &'static str,
     pub hint_windows: &'static str,
+    pub hint_shortcuts: &'static str,
     /// Starring one more application while the dock already holds 10.
     pub dock_full: &'static str,
     /// The right-click menu of a dock icon.

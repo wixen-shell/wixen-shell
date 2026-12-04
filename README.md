@@ -113,6 +113,7 @@ The log is `%APPDATA%\Wixen-Shell\wixen-shell.log` (recreated at each start).
 | `Win+W` / `Win+E` | terminal / Explorer |
 | `Win` alone | launcher |
 | `Win+Tab` | launcher on the open windows |
+| `Win+K` | launcher on the key binds (`#`; type to filter, Enter runs one) |
 | `Win+Space` | overview of the workspaces |
 | `Win+U` | go to the window asking for attention (`focusurgent`) |
 | `Win+Q` / `Alt+F4` | close the window (animated) |
