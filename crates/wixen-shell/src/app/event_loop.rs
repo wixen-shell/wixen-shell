@@ -102,6 +102,7 @@ impl App {
                 match c {
                     crate::ui::peek::PeekCmd::Go(w) => self.focus_urgent(Some(Win::from_id(w))),
                     crate::ui::peek::PeekCmd::Close(w) => win::close_window(Win::from_id(w)),
+                    crate::ui::peek::PeekCmd::New(id) => self.launch_pinned(&id, false),
                 }
             }
             for e in bar::drain() {

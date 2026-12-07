@@ -196,10 +196,10 @@ struct App {
     dock_empty: Option<(wixen_core::wm::WsId, Instant)>,
     /// Wakes the loop while the dock waits (numbers, a free workspace settling).
     dock_timer: usize,
-    /// Application just opened from the dock (its dock id, its exe name if known) and when: a
-    /// single-instance application activating its existing window instead is followed to its
-    /// workspace.
-    dock_launch: Option<(String, Option<String>, Instant)>,
+    /// Application just opened from the dock (its dock id, its exe name if known), when, and its
+    /// windows then: a single-instance application activating its existing window instead is
+    /// followed to its workspace (and the dock learns it: no "+" in its view).
+    dock_launch: Option<(String, Option<String>, Instant, Vec<u64>)>,
     /// When a keyboard shortcut (`exec`, `dock N`; or wxm's `exec`) last launched something:
     /// the next new tiled window splits the tile under the mouse (see `manage`). Not for a
     /// click on the dock or the launcher: the mouse is on them.

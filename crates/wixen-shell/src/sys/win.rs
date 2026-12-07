@@ -388,6 +388,7 @@ pub fn is_shell_class(class: &str) -> bool {
             | "WixenLauncher"
             | "WixenDock"
             | "WixenLabel"
+            | "WixenPeek"
     ) || class.starts_with("LockScreen") // Lock screen layers (one per monitor): never moved.
 }
 

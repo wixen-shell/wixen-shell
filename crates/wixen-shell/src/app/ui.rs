@@ -436,14 +436,16 @@ impl App {
             .collect()
     }
 
-    /// A dock icon was clicked or its `dock N` key pressed: a new window or instance of the
-    /// application, on the dock's monitor. A single-instance application shows its window
-    /// instead, followed to its workspace (`dock_launch`). Its other windows are picked above
-    /// the icon (`ui::peek`).
+    /// A dock icon without windows was clicked, its `dock N` key pressed, or "+" (or "New
+    /// window") picked: a new window or instance of the application, on the dock's monitor. A
+    /// single-instance application shows its window instead, followed to its workspace
+    /// (`dock_launch`). Its windows are picked in its view (`ui::peek`).
     pub(super) fn launch_pinned(&mut self, id: &str, by_key: bool) {
-        // All its windows minimized: the most recent one comes back (animated), as from the bar.
+        // By key, all its windows minimized: the most recent one comes back (animated), as from
+        // the bar.
         let mine = self.pinned_windows(id);
-        if mine.iter().all(|w| Win::from_id(*w).is_minimized())
+        if by_key
+            && mine.iter().all(|w| Win::from_id(*w).is_minimized())
             && mine.first().is_some_and(|w| self.restore_animated(Win::from_id(*w)))
         {
             return;
@@ -453,7 +455,7 @@ impl App {
         if let Some(m) = self.dock_mon {
             self.wm.focused_monitor = m;
         }
-        self.dock_launch = Some((id.to_string(), exe, Instant::now()));
+        self.dock_launch = Some((id.to_string(), exe, Instant::now(), mine));
         self.key_launch = by_key.then(Instant::now);
         // Wixen-Shell got the click or key: let the application bring its existing window to the
         // front (else Windows only flashes it, and there is nothing to follow).

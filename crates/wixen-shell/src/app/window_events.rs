@@ -461,12 +461,18 @@ impl App {
         // The application just opened from the dock activates its existing window (single
         // instance): the user asked for it, follow it to its workspace.
         // (By its executable, or its AppUserModelID: Store apps, Explorer.)
-        let from_dock = self.dock_launch.take_if(|(id, exe, at)| {
+        let from_dock = self.dock_launch.take_if(|(id, exe, at, _)| {
             at.elapsed() < Duration::from_secs(5)
                 && (exe.as_ref().is_some_and(|e| w.exe_stem().eq_ignore_ascii_case(e))
                     || w.app_id()
                         .is_some_and(|a| dock::pin_ids(id).iter().any(|i| i.eq_ignore_ascii_case(&a))))
         });
+        // It brought back a window it had: single instance.
+        if let Some((id, _, _, before)) = &from_dock {
+            if before.contains(&w.id()) {
+                dock::set_single(id, true);
+            }
+        }
         // A window sent to another workspace by a `silent` rule activates itself on open.
         let was_silent = self.silent_new.remove(&w);
         !was_silent && (from_shell || from_dock.is_some() || self.cfg.focus_on_activate)

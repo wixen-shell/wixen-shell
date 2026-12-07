@@ -2,8 +2,9 @@
 //!
 //! The app shows it while no window covers its place ([`spot`]) or with the mouse on the
 //! bottom edge ([`show`] /
-//! [`hide`]). A click opens a new window or instance of the application ([`drain`]; a
-//! single-instance one shows its window), a drag reorders the icons, and an icon dragged out of the dock is unpinned. A mark under an icon
+//! [`hide`]). A click opens a new window or instance of an application without windows
+//! ([`drain`]; a single-instance one shows its window), or the view of its windows in the
+//! middle of the screen (`ui::peek::expand`), a drag reorders the icons, and an icon dragged out of the dock is unpinned. A mark under an icon
 //! shows the application has windows ([`set_running`]), and a right click opens a menu (new
 //! window, close its windows, file location, unpin). The other applications with windows
 //! follow the pins, past a separator (a click or the menu, no drag; the menu pins them). The
@@ -176,6 +177,53 @@ pub fn toggle_pin(id: &str) -> bool {
     }
     set_pins(pins);
     true
+}
+
+// ── Single-instance applications ─────────────────────────────────────────────────────────────
+
+/// Applications seen bringing back their window when opened again (no "+" in their view), one
+/// id per line in `dock-single.txt`, next to the pins.
+fn singles_path() -> std::path::PathBuf {
+    crate::conf::default_path().with_file_name("dock-single.txt")
+}
+
+thread_local! {
+    static SINGLES: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+pub fn is_single(id: &str) -> bool {
+    SINGLES.with(|s| {
+        s.borrow_mut()
+            .get_or_insert_with(|| {
+                let text = std::fs::read_to_string(singles_path()).unwrap_or_default();
+                text.lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(String::from)
+                    .collect()
+            })
+            .iter()
+            .any(|x| x == id)
+    })
+}
+
+/// Application `id` is single-instance (it brought its window back), or not (it has two windows).
+pub fn set_single(id: &str, on: bool) {
+    if is_single(id) == on {
+        return;
+    }
+    let list = SINGLES.with(|s| {
+        let mut s = s.borrow_mut();
+        let list = s.get_or_insert_with(Vec::new);
+        match on {
+            true => list.push(id.to_string()),
+            false => list.retain(|x| x != id),
+        }
+        list.join("\n")
+    });
+    if let Err(e) = crate::conf::write_atomic(&singles_path(), list) {
+        tracing::warn!("dock: cannot save the single-instance applications: {e}");
+    }
 }
 
 /// How an application's windows stand: the mark under its icon.
@@ -774,8 +822,8 @@ fn client_point(lp: LPARAM) -> (i32, i32) {
     ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32)
 }
 
-/// Button released: a click opens a new window of the application, a drag (of a pin) moves or
-/// unpins it.
+/// Button released: a click opens the view of the application's windows (`ui::peek::expand`),
+/// or a new window of it when it has none; a drag (of a pin) moves or unpins it.
 fn release(x: i32, y: i32) {
     let Some((press, drag, under, to, out, id)) = with(|st| {
         let n = pins().len();
@@ -804,7 +852,24 @@ fn release(x: i32, y: i32) {
         }
         Some(_) if to != from => set_pins(moved(pins(), from, to)),
         Some(_) => {}
-        None if under == Some(from) => OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id))),
+        None if under == Some(from) => {
+            let view = with(|st| {
+                let windows = st
+                    .running
+                    .get(&id)
+                    .map(|r| r.windows.clone())
+                    .filter(|w| !w.is_empty())?;
+                Some((windows, above(st, from), st.work, st.bar.clone(), st.blur, st.dpi))
+            })
+            .flatten();
+            match view {
+                Some((windows, at, work, bar, blur, dpi)) => {
+                    crate::ui::label::hide();
+                    crate::ui::peek::expand(&id, &windows, at, work, &bar, blur, dpi, !is_single(&id));
+                }
+                None => OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id))),
+            }
+        }
         None => {}
     }
     update_label();
@@ -831,6 +896,10 @@ pub fn set_running(running: HashMap<String, Running>, others: Vec<(String, Strin
         let changed = resized || st.running != running;
         let mut bounce = false;
         for (id, r) in &running {
+            // Two windows: it can open more (wrongly learnt single-instance, or a new version).
+            if r.windows.len() > 1 {
+                set_single(id, false);
+            }
             if r.mark == Mark::Urgent && st.running.get(id).map(|r| r.mark) != Some(Mark::Urgent) {
                 st.bounce.insert(id.clone(), Instant::now());
                 bounce = true;
