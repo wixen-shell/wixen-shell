@@ -1385,8 +1385,13 @@ fn tray_label(h: HWND, icon: Option<(String, (i32, i32))>) {
 /// Show the figures of statistics module `module` at screen span `span` under bar `h`.
 fn stat_label(h: HWND, module: &str, span: (i32, i32)) {
     let tip = SHARED.with(|s| s.borrow().as_ref().and_then(|sh| stat_tip(module, &sh.stats)));
-    // Keyed by its text: moving over the module refreshes the figures.
-    let key = tip.clone().map(|t| format!("stat:{t}"));
+    text_label(h, tip, span);
+}
+
+/// Show `tip` under screen span `span` of bar `h`, unless already shown there.
+fn text_label(h: HWND, tip: Option<String>, span: (i32, i32)) {
+    // Keyed by its text: moving over the module refreshes the figures, or the window's title.
+    let key = tip.clone().map(|t| format!("text:{span:?}:{t}"));
     if LABELLED.with(|l| l.replace(key.clone())) == key {
         return;
     }
@@ -1626,6 +1631,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             match hit {
                 Some((_, Hit::Tray(key), span)) => tray_label(h, Some((key, span))),
                 Some((_, Hit::Module(m @ ("cpu" | "ram" | "disks")), span)) => stat_label(h, m, span),
+                Some((_, Hit::Window(id), span)) => {
+                    let title = crate::sys::win::Win::from_id(id).title();
+                    text_label(h, Some(title).filter(|t| !t.trim().is_empty()), span)
+                }
                 _ => tray_label(h, None),
             }
             // To fold the accordion, or hide a label, when the mouse leaves the bar.
