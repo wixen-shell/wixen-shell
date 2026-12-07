@@ -115,6 +115,8 @@ pub static TEXTS: Texts = Texts {
     dock_reveal: "Open file location",
     dock_unpin: "Unpin from the dock",
     dock_pin: "Pin to the dock",
+    dock_attach: |t| format!("Attach “{t}” to"),
+    dock_detach: "Detach the attached windows",
     peek_minimized: "Minimized",
     key_hints: &[
         ("Enter", "open"),

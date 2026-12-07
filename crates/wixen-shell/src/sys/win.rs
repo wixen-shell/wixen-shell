@@ -80,29 +80,37 @@ impl Win {
             .unwrap_or_default()
     }
 
-    /// The AppUserModelID the taskbar groups this window under, when it has one: set on the
-    /// window, else its process's package identity (Store / MSIX apps: Teams, Claude...), else
-    /// Explorer's own for its windows.
-    pub fn app_id(self) -> Option<String> {
+    /// The AppUserModelID set on the window itself (a browser's web app, an Electron app...).
+    pub fn window_app_id(self) -> Option<String> {
         use windows::core::GUID;
-        use windows::Win32::Foundation::{ERROR_SUCCESS, PROPERTYKEY};
-        use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+        use windows::Win32::Foundation::PROPERTYKEY;
         use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
         const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
             fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
             pid: 5,
         };
-        // SAFETY: a property store of our window handle, a process handle closed below, and a
-        // buffer whose length is passed along.
+        // SAFETY: a property store of our window handle.
         unsafe {
-            let own = SHGetPropertyStoreForWindow::<IPropertyStore>(self.hwnd())
+            SHGetPropertyStoreForWindow::<IPropertyStore>(self.hwnd())
                 .and_then(|ps| ps.GetValue(&PKEY_APP_USER_MODEL_ID))
                 .map(|v| v.to_string())
                 .ok()
-                .filter(|s| !s.is_empty());
-            if own.is_some() {
-                return own;
-            }
+                .filter(|s| !s.is_empty())
+        }
+    }
+
+    /// The AppUserModelID the taskbar groups this window under, when it has one: set on the
+    /// window, else its process's package identity (Store / MSIX apps: Teams, Claude...), else
+    /// Explorer's own for its windows.
+    pub fn app_id(self) -> Option<String> {
+        use windows::Win32::Foundation::ERROR_SUCCESS;
+        use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+        let own = self.window_app_id();
+        if own.is_some() {
+            return own;
+        }
+        // SAFETY: a process handle closed below, and a buffer whose length is passed along.
+        unsafe {
             if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, self.pid()) {
                 let mut buf = [0u16; 256];
                 let mut len = buf.len() as u32;

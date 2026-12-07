@@ -188,7 +188,7 @@ impl App {
                             .windows
                             .iter()
                             .filter(|(_, s)| s.minimized && s.ws == m.active_ws)
-                            .map(|(id, _)| (*id, Win::from_id(*id).exe_path()))
+                            .map(|(id, _)| (*id, super::ui::min_icon(Win::from_id(*id))))
                             .collect();
                         v.sort_by_key(|x| x.0);
                         if i == primary {
@@ -218,7 +218,7 @@ impl App {
                 self.unmanaged_min = win::enum_windows()
                     .into_iter()
                     .filter(|w| !self.only_test && !self.wm.is_managed(w.id()) && w.is_minimized() && w.is_app_window())
-                    .map(|w| (w.id(), w.exe_path()))
+                    .map(|w| (w.id(), super::ui::min_icon(w)))
                     .collect();
                 self.unmanaged_min_at = Some(Instant::now());
             }

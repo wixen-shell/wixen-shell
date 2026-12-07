@@ -7,7 +7,7 @@ const DOCK_EMPTY_DELAY: Duration = Duration::from_millis(300);
 
 /// What the dock's running marks follow: the managed windows, the focused one, the pins, the
 /// windows asking for attention.
-pub(super) type DockRunning = (Vec<u64>, Option<u64>, Vec<String>, Vec<Win>);
+pub(super) type DockRunning = (Vec<u64>, Option<u64>, Vec<Vec<String>>, Vec<Win>);
 
 /// A managed window as the dock sees it.
 struct WinApp {
@@ -15,13 +15,21 @@ struct WinApp {
     /// Executable name, lowercase (empty if access is denied).
     exe: String,
     app_id: Option<String>,
+    /// Its AppUserModelID is set on the window itself, not only its process's.
+    declared: bool,
 }
 
 impl WinApp {
-    /// It belongs to dock application `id` (an AppUserModelID or a shortcut), whose executable
-    /// is `exe` when known.
-    fn is(&self, id: &str, exe: Option<&str>) -> bool {
-        self.app_id.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(id)) || exe == Some(self.exe.as_str())
+    /// It belongs to the dock application of `ids` (an AppUserModelID or a shortcut, then the
+    /// AppUserModelIDs attached to it), whose executable is `exe` when known. A window naming
+    /// its own application goes only to that application's pin, as on the taskbar (a web app,
+    /// not its browser).
+    fn is(&self, ids: &[String], exe: Option<&str>) -> bool {
+        let named = self
+            .app_id
+            .as_deref()
+            .is_some_and(|a| ids.iter().any(|i| i.eq_ignore_ascii_case(a)));
+        named || (!self.declared && exe == Some(self.exe.as_str()))
     }
 }
 
@@ -47,6 +55,19 @@ fn pin_exes(apps: &[launcher::App], ids: &[String]) -> Vec<Option<String>> {
             None => id.to_lowercase().ends_with(".exe").then(|| exe_of(id)).flatten(),
         })
         .collect()
+}
+
+/// Icon of minimized window `w` in the bar: the dock pin its own AppUserModelID belongs to (a web
+/// app attached to one), else its executable's.
+pub(super) fn min_icon(w: Win) -> String {
+    w.window_app_id()
+        .and_then(|a| {
+            dock::pins()
+                .into_iter()
+                .find(|p| dock::pin_ids(p).iter().any(|i| i.eq_ignore_ascii_case(&a)))
+        })
+        .map(|p| launcher::parsing_name(&p))
+        .unwrap_or_else(|| w.exe_path())
 }
 
 impl App {
@@ -309,7 +330,8 @@ impl App {
     fn update_dock_running(&mut self) {
         let mut ids: Vec<_> = self.wm.windows.keys().copied().collect();
         ids.sort_unstable();
-        let key = (ids, self.wm.focused, dock::pins(), self.urgent.clone());
+        let pins: Vec<Vec<String>> = dock::pins().iter().map(|p| dock::pin_ids(p)).collect();
+        let key = (ids, self.wm.focused, pins, self.urgent.clone());
         if self
             .dock_running
             .as_ref()
@@ -331,10 +353,11 @@ impl App {
         };
         let mut running: HashMap<String, dock::Running> = HashMap::new();
         let mut taken: HashSet<u64> = HashSet::new();
-        for (id, exe) in key.2.iter().zip(pin_exes(&apps, &key.2)) {
+        let pinned: Vec<String> = key.2.iter().map(|p| p[0].clone()).collect();
+        for ((id, ids), exe) in pinned.iter().zip(&key.2).zip(pin_exes(&apps, &pinned)) {
             let mine: Vec<u64> = windows
                 .iter()
-                .filter(|w| w.is(id, exe.as_deref()))
+                .filter(|w| w.is(ids, exe.as_deref()))
                 .map(|w| w.id)
                 .collect();
             if !mine.is_empty() {
@@ -352,8 +375,11 @@ impl App {
                 .as_ref()
                 .and_then(|a| apps.iter().find(|app| app.id.eq_ignore_ascii_case(a)))
                 .or_else(|| {
-                    apps.iter()
-                        .find(|a| a.target.as_deref().and_then(exe_of).as_ref() == Some(&w.exe))
+                    // (Not a pin that turned it down: listed by its executable then, to attach.)
+                    apps.iter().find(|a| {
+                        a.target.as_deref().and_then(exe_of).as_ref() == Some(&w.exe)
+                            && !(w.declared && pinned.contains(&a.id))
+                    })
                 });
             let (id, name) = match app {
                 Some(a) => (a.id.clone(), a.name.clone()),
@@ -393,6 +419,7 @@ impl App {
                     id,
                     exe: w.exe_stem().to_lowercase(),
                     app_id: w.app_id(),
+                    declared: w.window_app_id().is_some(),
                 }
             })
             .collect()
@@ -401,9 +428,10 @@ impl App {
     /// Dock application `id`'s managed windows, in a stable order.
     pub(super) fn pinned_windows(&self, id: &str) -> Vec<u64> {
         let exe = pin_exes(&launcher::app_list(), &[id.to_string()]).pop().flatten();
+        let ids = dock::pin_ids(id);
         self.window_apps()
             .into_iter()
-            .filter(|w| w.is(id, exe.as_deref()))
+            .filter(|w| w.is(&ids, exe.as_deref()))
             .map(|w| w.id)
             .collect()
     }
@@ -658,14 +686,25 @@ mod tests {
 
     #[test]
     fn dock_matches_windows() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let teams = WinApp {
             id: 1,
             exe: "ms-teams".into(),
             app_id: Some("MSTeams_8wekyb3d8bbwe!MSTeams".into()),
+            declared: false,
         };
-        assert!(teams.is("msteams_8wekyb3d8bbwe!MSTeams", None));
-        assert!(!teams.is("Microsoft.Windows.Explorer", None));
-        assert!(teams.is("some shortcut", Some("ms-teams")));
+        assert!(teams.is(&ids(&["msteams_8wekyb3d8bbwe!MSTeams"]), None));
+        assert!(!teams.is(&ids(&["Microsoft.Windows.Explorer"]), None));
+        assert!(teams.is(&ids(&["some shortcut"]), Some("ms-teams")));
+        // A web app: not its browser's, but the pin it is attached to.
+        let web = WinApp {
+            id: 2,
+            exe: "brave".into(),
+            app_id: Some("Brave.outlook.cloud.microsoft_/mail/".into()),
+            declared: true,
+        };
+        assert!(!web.is(&ids(&["Brave"]), Some("brave")));
+        assert!(web.is(&ids(&["Brave._crx_x", "Brave.outlook.cloud.microsoft_/mail/"]), None));
         assert_eq!(exe_of(r#""C:\Apps\Code.exe""#).as_deref(), Some("code"));
     }
 }

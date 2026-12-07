@@ -141,6 +141,9 @@ pub struct Texts {
     pub dock_reveal: &'static str,
     pub dock_unpin: &'static str,
     pub dock_pin: &'static str,
+    /// Attach a window (its title) that names another application to a pin.
+    pub dock_attach: fn(&str) -> String,
+    pub dock_detach: &'static str,
     /// Under the icon of a minimized window, in the windows shown above a dock icon.
     pub peek_minimized: &'static str,
     /// Footer hints of the keys: (key, what it does).

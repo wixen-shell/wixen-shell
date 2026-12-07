@@ -118,6 +118,8 @@ pub static TEXTS: Texts = Texts {
     dock_reveal: "Ouvrir l'emplacement du fichier",
     dock_unpin: "Désépingler du dock",
     dock_pin: "Épingler au dock",
+    dock_attach: |t| format!("Rattacher « {t} » à"),
+    dock_detach: "Détacher les fenêtres rattachées",
     peek_minimized: "Réduite",
     key_hints: &[
         ("Entrée", "ouvrir"),

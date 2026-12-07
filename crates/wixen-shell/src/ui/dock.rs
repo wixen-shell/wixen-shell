@@ -65,12 +65,19 @@ fn pins_path() -> std::path::PathBuf {
 /// One per `dock N` bind (1 to 9, then 0).
 const MAX_PINS: usize = 10;
 
-/// One application id per line, without duplicates, at most `MAX_PINS`.
-fn parse(text: &str) -> Vec<String> {
-    let mut pins: Vec<String> = Vec::new();
-    for id in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        if !pins.iter().any(|p| p == id) {
-            pins.push(id.to_string());
+/// One application id per line, without duplicates, at most `MAX_PINS`; after it, separated by
+/// tabs, the AppUserModelIDs of the windows attached to it ([`attach`]).
+fn parse(text: &str) -> Vec<Vec<String>> {
+    let mut pins: Vec<Vec<String>> = Vec::new();
+    for line in text.lines() {
+        let ids: Vec<String> = line
+            .split('\t')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect();
+        if ids.first().is_some_and(|id| !pins.iter().any(|p| p[0] == *id)) {
+            pins.push(ids);
         }
     }
     pins.truncate(MAX_PINS);
@@ -87,13 +94,13 @@ fn moved<T>(mut v: Vec<T>, from: usize, to: usize) -> Vec<T> {
 }
 
 thread_local! {
-    static PINS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    static PINS: RefCell<Option<Vec<Vec<String>>>> = const { RefCell::new(None) };
     static ST: RefCell<Option<State>> = const { RefCell::new(None) };
     static OUT: RefCell<Vec<DockCmd>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The pinned application ids, in dock order.
-pub fn pins() -> Vec<String> {
+/// The pins, each with the AppUserModelIDs attached to it, in dock order.
+fn entries() -> Vec<Vec<String>> {
     PINS.with(|p| {
         p.borrow_mut()
             .get_or_insert_with(|| parse(&std::fs::read_to_string(pins_path()).unwrap_or_default()))
@@ -101,16 +108,60 @@ pub fn pins() -> Vec<String> {
     })
 }
 
+/// The pinned application ids, in dock order.
+pub fn pins() -> Vec<String> {
+    entries().iter().map(|p| p[0].clone()).collect()
+}
+
+/// Pinned application `id`, then the AppUserModelIDs of the windows attached to it: its
+/// windows are those of these AppUserModelIDs (or of its executable, for windows without one).
+pub fn pin_ids(id: &str) -> Vec<String> {
+    entries()
+        .into_iter()
+        .find(|p| p[0] == id)
+        .unwrap_or_else(|| vec![id.to_string()])
+}
+
 pub fn is_pinned(id: &str) -> bool {
     pins().iter().any(|p| p == id)
 }
 
-fn set_pins(pins: Vec<String>) {
-    if let Err(e) = crate::conf::write_atomic(&pins_path(), pins.join("\n")) {
+fn save(pins: Vec<Vec<String>>) {
+    let text = pins.iter().map(|p| p.join("\t")).collect::<Vec<_>>().join("\n");
+    if let Err(e) = crate::conf::write_atomic(&pins_path(), text) {
         tracing::warn!("dock: cannot save the pins: {e}");
     }
     PINS.with(|p| *p.borrow_mut() = Some(pins));
     relayout();
+}
+
+/// The pins `ids`, in that order, each keeping the windows attached to it.
+fn set_pins(ids: Vec<String>) {
+    let old = entries();
+    save(
+        ids.into_iter()
+            .map(|id| old.iter().find(|p| p[0] == id).cloned().unwrap_or_else(|| vec![id]))
+            .collect(),
+    );
+}
+
+/// `pins` with the windows of AppUserModelID `aumid` attached to pin `pin` (only to it), or,
+/// without `pin`, `pin`'s attached windows let go.
+fn attached(mut pins: Vec<Vec<String>>, pin: &str, aumid: Option<&str>) -> Vec<Vec<String>> {
+    for p in &mut pins {
+        let id = p[0].clone();
+        match aumid {
+            Some(a) => {
+                p.retain(|x| *x == id || !x.eq_ignore_ascii_case(a));
+                if id == pin {
+                    p.push(a.to_string());
+                }
+            }
+            None if id == pin => p.truncate(1),
+            None => {}
+        }
+    }
+    pins
 }
 
 /// Pin `id` at the end of the dock, or unpin it. False when the dock is full (`id` not pinned).
@@ -537,6 +588,9 @@ unsafe fn show_menu(h: HWND, i: usize) {
     const ID_CLOSE: usize = 2;
     const ID_REVEAL: usize = 3;
     const ID_PIN: usize = 4;
+    const ID_DETACH: usize = 5;
+    /// Then `ID_ATTACH + k * MAX_PINS + j`: attach the k-th window's AppUserModelID to pin j.
+    const ID_ATTACH: usize = 100;
     let pinned = i < pins().len();
     // The label would cover the menu.
     let Some((Some(id), (x, y), work)) = with(|st| {
@@ -545,7 +599,25 @@ unsafe fn show_menu(h: HWND, i: usize) {
     }) else {
         return;
     };
-    let running = with(|st| st.running.contains_key(&id)).unwrap_or(false);
+    let windows = with(|st| st.running.get(&id).map(|r| r.windows.clone())).flatten();
+    let running = windows.is_some();
+    // Its windows that name another application than it (a web app run by its browser...):
+    // each can be attached to a pin, whose windows they become.
+    let mut attachable: Vec<(String, String)> = Vec::new();
+    if !pinned {
+        for w in windows
+            .unwrap_or_default()
+            .into_iter()
+            .map(crate::sys::win::Win::from_id)
+        {
+            if let Some(a) = w.window_app_id().filter(|a| !a.eq_ignore_ascii_case(&id)) {
+                if !attachable.iter().any(|x| x.0 == a) {
+                    attachable.push((a, w.title().chars().take(40).collect()));
+                }
+            }
+        }
+    }
+    let pin_list = pins();
     update_label();
     // (An application without a shortcut is its executable.)
     let target = match crate::ui::launcher::app_list().into_iter().find(|a| a.id == id) {
@@ -553,7 +625,7 @@ unsafe fn show_menu(h: HWND, i: usize) {
         None => id.to_lowercase().ends_with(".exe").then(|| id.clone()),
     };
     let Ok(menu) = CreatePopupMenu() else { return };
-    let item = |cmd: usize, text: &str, on: bool| {
+    let add = |menu: HMENU, cmd: usize, text: &str, on: bool| {
         let t = win32::wide(text);
         let _ = AppendMenuW(
             menu,
@@ -562,12 +634,29 @@ unsafe fn show_menu(h: HWND, i: usize) {
             PCWSTR(t.as_ptr()),
         );
     };
+    let item = |cmd: usize, text: &str, on: bool| add(menu, cmd, text, on);
     let t = crate::i18n::tr();
     item(ID_NEW, t.dock_new_window, true);
     item(ID_CLOSE, t.dock_close_windows, running);
     // (Store apps have no file.)
     item(ID_REVEAL, t.dock_reveal, target.is_some());
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+    for (k, (_, title)) in attachable.iter().enumerate() {
+        let Ok(sub) = CreatePopupMenu() else { continue };
+        for (j, p) in pin_list.iter().enumerate() {
+            add(
+                sub,
+                ID_ATTACH + k * MAX_PINS + j,
+                &app_name(p).unwrap_or_else(|| p.clone()),
+                true,
+            );
+        }
+        let text = win32::wide(&(t.dock_attach)(title));
+        let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, PCWSTR(text.as_ptr()));
+    }
+    if pinned && pin_ids(&id).len() > 1 {
+        item(ID_DETACH, t.dock_detach, true);
+    }
     item(ID_PIN, if pinned { t.dock_unpin } else { t.dock_pin }, true);
     // The menu closes on a click elsewhere only if its window is in the foreground: give the
     // foreground back afterwards.
@@ -597,6 +686,13 @@ unsafe fn show_menu(h: HWND, i: usize) {
                 if let Err(e) = crate::sys::autostart::launch(&cmd) {
                     tracing::warn!("dock: cannot show '{t}': {e:#}");
                 }
+            }
+        }
+        ID_DETACH => save(attached(entries(), &id, None)),
+        c if c >= ID_ATTACH => {
+            let (k, j) = ((c - ID_ATTACH) / MAX_PINS, (c - ID_ATTACH) % MAX_PINS);
+            if let (Some((a, _)), Some(p)) = (attachable.get(k), pin_list.get(j)) {
+                save(attached(entries(), p, Some(a)));
             }
         }
         ID_PIN if !toggle_pin(&id) => {
@@ -1044,7 +1140,12 @@ mod tests {
 
     #[test]
     fn pins_file() {
-        assert_eq!(parse(" a\r\n\nb\na\n"), ["a", "b"]);
+        assert_eq!(parse(" a\r\n\nb\na\n"), [["a"], ["b"]]);
+        // Attached windows: after a tab, to one pin only, let go all at once.
+        let pins = parse("a\tx\nb\n");
+        assert_eq!(pins, [vec!["a", "x"], vec!["b"]]);
+        assert_eq!(attached(pins.clone(), "b", Some("X")), [vec!["a"], vec!["b", "X"]]);
+        assert_eq!(attached(pins, "a", None), [vec!["a"], vec!["b"]]);
         assert_eq!(
             parse(&(0..12).map(|i| format!("{i}\n")).collect::<String>()).len(),
             MAX_PINS

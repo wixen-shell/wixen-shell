@@ -464,7 +464,8 @@ impl App {
         let from_dock = self.dock_launch.take_if(|(id, exe, at)| {
             at.elapsed() < Duration::from_secs(5)
                 && (exe.as_ref().is_some_and(|e| w.exe_stem().eq_ignore_ascii_case(e))
-                    || w.app_id().is_some_and(|a| a.eq_ignore_ascii_case(id)))
+                    || w.app_id()
+                        .is_some_and(|a| dock::pin_ids(id).iter().any(|i| i.eq_ignore_ascii_case(&a))))
         });
         // A window sent to another workspace by a `silent` rule activates itself on open.
         let was_silent = self.silent_new.remove(&w);
