@@ -245,5 +245,6 @@ fn action(a: &Action) -> String {
         Action::RotateWorkspaces(_) => "Shift the workspaces one monitor left".into(),
         Action::Dock(n) => format!("Open the dock's application {n}"),
         Action::FocusUrgent => "Go to the window asking for attention".into(),
+        Action::AppView => "Show the windows of the application".into(),
     }
 }

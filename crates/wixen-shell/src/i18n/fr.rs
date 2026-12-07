@@ -249,5 +249,6 @@ fn action(a: &Action) -> String {
         Action::RotateWorkspaces(_) => "Décaler les espaces d'un écran vers la gauche".into(),
         Action::Dock(n) => format!("Ouvrir l'application {n} du dock"),
         Action::FocusUrgent => "Aller à la fenêtre qui demande l'attention".into(),
+        Action::AppView => "Afficher les fenêtres de l'application".into(),
     }
 }

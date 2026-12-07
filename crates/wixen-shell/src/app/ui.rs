@@ -255,8 +255,8 @@ impl App {
     /// The monitor the dock belongs on: the focused one while its numbers show, the one whose
     /// bottom edge the mouse touches (unless a window is fullscreen there), the one it is on
     /// while the mouse stays over it, or the focused one when no window of its workspace has
-    /// covered the dock's place for a moment. While a window is moved or resized, only that last
-    /// rule holds, with the window where it is now.
+    /// covered the dock's place for a moment; the view's while it is open. While a window is
+    /// moved or resized, only the last rule but one holds, with the window where it is now.
     fn dock_target(&mut self) -> Option<usize> {
         let dragged = self.drag.map(|d| d.win);
         if self.classic
@@ -266,6 +266,11 @@ impl App {
             || (dock::pins().is_empty() && self.wm.windows.is_empty())
         {
             return None;
+        }
+        // The view of an application's windows keeps it on its monitor, its icon marked.
+        if let Some(r) = crate::ui::peek::view_area() {
+            let (cx, cy) = (r.x + r.w / 2, r.y + r.h / 2);
+            return self.mons.iter().position(|m| m.rect.contains(cx, cy));
         }
         let focused = Some(self.wm.focused_monitor).filter(|&m| m < self.mons.len());
         // (While dragging, the window dragged decides even with the modifiers held.)
@@ -461,7 +466,34 @@ impl App {
         // front (else Windows only flashes it, and there is nothing to follow).
         // SAFETY: no pointers.
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-        exec(&format!("\"{}\"", launcher::parsing_name(id)));
+        // Explorer's AppUserModelID only brings its open window back: its program opens a new one.
+        match id.eq_ignore_ascii_case("Microsoft.Windows.Explorer") {
+            true => exec("explorer.exe"),
+            false => exec(&format!("\"{}\"", launcher::parsing_name(id))),
+        }
+    }
+
+    /// `appview`: the view of the focused window's application's windows, on its monitor; or,
+    /// open, close it.
+    pub(super) fn app_view(&mut self) {
+        // (Kept current only while the dock shows: a window opened since would be unknown.)
+        self.update_dock_running();
+        let focused = self.wm.focused.or_else(|| win::foreground().map(|w| w.id()));
+        let Some((f, (id, windows))) = focused.and_then(|f| Some((f, dock::app_of(f)?))) else {
+            return;
+        };
+        let m = self.win_monitor(Win::from_id(f)).unwrap_or(self.wm.focused_monitor);
+        let Some(mon) = self.mons.get(m) else { return };
+        let plus = !dock::is_single(&id);
+        crate::ui::peek::toggle_view(
+            &id,
+            &windows,
+            mon.work,
+            &self.cfg.bar,
+            self.cfg.launcher.blur,
+            mon.dpi,
+            plus,
+        );
     }
 
     // ── Windows asking for attention ─────────────────────────────────────────────────────────

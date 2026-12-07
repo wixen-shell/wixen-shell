@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::POINT;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap, ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR};
@@ -24,7 +25,10 @@ use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail,
     DwmUpdateThumbnailProperties, DWMWA_BORDER_COLOR, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_WINDOW_CORNER_PREFERENCE,
 };
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    PAINTSTRUCT,
+};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -71,7 +75,7 @@ const V_GAP: f32 = 32.0;
 const V_TITLE: f32 = 24.0;
 const V_CLOSE: f32 = 20.0;
 /// The "+" square.
-const V_PLUS: f32 = 44.0;
+const V_PLUS: f32 = 64.0;
 /// Each picture flies to its place in `GROW_MS`, `STAGGER_MS` after the one before.
 const GROW_MS: f32 = 300.0;
 const STAGGER_MS: f32 = 35.0;
@@ -79,7 +83,23 @@ const STAGGER_MS: f32 = 35.0;
 const LIFT: f32 = 0.03;
 const HOVER_MS: f32 = 140.0;
 /// Darkness of the screen behind the view.
-const VEIL: f32 = 0.5;
+const VEIL: f32 = 0.65;
+/// The wheel goes to the next application: its pictures slide this far (DIPs) out, in
+/// `LEAVE_MS`, the next one's slide in from the other side.
+const SLIDE: f32 = 160.0;
+const LEAVE_MS: f32 = 160.0;
+/// One notch of the wheel.
+const WHEEL_DELTA: i32 = 120;
+
+/// Where the view's pictures come from.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Entry {
+    /// Their cards above the dock icon (opened again: where they are).
+    Cards,
+    /// Sliding in, fading in, from the right (`1`: the next application), the left (`-1`) or
+    /// below (`0`: `appview`).
+    Slide(i32),
+}
 
 /// What a card asks for.
 pub enum PeekCmd {
@@ -144,6 +164,13 @@ struct State {
     pics_from: Vec<D2D_RECT_F>,
     pics_to: Vec<D2D_RECT_F>,
     plus_at: Option<D2D_RECT_F>,
+    /// The cards' panel dissolves (coming from the cards); the pictures fade in (sliding in).
+    panel: bool,
+    entering: bool,
+    /// Going to another application with the wheel: the way, since when the pictures slide
+    /// out, the application next; and the wheel's rest (smaller than a notch).
+    leaving: Option<(i32, Instant, String)>,
+    wheel: i32,
     /// Content opacity (0..1), eased from `from` to `to` since `since`.
     from: f32,
     to: f32,
@@ -239,8 +266,40 @@ fn lift(st: &State, i: usize) -> f32 {
 /// The view's picture `i` now (client pixels): on its way (after the one before it), then with
 /// its hover growth.
 fn pic(st: &State, i: usize) -> D2D_RECT_F {
-    let t = ((ms_since(st.grow_at) - i as f32 * STAGGER_MS) / GROW_MS).clamp(0.0, 1.0);
-    grown(lerp_rect(st.pics_from[i], st.pics_to[i], ease_back(t)), lift(st, i))
+    let r = grown(
+        lerp_rect(st.pics_from[i], st.pics_to[i], ease_back(travel(st, i))),
+        lift(st, i),
+    );
+    shift(r, slid(st).0, 0.0)
+}
+
+/// How far the view's picture `i` is on its way (0..1): after the one before it.
+fn travel(st: &State, i: usize) -> f32 {
+    ((ms_since(st.grow_at) - i as f32 * STAGGER_MS) / GROW_MS).clamp(0.0, 1.0)
+}
+
+/// Going to another application: how far (pixels) the pictures slid out, and their opacity.
+fn slid(st: &State) -> (f32, f32) {
+    match &st.leaving {
+        Some((dir, since, _)) => {
+            let e = ease(LEAVE_MS, *since).0;
+            (-*dir as f32 * SLIDE * scale(st) * e, 1.0 - e)
+        }
+        None => (0.0, 1.0),
+    }
+}
+
+/// Opacity of the view's picture `i` (and its title): fading in or out.
+fn pic_alpha(st: &State, i: usize) -> f32 {
+    let entering = if st.entering { travel(st, i) } else { 1.0 };
+    entering * slid(st).1
+}
+
+/// The view's "+" now and its opacity: in once the pictures land, out with them.
+fn plus_now(st: &State) -> Option<(D2D_RECT_F, f32)> {
+    let (dx, a) = slid(st);
+    let r = st.plus_at?;
+    Some((shift(r, dx, 0.0), a * ease(GROW_MS, st.grow_at).0))
 }
 
 /// Animate (fade, flight, hover) at the next ticks.
@@ -287,7 +346,9 @@ fn card_at(st: &State, x: i32, y: i32) -> Option<(usize, bool)> {
         if let Some((i, p)) = hit {
             return Some((i, inside(view_close(p, s))));
         }
-        return st.plus_at.filter(|r| inside(*r)).map(|_| (st.windows.len(), false));
+        return plus_now(st)
+            .filter(|(r, _)| inside(*r))
+            .map(|_| (st.windows.len(), false));
     }
     let (x, y) = (x / s, y / s);
     let i = (0..st.windows.len())
@@ -419,7 +480,10 @@ fn update_thumbs(st: &State, a: f32) {
         .enumerate()
         .filter(|(_, (t, _))| **t != 0)
     {
-        let r = if st.expanded { pic(st, i) } else { card_pic(i, src, s) };
+        let (r, a) = match st.expanded {
+            true => (pic(st, i), a * pic_alpha(st, i)),
+            false => (card_pic(i, src, s), a),
+        };
         // SAFETY: a thumbnail we registered.
         unsafe {
             let _ = DwmUpdateThumbnailProperties(t, &crate::ui::alert::thumb_props(to_rect(r), a * 255.0));
@@ -446,6 +510,25 @@ fn style_view(h: HWND) {
     }
 }
 
+/// The whole monitor of work area `area`.
+fn monitor_of(area: Rect) -> Rect {
+    let centre = POINT {
+        x: area.x + area.w / 2,
+        y: area.y + area.h / 2,
+    };
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `mi` outlives the call.
+    let ok = unsafe { GetMonitorInfoW(MonitorFromPoint(centre, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() };
+    if ok {
+        crate::sys::win::rect_from(mi.rcMonitor)
+    } else {
+        area
+    }
+}
+
 /// Unregister the thumbnails.
 fn release(st: &mut State) {
     st.srcs.clear();
@@ -461,7 +544,7 @@ fn release(st: &mut State) {
 /// bottom at `at.1`, kept inside `area`; or keep them if they are already shown. Not while the
 /// view is open: the hovered icons leave it as it is.
 pub fn show(app: &str, windows: &[u64], at: (i32, i32), area: Rect, bar: &BarConfig, blur: bool, dpi: u32) {
-    open(app, windows, at, area, bar, blur, dpi, None);
+    open(app, windows, at, area, bar, blur, dpi, None, Entry::Cards);
 }
 
 /// The icon was clicked: the view of `app`'s `windows` over `area`, flying from their cards
@@ -477,10 +560,59 @@ pub fn expand(
     dpi: u32,
     plus: bool,
 ) {
-    open(app, windows, at, area, bar, blur, dpi, Some(plus));
+    open(app, windows, at, area, bar, blur, dpi, Some(plus), Entry::Cards);
 }
 
-/// The cards above the icon, or (`view`: with "+" or not) the view over the area.
+/// `appview`: the view of `app`'s `windows` over `area` (rising into place), with "+" if
+/// `plus`; or, open, close it.
+pub fn toggle_view(app: &str, windows: &[u64], area: Rect, bar: &BarConfig, blur: bool, dpi: u32, plus: bool) {
+    if with(|st| st.expanded && st.shown) == Some(true) {
+        dismiss(true);
+        return;
+    }
+    let at = (area.x + area.w / 2, area.bottom());
+    open(app, windows, at, area, bar, blur, dpi, Some(plus), Entry::Slide(0));
+}
+
+/// The application whose windows the view shows (or is going to), while open (the dock marks
+/// its icon).
+pub fn view_app() -> Option<String> {
+    with(|st| (st.expanded && st.shown).then(|| st.leaving.as_ref().map_or_else(|| st.app.clone(), |l| l.2.clone())))
+        .flatten()
+}
+
+/// The wheel in the view: to the next application (`dir` 1) or the previous one (-1), in dock
+/// order, round the ends.
+fn switch(dir: i32) {
+    let apps = crate::ui::dock::apps();
+    let moved = with(|st| {
+        if !(st.expanded && st.shown) {
+            return false;
+        }
+        let from = st.leaving.as_ref().map_or(&st.app, |l| &l.2);
+        let Some((next, _)) = crate::ui::dock::neighbour(&apps, from, dir) else {
+            return false;
+        };
+        if next == st.app && st.leaving.is_none() {
+            // (Its only application.)
+            return false;
+        }
+        match &mut st.leaving {
+            // (Faster than the slide: on to the one after.)
+            Some(l) => (l.0, l.2) = (dir, next),
+            None => st.leaving = Some((dir, Instant::now(), next)),
+        }
+        (st.hover, st.unhover) = (None, None);
+        run(st);
+        true
+    });
+    if moved == Some(true) {
+        crate::ui::dock::repaint();
+    }
+}
+
+/// The cards above the icon, or (`view`: with "+" or not) the view over the area, its pictures
+/// coming from `entry`.
 #[allow(clippy::too_many_arguments)]
 fn open(
     app: &str,
@@ -491,6 +623,7 @@ fn open(
     blur: bool,
     dpi: u32,
     view: Option<bool>,
+    entry: Entry,
 ) {
     if ST.with(|s| s.borrow().is_none()) {
         win32::register_class(CLASS, Some(wndproc));
@@ -532,6 +665,10 @@ fn open(
                 pics_from: Vec::new(),
                 pics_to: Vec::new(),
                 plus_at: None,
+                panel: false,
+                entering: false,
+                leaving: None,
+                wheel: 0,
                 from: 0.0,
                 to: 0.0,
                 since: now,
@@ -560,7 +697,7 @@ fn open(
                 text: gfx::text_format(dw, font, DWRITE_FONT_WEIGHT_NORMAL, 12.5 * s, true)?,
                 small: gfx::text_format(dw, font, DWRITE_FONT_WEIGHT_NORMAL, 11.0 * s, true)?,
                 glyph: gfx::text_format(dw, gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, 10.0 * s, false)?,
-                add: gfx::text_format(dw, gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, 16.0 * s, false)?,
+                add: gfx::text_format(dw, gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, 24.0 * s, false)?,
             })
         })?;
         release(st);
@@ -597,9 +734,14 @@ fn open(
         st.plus = plus;
         let cards = frame(st.windows.len(), ds, at, area);
         let r = if view.is_some() {
+            // Over the whole monitor (the bar and its margins darkened too), laid out in the work area.
+            let screen = monitor_of(area);
             let (pics, plus_at) = view_layout(&st.srcs, plus, ds, area.w as f32, area.h as f32);
+            let (ox, oy) = ((area.x - screen.x) as f32, (area.y - screen.y) as f32);
+            let pics: Vec<D2D_RECT_F> = pics.into_iter().map(|r| shift(r, ox, oy)).collect();
+            let plus_at = plus_at.map(|r| shift(r, ox, oy));
             // From the cards above the icon (opened again for another application: in place).
-            let (dx, dy) = ((cards.x - area.x) as f32, (cards.y - area.y) as f32);
+            let (dx, dy) = ((cards.x - screen.x) as f32, (cards.y - screen.y) as f32);
             st.panel_from = gfx::rect(dx, dy, dx + cards.w as f32, dy + cards.h as f32);
             let m = V_GAP * ds;
             st.panel_to =
@@ -613,22 +755,27 @@ fn open(
                             b.bottom.max(r.bottom + m),
                         )
                     });
-            st.pics_from = match was {
-                true => pics.clone(),
-                false => st
+            let slide = SLIDE * ds;
+            st.pics_from = match entry {
+                Entry::Cards if was => pics.clone(),
+                Entry::Cards => st
                     .srcs
                     .iter()
                     .enumerate()
                     .map(|(i, &src)| shift(card_pic(i, src, ds), dx, dy))
                     .collect(),
+                Entry::Slide(0) => pics.iter().map(|&r| shift(r, 0.0, slide)).collect(),
+                Entry::Slide(dir) => pics.iter().map(|&r| shift(r, dir as f32 * slide, 0.0)).collect(),
             };
+            (st.panel, st.entering) = (entry == Entry::Cards && !was, entry != Entry::Cards);
             (st.pics_to, st.plus_at) = (pics, plus_at);
-            area
+            screen
         } else {
             (st.pics_from, st.pics_to, st.plus_at) = (Vec::new(), Vec::new(), None);
             cards
         };
-        st.grow_at = match was {
+        (st.leaving, st.wheel) = (None, 0);
+        st.grow_at = match was && entry == Entry::Cards {
             // (Already there: no flight, no panel.)
             true => Instant::now() - Duration::from_secs(10),
             false => Instant::now(),
@@ -675,6 +822,12 @@ fn open(
     if opened {
         crate::sys::win::focus_window(Win::from_hwnd(h));
     }
+    if view.is_some() {
+        // The dock above the view, its icon marked (after the focus: activated, the view came
+        // to the top).
+        crate::ui::dock::raise();
+        crate::ui::dock::repaint();
+    }
 }
 
 /// Dock application `app`'s windows changed (`None`: it has none left): the cards (or the
@@ -695,7 +848,7 @@ pub fn update(app: &str, windows: Option<&[u64]>) {
         return;
     };
     match windows.filter(|w| !w.is_empty()) {
-        Some(windows) => open(app, windows, at, area, &bar, blur, dpi, view),
+        Some(windows) => open(app, windows, at, area, &bar, blur, dpi, view, Entry::Cards),
         None => dismiss(true),
     }
 }
@@ -728,6 +881,7 @@ fn dismiss(restore: bool) {
     }) else {
         return;
     };
+    crate::ui::dock::repaint();
     // SAFETY: plain window calls.
     unsafe {
         if restore && GetForegroundWindow() == h && !prev.is_invalid() && IsWindow(Some(prev)).as_bool() {
@@ -751,6 +905,11 @@ pub fn area() -> Option<Rect> {
     with(|st| st.shown.then(|| Rect::new(st.pos.0, st.pos.1, st.size.0, st.size.1))).flatten()
 }
 
+/// Where the view is, while open (the dock shows on its monitor).
+pub fn view_area() -> Option<Rect> {
+    with(|st| (st.expanded && st.shown).then(|| Rect::new(st.pos.0, st.pos.1, st.size.0, st.size.1))).flatten()
+}
+
 /// Its window, once made (the dock raises it with itself).
 pub fn window() -> Option<HWND> {
     with(|st| st.hwnd)
@@ -767,11 +926,17 @@ pub fn release_graphics() {
 
 /// A tick of the animations; at the end of a fade out the window is hidden.
 fn tick(h: HWND) {
-    let Some(gone) = with(|st| {
+    let Some((gone, next)) = with(|st| {
         let (a, faded) = alpha(st);
         update_thumbs(st, a);
         let gone = faded && !st.shown;
-        let still = !st.expanded || (landed(st) && ease(HOVER_MS, st.hover_at).1 && ease(GROW_MS, st.veil_at).1);
+        // The pictures slid out: the next application's come in.
+        let next = match &st.leaving {
+            Some((dir, since, app)) if st.shown && ease(LEAVE_MS, *since).1 => Some((*dir, app.clone())),
+            _ => None,
+        };
+        let still = !st.expanded
+            || (landed(st) && st.leaving.is_none() && ease(HOVER_MS, st.hover_at).1 && ease(GROW_MS, st.veil_at).1);
         if gone || (faded && still) {
             // SAFETY: a timer of our own window.
             unsafe {
@@ -782,12 +947,25 @@ fn tick(h: HWND) {
             release(st);
             st.windows.clear();
             st.titles.clear();
-            (st.expanded, st.plus) = (false, false);
+            (st.expanded, st.plus, st.leaving) = (false, false, None);
         }
-        gone
+        (gone, next)
     }) else {
         return;
     };
+    if let Some((dir, app)) = next {
+        let windows = crate::ui::dock::apps().into_iter().find(|a| a.0 == app).map(|a| a.1);
+        let place = with(|st| (st.at, st.area, st.bar.clone(), st.blur, st.dpi));
+        match (windows, place) {
+            (Some(windows), Some((at, area, bar, blur, dpi))) => {
+                let plus = !crate::ui::dock::is_single(&app);
+                open(&app, &windows, at, area, &bar, blur, dpi, Some(plus), Entry::Slide(dir));
+            }
+            // (Its windows closed meanwhile.)
+            _ => dismiss(true),
+        }
+        return;
+    }
     // SAFETY: plain window calls on our own window.
     unsafe {
         if gone {
@@ -860,11 +1038,12 @@ fn paint() {
         let a = alpha(st).0;
         let (e, _) = ease(GROW_MS, st.grow_at);
         let veil = ease(GROW_MS, st.veil_at).0;
-        // The view's pictures, where they are now.
-        let pics: Vec<D2D_RECT_F> = match st.expanded {
-            true => (0..st.windows.len()).map(|i| pic(st, i)).collect(),
+        // The view's pictures, where they are now and how opaque, and its "+".
+        let pics: Vec<(D2D_RECT_F, f32)> = match st.expanded {
+            true => (0..st.windows.len()).map(|i| (pic(st, i), pic_alpha(st, i))).collect(),
             false => Vec::new(),
         };
+        let plus = plus_now(st);
         let Some(g) = st.gfx.as_mut() else { return };
         let Some((rt, fresh)) = g.target(hwnd, size) else {
             return;
@@ -887,11 +1066,12 @@ fn paint() {
             if st.expanded {
                 // The screen darkening, the cards' panel dissolving on its way to the pictures.
                 back.fill(whole, 0.0, 0x000000, VEIL * a * veil);
-                if e < 1.0 {
+                if st.panel && e < 1.0 {
                     let panel = lerp_rect(st.panel_from, st.panel_to, e);
                     back.fill(panel, 8.0 * s, c.background, opacity * a * (1.0 - e));
                 }
-                for (i, (title, &r)) in st.titles.iter().zip(&pics).enumerate() {
+                for (i, (title, &(r, pa))) in st.titles.iter().zip(&pics).enumerate() {
+                    let p = Canvas::new(rt.clone(), &g.dw).with_opacity(a * pa);
                     let hovered = st.hover.filter(|h| h.0 == i);
                     let strip = gfx::rect(r.left, r.top - V_TITLE * s, r.right, r.top);
                     if hovered.is_some() {
@@ -918,12 +1098,15 @@ fn paint() {
                         no_picture(&p, &rt, &mut st.bitmaps, &exe, minimized, r, &g.text, s, c);
                     }
                 }
-                // "+": a new window; lit under the mouse, coming in once the pictures land.
-                if let Some(r) = st.plus_at {
+                // "+": a new window, in the accent colour (brighter under the mouse), coming in
+                // once the pictures land.
+                if let Some((r, pa)) = plus {
                     let on = st.hover.is_some_and(|h| h.0 == st.windows.len());
-                    let (rgb, fill, ink) = if on { (c.accent, 0.25, 1.0) } else { (c.text, 0.1, 0.8) };
-                    let q = Canvas::new(rt.clone(), &g.dw).with_opacity(a * e);
-                    q.fill(r, 8.0 * s, rgb, fill);
+                    let (rgb, ink) = (c.accent, 1.0);
+                    let (fill, edge) = if on { (0.4, 1.0) } else { (0.2, 0.7) };
+                    let q = Canvas::new(rt.clone(), &g.dw).with_opacity(a * pa);
+                    q.fill(r, 10.0 * s, rgb, fill);
+                    q.stroke(r, 10.0 * s, 1.5 * s, rgb, edge);
                     let side = r.right - r.left;
                     if let Some((layout, m)) = q.layout(ADD_GLYPH, &g.add, side) {
                         let at = (
@@ -1059,6 +1242,20 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 None if expanded => dismiss(true),
                 _ => {}
+            }
+            LRESULT(0)
+        }
+        // In the view: the next (down) or previous (up) application.
+        WM_MOUSEWHEEL => {
+            let delta = (wp.0 >> 16) as u16 as i16 as i32;
+            let steps = with(|st| {
+                st.wheel += delta;
+                let n = st.wheel / WHEEL_DELTA;
+                st.wheel -= n * WHEEL_DELTA;
+                n
+            });
+            for _ in 0..steps.unwrap_or(0).abs() {
+                switch(-steps.unwrap_or(0).signum());
             }
             LRESULT(0)
         }

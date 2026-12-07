@@ -509,6 +509,10 @@ impl App {
             self.open_overview();
             return;
         }
+        if a == Action::AppView {
+            self.app_view();
+            return;
+        }
         if a == Action::FocusUrgent {
             self.focus_urgent(None);
             return;

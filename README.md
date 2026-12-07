@@ -116,6 +116,7 @@ The log is `%APPDATA%\Wixen-Shell\wixen-shell.log` (recreated at each start).
 | `Win+K` | launcher on the key binds (`#`; type to filter, Enter runs one) |
 | `Win+Space` | overview of the workspaces |
 | `Win+U` | go to the window asking for attention (`focusurgent`) |
+| `Win+A` | the windows of the focused window's application, as from its dock icon (`appview`; wheel: next / previous application) |
 | `Win+Q` / `Alt+F4` | close the window (animated) |
 | `Win+arrows` / `Win+Shift+arrows` / `Win+Ctrl+arrows` | focus / move / resize |
 | `Win+V` / `Win+Shift+V` | float / pin (shown on every workspace of its monitor) |

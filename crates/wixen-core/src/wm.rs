@@ -1185,6 +1185,7 @@ impl Wm {
             | Action::TogglePinned
             | Action::Overview
             | Action::FocusUrgent
+            | Action::AppView
             | Action::Dock(_) => {}
         }
         fx

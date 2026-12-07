@@ -476,8 +476,9 @@ pub fn hide() {
 
 /// Back above everything: the animation overlays and the always-on-top floating windows.
 pub fn raise() {
-    let ours = with(|st| st.hwnd).into_iter().chain(crate::ui::label::window());
-    for h in ours.chain(crate::ui::peek::window()) {
+    // (The cards, or the view over the whole monitor, under the dock: its icons stay in sight.)
+    let ours = crate::ui::peek::window().into_iter().chain(with(|st| st.hwnd));
+    for h in ours.chain(crate::ui::label::window()) {
         // SAFETY: plain window calls on our own windows.
         unsafe {
             if IsWindowVisible(h).as_bool() {
@@ -875,6 +876,51 @@ fn release(x: i32, y: i32) {
     update_label();
 }
 
+/// The applications with windows, in dock order (the pins, then the others), with their windows.
+pub fn apps() -> Vec<(String, Vec<u64>)> {
+    with(|st| {
+        pins()
+            .into_iter()
+            .chain(st.others.iter().map(|o| o.0.clone()))
+            .filter_map(|id| {
+                let windows = st
+                    .running
+                    .get(&id)
+                    .map(|r| r.windows.clone())
+                    .filter(|w| !w.is_empty())?;
+                Some((id, windows))
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// The application `dir` places after `app` (-1: before) among `apps`, round the ends; the
+/// first if `app` is not there.
+pub fn neighbour<T: Clone>(apps: &[(String, T)], app: &str, dir: i32) -> Option<(String, T)> {
+    let n = apps.len() as i32;
+    let at = apps
+        .iter()
+        .position(|a| a.0 == app)
+        .map_or(0, |i| (i as i32 + dir).rem_euclid(n.max(1)));
+    apps.get(at as usize).cloned()
+}
+
+/// The application of window `w`, if the dock shows it.
+pub fn app_of(w: u64) -> Option<(String, Vec<u64>)> {
+    apps().into_iter().find(|a| a.1.contains(&w))
+}
+
+/// Draw again (the view changed application).
+pub fn repaint() {
+    if let Some(h) = with(|st| st.hwnd) {
+        // SAFETY: repaints our own window.
+        unsafe {
+            let _ = InvalidateRect(Some(h), None, false);
+        }
+    }
+}
+
 /// Pulse application `id`'s icon: it is being opened (click or `dock N`).
 pub fn pulse(id: &str) {
     if let Some(h) = with(|st| {
@@ -1102,9 +1148,20 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
             0.25,
         );
     }
+    // The application whose windows the view shows (`ui::peek`): in the accent colour.
+    let viewed = crate::ui::peek::view_app();
     for (slot, id) in shown {
         let x = left(np, slot) * s;
-        if dragged.is_none() && st.hover == Some(slot) {
+        if viewed.as_deref() == Some(id.as_str()) {
+            let cell = gfx::rect(
+                x + 2.0 * s,
+                PAD * s + 2.0 * s,
+                x + (CELL - 2.0) * s,
+                (PAD + CELL - 2.0) * s,
+            );
+            canvas.fill(cell, 10.0 * s, c.accent, 0.3);
+            canvas.stroke(cell, 10.0 * s, 1.5 * s, c.accent, 0.9);
+        } else if dragged.is_none() && st.hover == Some(slot) {
             let cell = gfx::rect(
                 x + 2.0 * s,
                 PAD * s + 2.0 * s,
@@ -1206,6 +1263,18 @@ unsafe fn draw_icon(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn neighbours_go_round() {
+        let apps: Vec<(String, ())> = ["a", "b", "c"].iter().map(|s| (s.to_string(), ())).collect();
+        let next = |app: &str, dir: i32| neighbour(&apps, app, dir).map(|a| a.0);
+        assert_eq!(next("a", 1).as_deref(), Some("b"));
+        assert_eq!(next("c", 1).as_deref(), Some("a"));
+        assert_eq!(next("a", -1).as_deref(), Some("c"));
+        // Gone from the dock: the first.
+        assert_eq!(next("x", 1).as_deref(), Some("a"));
+        assert_eq!(neighbour::<()>(&[], "a", 1), None);
+    }
 
     #[test]
     fn pins_file() {

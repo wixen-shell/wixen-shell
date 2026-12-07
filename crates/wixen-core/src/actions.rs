@@ -71,6 +71,9 @@ pub enum Action {
     Dock(usize),
     /// Go to the window that last asked for attention (flashing), on its workspace.
     FocusUrgent,
+    /// `appview`: the view of the focused window's application's windows (as from its dock
+    /// icon), on its monitor; or close it.
+    AppView,
 }
 
 impl Action {
@@ -183,6 +186,7 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         "toggleclassic" => Action::ToggleClassic,
         "overview" => Action::Overview,
         "focusurgent" => Action::FocusUrgent,
+        "appview" => Action::AppView,
         "rotateworkspaces" => Action::RotateWorkspaces(match arg {
             "" => 1,
             _ => arg
@@ -224,6 +228,7 @@ mod tests {
         assert_eq!(parse("launcher", "="), Ok(Action::Launcher("=".into())));
         assert_eq!(parse("toggleclassic", ""), Ok(Action::ToggleClassic));
         assert_eq!(parse("overview", ""), Ok(Action::Overview));
+        assert_eq!(parse("appview", ""), Ok(Action::AppView));
         assert_eq!(parse("focusurgent", ""), Ok(Action::FocusUrgent));
         assert_eq!(parse("togglepinned", ""), Ok(Action::TogglePinned));
         assert_eq!(parse("cyclefloating", "prev"), Ok(Action::CycleFloating { prev: true }));
