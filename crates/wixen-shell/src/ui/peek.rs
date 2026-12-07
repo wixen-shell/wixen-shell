@@ -560,6 +560,11 @@ pub fn expand(
     dpi: u32,
     plus: bool,
 ) {
+    // (The view open: it slides to that application, as with the wheel.)
+    if view_app().is_some() {
+        view_to(app);
+        return;
+    }
     open(app, windows, at, area, bar, blur, dpi, Some(plus), Entry::Cards);
 }
 
@@ -585,16 +590,30 @@ pub fn view_app() -> Option<String> {
 /// order, round the ends.
 fn switch(dir: i32) {
     let apps = crate::ui::dock::apps();
+    slide_to(|from| Some((crate::ui::dock::neighbour(&apps, from, dir)?.0, dir)));
+}
+
+/// A dock icon clicked while the view is open: on to its application's windows, sliding the
+/// way the icon is from the one shown.
+fn view_to(app: &str) {
+    let apps = crate::ui::dock::apps();
+    let pos = |a: &str| apps.iter().position(|x| x.0 == a);
+    slide_to(|from| Some((app.to_string(), if pos(app)? < pos(from).unwrap_or(0) { -1 } else { 1 })));
+}
+
+/// While the view is open, slide its pictures out towards the application `pick` gives (from
+/// the one shown or going to be), and that one's in.
+fn slide_to(pick: impl FnOnce(&str) -> Option<(String, i32)>) {
     let moved = with(|st| {
         if !(st.expanded && st.shown) {
             return false;
         }
         let from = st.leaving.as_ref().map_or(&st.app, |l| &l.2);
-        let Some((next, _)) = crate::ui::dock::neighbour(&apps, from, dir) else {
+        let Some((next, dir)) = pick(from) else {
             return false;
         };
-        if next == st.app && st.leaving.is_none() {
-            // (Its only application.)
+        if next == *from {
+            // (Already there, or its only application.)
             return false;
         }
         match &mut st.leaving {
