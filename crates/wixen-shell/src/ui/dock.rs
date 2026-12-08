@@ -497,6 +497,12 @@ pub fn raise() {
 }
 
 /// Where the mouse keeps the dock shown: around it, down to the bottom of the work area.
+/// Pixels the dock takes over the bottom of the work area, its margin above and below (none
+/// before it was first shown).
+pub fn band() -> i32 {
+    with(|st| st.size.1 + 2 * (MARGIN * scale(st)).round() as i32).unwrap_or(0)
+}
+
 pub fn hot_area() -> Option<Rect> {
     with(|st| {
         let m = (MARGIN * scale(st)).round() as i32;

@@ -67,7 +67,7 @@ pub(crate) const MIN_THUMB_H: i32 = 64;
 
 // The view, in DIPs.
 /// Its pictures, to the windows' size (at most: they shrink to fit the screen).
-const VIEW_SCALE: f32 = 0.65;
+const VIEW_SCALE: f32 = 0.6;
 /// Part of the work area the pictures may take.
 const VIEW_FILL: (f32, f32) = (0.92, 0.86);
 const V_GAP: f32 = 32.0;
@@ -755,7 +755,10 @@ fn open(
         let r = if view.is_some() {
             // Over the whole monitor (the bar and its margins darkened too), laid out in the work area.
             let screen = monitor_of(area);
-            let (pics, plus_at) = view_layout(&st.srcs, plus, ds, area.w as f32, area.h as f32);
+            // Centred between the top and the dock, which shows over the bottom of the area.
+            // shortcut: the dock's band is kept even where it does not show (classic taskbar).
+            let h = (area.h - crate::ui::dock::band()).max(area.h / 2);
+            let (pics, plus_at) = view_layout(&st.srcs, plus, ds, area.w as f32, h as f32);
             let (ox, oy) = ((area.x - screen.x) as f32, (area.y - screen.y) as f32);
             let pics: Vec<D2D_RECT_F> = pics.into_iter().map(|r| shift(r, ox, oy)).collect();
             let plus_at = plus_at.map(|r| shift(r, ox, oy));
@@ -1326,7 +1329,7 @@ mod tests {
         let (w, h) = (2560.0, 1400.0);
         // One window: `VIEW_SCALE` of its size, in the middle; "+" square, after it.
         let (pics, plus) = view_layout(&[(1600, 1000)], true, 1.0, w, h);
-        assert_eq!(pics[0].right - pics[0].left, 1600.0 * VIEW_SCALE);
+        assert!((pics[0].right - pics[0].left - 1600.0 * VIEW_SCALE).abs() < 0.01);
         let plus = plus.unwrap();
         assert_eq!(plus.right - plus.left, plus.bottom - plus.top);
         assert!(plus.left > pics[0].right && ((pics[0].left + plus.right) / 2.0 - w / 2.0).abs() < 1.0);
