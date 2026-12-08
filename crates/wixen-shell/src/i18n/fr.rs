@@ -54,7 +54,7 @@ pub static TEXTS: Texts = Texts {
 
     toggle_floating: "Basculer flottant / tuilé",
     fullscreen: "Plein écran",
-    maximize: "Maximiser (garde les marges)",
+    focus: "Focus (les autres fenêtres tuilées se réduisent)",
     toggle_split: "Inverser la division",
     close_window: "Fermer la fenêtre active",
     new_workspace: "Nouvel espace de travail",
@@ -203,8 +203,8 @@ fn action(a: &Action) -> String {
             "Échanger avec la fenêtre du dessous",
         ),
         Action::ToggleFloating => t.toggle_floating.into(),
-        Action::Fullscreen(0) => t.fullscreen.into(),
-        Action::Fullscreen(_) => t.maximize.into(),
+        Action::Fullscreen => t.fullscreen.into(),
+        Action::Focus => t.focus.into(),
         Action::ToggleSplit => t.toggle_split.into(),
         Action::ResizeActive(x, y) => match (x.signum(), y.signum()) {
             (-1, 0) => "Rétrécir la fenêtre",

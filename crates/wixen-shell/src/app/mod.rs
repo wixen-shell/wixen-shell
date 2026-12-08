@@ -32,7 +32,7 @@ use wixen_core::anim::{AnimSpec, AnimStyle};
 use wixen_core::config::{Config, Corners, RuleEffect, Severity, WinInfo, WindowRule, WsAnimStyle};
 use wixen_core::geom::Rect;
 use wixen_core::keys::MouseAction;
-use wixen_core::wm::{AddPlace, Effects, FullscreenMode, Placement, Slide, Wm};
+use wixen_core::wm::{AddPlace, Effects, Placement, Slide, Wm};
 
 use crate::compositor::{self, Animator, Move};
 use crate::i18n::{self, tr};

@@ -231,7 +231,7 @@ impl App {
             let Some(ws) = self.wm.workspaces.get(&m.active_ws) else {
                 continue;
             };
-            if let Some((fw, _)) = ws.fullscreen {
+            if let Some(fw) = ws.fullscreen {
                 fullscreen.push(fw);
                 continue;
             }

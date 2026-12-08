@@ -10,7 +10,7 @@ pub(super) struct Borders {
     /// Current DWM border colour of each window.
     pub(super) colors: HashMap<Win, u32>,
     pub(super) fades: Vec<BorderFade>,
-    /// Windows in fullscreen 0, given square corners (they fill their monitor).
+    /// Windows in fullscreen, given square corners and no border (they fill their monitor).
     pub(super) square: HashSet<Win>,
 }
 
@@ -49,7 +49,11 @@ impl App {
 
     /// Fade the border of `window` towards its active/inactive colour (`animation = border`).
     pub(super) fn fade_border(&mut self, window: Win, active: bool) {
-        let target = self.border_color_for(active);
+        let target = if self.borders.square.contains(&window) {
+            BorderColor::Hidden
+        } else {
+            self.border_color_for(active)
+        };
         self.borders.fades.retain(|fade| fade.window != window);
         let (BorderColor::Rgb(to), true) = (&target, self.cfg.border_anim.enabled) else {
             self.borders.colors.remove(&window);
@@ -144,15 +148,15 @@ impl App {
         }
     }
 
-    /// Square corners for the windows entering fullscreen 0, their usual ones back on leaving it.
+    /// Square corners and no border for the windows entering fullscreen, their usual ones back on
+    /// leaving it.
     pub(super) fn update_fullscreen_corners(&mut self) {
         let square: HashSet<Win> = self
             .wm
             .workspaces
             .values()
             .filter_map(|ws| ws.fullscreen)
-            .filter(|(_, mode)| *mode == FullscreenMode::Full)
-            .map(|(id, _)| Win::from_id(id))
+            .map(Win::from_id)
             .collect();
         if square == self.borders.square {
             return;
@@ -162,6 +166,7 @@ impl App {
         for window in changed.into_iter().filter(|w| w.exists()) {
             win::set_corner_preference(window, self.corner_preference(window));
             recovery::decorated(window);
+            self.fade_border(window, self.borders.focus == Some(window));
         }
     }
 

@@ -282,7 +282,7 @@ impl App {
         let fullscreen = |m: usize| {
             active(m)
                 .and_then(|ws| self.wm.workspaces.get(&ws))
-                .is_some_and(|w| matches!(w.fullscreen, Some((_, FullscreenMode::Full))))
+                .is_some_and(|w| w.fullscreen.is_some())
         };
         // (Not the bottom of a monitor with another one below: the cursor goes through.)
         let edge = self.mons.iter().position(|m| {

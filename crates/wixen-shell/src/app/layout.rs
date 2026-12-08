@@ -5,6 +5,7 @@ use super::*;
 
 impl App {
     pub(super) fn handle(&mut self, mut fx: Effects) {
+        self.focus_requests();
         for cmd in fx.exec.drain(..) {
             exec(&cmd);
             self.key_launch = Some(Instant::now());
@@ -84,6 +85,18 @@ impl App {
             // Before the animation too: its live pictures show the corners as they will be.
             self.update_fullscreen_corners();
             self.apply(true);
+        }
+        // Restored windows not placed after all (the animation failed, a workspace not shown):
+        // restored the usual way; one on a hidden workspace is then put away again.
+        let mut hidden = false;
+        for w in std::mem::take(&mut self.restoring) {
+            if w.is_minimized() {
+                win::restore_window(w);
+                hidden |= self.wm.windows.get(&w.id()).is_some_and(|s| !self.wm.is_ws_visible(s.ws));
+            }
+        }
+        if hidden {
+            self.apply(false);
         }
         // On an empty workspace nothing is focused: don't leave the keyboard focus on a
         // now-hidden window (typing would go to it, and Windows would bring it back later).
@@ -177,9 +190,7 @@ impl App {
                     title_exe,
                     title_win,
                     focused: self.wm.focused_monitor == i,
-                    fullscreen: ws
-                        .and_then(|w| w.fullscreen)
-                        .is_some_and(|(_, mode)| mode == FullscreenMode::Full),
+                    fullscreen: ws.is_some_and(|w| w.fullscreen.is_some()),
                     primary: i == primary,
                     minimized: {
                         // The shown workspace's minimized windows, in a stable order.

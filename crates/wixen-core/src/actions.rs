@@ -34,8 +34,11 @@ pub enum Action {
     MoveWindow(Direction),
     SwapWindow(Direction),
     ToggleFloating,
-    /// 0 = real fullscreen, 1 = maximize (keeps gaps and taskbar).
-    Fullscreen(u8),
+    /// The focused window covers its whole monitor (bar included).
+    Fullscreen,
+    /// `focus`: the focused window's workspace keeps one tile, the focused window; the other
+    /// tiles are minimized, and one restored takes its place. Again: off, they come back.
+    Focus,
     ToggleSplit,
     ResizeActive(i32, i32),
     FocusMonitor(MonTarget),
@@ -87,7 +90,8 @@ impl Action {
                 | Action::MoveWindow(_)
                 | Action::SwapWindow(_)
                 | Action::ToggleFloating
-                | Action::Fullscreen(_)
+                | Action::Fullscreen
+                | Action::Focus
                 | Action::ToggleSplit
                 | Action::ResizeActive(..)
                 | Action::Pin
@@ -156,11 +160,12 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         "movewindow" => Action::MoveWindow(parse_dir(arg)?),
         "swapwindow" => Action::SwapWindow(parse_dir(arg)?),
         "togglefloating" => Action::ToggleFloating,
-        "fullscreen" => Action::Fullscreen(if arg.is_empty() {
-            0
-        } else {
-            arg.parse().map_err(|_| format!("bad fullscreen mode '{arg}'"))?
-        }),
+        "fullscreen" => match arg {
+            "" | "0" => Action::Fullscreen,
+            "1" => return Err("'fullscreen 1' is now 'focus'".into()),
+            _ => return Err(format!("bad fullscreen mode '{arg}'")),
+        },
+        "focus" => Action::Focus,
         "togglesplit" => Action::ToggleSplit,
         "resizeactive" => {
             let mut it = arg.split_whitespace().map(|s| s.parse::<i32>());
@@ -223,7 +228,10 @@ mod tests {
             parse("exec", "wt.exe -p PowerShell"),
             Ok(Action::Exec("wt.exe -p PowerShell".into()))
         );
-        assert_eq!(parse("fullscreen", ""), Ok(Action::Fullscreen(0)));
+        assert_eq!(parse("fullscreen", ""), Ok(Action::Fullscreen));
+        assert_eq!(parse("fullscreen", "0"), Ok(Action::Fullscreen));
+        assert!(parse("fullscreen", "1").is_err());
+        assert_eq!(parse("focus", ""), Ok(Action::Focus));
         assert_eq!(parse("launcher", ""), Ok(Action::Launcher(String::new())));
         assert_eq!(parse("launcher", "="), Ok(Action::Launcher("=".into())));
         assert_eq!(parse("toggleclassic", ""), Ok(Action::ToggleClassic));

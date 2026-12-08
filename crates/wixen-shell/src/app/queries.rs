@@ -15,8 +15,7 @@ impl App {
             .wm
             .workspaces
             .get(&s.ws)
-            .and_then(|x| x.fullscreen)
-            .is_some_and(|(f, _)| f == id);
+            .is_some_and(|x| x.fullscreen == Some(id));
         serde_json::json!({
             "address": format!("0x{id:x}"),
             "class": class,

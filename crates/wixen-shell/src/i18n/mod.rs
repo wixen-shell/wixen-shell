@@ -72,7 +72,7 @@ pub struct Texts {
     // ── Launcher: Wixen-Shell commands ──
     pub toggle_floating: &'static str,
     pub fullscreen: &'static str,
-    pub maximize: &'static str,
+    pub focus: &'static str,
     pub toggle_split: &'static str,
     pub close_window: &'static str,
     pub new_workspace: &'static str,

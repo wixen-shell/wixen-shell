@@ -32,7 +32,7 @@ options that make no sense on Windows are accepted and ignored, and there are no
 
 ## Features
 
-- **Tiling**: dwindle layout, floating and pinned windows, fullscreen and maximize, window rules
+- **Tiling**: dwindle layout, floating and pinned windows, fullscreen and focus mode, window rules
   (`windowrulev2`), focus follows the mouse, move and resize with the mouse or the keyboard.
 - **Workspaces per monitor**, animated (slide), restored after a restart; monitors plugged in or
   out keep their workspaces.
@@ -122,7 +122,7 @@ The log is `%APPDATA%\Wixen-Shell\wixen-shell.log` (recreated at each start).
 | `Win+V` / `Win+Shift+V` | float / pin (shown on every workspace of its monitor) |
 | `Win+X` | minimize the pinned windows shown on the monitor; again: bring back those (`togglepinned`; with `pin_minimized_follow_monitor`, those shown on another monitor come first) |
 | `Win+C` / `Win+Shift+C` | turn the pile of floating windows like a deck of cards (`cyclefloating`) |
-| `Win+J` / `Win+F` / `Win+Shift+F` | toggle split / maximize / fullscreen |
+| `Win+J` / `Win+F` / `Win+Shift+F` | toggle split / focus / fullscreen |
 | `Win+1..0` | N-th application of the dock (hold `Win` to see the numbers) |
 | `Win+Shift+1..0` | move the window to the N-th workspace of the monitor |
 | `Win+wheel`, `Win+PgUp` / `Win+PgDn` | previous / next workspace of the monitor |

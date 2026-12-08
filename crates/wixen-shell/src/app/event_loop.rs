@@ -248,7 +248,7 @@ impl App {
             .wm
             .workspaces
             .values()
-            .filter_map(|ws| ws.fullscreen.map(|f| f.0))
+            .filter_map(|ws| ws.fullscreen)
             .collect();
         let ids: Vec<u64> = self
             .wm

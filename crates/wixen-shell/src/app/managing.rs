@@ -418,7 +418,7 @@ impl App {
             }
         }
         let mut silent = false;
-        let mut fullscreen = None;
+        let mut mode = None;
         let mut target_mon = match place {
             AddPlace::ByRect => self.wm.monitor_at(rect),
             // Hyprland: new windows open on the focused monitor, which follows the mouse.
@@ -464,8 +464,8 @@ impl App {
                     ws_index = Some(*n);
                     silent = *s;
                 }
-                RuleEffect::Fullscreen => fullscreen = Some(0),
-                RuleEffect::Maximize => fullscreen = Some(1),
+                RuleEffect::Fullscreen => mode = Some(Action::Fullscreen),
+                RuleEffect::Focus => mode = Some(Action::Focus),
                 _ => {}
             }
         }
@@ -535,9 +535,9 @@ impl App {
             if silent {
                 self.silent_new.insert(w);
             }
-            if let Some(mode) = fullscreen {
+            if let Some(mode) = mode {
                 self.wm.on_focus(w.id());
-                self.wm.dispatch(&Action::Fullscreen(mode));
+                self.wm.dispatch(&mode);
             }
             if effects.contains(&RuleEffect::Pin) {
                 self.wm.toggle_pin(w.id());

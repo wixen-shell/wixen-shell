@@ -51,7 +51,7 @@ pub static TEXTS: Texts = Texts {
 
     toggle_floating: "Toggle floating / tiled",
     fullscreen: "Fullscreen",
-    maximize: "Maximize (keeps the gaps)",
+    focus: "Focus (the other tiled windows minimize)",
     toggle_split: "Flip the split",
     close_window: "Close the active window",
     new_workspace: "New workspace",
@@ -199,8 +199,8 @@ fn action(a: &Action) -> String {
             "Swap with the window below",
         ),
         Action::ToggleFloating => t.toggle_floating.into(),
-        Action::Fullscreen(0) => t.fullscreen.into(),
-        Action::Fullscreen(_) => t.maximize.into(),
+        Action::Fullscreen => t.fullscreen.into(),
+        Action::Focus => t.focus.into(),
         Action::ToggleSplit => t.toggle_split.into(),
         Action::ResizeActive(x, y) => match (x.signum(), y.signum()) {
             (-1, 0) => "Make the window narrower",

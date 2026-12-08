@@ -36,7 +36,7 @@ pub enum InputEvent {
     CloseRequest(isize),
     /// The title-bar minimize button was clicked (animated minimize).
     MinimizeRequest(isize),
-    /// The title-bar maximize button was clicked (fullscreen 1, toggled).
+    /// The title-bar maximize button was clicked (`focus`, toggled).
     MaximizeRequest(isize),
     /// A volume key (up / down / mute) was pressed: the bar shows the new level.
     VolumeKey,
@@ -436,7 +436,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
             let button = if m == WM_LBUTTONDOWN { BTN_LEFT } else { BTN_RIGHT };
             let mods = current_mods();
             // Plain click on a managed window's title-bar X, minimize or maximize button: played by
-            // Wixen-Shell (animated close / minimize, fullscreen 1 toggled).
+            // Wixen-Shell (animated close / minimize, `focus` toggled).
             if m == WM_LBUTTONDOWN && mods == 0 {
                 if let Some((h, button)) = close_hot_at(x, y) {
                     SWALLOW_LUP.with(|s| s.set(true));

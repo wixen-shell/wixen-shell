@@ -107,7 +107,8 @@ pub enum RuleEffect {
     Move(Dim, Dim),
     Center,
     Fullscreen,
-    Maximize,
+    /// The `focus` mode of its workspace, on it.
+    Focus,
     /// Floating, shown on every workspace of its monitor.
     Pin,
     /// Without its title bar (Wixen-Shell's own: only windows whose title bar Windows draws).
@@ -1249,7 +1250,7 @@ impl Parser<'_> {
             Some("tile") => RuleEffect::Tile,
             Some("center") => RuleEffect::Center,
             Some("fullscreen") => RuleEffect::Fullscreen,
-            Some("maximize") => RuleEffect::Maximize,
+            Some("focus") => RuleEffect::Focus,
             Some("pin") => RuleEffect::Pin,
             Some("notitle") => RuleEffect::NoTitle,
             Some("workspace") => match w.get(1).and_then(|n| n.parse::<i32>().ok()).filter(|n| *n >= 1) {

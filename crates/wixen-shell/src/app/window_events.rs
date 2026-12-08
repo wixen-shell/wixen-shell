@@ -228,8 +228,18 @@ impl App {
             return;
         }
         debug!("minimize {:?} '{}'", w, w.title());
-        // Windows' own animation is off (see `decorate`): it pops out as when closed, drawn from
-        // its last image (DWM keeps it while minimized).
+        let shown_ws = self.pop_out(w);
+        let fx = self.wm.set_minimized(w.id(), true);
+        // The last one shown: Windows activates a window on another monitor next.
+        if let Some(ws) = self.wm.windows.get(&w.id()).map(|s| s.ws).filter(|_| shown_ws) {
+            self.note_if_emptied(ws);
+        }
+        self.handle(fx);
+    }
+
+    /// Windows' own animation is off (see `decorate`): minimized `w` pops out as when closed, drawn
+    /// from its last image (DWM keeps it while minimized). Returns whether its workspace is shown.
+    fn pop_out(&mut self, w: Win) -> bool {
         let shown_ws = self
             .wm
             .windows
@@ -248,12 +258,29 @@ impl App {
                 wrap: 0,
             });
         }
-        let fx = self.wm.set_minimized(w.id(), true);
-        // The last one shown: Windows activates a window on another monitor next.
-        if let Some(ws) = self.wm.windows.get(&w.id()).map(|s| s.ws).filter(|_| shown_ws) {
-            self.note_if_emptied(ws);
+        shown_ws
+    }
+
+    /// Carry out the minimizes and restores the `focus` mode decided (already so in the WM):
+    /// popping out / in as from the bar, done for real once the overlay covers them.
+    pub(super) fn focus_requests(&mut self) {
+        let (minimize, restore) = self.wm.take_requests();
+        for w in minimize.into_iter().map(Win::from_id) {
+            if overview::is_open() || w.is_minimized() {
+                win::minimize_window(w);
+            } else {
+                self.pop_out(w);
+                self.minimizing.push(w);
+            }
         }
-        self.handle(fx);
+        for w in restore.into_iter().map(Win::from_id) {
+            if overview::is_open() {
+                win::restore_window(w);
+            } else {
+                self.opening.insert(w);
+                self.restoring.insert(w);
+            }
+        }
     }
 
     /// A managed window is restored from minimized.
@@ -303,12 +330,6 @@ impl App {
         self.restoring.insert(w);
         let fx = self.wm.set_minimized(id, false);
         self.handle(fx);
-        // Not placed after all (the animation failed...): restored the usual way.
-        for w in self.restoring.drain() {
-            if w.is_minimized() {
-                win::restore_window(w);
-            }
-        }
         // Focused now, activated under the last frame of its pop-in: activated now, a tiled
         // window flashes before it, an always-on-top one (floating, Teams) shows above it.
         if self.anim.active() {
@@ -530,7 +551,7 @@ impl App {
 
     /// A managed window got maximized.
     fn on_maximized(&mut self, w: Win) {
-        // No "maximize" in a tiler: turn it into Hyprland's fullscreen 1.
+        // No "maximize" in a tiler: turn it into the `focus` mode.
         win::restore_window(w);
         let id = w.id();
         let Some(ws) = self.wm.windows.get(&id).map(|s| s.ws) else {
@@ -548,8 +569,8 @@ impl App {
         self.toggle_maximized(w);
     }
 
-    /// The title-bar maximize button of `w` (or Windows maximizing it): `fullscreen 1`, a toggle,
-    /// so that the same button puts it back in its tile.
+    /// The title-bar maximize button of `w` (or Windows maximizing it): the `focus` mode, a toggle,
+    /// so that the same button brings the other windows back.
     pub(super) fn toggle_maximized(&mut self, w: Win) {
         let id = w.id();
         if !self.wm.is_managed(id) {
@@ -557,7 +578,7 @@ impl App {
             return;
         }
         self.wm.on_focus(id);
-        let fx = self.wm.dispatch(&Action::Fullscreen(1));
+        let fx = self.wm.dispatch(&Action::Focus);
         self.handle(fx);
     }
 }
