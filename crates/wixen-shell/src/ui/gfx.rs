@@ -405,6 +405,12 @@ pub mod glyph {
     pub const MIXER: char = '\u{E9E9}';
     pub const CHECK: char = '\u{E73E}';
     pub const SPEAKER: char = '\u{E7F5}';
+    pub const MUSIC: char = '\u{EC4F}';
+    pub const PAUSE: char = '\u{E769}';
+    pub const PLAY: char = '\u{E768}';
+    pub const PREVIOUS: char = '\u{E892}';
+    pub const NEXT: char = '\u{E893}';
+    pub const OPEN: char = '\u{E8A7}';
 
     /// Wi-Fi signal for a quality of 0..100: one more bar per quarter.
     pub fn wifi(quality: u8) -> char {

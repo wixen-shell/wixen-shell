@@ -129,6 +129,13 @@ impl App {
                         win::close_window(Win::from_id(id));
                         continue;
                     }
+                    bar::BarEvent::Show(id) => {
+                        let w = Win::from_id(id);
+                        if !self.restore_animated(w) {
+                            self.focus_urgent(Some(w));
+                        }
+                        continue;
+                    }
                 };
                 if m < self.wm.monitors.len() {
                     self.wm.focused_monitor = m;

@@ -37,7 +37,8 @@ options that make no sense on Windows are accepted and ignored, and there are no
 - **Workspaces per monitor**, animated (slide), restored after a restart; monitors plugged in or
   out keep their workspaces.
 - **Top bar** on each monitor: workspaces, focused window title, clock, date, CPU, RAM and disk
-  usage, network (Ethernet, Wi-Fi, VPN), volume, notifications, notification-area icons and
+  usage, network (Ethernet, Wi-Fi, VPN), volume, what plays (cover, title, progress),
+  notifications, notification-area icons and
   minimized windows with their badges (unread counts...). Network and volume open panels.
 - **Launcher** (`Win` alone): applications, open windows, Wixen-Shell commands,
   system actions, calculator, web searches and your own entries, with fuzzy search ranked by use.

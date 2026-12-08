@@ -1,5 +1,5 @@
 //! Windows itself: windows and monitors, keyboard and mouse hooks, events, the taskbar,
-//! system settings Wixen-Shell changes, audio, network, autostart and session files.
+//! system settings Wixen-Shell changes, audio, media, network, autostart and session files.
 
 pub mod audio;
 pub mod autostart;
@@ -8,6 +8,7 @@ pub mod effects;
 pub mod events;
 pub mod input;
 pub mod ipc;
+pub mod media;
 pub mod monitor;
 pub mod net;
 pub mod notifications;

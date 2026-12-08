@@ -1,7 +1,7 @@
 //! Top bar: one AppBar window per monitor (the shell reserves the space, so the work area and the
 //! tiles start below it), drawn with Direct2D / DirectWrite.
 //!
-//! Modules: workspaces (click / scroll), title, clock, date, cpu, ram, disks.
+//! Modules: workspaces (click / scroll), title, clock, date, cpu, ram, disks, media.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -75,6 +75,8 @@ pub enum BarEvent {
     Restore(u64),
     /// Middle click on it: close it.
     Close(u64),
+    /// Bring a window to the front (the application playing), on its workspace.
+    Show(u64),
 }
 
 const WM_APPBAR: u32 = WM_APP + 60;
@@ -115,6 +117,8 @@ struct Bar {
     mins: Vec<MinFade>,
     /// Titles: the shown one last, those of the windows focused before fading out.
     titles: Vec<TitleFade>,
+    /// How shown the `media` module is (0..1): it fades in and out with the playback.
+    media: Tween,
     /// Fingerprint of what is on screen (None: draw at the next paint).
     drawn: Option<u64>,
     /// Explorer's taskbar the bar is registered with: a new one (Explorer restarted) forgot it.
@@ -178,6 +182,7 @@ struct Anim {
     mins: Vec<(u64, String, bool, f32)>,
     /// Titles: (title, executable path, monitor focused, opacity).
     titles: Vec<(String, String, bool, f32)>,
+    media: f32,
 }
 
 /// A minimized window's icon, fading in (shown) or out (restored, or its workspace left).
@@ -398,6 +403,10 @@ enum Item {
     Layers(Vec<(f32, Vec<Item>)>),
     /// Items on a rounded container (`container_color`), shown by this fraction (0..1).
     Group(f32, Vec<Item>),
+    /// The playing track's cover: (stamp, premultiplied BGRA `media::ART` square).
+    Art(u64, Vec<u8>),
+    /// Items over a thin progress line filled to this fraction (0..1).
+    Underline(f32, Vec<Item>),
 }
 
 /// Size of a minimized window's icon in the bar.
@@ -446,7 +455,7 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
         "cpu" => stat_items(c, "CPU".into(), sh.stats.cpu),
         "ram" => stat_items(c, "RAM".into(), sh.stats.ram),
         // System modules: on the main monitor only.
-        "volume" | "network" | "notifications" | "tray" if !st.primary => vec![],
+        "volume" | "network" | "notifications" | "tray" | "media" if !st.primary => vec![],
         "tray" => tray_items(c, anim),
         "minimized" => minimized_items(st, anim),
         "volume" => volume_items(c, sh.volume),
@@ -461,6 +470,9 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
             vec![Item::icon(bell, color)]
         }
         "disks" => disk_items(sh),
+        "media" => media_items(c, anim.media),
+        // Zero wide: the module gaps around it make one more gap.
+        "space" => vec![Item::Space(0.0)],
         _ => vec![],
     }
 }
@@ -654,6 +666,46 @@ fn network_items(c: &BarConfig) -> Vec<Item> {
     items
 }
 
+/// `media` module, shown by `shown` (0..1): the cover, the title and the artist over the
+/// track's progress; dimmed with a pause mark while paused.
+fn media_items(c: &BarConfig, shown: f32) -> Vec<Item> {
+    let Some(m) = crate::sys::media::state().filter(|_| shown > 0.001) else {
+        return vec![];
+    };
+    let cut = |s: &str, n: usize| {
+        let mut t: String = s.chars().take(n).collect();
+        if s.chars().count() > n {
+            t.push('…');
+        }
+        t
+    };
+    let (main, sub) = if m.playing { (c.text, c.dim) } else { (c.dim, c.dim) };
+    let mut row = Vec::new();
+    match &m.art {
+        // Paused: the cover at half opacity (a layer keeps its width, unlike a fade).
+        Some((stamp, px)) => row.push(Item::Layers(vec![(
+            if m.playing { 1.0 } else { 0.5 },
+            vec![Item::Art(*stamp, px.clone())],
+        )])),
+        None => row.push(Item::icon(glyph::MUSIC, sub)),
+    }
+    row.push(Item::Space(8.0));
+    if !m.playing {
+        row.push(Item::icon(glyph::PAUSE, sub));
+        row.push(Item::Space(4.0));
+    }
+    let mut text = vec![Item::Text(cut(&m.title, 32), false, main)];
+    if !m.artist.trim().is_empty() {
+        text.push(Item::Space(6.0));
+        text.push(Item::Text(cut(&m.artist, 24), false, sub));
+    }
+    match m.progress() {
+        Some(f) => row.push(Item::Underline(f, text)),
+        None => row.extend(text),
+    }
+    vec![Item::Fade(shown, row)]
+}
+
 /// `disks` module: the usage of each disk.
 fn disk_items(sh: &Shared) -> Vec<Item> {
     let c = &sh.cfg;
@@ -712,6 +764,8 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
             Item::Group(f, inner) => items_width(sh, inner) + 2.0 * GROUP_PAD * f,
             Item::Meter(_) => METER_W,
             Item::Space(s) => *s,
+            Item::Art(..) => crate::sys::media::ART as f32,
+            Item::Underline(_, inner) => items_width(sh, inner),
         })
         .sum()
 }
@@ -793,6 +847,12 @@ fn hash_items(hs: &mut std::collections::hash_map::DefaultHasher, items: &[Item]
                     hash_items(hs, inner);
                     4u8.hash(hs);
                 }
+            }
+            Item::Art(stamp, _) => (14u8, stamp).hash(hs),
+            Item::Underline(f, inner) => {
+                (15u8, f.to_bits()).hash(hs);
+                hash_items(hs, inner);
+                4u8.hash(hs);
             }
         }
     }
@@ -925,7 +985,40 @@ impl Painter<'_> {
                 x + items_width(self.sh, std::slice::from_ref(it))
             }
             Item::Group(frac, inner) => self.group(x, *frac, inner, hits),
+            Item::Art(stamp, px) => self.art(x, *stamp, px),
+            Item::Underline(frac, inner) => self.underline(x, *frac, inner, hits),
         }
+    }
+
+    /// The playing track's cover, centred on the bar's height.
+    unsafe fn art(&mut self, x: f32, stamp: u64, px: &[u8]) -> f32 {
+        let size = crate::sys::media::ART;
+        let s = size as f32;
+        if let Some(b) = cached_bitmap(&self.canvas.rt, self.icons, "media:", stamp, size, px) {
+            let top = ((self.height - s) / 2.0).round();
+            let r = gfx::rect(x.round(), top, x.round() + s, top + s);
+            self.canvas
+                .rt
+                .DrawBitmap(&b, Some(&r), self.alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+        }
+        x + s
+    }
+
+    /// `inner`, with a thin line under it: a dim track, filled with the accent to `frac`.
+    unsafe fn underline(&mut self, x: f32, frac: f32, inner: &[Item], hits: &mut Vec<HitZone>) -> f32 {
+        let end = self.run(inner, x, hits);
+        let c = &self.sh.cfg;
+        // Under the descenders, clear of the bar's edge.
+        let font_px = c.font_size * 96.0 / 72.0;
+        let y = (self.height / 2.0 + font_px * 0.7).round().min(self.height - 3.0);
+        self.canvas
+            .fill(gfx::rect(x, y, end, y + 2.0), 1.0, c.dim, 0.3 * self.alpha);
+        let fill = x + (end - x) * frac.clamp(0.0, 1.0);
+        if fill - x >= 1.0 {
+            self.canvas
+                .fill(gfx::rect(x, y, fill, y + 2.0), 1.0, c.accent, self.alpha);
+        }
+        end
     }
 
     /// Draw `items` from `x`; returns where the next item starts.
@@ -1250,6 +1343,8 @@ unsafe fn paint(h: HWND) {
             bar.tray
                 .set(if TRAY_OPEN.load(Ordering::Relaxed) { 1.0 } else { 0.0 }, ms);
             sync_fades(&mut bar.mins, &mut bar.titles, &bar.state, ms);
+            let playing = crate::sys::media::state().is_some_and(|m| m.active);
+            bar.media.set(if playing { 1.0 } else { 0.0 }, ms);
             let anim = Anim {
                 pills: bar.pills.iter().map(|t| t.value(ms)).collect(),
                 tray: bar.tray.value(ms),
@@ -1263,13 +1358,14 @@ unsafe fn paint(h: HWND) {
                     .iter()
                     .map(|t| (t.title.clone(), t.exe.clone(), t.focused, t.fade.value(ms)))
                     .collect(),
+                media: bar.media.value(ms),
             };
             let fading = bar
                 .mins
                 .iter()
                 .map(|m| &m.fade)
                 .chain(bar.titles.iter().map(|t| &t.fade));
-            if bar.pills.iter().chain(fading).any(|t| !t.done(ms)) || !bar.tray.done(ms) {
+            if bar.pills.iter().chain(fading).any(|t| !t.done(ms)) || !bar.tray.done(ms) || !bar.media.done(ms) {
                 SetTimer(Some(h), TIMER_ANIM, 15, None);
             } else {
                 let _ = KillTimer(Some(h), TIMER_ANIM);
@@ -1338,13 +1434,25 @@ unsafe fn paint(h: HWND) {
 }
 
 /// Modules with a hit zone: they react to clicks, or show a tooltip.
-const CLICKABLE: [&str; 7] = ["volume", "network", "notifications", "tray", "cpu", "ram", "disks"];
+const CLICKABLE: [&str; 8] = [
+    "volume",
+    "network",
+    "notifications",
+    "tray",
+    "cpu",
+    "ram",
+    "disks",
+    "media",
+];
 const TIMER_SOON: usize = 2;
 /// Animation frames (~60 per second) while a pill or the accordion moves.
 const TIMER_ANIM: usize = 3;
 /// Folds the tray accordion back, a second after the mouse left it.
 const TIMER_TRAY: usize = 4;
 static TRAY_FOLDING: AtomicBool = AtomicBool::new(false);
+/// Opens the media mini player, once the mouse has rested on its module.
+const TIMER_MEDIA: usize = 5;
+static MEDIA_PENDING: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     /// The tray icon whose name is shown, or the statistics tooltip shown.
@@ -1536,7 +1644,51 @@ fn module_click(module: &str, msg: u32) {
             refresh_soon();
         }
         "notifications" => open_uri("ms-settings:notifications"),
+        // Right click: the application playing comes to the front.
+        "media" if right => crate::sys::media::show_app(),
+        "media" => crate::sys::media::toggle(),
         _ => {}
+    }
+}
+
+/// The mouse is over the `media` module of bar `h`: its mini player opens if it stays a moment.
+fn media_hover(h: HWND) {
+    if !MEDIA_PENDING.swap(true, Ordering::Relaxed) {
+        unsafe { SetTimer(Some(h), TIMER_MEDIA, 350, None) };
+    }
+}
+
+/// The mini player's delay ran out: open it if the mouse is still over the module.
+fn media_hovered(h: HWND) {
+    MEDIA_PENDING.store(false, Ordering::Relaxed);
+    let mut pt = windows::Win32::Foundation::POINT::default();
+    // SAFETY: plain queries filling a local struct.
+    let inside =
+        unsafe { GetCursorPos(&mut pt).is_ok() && windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt).as_bool() };
+    let height = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map_or(0, |x| x.rect.h));
+    if !inside || pt.y < 0 || pt.y >= height {
+        return;
+    }
+    if let Some((_, Hit::Module("media"), span)) = hit_span(h, pt.x as f32) {
+        let Some(rect) = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect)) else {
+            return;
+        };
+        let Some(cfg) = SHARED.with(|s| s.borrow().as_ref().map(|sh| sh.cfg.clone())) else {
+            return;
+        };
+        let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(h) }.max(96);
+        crate::ui::panel::hover(crate::ui::panel::Kind::Media, span, rect, &cfg, dpi);
+    }
+}
+
+/// Sample and repaint the bars, from any thread (what plays changed).
+pub fn wake() {
+    let Ok(hs) = APPBARS.lock() else { return };
+    for h in hs.iter() {
+        // SAFETY: posting to our own window; a destroyed one just drops it.
+        unsafe {
+            let _ = PostMessageW(Some(HWND(*h as *mut _)), WM_TIMER, WPARAM(TIMER_SOON), LPARAM(0));
+        }
     }
 }
 
@@ -1631,6 +1783,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             match hit {
                 Some((_, Hit::Tray(key), span)) => tray_label(h, Some((key, span))),
                 Some((_, Hit::Module(m @ ("cpu" | "ram" | "disks")), span)) => stat_label(h, m, span),
+                Some((_, Hit::Module("media"), _)) => {
+                    tray_label(h, None);
+                    media_hover(h);
+                }
                 Some((_, Hit::Window(id), span)) => {
                     let title = crate::sys::win::Win::from_id(id).title();
                     text_label(h, Some(title).filter(|t| !t.trim().is_empty()), span)
@@ -1705,8 +1861,17 @@ unsafe fn on_timer(h: HWND, timer: usize) {
         }
         return;
     }
+    if timer == TIMER_MEDIA {
+        let _ = KillTimer(Some(h), TIMER_MEDIA);
+        media_hovered(h);
+        return;
+    }
     if timer == TIMER_SOON {
         let _ = KillTimer(Some(h), TIMER_SOON);
+    }
+    // The window playing, found by the media thread (which woke the bars).
+    if let Some(id) = crate::sys::media::take_shown() {
+        push(BarEvent::Show(id));
     }
     let tb = taskbar_now();
     let seen = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.taskbar));
@@ -1744,7 +1909,8 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
         Some((_, Hit::Module("volume"), _)) => Some(crate::ui::panel::Kind::Volume),
         _ => None,
     };
-    if msg != WM_LBUTTONUP || panel.is_none() {
+    let media = matches!(&hit, Some((_, Hit::Module("media"), _)));
+    if (msg != WM_LBUTTONUP || panel.is_none()) && !media {
         crate::ui::panel::hide();
     }
     match hit {
@@ -1817,6 +1983,10 @@ unsafe fn on_wheel(h: HWND, wp: WPARAM, lp: LPARAM) {
             crate::sys::audio::step(if delta > 0 { 0.02 } else { -0.02 });
             refresh_soon();
         }
+        // One track per notch, not one per event of a touchpad's burst.
+        Some((_, Hit::Module("media"))) if crate::sys::input::wheel_burst(GetMessageTime() as u32) => {}
+        Some((_, Hit::Module("media"))) if delta > 0 => crate::sys::media::previous(),
+        Some((_, Hit::Module("media"))) => crate::sys::media::next(),
         _ if crate::sys::input::wheel_burst(GetMessageTime() as u32) => {}
         _ => {
             if let Some(monitor) = bar_monitor(h) {
@@ -2040,6 +2210,9 @@ impl Bars {
         if mods.iter().any(|v| v.iter().any(|m| m == "network")) {
             crate::sys::net::start();
         }
+        if cfg.enabled && mods.iter().any(|v| v.iter().any(|m| m == "media")) {
+            crate::sys::media::start();
+        }
         // Capture the notification-area icons only while the module is shown.
         // (also for the badges of the minimized windows' icons, which come the same way)
         if cfg.enabled && mods.iter().any(|v| v.iter().any(|m| m == "notifications")) {
@@ -2140,6 +2313,7 @@ impl Bars {
                             tray: Tween::fixed(if TRAY_OPEN.load(Ordering::Relaxed) { 1.0 } else { 0.0 }),
                             mins: Vec::new(),
                             titles: Vec::new(),
+                            media: Tween::fixed(0.0),
                             drawn: None,
                             taskbar: taskbar_now(),
                         },

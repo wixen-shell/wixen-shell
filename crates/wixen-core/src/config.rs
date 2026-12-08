@@ -164,7 +164,7 @@ impl WindowRule {
 }
 
 /// Modules the top bar can show.
-pub const BAR_MODULES: [&str; 12] = [
+pub const BAR_MODULES: [&str; 14] = [
     "workspaces",
     "minimized",
     "title",
@@ -177,6 +177,8 @@ pub const BAR_MODULES: [&str; 12] = [
     "network",
     "volume",
     "notifications",
+    "media",
+    "space",
 ];
 
 /// The top bar (`bar { ... }`). Colours are 0xRRGGBB.
@@ -222,7 +224,7 @@ impl Default for BarConfig {
             date_format: "ddd d MMM".into(),
             modules_left: s(&["workspaces", "title"]),
             modules_center: s(&["clock", "date"]),
-            modules_right: s(&["minimized", "cpu", "ram", "disks", "network", "volume", "notifications"]),
+            modules_right: s(&["media", "minimized", "cpu", "ram", "disks", "network", "volume", "notifications"]),
             animate: true,
         }
     }

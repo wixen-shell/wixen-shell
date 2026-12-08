@@ -1,9 +1,11 @@
 //! Small panels that open under a bar icon, in Wixen-Shell's style (acrylic, bar colours):
-//! network (connection, Internet, VPN, links to Windows' settings) and sound (volume slider,
-//! mute, output device). Windows' own flyouts open at its (hidden) taskbar's edge instead.
+//! network (connection, Internet, VPN, links to Windows' settings), sound (volume slider,
+//! mute, output device) and the media mini player (cover, progress, controls). Windows' own
+//! flyouts open at its (hidden) taskbar's edge instead.
 //!
 //! Main thread; one panel at a time. A click on the same icon closes it, as does a click
-//! anywhere else (the panel loses the activation) or Escape.
+//! anywhere else (the panel loses the activation) or Escape. The mini player opens on hover,
+//! without taking the activation, and closes once the mouse has left it and its module.
 
 use std::cell::RefCell;
 use std::time::Instant;
@@ -11,7 +13,7 @@ use std::time::Instant;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
-use windows::Win32::Graphics::Direct2D::ID2D1RenderTarget;
+use windows::Win32::Graphics::Direct2D::{ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR};
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
 };
@@ -30,6 +32,7 @@ use crate::ui::gfx::{self, glyph, Canvas, Surface};
 pub enum Kind {
     Network,
     Volume,
+    Media,
 }
 
 enum Row {
@@ -59,6 +62,8 @@ enum Row {
         uri: &'static str,
     },
     Sep,
+    /// The mini player: what plays, its progress and its controls.
+    Player(Box<crate::sys::media::Media>),
 }
 
 impl Row {
@@ -70,6 +75,7 @@ impl Row {
             Row::Label(_) => 26.0,
             Row::Device { .. } | Row::Button { .. } => 36.0,
             Row::Sep => 9.0,
+            Row::Player(_) => 178.0,
         }
     }
 }
@@ -80,6 +86,11 @@ enum Hit {
     Slider,
     Device(String),
     Open(&'static str),
+    Toggle,
+    Previous,
+    Next,
+    /// Bring the application playing to the front.
+    App,
 }
 
 const WIDTH: f32 = 340.0;
@@ -87,6 +98,10 @@ const PAD: f32 = 8.0;
 const CLASS: PCWSTR = w!("WixenPanel");
 const WM_PANEL_HIDE: u32 = WM_APP + 80;
 const TIMER_REFRESH: usize = 1;
+/// Checks whether the mouse is still over the hover panel (or its module).
+const TIMER_LEAVE: usize = 2;
+/// The mini player's refresh: its progress line moves.
+const PLAYER_MS: u32 = 500;
 
 struct Gfx {
     header: IDWriteTextFormat,
@@ -109,6 +124,11 @@ struct State {
     scale: f32,
     size: (i32, i32),
     opened: Instant,
+    /// Opened on hover: the screen rect (left, top, right, bottom) of its module down to the
+    /// panel, where the mouse may go without closing it. None for a panel opened by a click.
+    keep: Option<(i32, i32, i32, i32)>,
+    /// Checks in a row that found the mouse away.
+    away: u8,
 }
 
 thread_local! {
@@ -225,6 +245,7 @@ fn build(kind: Kind) -> Vec<Row> {
             });
             rows
         }
+        Kind::Media => vec![Row::Player(Box::new(crate::sys::media::state().unwrap_or_default()))],
     }
 }
 
@@ -236,11 +257,22 @@ fn panel_size(rows: &[Row], scale: f32) -> (i32, i32) {
 /// Open `kind` under the icon spanning screen x `icon_span.0..icon_span.1` of the bar at screen
 /// rect `bar_rect`; close it if it is already open.
 pub fn toggle(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig, dpi: u32) {
-    let (bar_left, bar_right, bar_bottom) = (bar_rect.x, bar_rect.right(), bar_rect.bottom());
     if open_kind() == Some(kind) {
         hide();
         return;
     }
+    open(kind, icon_span, bar_rect, bar, dpi, false);
+}
+
+/// Open `kind` for the mouse hovering its module (see `toggle`), unless a panel is open.
+pub fn hover(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig, dpi: u32) {
+    if open_kind().is_none() {
+        open(kind, icon_span, bar_rect, bar, dpi, true);
+    }
+}
+
+fn open(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig, dpi: u32, hovered: bool) {
+    let (bar_left, bar_right, bar_bottom) = (bar_rect.x, bar_rect.right(), bar_rect.bottom());
     if with(|_| ()).is_none() {
         win32::register_class(CLASS, Some(wndproc));
         let Some(h) = win32::create_tool_popup(CLASS, w!("Wixen-Shell panel")) else {
@@ -260,6 +292,8 @@ pub fn toggle(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig
                 scale: 1.0,
                 size: (0, 0),
                 opened: Instant::now(),
+                keep: None,
+                away: 0,
             })
         });
         crate::ui::launcher::style_window(h, bar, true);
@@ -284,15 +318,44 @@ pub fn toggle(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig
         st.size = (w, hgt);
         let cx = (icon_span.0 + icon_span.1) / 2;
         let x = (cx - w / 2).clamp(bar_left + 6, (bar_right - w - 6).max(bar_left + 6));
-        (st.hwnd, x, bar_bottom + (6.0 * scale) as i32, w, hgt)
+        let y = bar_bottom + (6.0 * scale) as i32;
+        st.keep = hovered.then_some((icon_span.0, bar_rect.y, icon_span.1, y));
+        st.away = 0;
+        (st.hwnd, x, y, w, hgt)
     }) else {
         return;
     };
+    let refresh_ms = if kind == Kind::Media { PLAYER_MS } else { 1000 };
     unsafe {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, w, hgt, SWP_SHOWWINDOW | SWP_NOACTIVATE);
-        crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(h));
-        let _ = SetTimer(Some(h), TIMER_REFRESH, 1000, None);
+        if hovered {
+            let _ = SetTimer(Some(h), TIMER_LEAVE, 100, None);
+        } else {
+            crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(h));
+        }
+        let _ = SetTimer(Some(h), TIMER_REFRESH, refresh_ms, None);
         let _ = InvalidateRect(Some(h), None, false);
+    }
+}
+
+/// A hover panel: close it once the mouse has been away from it and its module for 300 ms.
+fn check_away() {
+    let Some((h, keep)) = with(|st| (st.hwnd, st.keep)) else {
+        return;
+    };
+    let mut pt = windows::Win32::Foundation::POINT::default();
+    let mut r = windows::Win32::Foundation::RECT::default();
+    // SAFETY: plain queries filling local structs.
+    let over = unsafe { GetCursorPos(&mut pt).is_ok() && GetWindowRect(h, &mut r).is_ok() } && {
+        let inside = |(l, t, rr, b): (i32, i32, i32, i32)| pt.x >= l && pt.x < rr && pt.y >= t && pt.y < b;
+        inside((r.left, r.top, r.right, r.bottom)) || keep.is_some_and(inside)
+    };
+    let away = with(|st| {
+        st.away = if over { 0 } else { st.away + 1 };
+        st.away
+    });
+    if away >= Some(3) {
+        hide();
     }
 }
 /// Drop the Direct2D objects before exit (see `overview::release_graphics`).
@@ -311,6 +374,7 @@ pub fn hide() {
     };
     unsafe {
         let _ = KillTimer(Some(h), TIMER_REFRESH);
+        let _ = KillTimer(Some(h), TIMER_LEAVE);
         let _ = ReleaseCapture();
         let _ = ShowWindow(h, SW_HIDE);
     }
@@ -439,6 +503,19 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     hide();
                     crate::ui::bar::open_uri(uri);
                 }
+                Some(c @ (Hit::Toggle | Hit::Previous | Hit::Next)) => {
+                    match c {
+                        Hit::Toggle => crate::sys::media::toggle(),
+                        Hit::Previous => crate::sys::media::previous(),
+                        _ => crate::sys::media::next(),
+                    }
+                    // Shown as soon as the application reports it.
+                    let _ = SetTimer(Some(h), TIMER_REFRESH, 300, None);
+                }
+                Some(Hit::App) => {
+                    hide();
+                    crate::sys::media::show_app();
+                }
                 None => {}
             }
             LRESULT(0)
@@ -497,16 +574,26 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             LRESULT(0)
         }
+        WM_TIMER if wp.0 == TIMER_LEAVE => {
+            check_away();
+            LRESULT(0)
+        }
         WM_TIMER => {
             // Sound: only the level, cheap; the devices (slow to list, Bluetooth) are listed on
             // opening and after a click.
-            if open_kind() == Some(Kind::Volume) {
-                refresh_level();
-            } else {
-                refresh();
+            match open_kind() {
+                Some(Kind::Volume) => refresh_level(),
+                Some(Kind::Media) => {
+                    refresh();
+                    // Back to its pace after the quick one following a click.
+                    let _ = SetTimer(Some(h), TIMER_REFRESH, PLAYER_MS, None);
+                }
+                _ => refresh(),
             }
             LRESULT(0)
         }
+        // A hover panel never takes the activation: the window under it keeps the keyboard.
+        WM_MOUSEACTIVATE if with(|st| st.keep.is_some()) == Some(true) => LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEACTIVATE => LRESULT(MA_ACTIVATE as isize),
         _ => DefWindowProcW(h, msg, wp, lp),
     }
@@ -637,6 +724,117 @@ impl VolumeSlider {
     }
 }
 
+/// "1:05", "1:02:03".
+fn clock(secs: f64) -> String {
+    let t = secs.max(0.0) as u64;
+    let (h, m, s) = (t / 3600, t / 60 % 60, t % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// The mini player: cover, title, artist and album, the application, the progress with its
+/// times, and the previous / play-pause / next buttons.
+struct Player<'a> {
+    media: &'a crate::sys::media::Media,
+    hover: Option<&'a Hit>,
+}
+
+impl Player<'_> {
+    /// Draw it in the row starting at `top`, from `x` to `right`; returns the clickable areas.
+    fn draw(
+        &self,
+        p: &Painter,
+        g: &Gfx,
+        c: &BarConfig,
+        (x, top, right): (f32, f32, f32),
+        s: f32,
+    ) -> Vec<(D2D_RECT_F, Hit)> {
+        let m = self.media;
+        let hovered = |h: &Hit| self.hover == Some(h);
+        let mut hits = Vec::new();
+        let top = top + 6.0 * s;
+
+        // Cover (a note on a tile without one).
+        let cs = 72.0 * s;
+        let cover = gfx::rect(x, top, x + cs, top + cs);
+        let size = crate::sys::media::ART_BIG;
+        match m.art_big.as_ref().and_then(|px| gfx::bitmap(&p.rt, size, px)) {
+            // SAFETY: drawing a bitmap of this render target.
+            Some(b) => unsafe {
+                p.rt.DrawBitmap(&b, Some(&cover), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None)
+            },
+            None => {
+                p.fill(cover, 10.0 * s, c.text, 0.08);
+                p.glyph(glyph::MUSIC, None, x, top + cs / 2.0, cs, c.dim);
+            }
+        }
+
+        // Title, artist — album, and the application (a button that shows it).
+        let tx = x + cs + 14.0 * s;
+        let tw = right - tx;
+        p.text_centered(&m.title, &g.header, (tx, top + 12.0 * s), tw, c.text, 1.0);
+        let by = [m.artist.trim(), m.album.trim()]
+            .into_iter()
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join(" — ");
+        p.text_centered(&by, &g.small, (tx, top + 32.0 * s), tw, c.dim, 1.0);
+        let app = m.app_name();
+        if !app.is_empty() {
+            let cy = top + 58.0 * s;
+            let label_w = p
+                .layout(&app, &g.small, tw - 24.0 * s)
+                .map_or(0.0, |(_, mt)| mt.widthIncludingTrailingWhitespace);
+            let button = gfx::rect(tx - 6.0 * s, cy - 12.0 * s, tx + 26.0 * s + label_w, cy + 12.0 * s);
+            let on = hovered(&Hit::App);
+            if on {
+                p.fill(button, 6.0 * s, c.text, 0.09);
+            }
+            let col = if on { c.text } else { c.dim };
+            p.glyph(glyph::OPEN, None, tx - 2.0 * s, cy, 20.0 * s, col);
+            p.text_centered(&app, &g.small, (tx + 22.0 * s, cy), tw - 24.0 * s, col, 1.0);
+            hits.push((button, Hit::App));
+        }
+
+        // Progress, with the time played and the length.
+        let py = top + cs + 18.0 * s;
+        if let Some((pos, dur)) = m.times() {
+            let thick = 4.0 * s;
+            let track = |to: f32| gfx::rect(x, py - thick / 2.0, to, py + thick / 2.0);
+            p.fill(track(right), thick / 2.0, c.text, 0.22);
+            let fill = x + (right - x) * (pos / dur).clamp(0.0, 1.0) as f32;
+            if fill - x >= 1.0 {
+                p.fill(track(fill), thick / 2.0, c.accent, 1.0);
+            }
+            p.text_centered(&clock(pos), &g.small, (x, py + 16.0 * s), tw, c.dim, 1.0);
+            p.text_right(&clock(dur), &g.small, right, py + 16.0 * s, c.dim, 1.0);
+        }
+
+        // Previous, play / pause (a disc of the accent), next.
+        let cy = py + 50.0 * s;
+        let cx = (x + right) / 2.0;
+        let round = |at: f32, r: f32| gfx::rect(at - r, cy - r, at + r, cy + r);
+        let play = if m.playing { glyph::PAUSE } else { glyph::PLAY };
+        let r = 21.0 * s;
+        p.fill_circle((cx, cy), r, c.accent, if hovered(&Hit::Toggle) { 0.85 } else { 1.0 });
+        p.glyph(play, None, cx - r, cy, 2.0 * r, c.background);
+        hits.push((round(cx, r), Hit::Toggle));
+        for (dx, gl, hit) in [(-64.0, glyph::PREVIOUS, Hit::Previous), (64.0, glyph::NEXT, Hit::Next)] {
+            let at = cx + dx * s;
+            let r = 19.0 * s;
+            if hovered(&hit) {
+                p.fill_circle((at, cy), r, c.text, 0.09);
+            }
+            p.glyph(gl, None, at - r, cy, 2.0 * r, c.text);
+            hits.push((round(at, r), hit));
+        }
+        hits
+    }
+}
+
 unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool {
     let s = g.scale;
     let c = st.bar.clone();
@@ -746,6 +944,13 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
             }
             Row::Sep => {
                 p.fill(gfx::rect(pad, cy, w - pad, cy + 1.0), 0.0, c.text, 0.08);
+            }
+            Row::Player(m) => {
+                let player = Player {
+                    media: m,
+                    hover: st.hover.as_ref(),
+                };
+                hits.extend(player.draw(&p, g, &c, (x, y, w - x), s));
             }
         }
         y += rh;
