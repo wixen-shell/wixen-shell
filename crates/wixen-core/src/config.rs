@@ -224,7 +224,16 @@ impl Default for BarConfig {
             date_format: "ddd d MMM".into(),
             modules_left: s(&["workspaces", "title"]),
             modules_center: s(&["clock", "date"]),
-            modules_right: s(&["media", "minimized", "cpu", "ram", "disks", "network", "volume", "notifications"]),
+            modules_right: s(&[
+                "media",
+                "minimized",
+                "cpu",
+                "ram",
+                "disks",
+                "network",
+                "volume",
+                "notifications",
+            ]),
             animate: true,
         }
     }

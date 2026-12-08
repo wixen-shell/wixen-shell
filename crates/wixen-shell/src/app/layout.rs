@@ -92,7 +92,11 @@ impl App {
         for w in std::mem::take(&mut self.restoring) {
             if w.is_minimized() {
                 win::restore_window(w);
-                hidden |= self.wm.windows.get(&w.id()).is_some_and(|s| !self.wm.is_ws_visible(s.ws));
+                hidden |= self
+                    .wm
+                    .windows
+                    .get(&w.id())
+                    .is_some_and(|s| !self.wm.is_ws_visible(s.ws));
             }
         }
         if hidden {

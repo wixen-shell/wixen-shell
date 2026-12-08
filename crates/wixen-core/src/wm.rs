@@ -469,14 +469,21 @@ impl Wm {
     /// (Minimized, restored) windows the `focus` mode decided since the last call: the platform
     /// minimizes / restores them (their state here is already so).
     pub fn take_requests(&mut self) -> (Vec<WinId>, Vec<WinId>) {
-        (std::mem::take(&mut self.to_minimize), std::mem::take(&mut self.to_restore))
+        (
+            std::mem::take(&mut self.to_minimize),
+            std::mem::take(&mut self.to_restore),
+        )
     }
 
     /// Tile `w` arrived on a workspace in `focus` mode (opened, moved, restored...): it takes the
     /// place, the other tiles are minimized.
     fn focus_take(&mut self, w: WinId) {
-        let Some(ws) = self.windows.get(&w).map(|s| s.ws) else { return };
-        let Some(wsr) = self.workspaces.get_mut(&ws) else { return };
+        let Some(ws) = self.windows.get(&w).map(|s| s.ws) else {
+            return;
+        };
+        let Some(wsr) = self.workspaces.get_mut(&ws) else {
+            return;
+        };
         let Some(f) = wsr.focus.as_mut() else { return };
         f.minimized.retain(|x| *x != w);
         let others: Vec<WinId> = wsr.tree.windows().into_iter().filter(|t| *t != w).collect();
@@ -490,10 +497,18 @@ impl Wm {
     /// The tile of `ws` in `focus` mode went (closed, minimized, moved...): the last window the
     /// mode minimized comes back in its place; none left, the mode ends.
     fn focus_refill(&mut self, ws: WsId) {
-        if !self.workspaces.get(&ws).is_some_and(|x| x.tree.is_empty() && x.focus.is_some()) {
+        if !self
+            .workspaces
+            .get(&ws)
+            .is_some_and(|x| x.tree.is_empty() && x.focus.is_some())
+        {
             return;
         }
-        while let Some(t) = self.workspaces.get_mut(&ws).and_then(|x| x.focus.as_mut()?.minimized.pop()) {
+        while let Some(t) = self
+            .workspaces
+            .get_mut(&ws)
+            .and_then(|x| x.focus.as_mut()?.minimized.pop())
+        {
             if self.focus_restorable(t, ws) {
                 self.set_minimized(t, false);
                 self.to_restore.push(t);
@@ -507,12 +522,18 @@ impl Wm {
 
     /// `t`, minimized by the `focus` mode of `ws`, can still come back there.
     fn focus_restorable(&self, t: WinId, ws: WsId) -> bool {
-        self.windows.get(&t).is_some_and(|s| s.ws == ws && s.minimized && !s.floating)
+        self.windows
+            .get(&t)
+            .is_some_and(|s| s.ws == ws && s.minimized && !s.floating)
     }
 
     fn detach(&mut self, w: WinId) {
-        let Some(ws) = self.windows.get(&w).map(|s| s.ws) else { return };
-        let Some(wsr) = self.workspaces.get_mut(&ws) else { return };
+        let Some(ws) = self.windows.get(&w).map(|s| s.ws) else {
+            return;
+        };
+        let Some(wsr) = self.workspaces.get_mut(&ws) else {
+            return;
+        };
         let tiled = wsr.tree.contains(w);
         wsr.tree.remove(w);
         wsr.floating.retain(|x| *x != w);
@@ -1148,14 +1169,22 @@ impl Wm {
                     // Off: the windows it minimized come back, in the tiling as it was (without the
                     // tiles gone since, with those that came).
                     Some(f) => {
-                        let back: Vec<WinId> = f.minimized.into_iter().filter(|t| self.focus_restorable(*t, ws)).collect();
+                        let back: Vec<WinId> = f
+                            .minimized
+                            .into_iter()
+                            .filter(|t| self.focus_restorable(*t, ws))
+                            .collect();
                         for t in &back {
                             self.windows.get_mut(t).unwrap().minimized = false;
                             self.to_restore.push(*t);
                         }
                         let mut tree = f.saved;
                         for t in tree.windows() {
-                            if !self.windows.get(&t).is_some_and(|s| s.ws == ws && !s.floating && !s.minimized) {
+                            if !self
+                                .windows
+                                .get(&t)
+                                .is_some_and(|s| s.ws == ws && !s.floating && !s.minimized)
+                            {
                                 tree.remove(t);
                             }
                         }
@@ -2244,7 +2273,10 @@ mod tests {
         wm.on_focus(2);
         d(&mut wm, "focus", "");
         let min = |wm: &Wm, w| wm.windows[&w].minimized;
-        assert!(min(&wm, 1) && min(&wm, 3) && !min(&wm, 2) && !min(&wm, 9), "floating untouched");
+        assert!(
+            min(&wm, 1) && min(&wm, 3) && !min(&wm, 2) && !min(&wm, 9),
+            "floating untouched"
+        );
         let (mut out, back) = wm.take_requests();
         out.sort();
         assert_eq!((out, back), (vec![1, 3], vec![]));
@@ -2281,7 +2313,10 @@ mod tests {
         let (out, mut back) = wm.take_requests();
         back.sort();
         assert_eq!(out, vec![]);
-        assert_eq!(back, [1, 2, 3, 5].into_iter().filter(|w| *w != shown).collect::<Vec<_>>());
+        assert_eq!(
+            back,
+            [1, 2, 3, 5].into_iter().filter(|w| *w != shown).collect::<Vec<_>>()
+        );
         assert!(wm.workspaces[&1].tree.contains(5));
         wm.remove_window(5);
         let mut after = wm.placements();

@@ -64,10 +64,7 @@ const OTHERS: [Scenario; 8] = [
         "movetows",
         "activate 1; sleep 300; movetoworkspace 2; sleep 700; workspace 1",
     ),
-    other(
-        "fullscreen",
-        "activate 1; sleep 300; fullscreen; sleep 700; fullscreen",
-    ),
+    other("fullscreen", "activate 1; sleep 300; fullscreen; sleep 700; fullscreen"),
     other("minimize", "activate 1; sleep 300; minimize; sleep 700; activate 1"),
 ];
 

@@ -251,12 +251,7 @@ impl App {
             self.on_hover(win::cursor_pos());
         }
         let confirm = Instant::now() + Duration::from_millis(300);
-        let fullscreen: HashSet<u64> = self
-            .wm
-            .workspaces
-            .values()
-            .filter_map(|ws| ws.fullscreen)
-            .collect();
+        let fullscreen: HashSet<u64> = self.wm.workspaces.values().filter_map(|ws| ws.fullscreen).collect();
         let ids: Vec<u64> = self
             .wm
             .windows

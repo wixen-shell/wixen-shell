@@ -11,11 +11,7 @@ impl App {
         let pos = self.wm.ws_position(s.ws);
         let r = self.wm.last_rect(id).unwrap_or_else(|| w.frame_rect());
         let class = w.exe_stem();
-        let fullscreen = self
-            .wm
-            .workspaces
-            .get(&s.ws)
-            .is_some_and(|x| x.fullscreen == Some(id));
+        let fullscreen = self.wm.workspaces.get(&s.ws).is_some_and(|x| x.fullscreen == Some(id));
         serde_json::json!({
             "address": format!("0x{id:x}"),
             "class": class,
