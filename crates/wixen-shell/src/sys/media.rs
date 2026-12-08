@@ -18,6 +18,8 @@ use windows::Media::Control::{
 };
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
+use crate::sys::win::Win;
+
 /// Side of the cover, in pixels (drawn 1:1 in the bar).
 pub const ART: u32 = 20;
 const ART_RADIUS: f32 = 4.0;
@@ -127,28 +129,38 @@ pub fn take_shown() -> Option<u64> {
 /// The window playing `m`. A browser has one id for all its windows: the one whose title (its
 /// active tab's) names the track, else the one with a tab naming it, which gets selected, else
 /// the topmost one. Windows on another workspace count (Wixen-Shell cloaks them).
-fn app_window(m: &Media) -> Option<crate::sys::win::Win> {
+fn app_window(m: &Media, seen: Option<Win>) -> Option<Win> {
+    let wins = candidates(m);
+    if let Some(w) = titled(&wins, &m.title) {
+        return Some(w);
+    }
+    wins.iter()
+        .find(|w| select_tab(**w, &m.title))
+        .or_else(|| seen.and_then(|s| wins.iter().find(|w| **w == s)))
+        .or(wins.first())
+        .copied()
+}
+
+/// The windows of the application playing.
+fn candidates(m: &Media) -> Vec<Win> {
     if m.app.is_empty() {
-        return None;
+        return Vec::new();
     }
     // A desktop app's id is often its executable ("Spotify.exe") or its name ("Chrome").
     let stem = m.app.strip_suffix(".exe").unwrap_or(&m.app);
-    let wins: Vec<_> = crate::sys::win::enum_windows()
+    crate::sys::win::enum_windows()
         .into_iter()
         .filter(|w| {
             w.is_app_window_once_shown()
                 && (w.exe_stem().eq_ignore_ascii_case(stem)
                     || w.app_id().is_some_and(|id| id.eq_ignore_ascii_case(&m.app)))
         })
-        .collect();
-    let titles: Vec<String> = wins.iter().map(|w| w.title()).collect();
-    if let Some(i) = titles.iter().position(|t| names(t, &m.title)) {
-        return Some(wins[i]);
-    }
-    wins.iter()
-        .find(|w| select_tab(**w, &m.title))
-        .or(wins.first())
-        .copied()
+        .collect()
+}
+
+/// The one of `wins` whose title names track `title`.
+fn titled(wins: &[Win], title: &str) -> Option<Win> {
+    wins.iter().find(|w| names(&w.title(), title)).copied()
 }
 
 /// `text` (a window or tab title: "Song - YouTube") names track `title`.
@@ -160,7 +172,7 @@ fn names(text: &str, title: &str) -> bool {
 /// Select the tab of window `w` that names track `title` (UI Automation); false without one.
 /// Only the browser's own interface is walked: never into a page (a `Document`), at most a few
 /// thousand elements, a dozen levels deep.
-fn select_tab(w: crate::sys::win::Win, title: &str) -> bool {
+fn select_tab(w: Win, title: &str) -> bool {
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
@@ -226,6 +238,10 @@ pub fn start() {
             };
             // Track whose cover is held, and the tries left to get it (browsers send it late).
             let mut art_of = (String::new(), 0u8);
+            // The window whose title last named the track playing (a site names it only while
+            // it plays: paused, it is found by this), and the tries left for this track.
+            let mut seen: Option<Win> = None;
+            let mut seen_of = (String::new(), 0u8);
             let mut wait = Duration::from_secs(1);
             loop {
                 let prev = state().unwrap_or_default();
@@ -250,6 +266,23 @@ pub fn start() {
                         }
                     }
                 }
+                if m.active && m.playing {
+                    let key = format!(
+                        "{}
+{}",
+                        m.app, m.title
+                    );
+                    if seen_of.0 != key {
+                        seen_of = (key, 5);
+                    }
+                    if seen_of.1 > 0 {
+                        seen_of.1 -= 1;
+                        if let Some(w) = titled(&candidates(&m), &m.title) {
+                            seen = Some(w);
+                            seen_of.1 = 0;
+                        }
+                    }
+                }
                 let changed = !m.same_look(&prev);
                 if let Ok(mut g) = STATE.lock() {
                     *g = Some(m);
@@ -259,7 +292,7 @@ pub fn start() {
                 }
                 match rx.recv_timeout(wait) {
                     Ok(Cmd::Show) => {
-                        if let Some(w) = state().and_then(|m| app_window(&m)) {
+                        if let Some(w) = state().and_then(|m| app_window(&m, seen)) {
                             SHOWN.store(w.id(), Ordering::Relaxed);
                             crate::ui::bar::wake();
                         }

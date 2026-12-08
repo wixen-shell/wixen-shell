@@ -62,8 +62,9 @@ enum Row {
         uri: &'static str,
     },
     Sep,
-    /// The mini player: what plays, its progress and its controls.
-    Player(Box<crate::sys::media::Media>),
+    /// The mini player: what plays, its progress and its controls; the application's volume
+    /// (level, muted) while it has an audio session.
+    Player(Box<crate::sys::media::Media>, Option<(f32, bool)>),
 }
 
 impl Row {
@@ -75,7 +76,7 @@ impl Row {
             Row::Label(_) => 26.0,
             Row::Device { .. } | Row::Button { .. } => 36.0,
             Row::Sep => 9.0,
-            Row::Player(_) => 178.0,
+            Row::Player(..) => 178.0,
         }
     }
 }
@@ -92,6 +93,9 @@ enum Hit {
     /// Bring the application playing to the front.
     App,
 }
+
+/// Clickable areas of a drawing.
+type Hits = Vec<(D2D_RECT_F, Hit)>;
 
 const WIDTH: f32 = 340.0;
 const PAD: f32 = 8.0;
@@ -245,7 +249,11 @@ fn build(kind: Kind) -> Vec<Row> {
             });
             rows
         }
-        Kind::Media => vec![Row::Player(Box::new(crate::sys::media::state().unwrap_or_default()))],
+        Kind::Media => {
+            let m = crate::sys::media::state().unwrap_or_default();
+            let volume = crate::sys::audio::app_state(&m.app);
+            vec![Row::Player(Box::new(m), volume)]
+        }
     }
 }
 
@@ -440,6 +448,17 @@ fn hit_at(x: f32, y: f32) -> Option<Hit> {
     .flatten()
 }
 
+/// The application whose volume the slider sets, in the mini player; None: the master volume.
+fn media_app() -> Option<String> {
+    with(|st| {
+        st.rows.iter().find_map(|r| match r {
+            Row::Player(m, _) => Some(m.app.clone()),
+            _ => None,
+        })
+    })
+    .flatten()
+}
+
 /// Slider dragged or clicked: only the slider changes (no `refresh`, which lists the audio
 /// devices again, on every mouse move).
 fn set_from_x(x: f32) {
@@ -450,9 +469,10 @@ fn set_from_x(x: f32) {
         }
         let level = ((x - x0) / (x1 - x0)).clamp(0.0, 1.0);
         for row in &mut st.rows {
-            if let Row::Slider { level: l, muted } = row {
-                // `audio::set` unmutes.
-                (*l, *muted) = (level, false);
+            // `audio::set` and `set_app` unmute.
+            match row {
+                Row::Slider { level: l, muted } | Row::Player(_, Some((l, muted))) => (*l, *muted) = (level, false),
+                _ => {}
             }
         }
         Some((st.hwnd, level))
@@ -460,7 +480,10 @@ fn set_from_x(x: f32) {
     .flatten() else {
         return;
     };
-    crate::sys::audio::set(level);
+    match media_app() {
+        Some(app) => crate::sys::audio::set_app(&app, level),
+        None => crate::sys::audio::set(level),
+    }
     unsafe {
         let _ = InvalidateRect(Some(h), None, false);
     }
@@ -490,7 +513,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     set_from_x(x);
                 }
                 Some(Hit::Mute) => {
-                    crate::sys::audio::toggle_mute();
+                    match media_app() {
+                        Some(app) => crate::sys::audio::toggle_app_mute(&app),
+                        None => crate::sys::audio::toggle_mute(),
+                    }
                     refresh();
                 }
                 Some(Hit::Device(id)) => {
@@ -539,11 +565,17 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
-            if open_kind() == Some(Kind::Volume) {
-                let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16;
-                crate::sys::audio::step(if delta > 0 { 0.02 } else { -0.02 });
-                refresh();
+            let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16;
+            let step = if delta > 0 { 0.02 } else { -0.02 };
+            match open_kind() {
+                Some(Kind::Volume) => crate::sys::audio::step(step),
+                Some(Kind::Media) => match media_app() {
+                    Some(app) => crate::sys::audio::step_app(&app, step),
+                    None => return LRESULT(0),
+                },
+                _ => return LRESULT(0),
             }
+            refresh();
             LRESULT(0)
         }
         WM_KEYDOWN => {
@@ -739,11 +771,14 @@ fn clock(secs: f64) -> String {
 /// times, and the previous / play-pause / next buttons.
 struct Player<'a> {
     media: &'a crate::sys::media::Media,
+    volume: Option<(f32, bool)>,
     hover: Option<&'a Hit>,
+    dragging: bool,
 }
 
 impl Player<'_> {
-    /// Draw it in the row starting at `top`, from `x` to `right`; returns the clickable areas.
+    /// Draw it in the row starting at `top`, from `x` to `right`; returns the volume's track
+    /// (x0, x1) and the clickable areas.
     fn draw(
         &self,
         p: &Painter,
@@ -751,7 +786,7 @@ impl Player<'_> {
         c: &BarConfig,
         (x, top, right): (f32, f32, f32),
         s: f32,
-    ) -> Vec<(D2D_RECT_F, Hit)> {
+    ) -> (Option<(f32, f32)>, Hits) {
         let m = self.media;
         let hovered = |h: &Hit| self.hover == Some(h);
         let mut hits = Vec::new();
@@ -782,9 +817,42 @@ impl Player<'_> {
             .collect::<Vec<_>>()
             .join(" — ");
         p.text_centered(&by, &g.small, (tx, top + 32.0 * s), tw, c.dim, 1.0);
+        // The application's volume, small, on the right of its row: speaker (mute) and track.
+        let cy = top + 58.0 * s;
+        let mut track = None;
+        let mut vol_w = 0.0;
+        if let Some((level, muted)) = self.volume {
+            let (x1, x0) = (right - 4.0 * s, right - 76.0 * s);
+            vol_w = right - x0 + 30.0 * s;
+            let button = gfx::rect(x0 - 28.0 * s, cy - 12.0 * s, x0 - 4.0 * s, cy + 12.0 * s);
+            if hovered(&Hit::Mute) {
+                p.fill(button, 6.0 * s, c.text, 0.09);
+            }
+            let (front, back) = if muted {
+                (glyph::MUTE, None)
+            } else {
+                (glyph::volume(level), Some(glyph::VOLUME[3]))
+            };
+            let col = if muted { c.dim } else { c.text };
+            p.glyph(front, back, x0 - 26.0 * s, cy, 20.0 * s, col);
+            hits.push((button, Hit::Mute));
+            let thick = 3.0 * s;
+            let bar = |to: f32| gfx::rect(x0, cy - thick / 2.0, to, cy + thick / 2.0);
+            p.fill(bar(x1), thick / 2.0, c.text, 0.22);
+            let at = x0 + (x1 - x0) * level.clamp(0.0, 1.0);
+            let fill = if muted { c.dim } else { c.accent };
+            p.fill(bar(at), thick / 2.0, fill, 1.0);
+            let on = self.dragging || hovered(&Hit::Slider);
+            p.fill_circle((at, cy), if on { 5.5 } else { 4.5 } * s, fill, 1.0);
+            hits.push((
+                gfx::rect(x0 - 6.0 * s, cy - 10.0 * s, x1 + 6.0 * s, cy + 10.0 * s),
+                Hit::Slider,
+            ));
+            track = Some((x0, x1));
+        }
         let app = m.app_name();
         if !app.is_empty() {
-            let cy = top + 58.0 * s;
+            let tw = tw - vol_w;
             let label_w = p
                 .layout(&app, &g.small, tw - 24.0 * s)
                 .map_or(0.0, |(_, mt)| mt.widthIncludingTrailingWhitespace);
@@ -831,7 +899,7 @@ impl Player<'_> {
             p.glyph(gl, None, at - r, cy, 2.0 * r, c.text);
             hits.push((round(at, r), hit));
         }
-        hits
+        (track, hits)
     }
 }
 
@@ -945,12 +1013,18 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
             Row::Sep => {
                 p.fill(gfx::rect(pad, cy, w - pad, cy + 1.0), 0.0, c.text, 0.08);
             }
-            Row::Player(m) => {
+            Row::Player(m, volume) => {
                 let player = Player {
                     media: m,
+                    volume: *volume,
                     hover: st.hover.as_ref(),
+                    dragging: st.dragging,
                 };
-                hits.extend(player.draw(&p, g, &c, (x, y, w - x), s));
+                let (track, player_hits) = player.draw(&p, g, &c, (x, y, w - x), s);
+                if let Some(t) = track {
+                    st.track = t;
+                }
+                hits.extend(player_hits);
             }
         }
         y += rh;

@@ -103,24 +103,12 @@ impl Win {
     /// window, else its process's package identity (Store / MSIX apps: Teams, Claude...), else
     /// Explorer's own for its windows.
     pub fn app_id(self) -> Option<String> {
-        use windows::Win32::Foundation::ERROR_SUCCESS;
-        use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
         let own = self.window_app_id();
         if own.is_some() {
             return own;
         }
-        // SAFETY: a process handle closed below, and a buffer whose length is passed along.
-        unsafe {
-            if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, self.pid()) {
-                let mut buf = [0u16; 256];
-                let mut len = buf.len() as u32;
-                let r = GetApplicationUserModelId(h, &mut len, Some(PWSTR(buf.as_mut_ptr())));
-                let _ = CloseHandle(h);
-                // (`len` counts the terminating null.)
-                if r == ERROR_SUCCESS && len > 1 {
-                    return Some(String::from_utf16_lossy(&buf[..len as usize - 1]));
-                }
-            }
+        if let Some(id) = pid_app_id(self.pid()) {
+            return Some(id);
         }
         self.exe_stem()
             .eq_ignore_ascii_case("explorer")
@@ -129,19 +117,7 @@ impl Win {
 
     /// Full path of the executable (empty if access is denied).
     pub fn exe_path(self) -> String {
-        unsafe {
-            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, self.pid()) else {
-                return String::new();
-            };
-            let mut buf = [0u16; 1024];
-            let mut len = buf.len() as u32;
-            let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
-            let _ = CloseHandle(h);
-            if !ok {
-                return String::new();
-            }
-            String::from_utf16_lossy(&buf[..len as usize])
-        }
+        pid_exe_path(self.pid())
     }
 
     pub fn exists(self) -> bool {
@@ -737,5 +713,39 @@ pub fn set_window_rects(items: &[(Win, Rect)], async_pos: bool) {
             }
         }
         let _ = EndDeferWindowPos(hdwp);
+    }
+}
+
+/// Full path of process `pid`'s executable (empty if access is denied).
+pub fn pid_exe_path(pid: u32) -> String {
+    // SAFETY: a process handle closed below, and a buffer whose length is passed along.
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return String::new();
+        };
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(h);
+        if !ok {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buf[..len as usize])
+    }
+}
+
+/// The package identity's AppUserModelID of process `pid` (Store / MSIX apps), if it has one.
+pub fn pid_app_id(pid: u32) -> Option<String> {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+    // SAFETY: a process handle closed below, and a buffer whose length is passed along.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 256];
+        let mut len = buf.len() as u32;
+        let r = GetApplicationUserModelId(h, &mut len, Some(PWSTR(buf.as_mut_ptr())));
+        let _ = CloseHandle(h);
+        // (`len` counts the terminating null.)
+        (r == ERROR_SUCCESS && len > 1).then(|| String::from_utf16_lossy(&buf[..len as usize - 1]))
     }
 }

@@ -1,5 +1,6 @@
 //! Master volume of the default playback device (Core Audio), the list of playback devices and
-//! switching the default one, for the bar's `volume` module and its panel.
+//! switching the default one, for the bar's `volume` module and its panel; the volume of the
+//! application playing, for the mini player.
 //! Main thread only (COM apartment of the bar windows).
 
 use std::ffi::c_void;
@@ -8,8 +9,8 @@ use windows::core::{Interface, GUID, HRESULT, PCWSTR};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
-    eCommunications, eConsole, eMultimedia, eRender, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-    DEVICE_STATE_ACTIVE,
+    eCommunications, eConsole, eMultimedia, eRender, AudioSessionStateActive, IAudioSessionControl2,
+    IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED, STGM_READ,
@@ -73,6 +74,89 @@ pub fn set(level: f32) {
             let _ = v.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null());
             let _ = v.SetMute(false, std::ptr::null());
         }
+    }
+}
+
+/// The volume controls of `app`'s audio sessions on the default device, the active ones first.
+/// `app` is Windows' media session id ("Spotify.exe", "Chrome", a packaged app's id): matched by
+/// executable, since a browser plays from a child process, or by package identity.
+fn app_sessions(app: &str) -> Vec<ISimpleAudioVolume> {
+    let stem = app.strip_suffix(".exe").unwrap_or(app);
+    let mut out = Vec::new();
+    // (An empty id would match the processes whose executable cannot be read.)
+    if app.is_empty() {
+        return out;
+    }
+    let Some(dev) = default_device() else { return out };
+    unsafe {
+        let Ok(en) = dev
+            .Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)
+            .and_then(|m| m.GetSessionEnumerator())
+        else {
+            return out;
+        };
+        for i in 0..en.GetCount().unwrap_or(0) {
+            let Ok(s) = en.GetSession(i) else { continue };
+            // (0: the system sounds.)
+            let pid = s
+                .cast::<IAudioSessionControl2>()
+                .and_then(|s| s.GetProcessId())
+                .unwrap_or(0);
+            if pid == 0 {
+                continue;
+            }
+            let exe = crate::sys::win::pid_exe_path(pid);
+            let exe_stem = std::path::Path::new(&exe).file_stem().unwrap_or_default();
+            let ours = exe_stem.to_string_lossy().eq_ignore_ascii_case(stem)
+                || crate::sys::win::pid_app_id(pid).is_some_and(|id| id.eq_ignore_ascii_case(app));
+            let Ok(v) = s.cast::<ISimpleAudioVolume>() else {
+                continue;
+            };
+            if !ours {
+                continue;
+            }
+            if s.GetState().is_ok_and(|st| st == AudioSessionStateActive) {
+                out.insert(0, v);
+            } else {
+                out.push(v);
+            }
+        }
+    }
+    out
+}
+
+/// `app`'s (level 0..1, muted); None while it has no audio session.
+pub fn app_state(app: &str) -> Option<(f32, bool)> {
+    let v = app_sessions(app).into_iter().next()?;
+    unsafe { Some((v.GetMasterVolume().ok()?, v.GetMute().ok()?.as_bool())) }
+}
+
+/// Set `app`'s volume (0..1), unmuting.
+pub fn set_app(app: &str, level: f32) {
+    for v in app_sessions(app) {
+        unsafe {
+            let _ = v.SetMasterVolume(level.clamp(0.0, 1.0), std::ptr::null());
+            let _ = v.SetMute(false, std::ptr::null());
+        }
+    }
+}
+
+pub fn toggle_app_mute(app: &str) {
+    let sessions = app_sessions(app);
+    let Some(muted) = sessions.first().and_then(|v| unsafe { v.GetMute().ok() }) else {
+        return;
+    };
+    for v in sessions {
+        unsafe {
+            let _ = v.SetMute(!muted.as_bool(), std::ptr::null());
+        }
+    }
+}
+
+/// Change `app`'s volume by `delta` (0..1 scale), unmuting.
+pub fn step_app(app: &str, delta: f32) {
+    if let Some((cur, _)) = app_state(app) {
+        set_app(app, ((cur + delta) / delta.abs()).round() * delta.abs());
     }
 }
 
