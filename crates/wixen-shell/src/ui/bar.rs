@@ -399,7 +399,8 @@ enum Item {
     TrayIcon(String, u64, Vec<u8>),
     /// Items at this opacity (0..1), in this fraction of their width (centred in it).
     Fade(f32, Vec<Item>),
-    /// Layers drawn on top of each other at their opacity (a cross-fade), as wide as the widest.
+    /// Layers drawn on top of each other at their opacity (a cross-fade), as wide as the widest,
+    /// each centred in it.
     Layers(Vec<(f32, Vec<Item>)>),
     /// Items on a rounded container (`container_color`), shown by this fraction (0..1).
     Group(f32, Vec<Item>),
@@ -979,10 +980,13 @@ impl Painter<'_> {
                 x + slot
             }
             Item::Layers(layers) => {
+                let full = items_width(self.sh, std::slice::from_ref(it));
+                // Each centred in the widest: no jump once a wider one has faded out.
                 for (alpha, inner) in layers {
-                    self.faded(*alpha, inner, x, hits);
+                    let left = x + ((full - items_width(self.sh, inner)) / 2.0).round();
+                    self.faded(*alpha, inner, left, hits);
                 }
-                x + items_width(self.sh, std::slice::from_ref(it))
+                x + full
             }
             Item::Group(frac, inner) => self.group(x, *frac, inner, hits),
             Item::Art(stamp, px) => self.art(x, *stamp, px),
