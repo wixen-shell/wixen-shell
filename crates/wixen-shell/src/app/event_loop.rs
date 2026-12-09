@@ -107,7 +107,7 @@ impl App {
             }
             for e in bar::drain() {
                 let (m, a) = match e {
-                    bar::BarEvent::Workspace { monitor, index } => (monitor, Action::Workspace(WsTarget::Id(index))),
+                    bar::BarEvent::Workspace { monitor, index } => (monitor, Action::Workspace(WsTarget::Index(index))),
                     bar::BarEvent::Scroll { monitor, delta } => (monitor, Action::Workspace(WsTarget::Relative(delta))),
                     bar::BarEvent::Restore(id) => {
                         // Restoring makes Windows report the end of the minimize (and the
@@ -129,7 +129,11 @@ impl App {
                         win::close_window(Win::from_id(id));
                         continue;
                     }
-                    bar::BarEvent::Snapshot { monitor, n, forget: true } => (monitor, Action::DeleteSnapshot(n)),
+                    bar::BarEvent::Snapshot {
+                        monitor,
+                        n,
+                        forget: true,
+                    } => (monitor, Action::DeleteSnapshot(n)),
                     bar::BarEvent::Snapshot { monitor, n, .. } => (monitor, Action::Snapshot(n)),
                     bar::BarEvent::Layout { monitor } => {
                         // On that monitor's workspace: its tile last focused.

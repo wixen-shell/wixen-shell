@@ -459,27 +459,15 @@ impl App {
                 target_mon = m;
             }
         }
-        let mut ws_index = None;
         for e in &effects {
             match e {
                 RuleEffect::Float | RuleEffect::Pin => floating = true,
                 // (A dialog is never tiled.)
                 RuleEffect::Tile => floating = dialog,
-                RuleEffect::Monitor(m) if *m < self.mons.len() => target_mon = *m,
-                RuleEffect::Workspace { n, silent: s } => {
-                    ws_index = Some(*n);
-                    silent = *s;
-                }
                 RuleEffect::Fullscreen => mode = Some(Action::Fullscreen),
                 RuleEffect::Focus => mode = Some(Action::Focus),
                 _ => {}
             }
-        }
-        if ws_index.is_some() || effects.iter().any(|e| matches!(e, RuleEffect::Monitor(_))) {
-            place = AddPlace::Channel {
-                monitor: target_mon,
-                index: ws_index,
-            };
         }
         // Geometry rules (floating windows), relative to the target monitor's work area.
         let wk = self.mons.get(target_mon).map(|m| m.work).unwrap_or(rect);

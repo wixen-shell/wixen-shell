@@ -636,8 +636,8 @@ mod tests {
         assert_eq!(calc[0].act, Do::Copy("42".into()));
         let sh = search("> notepad", &ctx);
         assert_eq!(sh[0].act, Do::Shell("notepad".into()));
-        let d = search(":workspace 3", &ctx);
-        assert_eq!(d[0].act, Do::Action(Action::Workspace(WsTarget::Id(3))));
+        let d = search(":workspace +1", &ctx);
+        assert_eq!(d[0].act, Do::Action(Action::Workspace(WsTarget::Relative(1))));
         // (Tests run in English, the default language.)
         let keys = search("#pinned", &ctx);
         assert_eq!(keys[0].act, Do::Action(Action::TogglePinned));

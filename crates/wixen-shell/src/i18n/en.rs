@@ -20,7 +20,6 @@ pub static TEXTS: Texts = Texts {
     },
     more_errors: |n| format!("… and {n} more (see the log)"),
     config_reloaded: "Wixen-Shell: configuration reloaded",
-    options_ignored: |n| format!(" ({} ignored on Windows)", plural(n, "option", "options")),
     taskbar_on_top: &[
         "Wixen-Shell: Windows' taskbar is at the top, where Windows refuses to hide it automatically",
         "(its space stays reserved). Move it to the bottom: Settings > Personalization > Taskbar.",
@@ -152,7 +151,7 @@ pub static TEXTS: Texts = Texts {
 
 fn workspace(t: &WsTarget) -> String {
     match t {
-        WsTarget::Id(n) => format!("workspace {n}"),
+        WsTarget::Index(n) => format!("workspace {n}"),
         WsTarget::Relative(n) | WsTarget::RelativeExisting(n) if *n > 0 => "the next workspace".into(),
         WsTarget::Relative(_) | WsTarget::RelativeExisting(_) => "the previous workspace".into(),
         WsTarget::Previous => "the workspace shown before".into(),
@@ -220,7 +219,6 @@ fn action(a: &Action) -> String {
             "Focus the monitor above",
             "Focus the monitor below",
         ),
-        Action::FocusMonitor(MonTarget::Index(n)) => format!("Focus monitor {n}"),
         Action::FocusMonitor(MonTarget::Relative(n)) if *n > 0 => "Focus the next monitor".into(),
         Action::FocusMonitor(MonTarget::Relative(_)) => "Focus the previous monitor".into(),
         Action::CycleNext { prev: false } => "Focus the next window".into(),

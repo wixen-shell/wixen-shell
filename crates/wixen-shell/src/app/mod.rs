@@ -29,7 +29,7 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::actions::{self, Action, WsTarget};
 use wixen_core::anim::{AnimSpec, AnimStyle};
-use wixen_core::config::{Config, Corners, RuleEffect, Severity, WinInfo, WindowRule, WsAnimStyle};
+use wixen_core::config::{Config, Corners, RuleEffect, WinInfo, WindowRule, WsAnimStyle};
 use wixen_core::geom::Rect;
 use wixen_core::keys::MouseAction;
 use wixen_core::wm::{AddPlace, Effects, Placement, Slide, Wm};
@@ -51,8 +51,8 @@ pub struct Opts {
     pub heavy: bool,
     pub keys: bool,
     pub script: Option<String>,
-    /// Override every animation duration (deciseconds), for tests.
-    pub speed: Option<f64>,
+    /// Override every animation duration (ms), for tests.
+    pub duration_ms: Option<f64>,
     /// Config file; default `%APPDATA%\Wixen-Shell\wixen-shell.conf` (built-in defaults in test mode).
     pub config: Option<PathBuf>,
     /// Started by the logon task (never relaunched through it).
@@ -152,8 +152,8 @@ struct App {
     last_config_check: Instant,
     /// Windows colours the current ones come from (see `check_theme`).
     theme: crate::sys::theme::Source,
-    /// Test only: every animation duration (deciseconds).
-    speed_override: Option<f64>,
+    /// Test only: every animation duration (ms).
+    duration_override: Option<f64>,
     /// The keyboard and mouse hooks are installed.
     keys: bool,
     /// Classic Windows mode (`toggleclassic`): Wixen-Shell manages nothing until switched back.
@@ -161,8 +161,8 @@ struct App {
 
     // ── Windows coming and going ──
     candidates: managing::Candidates,
-    /// Windows placed on another workspace by a `workspace N silent` rule: their first
-    /// activation must not switch workspaces.
+    /// Windows placed on another workspace without the focus (opened by an application): their
+    /// first activation must not switch workspaces.
     silent_new: HashSet<Win>,
     /// Monitor whose last shown window just went away (see `remove_managed`).
     emptied: Option<(usize, Instant)>,
@@ -467,7 +467,7 @@ impl App {
             loaded: None,
             last_config_check: Instant::now(),
             theme: Default::default(),
-            speed_override: opts.speed,
+            duration_override: opts.duration_ms,
             keys: opts.keys,
             classic: false,
             candidates: Default::default(),

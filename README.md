@@ -29,7 +29,7 @@ animations and window rules. `wxm` drives Wixen-Shell from the command line.
 ## Features
 
 - **Tiling**: dwindle layout, floating and pinned windows, fullscreen and focus mode, window rules
-  (`windowrulev2`), focus follows the mouse, move and resize with the mouse or the keyboard.
+  (`windowrule`), focus follows the mouse, move and resize with the mouse or the keyboard.
 - **Workspaces per monitor**, animated (slide), restored after a restart; monitors plugged in or
   out keep their workspaces. Snapshots: one key remembers the workspace shown on every monitor,
   another shows them all again.
@@ -95,7 +95,9 @@ Some options of Wixen-Shell itself (section `wixen { ... }`):
 | `language = auto \| en \| fr` | Language of the menus, launcher and messages (`auto`: the language of Windows) |
 | `hide_desktop_icons = false` | Keep the desktop icons (default `true`: hidden while Wixen-Shell runs) |
 | `hide_taskbar = true` | Hide the Windows taskbar while Wixen-Shell runs (`Win+B` shows it for a moment) |
+| `follow_mouse = false` | Click to focus (default `true`: the window under the mouse gets the focus) |
 | `follow_mouse_delay = 40` | Delay (ms) before the hovered window gets the focus |
+| `warp_cursor = false` | Leave the cursor where it is when the keyboard focuses a window (default `true`: it moves onto it) |
 | `pin_minimized_follow_monitor = false` | A minimized pinned window stays on its monitor (default `true`: it goes to the focused monitor, in its bar, and is restored there) |
 | `follow_mouse_floating = true` | Hovering a floating (or pinned) window focuses it too (default `false`: a click or `cyclefloating` only, and a focused one keeps the focus over the tiled windows of its monitor until one is clicked) |
 | `drag_size = 60% 60%` | Size of a tiled window while it is dragged |
@@ -116,13 +118,15 @@ The log is `%APPDATA%\Wixen-Shell\wixen-shell.log` (recreated at each start).
 | `Win+A` | the windows of the focused window's application, as from its dock icon (`appview`; wheel: next / previous application) |
 | `Win+Q` / `Alt+F4` | close the window (animated) |
 | `Win+arrows` / `Win+Shift+arrows` / `Win+Ctrl+arrows` | focus / move / resize |
-| `Win+V` / `Win+Shift+V` | float / pin (shown on every workspace of its monitor) |
+| `Win+S` / `Win+Shift+S` | float / pin (shown on every workspace of its monitor) |
 | `Win+X` | minimize the pinned windows shown on the monitor; again: bring back those (`togglepinned`; with `pin_minimized_follow_monitor`, those shown on another monitor come first) |
 | `Win+C` / `Win+Shift+C` | turn the pile of floating windows like a deck of cards (`cyclefloating`) |
 | `Win+J` / `Win+F` / `Win+Shift+F` | toggle split / focus / fullscreen |
 | `Win+1..0` | N-th application of the dock (hold `Win` to see the numbers) |
-| `Win+Shift+1..0` | move the window to the N-th workspace of the monitor |
 | `Win+wheel`, `Win+PgUp` / `Win+PgDn` | previous / next workspace of the monitor |
+| `Win+Shift+PgUp` / `Win+Shift+PgDn` | move the window to the previous / next workspace |
+| `Win+Shift+wheel` | the shown workspaces move one monitor to the right / left |
+| `Win+Shift+F1..F4` / `Win+F1..F4` | remember / show again the workspaces shown on every monitor (snapshot) |
 | `Win+left drag` / `Win+right drag` | move / resize |
 | `Win+left click` / `Win+right click` | pin / minimize the window under the cursor |
 | `Win+B` | show the Windows taskbar for a moment |
@@ -133,10 +137,10 @@ The log is `%APPDATA%\Wixen-Shell\wixen-shell.log` (recreated at each start).
 ## wxm
 
 ```powershell
-wxm dispatch workspace 2      # any dispatcher of the configuration
+wxm dispatch workspace +1     # any dispatcher of the configuration
 wxm dispatch exec wt.exe
 wxm dispatch launcher =       # open the launcher with text already typed
-wxm clients                   # managed windows (-j for JSON)
+wxm windows                   # managed windows (-j for JSON)
 wxm monitors
 wxm reload
 ```
@@ -147,7 +151,7 @@ wxm reload
 cargo build --release
 cargo test --workspace                                       # layout, workspaces, config parser...
 .\target\release\wixen-shell.exe --test 3 --no-keys          # manage 3 synthetic windows only
-.\target\release\wixen-shell.exe --test 2 --script "workspace m+1; sleep 500; snap out.bmp; quit"
+.\target\release\wixen-shell.exe --test 2 --script "workspace +1; sleep 500; snap out.bmp; quit"
 ```
 
 The code is split into three crates:

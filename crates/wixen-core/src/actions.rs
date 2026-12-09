@@ -4,8 +4,10 @@ use crate::geom::Direction;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WsTarget {
-    Id(i32),
-    /// `+1` / `-1`: numeric neighbour (created if needed).
+    /// N-th workspace of the focused monitor, as shown at that moment (bar, overview, launcher):
+    /// never from the config, where workspaces come and go.
+    Index(i32),
+    /// `+1` / `-1`: next / previous workspace on the focused monitor (created past the end).
     Relative(i32),
     /// `e+1` / `e-1`: next/previous existing workspace on the focused monitor.
     RelativeExisting(i32),
@@ -17,7 +19,6 @@ pub enum WsTarget {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MonTarget {
     Dir(Direction),
-    Index(usize),
     Relative(i32),
 }
 
@@ -116,32 +117,14 @@ fn parse_ws(arg: &str) -> Result<WsTarget, String> {
     if a == "empty" {
         return Ok(WsTarget::Empty);
     }
-    // m+1 / r+1: relative on the monitor's channel (creating past the end when allowed).
-    if let Some(r) = a.strip_prefix('m').or_else(|| a.strip_prefix('r')) {
-        if r.starts_with('+') || r.starts_with('-') {
-            return r
-                .parse::<i32>()
-                .map(WsTarget::Relative)
-                .map_err(|_| format!("bad workspace '{a}'"));
-        }
-    }
-    if let Some(r) = a.strip_prefix('e') {
-        if r.starts_with('+') || r.starts_with('-') {
-            return r
-                .parse::<i32>()
-                .map(WsTarget::RelativeExisting)
-                .map_err(|_| format!("bad workspace '{a}'"));
-        }
-    }
-    if a.starts_with('+') || a.starts_with('-') {
-        return a
-            .parse::<i32>()
-            .map(WsTarget::Relative)
-            .map_err(|_| format!("bad workspace '{a}'"));
-    }
-    match a.parse::<i32>() {
-        Ok(n) if n >= 1 => Ok(WsTarget::Id(n)),
-        _ => Err(format!("bad workspace '{a}'")),
+    let (existing, r) = a.strip_prefix('e').map_or((false, a), |r| (true, r));
+    match r.parse::<i32>() {
+        Ok(n) if n != 0 && (r.starts_with('+') || r.starts_with('-')) => Ok(if existing {
+            WsTarget::RelativeExisting(n)
+        } else {
+            WsTarget::Relative(n)
+        }),
+        _ => Err(format!("bad workspace '{a}' (+1, -1, e+1, e-1, previous or empty)")),
     }
 }
 
@@ -167,7 +150,7 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         }
         "killactive" => Action::KillActive,
         "exit" => Action::Exit,
-        "reload" | "forcerendererreload" => Action::Reload,
+        "reload" => Action::Reload,
         "workspace" => Action::Workspace(parse_ws(arg)?),
         "movetoworkspace" => Action::MoveToWorkspace(parse_ws(arg)?),
         "movetoworkspacesilent" => Action::MoveToWorkspaceSilent(parse_ws(arg)?),
@@ -175,11 +158,8 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         "movewindow" => Action::MoveWindow(parse_dir(arg)?),
         "swapwindow" => Action::SwapWindow(parse_dir(arg)?),
         "togglefloating" => Action::ToggleFloating,
-        "fullscreen" => match arg {
-            "" | "0" => Action::Fullscreen,
-            "1" => return Err("'fullscreen 1' is now 'focus'".into()),
-            _ => return Err(format!("bad fullscreen mode '{arg}'")),
-        },
+        "fullscreen" if arg.is_empty() => Action::Fullscreen,
+        "fullscreen" => return Err(format!("fullscreen takes no argument, got '{arg}'")),
         "focus" => Action::Focus,
         "togglesplit" => Action::ToggleSplit,
         "resizeactive" => {
@@ -189,12 +169,14 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
                 _ => return Err(format!("resizeactive expects 'X Y', got '{arg}'")),
             }
         }
-        "focusmonitor" => Action::FocusMonitor(if let Some(d) = Direction::parse(arg) {
-            MonTarget::Dir(d)
-        } else if arg.starts_with('+') || arg.starts_with('-') {
-            MonTarget::Relative(arg.parse().map_err(|_| format!("bad monitor '{arg}'"))?)
-        } else {
-            MonTarget::Index(arg.parse().map_err(|_| format!("bad monitor '{arg}'"))?)
+        "focusmonitor" => Action::FocusMonitor(match Direction::parse(arg) {
+            Some(d) => MonTarget::Dir(d),
+            None => MonTarget::Relative(
+                arg.parse()
+                    .ok()
+                    .filter(|n| *n != 0 && (arg.starts_with('+') || arg.starts_with('-')))
+                    .ok_or_else(|| format!("bad monitor '{arg}' (l, r, u, d, +1 or -1)"))?,
+            ),
         }),
         "cyclenext" => Action::CycleNext { prev: arg == "prev" },
         "cyclefloating" => Action::CycleFloating { prev: arg == "prev" },
@@ -234,7 +216,15 @@ mod tests {
 
     #[test]
     fn parses_common_dispatchers() {
-        assert_eq!(parse("workspace", "3"), Ok(Action::Workspace(WsTarget::Id(3))));
+        // Workspaces come and go: none is reached by its number.
+        assert!(parse("workspace", "3").is_err() && parse("movetoworkspace", "2").is_err());
+        assert!(parse("workspace", "m+1").is_err() && parse("workspace", "+0").is_err());
+        assert_eq!(parse("workspace", "+1"), Ok(Action::Workspace(WsTarget::Relative(1))));
+        assert_eq!(
+            parse("focusmonitor", "-1"),
+            Ok(Action::FocusMonitor(MonTarget::Relative(-1)))
+        );
+        assert!(parse("focusmonitor", "1").is_err());
         assert_eq!(
             parse("workspace", "e+1"),
             Ok(Action::Workspace(WsTarget::RelativeExisting(1)))
@@ -247,8 +237,7 @@ mod tests {
             Ok(Action::Exec("wt.exe -p PowerShell".into()))
         );
         assert_eq!(parse("fullscreen", ""), Ok(Action::Fullscreen));
-        assert_eq!(parse("fullscreen", "0"), Ok(Action::Fullscreen));
-        assert!(parse("fullscreen", "1").is_err());
+        assert!(parse("fullscreen", "0").is_err());
         assert_eq!(parse("focus", ""), Ok(Action::Focus));
         assert_eq!(parse("launcher", ""), Ok(Action::Launcher(String::new())));
         assert_eq!(parse("launcher", "="), Ok(Action::Launcher("=".into())));
@@ -267,7 +256,6 @@ mod tests {
         assert_eq!(parse("snapshot", "12"), Ok(Action::Snapshot(12)));
         assert_eq!(parse("deletesnapshot", "3"), Ok(Action::DeleteSnapshot(3)));
         assert!(parse("snapshot", "0").is_err() && parse("snapshot", "").is_err());
-        assert!(parse("workspace", "0").is_err());
         assert!(parse("nope", "").is_err());
     }
 }

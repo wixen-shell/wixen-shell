@@ -732,7 +732,7 @@ impl App {
         }
     }
 
-    /// Cursor warp (`cursor:no_warps = false`): focus moved by the keyboard to a window
+    /// Cursor warp (`wixen:warp_cursor`): focus moved by the keyboard to a window
     /// the cursor is not over → put the cursor at its centre, so focus-follows-mouse does not
     /// hand the focus straight back to the window under the cursor.
     pub(super) fn warp_cursor_to(&self, id: u64) {
@@ -748,9 +748,9 @@ impl App {
         self.wm.last_rect(id).unwrap_or_else(|| Win::from_id(id).frame_rect())
     }
 
-    /// The cursor goes to the middle of `id` (unless `cursor:no_warps`).
+    /// The cursor goes to the middle of `id` (with `wixen:warp_cursor`).
     pub(super) fn warp_cursor_center(&self, id: u64) {
-        if self.cfg.no_warps || self.only_test {
+        if !self.cfg.warp_cursor || self.only_test {
             return;
         }
         let r = self.warp_rect(id);

@@ -1,4 +1,4 @@
-//! Modifier masks, key names (xkb style) mapped to Windows virtual-key codes, and binds.
+//! Modifier masks, key names mapped to Windows virtual-key codes, and binds.
 
 use crate::actions::Action;
 
@@ -11,7 +11,7 @@ pub const MOD_ALT: u8 = 8;
 pub const VK_WHEEL_DOWN: u32 = 0x1_0001;
 pub const VK_WHEEL_UP: u32 = 0x1_0002;
 
-/// evdev button codes used by `bindm = MODS, mouse:272, movewindow`.
+/// Mouse buttons of `bindm = MODS, mouse:left, movewindow`.
 pub const BTN_LEFT: u32 = 272;
 pub const BTN_RIGHT: u32 = 273;
 
@@ -33,17 +33,17 @@ pub struct MouseBind {
     pub action: MouseAction,
 }
 
-/// `mouse:272` / `mouse:273` (left / right button).
+/// `mouse:left` / `mouse:right`.
 fn parse_button(key: &str) -> Result<u32, String> {
-    key.trim()
-        .strip_prefix("mouse:")
-        .and_then(|b| b.parse().ok())
-        .filter(|b| *b == BTN_LEFT || *b == BTN_RIGHT)
-        .ok_or_else(|| format!("unsupported mouse button '{key}' (use mouse:272 or mouse:273)"))
+    match key.trim().to_ascii_lowercase().as_str() {
+        "mouse:left" => Ok(BTN_LEFT),
+        "mouse:right" => Ok(BTN_RIGHT),
+        _ => Err(format!("unsupported mouse button '{key}' (mouse:left or mouse:right)")),
+    }
 }
 
 impl MouseBind {
-    /// `key` like `mouse:272`, `dispatcher` `movewindow` / `resizewindow` / `moveworkspace`.
+    /// `key` like `mouse:left`, `dispatcher` `movewindow` / `resizewindow` / `moveworkspace`.
     pub fn new(mods: u8, key: &str, dispatcher: &str) -> Result<Self, String> {
         let button = parse_button(key)?;
         let action = match dispatcher.trim() {
@@ -60,8 +60,8 @@ impl MouseBind {
     }
 }
 
-/// `bindc = MODS, mouse:272, dispatcher[, arg]`: a click (pressed and released without moving
-/// more than `binds:drag_threshold`) runs the dispatcher on the window under the cursor.
+/// `bindc = MODS, mouse:left, dispatcher[, arg]`: a click (pressed and released without moving
+/// more than `wixen:drag_threshold`) runs the dispatcher on the window under the cursor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClickBind {
     pub mods: u8,
@@ -87,10 +87,10 @@ pub fn parse_mods(s: &str) -> Result<u8, String> {
         .filter(|t| !t.is_empty())
     {
         m |= match tok.to_ascii_uppercase().as_str() {
-            "SUPER" | "WIN" | "MOD4" | "LOGO" | "META" => MOD_SUPER,
+            "SUPER" | "WIN" => MOD_SUPER,
             "SHIFT" => MOD_SHIFT,
             "CTRL" | "CONTROL" => MOD_CTRL,
-            "ALT" | "MOD1" => MOD_ALT,
+            "ALT" => MOD_ALT,
             other => return Err(format!("unknown modifier '{other}'")),
         };
     }
@@ -126,8 +126,8 @@ pub fn vk_from_name(name: &str) -> Option<u32> {
         "insert" => 0x2D,
         "home" => 0x24,
         "end" => 0x23,
-        "prior" | "page_up" | "pageup" => 0x21,
-        "next" | "page_down" | "pagedown" => 0x22,
+        "pageup" => 0x21,
+        "pagedown" => 0x22,
         "left" => 0x25,
         "up" => 0x26,
         "right" => 0x27,
@@ -169,8 +169,8 @@ fn keys_label(mods: u8, key: &str, vk: u32) -> String {
         _ if win_key => "Win".into(),
         "mouse_down" => "Wheel down".into(),
         "mouse_up" => "Wheel up".into(),
-        "prior" | "page_up" | "pageup" => "PgUp".into(),
-        "next" | "page_down" | "pagedown" => "PgDn".into(),
+        "pageup" => "PgUp".into(),
+        "pagedown" => "PgDn".into(),
         _ => {
             let mut c = k.chars();
             c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
@@ -222,7 +222,8 @@ mod tests {
         assert_eq!(parse_mods("SUPER SHIFT"), Ok(MOD_SUPER | MOD_SHIFT));
         assert_eq!(parse_mods("SUPER_CTRL"), Ok(MOD_SUPER | MOD_CTRL));
         assert_eq!(parse_mods(""), Ok(0));
-        assert!(parse_mods("HYPER").is_err());
+        assert!(parse_mods("HYPER").is_err() && parse_mods("MOD4").is_err());
+        assert_eq!(vk_from_name("next"), None);
         assert_eq!(vk_from_name("q"), Some(0x51));
         assert_eq!(vk_from_name("1"), Some(0x31));
         assert_eq!(vk_from_name("Return"), Some(0x0D));
@@ -231,19 +232,19 @@ mod tests {
         assert_eq!(vk_from_name("mouse_down"), Some(VK_WHEEL_DOWN));
         assert_eq!(vk_from_name("SUPER_L"), Some(VK_LWIN));
         assert_eq!(
-            MouseBind::new(MOD_SUPER, "mouse:273", "resizewindow").unwrap().action,
+            MouseBind::new(MOD_SUPER, "mouse:right", "resizewindow").unwrap().action,
             MouseAction::Resize
         );
-        assert!(MouseBind::new(MOD_SUPER, "mouse:999", "movewindow").is_err());
-        let c = ClickBind::new(MOD_SUPER, "mouse:273", "minimize", "").unwrap();
+        assert!(MouseBind::new(MOD_SUPER, "mouse:272", "movewindow").is_err());
+        let c = ClickBind::new(MOD_SUPER, "mouse:right", "minimize", "").unwrap();
         assert_eq!((c.button, c.action), (BTN_RIGHT, Action::Minimize));
-        assert!(ClickBind::new(MOD_SUPER, "mouse:272", "nope", "").is_err());
+        assert!(ClickBind::new(MOD_SUPER, "mouse:left", "nope", "").is_err());
         let b = Bind::new(MOD_SUPER | MOD_SHIFT, "left", "movewindow", "l").unwrap();
         assert_eq!((b.keys.as_str(), b.text.as_str()), ("Win+Shift+Left", "movewindow l"));
         let b = Bind::new(MOD_SUPER, "SUPER_L", "launcher", "").unwrap();
         assert_eq!((b.keys.as_str(), b.text.as_str()), ("Win", "launcher"));
         assert_eq!(
-            Bind::new(MOD_SUPER, "next", "workspace", "m+1").unwrap().keys,
+            Bind::new(MOD_SUPER, "pagedown", "workspace", "+1").unwrap().keys,
             "Win+PgDn"
         );
     }

@@ -1,9 +1,9 @@
 //! wxm (Wixen Manager): talks to the running Wixen-Shell through its named pipe.
 //!
 //!   wxm [-j] [--test] <request> [args...]
-//!   wxm dispatch workspace 2
+//!   wxm dispatch workspace +1
 //!   wxm dispatch exec wt.exe
-//!   wxm -j clients | monitors | workspaces | activewindow | activeworkspace | version
+//!   wxm -j windows | monitors | workspaces | activewindow | activeworkspace | version
 //!   wxm reload
 
 use std::io::{Read, Write};
@@ -15,7 +15,7 @@ requests:
   dispatch <dispatcher> [args]   run a dispatcher (workspace, movetoworkspace, movefocus,
                                  movewindow, togglefloating, fullscreen, killactive, exec, exit...)
   reload                         reload the configuration
-  clients | activewindow         managed windows / the focused one
+  windows | activewindow         managed windows / the focused one
   workspaces | activeworkspace   workspaces / the focused monitor's one
   monitors                       monitors
   version

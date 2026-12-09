@@ -15,14 +15,14 @@ use anyhow::{bail, Result};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 
 const USAGE: &str = "usage:
-  wixen-shell [--config FILE] [--no-keys] [--speed DS] [--test N [--heavy]] [--script \"cmd; ...\"]
+  wixen-shell [--config FILE] [--no-keys] [--duration MS] [--test N [--heavy]] [--script \"cmd; ...\"]
       run the tiling window manager (Win+M to exit)
-      --config F   config file (default %APPDATA%\\Wixen-Shell\\wixen-shell.conf, created on first run)
-      --no-keys    do not install the keyboard/mouse hooks
-      --speed DS   override every animation duration (deciseconds)
-      --test N     spawn N synthetic windows and manage only those (your windows are left alone;
-                   uses the built-in config unless --config is given)
-      --script S   drive the WM: 'workspace 2; sleep 500; snap out.bmp; quit'
+      --config F     config file (default %APPDATA%\\Wixen-Shell\\wixen-shell.conf, created on first run)
+      --no-keys      do not install the keyboard/mouse hooks
+      --duration MS  override every animation duration (milliseconds)
+      --test N       spawn N synthetic windows and manage only those (your windows are left alone;
+                     uses the built-in config unless --config is given)
+      --script S     drive the WM: 'workspace +1; sleep 500; snap out.bmp; quit'
 
   wixen-shell autostart [on | admin | off | status]
       start with Windows through a logon task ('admin': elevated, needs an elevated prompt)";
@@ -161,7 +161,7 @@ fn main() -> Result<()> {
         heavy: false,
         keys: true,
         script: None,
-        speed: None,
+        duration_ms: None,
         config: None,
         from_task: false,
     };
@@ -172,7 +172,7 @@ fn main() -> Result<()> {
             "--heavy" => o.heavy = true,
             "--no-keys" => o.keys = false,
             "--script" => o.script = it.next().cloned(),
-            "--speed" => o.speed = Some(parse_f64(it.next())?),
+            "--duration" => o.duration_ms = Some(parse_f64(it.next())?),
             "--config" => o.config = it.next().map(Into::into),
             autostart::FROM_TASK => o.from_task = true,
             other => bail!("unknown option {other}\n{USAGE}"),

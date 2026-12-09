@@ -74,8 +74,8 @@ pub enum AddPlace {
     /// Active workspace of the monitor the rect is on (windows found at startup).
     ByRect,
     Ws(WsId),
-    /// Window rule: `index`-th workspace of `monitor`'s channel (appended if past the end),
-    /// or its active workspace when `index` is None.
+    /// `index`-th workspace of `monitor`'s channel (appended if past the end), or its active
+    /// workspace when `index` is None.
     Channel {
         monitor: usize,
         index: Option<i32>,
@@ -1016,7 +1016,7 @@ impl Wm {
             }
         };
         match t {
-            WsTarget::Id(n) => at(*n as i64 - 1, true),
+            WsTarget::Index(n) => at(*n as i64 - 1, true),
             WsTarget::Relative(d) => at(ci + *d as i64, true),
             WsTarget::RelativeExisting(d) => at(ci + *d as i64, false),
             WsTarget::Previous => match self.prev_ws.filter(|p| self.workspaces.contains_key(p)) {
@@ -1337,7 +1337,6 @@ impl Wm {
                 let n = self.monitors.len() as i32;
                 let m = match t {
                     MonTarget::Dir(d) => self.monitor_in_dir(self.focused_monitor, *d),
-                    MonTarget::Index(i) => Some(*i),
                     MonTarget::Relative(d) => Some((((self.focused_monitor as i32 + d) % n + n) % n) as usize),
                 };
                 if let Some(m) = m {
@@ -1392,7 +1391,8 @@ impl Wm {
                 let f = self.focused_monitor;
                 let others = self.monitors.iter().enumerate().filter(|(i, _)| *i != f);
                 let shown = std::iter::once(f).chain(others.map(|(i, _)| i));
-                self.snapshots.insert(*n, shown.map(|m| self.monitors[m].active_ws).collect());
+                self.snapshots
+                    .insert(*n, shown.map(|m| self.monitors[m].active_ws).collect());
             }
             Action::Snapshot(n) => {
                 // Focused monitor's last: it keeps the focus; a monitor listed twice (a workspace
@@ -1846,7 +1846,15 @@ mod tests {
     }
 
     fn d(wm: &mut Wm, disp: &str, arg: &str) -> Effects {
-        let a = parse(disp, arg).unwrap();
+        // A bare number: the N-th workspace, as the bar and the overview reach it.
+        let index =
+            (!arg.is_empty() && arg.chars().all(|c| c.is_ascii_digit())).then(|| WsTarget::Index(arg.parse().unwrap()));
+        let a = match (disp, index) {
+            ("workspace", Some(t)) => Action::Workspace(t),
+            ("movetoworkspace", Some(t)) => Action::MoveToWorkspace(t),
+            ("movetoworkspacesilent", Some(t)) => Action::MoveToWorkspaceSilent(t),
+            _ => parse(disp, arg).unwrap(),
+        };
         let fx = wm.dispatch(&a);
         if let Some(f) = fx.focus {
             wm.on_focus(f);
@@ -1884,7 +1892,7 @@ mod tests {
         let before = wm.monitors[1].active_ws;
         // As the shell does for a mouse bind: the monitor under the cursor first, then the action.
         let mut fx = wm.focus_monitor_at(2500, 500);
-        fx.merge(wm.dispatch(&parse("workspace", "m+1").unwrap()));
+        fx.merge(wm.dispatch(&parse("workspace", "+1").unwrap()));
         assert_ne!(wm.monitors[1].active_ws, before);
         // Not the window left behind: focusing it would switch back.
         assert_eq!(fx.focus, None);
@@ -2115,7 +2123,7 @@ mod tests {
         assert_eq!(wm.window_at(r1.x + 10, r1.bottom() - 10), Some(1));
         // 2 fullscreen covers 1, whose last rect is still its tile's.
         wm.on_focus(2);
-        d(&mut wm, "fullscreen", "0");
+        d(&mut wm, "fullscreen", "");
         wm.placements();
         assert_eq!(wm.window_at(r1.x + 10, r1.bottom() - 10), Some(2));
     }
@@ -2223,7 +2231,7 @@ mod tests {
         assert_eq!(vis(&p, 1), None);
         // The other monitor's workspaces do not take it.
         let other = wm.monitors[1].active_ws;
-        d(&mut wm, "focusmonitor", "1");
+        d(&mut wm, "focusmonitor", "+1");
         assert_ne!(wm.windows[&2].ws, other);
         // Tiling it again unpins it.
         wm.on_focus(2);
@@ -2231,7 +2239,7 @@ mod tests {
         assert!(!wm.windows[&2].pinned);
         // Unpinned, it stays behind.
         let here = wm.windows[&2].ws;
-        d(&mut wm, "focusmonitor", "0");
+        d(&mut wm, "focusmonitor", "-1");
         d(&mut wm, "workspace", "1");
         assert_eq!(wm.windows[&2].ws, here);
     }
@@ -2347,12 +2355,12 @@ mod tests {
         let mut wm = two_monitors();
         wm.add_window(1, false, Rect::new(10, 10, 10, 10), AddPlace::Focused);
         wm.on_focus(1);
-        d(&mut wm, "workspace", "m+1");
+        d(&mut wm, "workspace", "+1");
         wm.add_window(2, false, Rect::default(), AddPlace::Focused);
         wm.on_focus(2);
         let ws2 = wm.current_ws();
         wm.set_minimized(2, true);
-        d(&mut wm, "workspace", "m-1");
+        d(&mut wm, "workspace", "-1");
         assert!(
             wm.workspaces.contains_key(&ws2),
             "minimized windows keep their workspace alive"
@@ -2370,7 +2378,7 @@ mod tests {
         // #1 with window 1, #2 with window 2; stand on #2.
         wm.add_window(1, false, Rect::new(10, 10, 10, 10), AddPlace::Focused);
         wm.on_focus(1);
-        d(&mut wm, "workspace", "m+1");
+        d(&mut wm, "workspace", "+1");
         wm.add_window(2, false, Rect::default(), AddPlace::Focused);
         wm.on_focus(2);
         assert_eq!(pos(&wm), Some((2, 2)));
@@ -2382,14 +2390,14 @@ mod tests {
         // Open a new window there, leave: #2 survives.
         wm.add_window(3, false, Rect::default(), AddPlace::Focused);
         wm.on_focus(3);
-        d(&mut wm, "workspace", "m-1");
+        d(&mut wm, "workspace", "-1");
         assert_eq!(pos(&wm), Some((1, 2)));
-        d(&mut wm, "workspace", "m+1");
+        d(&mut wm, "workspace", "+1");
         assert_eq!(pos(&wm), Some((2, 2)));
         // Empty it again and leave: now it is destroyed.
         wm.remove_window(3);
         assert_eq!(pos(&wm), Some((2, 2)));
-        d(&mut wm, "workspace", "m-1");
+        d(&mut wm, "workspace", "-1");
         assert_eq!(pos(&wm), Some((1, 1)));
     }
 
@@ -2398,15 +2406,15 @@ mod tests {
         let mut wm = two_monitors();
         let pos = |wm: &Wm| wm.ws_position(wm.current_ws()).map(|p| (p.1, p.2));
         // Empty current workspace: "next" does not create anything.
-        d(&mut wm, "workspace", "m+1");
+        d(&mut wm, "workspace", "+1");
         assert_eq!(pos(&wm), Some((1, 1)));
         // Butée at the start, no wrap.
-        d(&mut wm, "workspace", "m-1");
+        d(&mut wm, "workspace", "-1");
         assert_eq!(pos(&wm), Some((1, 1)));
         // With a window: next creates #2 and goes there.
         wm.add_window(1, false, Rect::new(10, 10, 10, 10), AddPlace::Focused);
         wm.on_focus(1);
-        let fx = d(&mut wm, "workspace", "m+1");
+        let fx = d(&mut wm, "workspace", "+1");
         assert_eq!(pos(&wm), Some((2, 2)));
         assert_eq!(
             fx.slides,
@@ -2416,20 +2424,20 @@ mod tests {
             }]
         );
         // #2 is empty: next stays.
-        d(&mut wm, "workspace", "m+1");
+        d(&mut wm, "workspace", "+1");
         assert_eq!(pos(&wm), Some((2, 2)));
         // Fill #2, create #3 and fill it.
         wm.add_window(2, false, Rect::default(), AddPlace::Focused);
         wm.on_focus(2);
-        d(&mut wm, "workspace", "m+1");
+        d(&mut wm, "workspace", "+1");
         wm.add_window(3, false, Rect::default(), AddPlace::Focused);
         wm.on_focus(3);
         assert_eq!(pos(&wm), Some((3, 3)));
         // Empty #2 (close its window) then leave it: deleted, channel closes up.
-        d(&mut wm, "workspace", "m-1");
+        d(&mut wm, "workspace", "-1");
         assert_eq!(pos(&wm), Some((2, 3)));
         wm.remove_window(2);
-        let fx = d(&mut wm, "workspace", "m-1");
+        let fx = d(&mut wm, "workspace", "-1");
         assert_eq!(
             fx.slides,
             vec![Slide {
@@ -2438,7 +2446,7 @@ mod tests {
             }]
         );
         assert_eq!(pos(&wm), Some((1, 2)));
-        d(&mut wm, "workspace", "m+1");
+        d(&mut wm, "workspace", "+1");
         assert_eq!(wm.windows[&3].ws, wm.current_ws());
         assert_eq!(pos(&wm), Some((2, 2)));
         // Second monitor has its own independent channel.
@@ -2446,7 +2454,7 @@ mod tests {
         // Mouse wheel on the other monitor acts there.
         wm.focus_monitor_at(2500, 500);
         assert_eq!(wm.focused_monitor, 1);
-        d(&mut wm, "workspace", "m+1");
+        d(&mut wm, "workspace", "+1");
         assert_eq!(wm.monitors[1].channel.len(), 1);
     }
 
@@ -2579,7 +2587,7 @@ mod tests {
         assert_eq!(vis(&p, 1), Some(Rect::new(0, 0, 1920, 1080)));
         assert!(wm.windows[&2].floating);
         d(&mut wm, "togglefloating", "");
-        d(&mut wm, "fullscreen", "0");
+        d(&mut wm, "fullscreen", "");
         let p = wm.placements();
         assert_eq!(vis(&p, 2), Some(Rect::new(0, 0, 1920, 1080)));
         let fx = wm.remove_window(2);

@@ -53,9 +53,9 @@ type Sink = Box<dyn Fn(InputEvent) + Send + Sync>;
 static BINDS: Mutex<Vec<Bind>> = Mutex::new(Vec::new());
 static MOUSE_BINDS: Mutex<Vec<MouseBind>> = Mutex::new(Vec::new());
 static CLICK_BINDS: Mutex<Vec<ClickBind>> = Mutex::new(Vec::new());
-/// `binds:drag_threshold` (pixels).
+/// `wixen:drag_threshold` (pixels).
 static DRAG_THRESHOLD: AtomicI32 = AtomicI32::new(5);
-/// `binds:scroll_event_delay` (ms), and the tick of the last wheel event.
+/// `wixen:scroll_event_delay` (ms), and the tick of the last wheel event.
 static SCROLL_DELAY: AtomicU32 = AtomicU32::new(300);
 static LAST_WHEEL: AtomicU32 = AtomicU32::new(0);
 /// Modifiers of the `dock N` binds (0: none).
@@ -156,7 +156,7 @@ pub fn set_binds(b: Vec<Bind>, m: Vec<MouseBind>, c: Vec<ClickBind>, drag_thresh
     SCROLL_DELAY.store(scroll_delay, Ordering::Relaxed);
 }
 
-/// A wheel event at `tick` (message time) comes less than `binds:scroll_event_delay` after the
+/// A wheel event at `tick` (message time) comes less than `wixen:scroll_event_delay` after the
 /// previous one: part of a burst, it runs nothing (every event restarts the delay).
 pub fn wheel_burst(tick: u32) -> bool {
     in_burst(

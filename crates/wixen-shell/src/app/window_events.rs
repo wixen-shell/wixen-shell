@@ -473,7 +473,7 @@ impl App {
     /// Records `w` as the last foreground window and tells whether its activation is the user's
     /// choice (allowed to switch workspaces).
     fn track_activation(&mut self, w: Win) -> bool {
-        // misc:focus_on_activate = false: an application activating itself never
+        // wixen:focus_on_activate = false: an application activating itself never
         // switches workspaces. Only the user's shell actions do: taskbar, Alt+Tab, Win+Tab,
         // notifications. This also covers Windows' own "activate the next window" after a
         // close, a minimize or a launcher (Flow Launcher...) hiding itself.

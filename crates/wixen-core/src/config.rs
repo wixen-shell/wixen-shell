@@ -1,6 +1,5 @@
 //! Configuration syntax: `$vars`, `section { key = value }`, `section:key = value`,
-//! `bind*`, `bezier`, `animation`, `windowrule[v2]`, `exec[-once]`, `source`.
-//! Known options that do not apply on Windows are accepted and reported as ignored.
+//! `bind*`, `bezier`, `animation`, `windowrule`, `exec[-once]`, `source`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -14,18 +13,10 @@ use crate::layout::Gaps;
 /// The configuration shipped with Wixen-Shell (written to disk on first run).
 pub const DEFAULT_CONFIG: &str = include_str!("../../../config/wixen-shell.conf");
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Severity {
-    Error,
-    /// A known option, but not applicable / not implemented on Windows.
-    Ignored,
-}
-
 #[derive(Clone, Debug)]
 pub struct Diag {
     pub file: PathBuf,
     pub line: usize,
-    pub severity: Severity,
     pub msg: String,
 }
 
@@ -96,12 +87,6 @@ impl Dim {
 pub enum RuleEffect {
     Float,
     Tile,
-    /// N-th workspace of the target monitor.
-    Workspace {
-        n: i32,
-        silent: bool,
-    },
-    Monitor(usize),
     Size(Dim, Dim),
     /// Position relative to the monitor work area.
     Move(Dim, Dim),
@@ -292,10 +277,10 @@ pub struct Config {
     pub hide_desktop_icons: bool,
     /// `wixen:language = auto | en | fr`.
     pub language: Language,
-    /// `input:follow_mouse = 1`: the window under the cursor gets the focus.
+    /// `wixen:follow_mouse`: the window under the cursor gets the focus.
     pub follow_mouse: bool,
-    /// `cursor:no_warps`: do not move the cursor to a window focused with the keyboard.
-    pub no_warps: bool,
+    /// `wixen:warp_cursor`: move the cursor onto a window focused with the keyboard.
+    pub warp_cursor: bool,
     /// `wixen:follow_mouse_delay` (ms) before focusing the hovered window.
     pub follow_mouse_delay_ms: u32,
     /// `wixen:follow_mouse_floating`: hovering a floating (or pinned) window focuses it too.
@@ -307,7 +292,7 @@ pub struct Config {
     pub pin_minimized_follow_monitor: bool,
     /// `wixen:disable_windows_focus_tracking`: turn off Windows' own (slow) "activate on hover".
     pub disable_windows_focus_tracking: bool,
-    /// `misc:focus_on_activate`: follow applications that activate themselves (default false):
+    /// `wixen:focus_on_activate`: follow applications that activate themselves (default false):
     /// otherwise only the taskbar / Alt+Tab can switch to a hidden window.
     pub focus_on_activate: bool,
     /// `wixen:taskbar_per_workspace`: the taskbar only shows windows of the shown workspaces.
@@ -332,10 +317,10 @@ pub struct Config {
     pub mouse_binds: Vec<MouseBind>,
     /// `bindc`: Win + click (no drag) binds.
     pub click_binds: Vec<ClickBind>,
-    /// `binds:drag_threshold`: pixels the cursor must move before a button held for a `bindm`
+    /// `wixen:drag_threshold`: pixels the cursor must move before a button held for a `bindm`
     /// starts dragging; below that, releasing it is a click (`bindc`).
     pub drag_threshold: i32,
-    /// `binds:scroll_event_delay`: ms without wheel events before the next one runs a bind again
+    /// `wixen:scroll_event_delay`: ms without wheel events before the next one runs a bind again
     /// (a burst of a free-spinning wheel or a touchpad runs it once).
     pub scroll_event_delay: u32,
     pub rules: Vec<WindowRule>,
@@ -370,8 +355,7 @@ impl Default for Config {
             follow_mouse_delay_ms: 0,
             follow_mouse_floating: false,
             pin_minimized_follow_monitor: true,
-            // Default: warp.
-            no_warps: false,
+            warp_cursor: true,
             disable_windows_focus_tracking: true,
             drag_size: (Dim::Pct(40.0), Dim::Pct(40.0)),
             focus_on_activate: false,
@@ -423,15 +407,9 @@ pub struct Parsed {
     pub files: Vec<PathBuf>,
 }
 
-impl Parsed {
-    pub fn errors(&self) -> impl Iterator<Item = &Diag> {
-        self.diags.iter().filter(|d| d.severity == Severity::Error)
-    }
-}
-
 struct AnimEntry {
     on: bool,
-    speed: f64,
+    duration_ms: f64,
     curve: String,
     style: Option<String>,
     file: PathBuf,
@@ -515,78 +493,26 @@ fn first_int(v: &str) -> Option<i32> {
         .ok()
 }
 
-/// Known options of the sections Wixen-Shell implements, that it does not (yet) apply.
-/// Anything else in those sections is a typo and reported as an error.
-fn is_known_unapplied_option(k: &str) -> bool {
-    const KNOWN: [&str; 35] = [
-        "general:float_gaps",
-        "general:gaps_workspaces",
-        "general:col.nogroup_border",
-        "general:col.nogroup_border_active",
-        "general:no_focus_fallback",
-        "general:resize_on_border",
-        "general:extend_border_grab_area",
-        "general:hover_icon_on_border",
-        "general:allow_tearing",
-        "general:resize_corner",
-        "general:modal_parent_blocking",
-        "general:locale",
-        "decoration:rounding_power",
-        "decoration:active_opacity",
-        "decoration:inactive_opacity",
-        "decoration:fullscreen_opacity",
-        "decoration:dim_modal",
-        "decoration:dim_special",
-        "decoration:dim_around",
-        "decoration:screen_shader",
-        "decoration:border_part_of_window",
-        "animations:first_launch_animation",
-        "animations:workspace_wraparound",
-        "dwindle:pseudotile",
-        "dwindle:force_split",
-        "dwindle:smart_split",
-        "dwindle:smart_resizing",
-        "dwindle:permanent_direction_override",
-        "dwindle:special_scale_factor",
-        "dwindle:use_active_for_splits",
-        "dwindle:default_split_ratio",
-        "dwindle:split_bias",
-        "dwindle:precise_mouse_move",
-        "dwindle:single_window_aspect_ratio",
-        "dwindle:single_window_aspect_ratio_tolerance",
-    ];
-    const KNOWN_SUBSECTIONS: [&str; 4] = [
-        "general:snap:",
-        "decoration:blur:",
-        "decoration:shadow:",
-        "decoration:glow:",
-    ];
-    KNOWN.contains(&k) || KNOWN_SUBSECTIONS.iter().any(|s| k.starts_with(s))
-}
+const RULE_PREFIXES: [&str; 4] = ["class:", "title:", "wclass:", "floating:"];
 
-const RULE_PREFIXES: [&str; 6] = [
-    "class:",
-    "title:",
-    "initialclass:",
-    "initialtitle:",
-    "wclass:",
-    "floating:",
+/// The animations, each falling back to its parent when not set.
+const ANIMATIONS: [&str; 8] = [
+    "global",
+    "windows",
+    "windowsIn",
+    "windowsOut",
+    "windowsMove",
+    "windowsCycle",
+    "border",
+    "workspaces",
 ];
 
 fn anim_parent(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "global" => return None,
-        "windowsIn" | "windowsOut" | "windowsMove" | "windowsCycle" => "windows",
-        "fadeIn" | "fadeOut" | "fadeSwitch" | "fadeShadow" | "fadeDim" | "fadeLayers" | "fadeLayersIn"
-        | "fadeLayersOut" | "fadePopups" | "fadePopupsIn" | "fadePopupsOut" | "fadeDpms" => "fade",
-        "borderangle" => "border",
-        "workspacesIn" | "workspacesOut" | "specialWorkspace" | "specialWorkspaceIn" | "specialWorkspaceOut" => {
-            "workspaces"
-        }
-        "layersIn" | "layersOut" => "layers",
-        "popupsIn" | "popupsOut" => "popups",
-        _ => "global",
-    })
+    match name {
+        "global" => None,
+        "windowsIn" | "windowsOut" | "windowsMove" | "windowsCycle" => Some("windows"),
+        _ => Some("global"),
+    }
 }
 
 /// The integer at the start of `$v`; otherwise the error is reported and the setter returns
@@ -623,19 +549,12 @@ fn words(v: &str) -> impl Iterator<Item = &str> {
 }
 
 impl Parser<'_> {
-    fn diag(&mut self, severity: Severity, msg: impl Into<String>) {
+    fn error(&mut self, msg: impl Into<String>) {
         self.diags.push(Diag {
             file: self.file.clone(),
             line: self.line,
-            severity,
             msg: msg.into(),
         });
-    }
-    fn error(&mut self, msg: impl Into<String>) {
-        self.diag(Severity::Error, msg);
-    }
-    fn ignored(&mut self, msg: impl Into<String>) {
-        self.diag(Severity::Ignored, msg);
     }
 
     fn parse_text(&mut self, text: &str, path: &Path) {
@@ -734,7 +653,6 @@ impl Parser<'_> {
             Some(("decoration", name)) => self.set_decoration(key, name, v),
             Some(("animations", name)) => self.set_animations(key, name, v),
             Some(("dwindle", name)) => self.set_dwindle(key, name, v),
-            Some(("input" | "cursor" | "misc" | "binds", _)) => self.set_input(key, v),
             Some(("wixen", name)) => self.set_wixen(key, name, v),
             Some(("bar", name)) => self.set_bar(key, name, v),
             Some(("launcher", name)) => self.set_launcher(key, name, v),
@@ -753,22 +671,6 @@ impl Parser<'_> {
             "gaps_in" => self.cfg.gaps.inner = int!(self, key, v).clamp(0, 500),
             "gaps_out" => self.cfg.gaps.outer = int!(self, key, v).clamp(0, 500),
             "border" => self.cfg.border = boolean!(self, key, v),
-            // Kept for configs brought over: Windows cannot change the thickness.
-            "border_size" => {
-                let size = int!(self, key, v);
-                self.cfg.border = size > 0;
-                if size > 1 {
-                    self.ignored(format!(
-                        "border_size = {size}: Windows draws a 1 px border, use 'border = true / false' instead"
-                    ));
-                }
-            }
-            "col.active_border" | "col.inactive_border" => self.colours_follow_windows(key),
-            "layout" => {
-                if v.trim() != "dwindle" {
-                    self.ignored(format!("layout '{}' not available yet, using dwindle", v.trim()));
-                }
-            }
             _ => return false,
         }
         true
@@ -820,49 +722,26 @@ impl Parser<'_> {
         true
     }
 
-    /// The few options of `input:`, `cursor:`, `misc:` and `binds:` Wixen-Shell uses.
-    fn set_input(&mut self, key: &str, v: &str) -> bool {
-        match key {
-            "input:follow_mouse" => match int!(self, key, v) {
-                0 => self.cfg.follow_mouse = false,
-                1 => self.cfg.follow_mouse = true,
-                n => {
-                    self.cfg.follow_mouse = false;
-                    self.ignored(format!("follow_mouse = {n} is not supported (only 0 or 1), using 0"));
-                }
-            },
-            "cursor:no_warps" => self.cfg.no_warps = boolean!(self, key, v),
-            "misc:focus_on_activate" => self.cfg.focus_on_activate = boolean!(self, key, v),
-            "binds:drag_threshold" => self.cfg.drag_threshold = int!(self, key, v).clamp(0, 100),
-            "binds:scroll_event_delay" => self.cfg.scroll_event_delay = int!(self, key, v).clamp(0, 2000) as u32,
-            _ => return false,
-        }
-        true
-    }
-
     /// `wixen:...`: the options of Wixen-Shell itself.
     fn set_wixen(&mut self, key: &str, name: &str, v: &str) -> bool {
         match name {
             "disable_windows_snap" => self.cfg.disable_windows_snap = boolean!(self, key, v),
             "hide_desktop_icons" => self.cfg.hide_desktop_icons = boolean!(self, key, v),
-            // (Former option: Wixen-Shell now always applies the settings that suit it.)
-            "windows_effects" => self.ignored(format!(
-                "{key} is no longer an option: Wixen-Shell applies the Windows settings it needs"
-            )),
             "language" => match v.trim() {
                 "auto" => self.cfg.language = Language::Auto,
                 "en" => self.cfg.language = Language::English,
                 "fr" => self.cfg.language = Language::French,
                 other => self.error(format!("{key}: expected auto, en or fr, got '{other}'")),
             },
+            "follow_mouse" => self.cfg.follow_mouse = boolean!(self, key, v),
+            "warp_cursor" => self.cfg.warp_cursor = boolean!(self, key, v),
+            "focus_on_activate" => self.cfg.focus_on_activate = boolean!(self, key, v),
+            "drag_threshold" => self.cfg.drag_threshold = int!(self, key, v).clamp(0, 100),
+            "scroll_event_delay" => self.cfg.scroll_event_delay = int!(self, key, v).clamp(0, 2000) as u32,
             "follow_mouse_delay" => self.cfg.follow_mouse_delay_ms = int!(self, key, v).clamp(0, 5000) as u32,
             "follow_mouse_floating" => self.cfg.follow_mouse_floating = boolean!(self, key, v),
             "pin_minimized_follow_monitor" => self.cfg.pin_minimized_follow_monitor = boolean!(self, key, v),
             "disable_windows_focus_tracking" => self.cfg.disable_windows_focus_tracking = boolean!(self, key, v),
-            // (Former option: the title-bar buttons and Alt+F4 are always played by Wixen-Shell.)
-            "animate_system_close" => self.ignored(format!(
-                "{key} is no longer an option: the title-bar buttons and Alt+F4 always animate"
-            )),
             "taskbar_per_workspace" => self.cfg.taskbar_per_workspace = boolean!(self, key, v),
             "taskbar_where_window_open" => self.cfg.taskbar_where_window_open = boolean!(self, key, v),
             "hide_taskbar" => self.cfg.hide_taskbar = boolean!(self, key, v),
@@ -924,9 +803,6 @@ impl Parser<'_> {
                     _ => self.cfg.bar.modules_right = modules,
                 }
             }
-            "col.background" | "col.text" | "col.dim" | "col.accent" | "col.warning" => {
-                self.colours_follow_windows(key)
-            }
             _ => return false,
         }
         true
@@ -966,7 +842,7 @@ impl Parser<'_> {
             "exec-once" => self.cfg.exec_once.push(v.to_string()),
             "exec" => self.cfg.exec.push(v.to_string()),
             "source" => self.source(v),
-            "windowrule" | "windowrulev2" => self.rule(v),
+            "windowrule" => self.rule(v),
             "bindm" => self.mouse_bind(v),
             "bindc" => self.click_bind(v),
             k if k.starts_with("bind") => self.bind(k, v),
@@ -975,11 +851,11 @@ impl Parser<'_> {
         true
     }
 
-    /// `bindm = MODS, mouse:272, movewindow`: move or resize with the mouse.
+    /// `bindm = MODS, mouse:left, movewindow`: move or resize with the mouse.
     fn mouse_bind(&mut self, v: &str) {
         let parts: Vec<&str> = v.splitn(3, ',').map(str::trim).collect();
         if parts.len() < 3 {
-            return self.error("bindm expects 'MODS, mouse:272, movewindow'");
+            return self.error("bindm expects 'MODS, mouse:left, movewindow'");
         }
         match parse_mods(parts[0]).and_then(|mods| MouseBind::new(mods, parts[1], parts[2])) {
             Ok(bind) => {
@@ -993,11 +869,11 @@ impl Parser<'_> {
         }
     }
 
-    /// `bindc = MODS, mouse:272, dispatcher[, args]`: a click (no drag) with modifiers.
+    /// `bindc = MODS, mouse:left, dispatcher[, args]`: a click (no drag) with modifiers.
     fn click_bind(&mut self, v: &str) {
         let parts: Vec<&str> = v.splitn(4, ',').map(str::trim).collect();
         if parts.len() < 3 {
-            return self.error("bindc expects 'MODS, mouse:272, dispatcher[, args]'");
+            return self.error("bindc expects 'MODS, mouse:left, dispatcher[, args]'");
         }
         let args = parts.get(3).copied().unwrap_or("");
         match parse_mods(parts[0]).and_then(|mods| ClickBind::new(mods, parts[1], parts[2], args)) {
@@ -1012,27 +888,9 @@ impl Parser<'_> {
         }
     }
 
-    fn colours_follow_windows(&mut self, key: &str) {
-        self.ignored(format!(
-            "{key}: colours follow Windows (accent colour, light / dark mode)"
-        ));
-    }
-
-    /// A key no setter took: a known option that makes no sense on Windows is
-    /// ignored, anything else is an error.
+    /// A key no setter took.
     fn unknown(&mut self, key: &str) {
-        const UNSUPPORTED_KEYWORDS: [&str; 9] = [
-            "unbind",
-            "monitor",
-            "env",
-            "exec-shutdown",
-            "layerrule",
-            "workspace",
-            "permission",
-            "plugin",
-            "submap",
-        ];
-        const OWN_SECTIONS: [&str; 8] = [
+        const SECTIONS: [&str; 8] = [
             "general",
             "decoration",
             "animations",
@@ -1042,40 +900,20 @@ impl Parser<'_> {
             "launcher",
             "dock",
         ];
-        const IGNORED_SECTIONS: [&str; 16] = [
-            "input",
-            "gestures",
-            "group",
-            "misc",
-            "binds",
-            "xwayland",
-            "opengl",
-            "render",
-            "cursor",
-            "debug",
-            "master",
-            "ecosystem",
-            "experimental",
-            "device",
-            "plugin",
-            "quirks",
-        ];
-        let section = key.split_once(':').map(|(section, _)| section);
-        if UNSUPPORTED_KEYWORDS.contains(&key) {
-            self.ignored(format!("'{key}' is not supported on Windows"));
-        } else if is_known_unapplied_option(key) {
-            self.ignored(format!("option '{key}' is not supported on Windows"));
-        } else if section.is_some_and(|s| OWN_SECTIONS.contains(&s)) {
-            self.error(format!("unknown option '{key}'"));
-        } else if section.is_some_and(|s| IGNORED_SECTIONS.contains(&s)) {
-            self.ignored(format!("option '{key}' is not supported on Windows"));
-        } else {
-            self.error(format!("unknown keyword '{key}'"));
+        match key.split_once(':') {
+            Some((section, _)) if SECTIONS.contains(&section) => self.error(format!("unknown option '{key}'")),
+            Some((section, _)) => self.error(format!("unknown section '{section}'")),
+            None => self.error(format!("unknown keyword '{key}'")),
         }
     }
 
     fn bind(&mut self, keyword: &str, v: &str) {
         let flags = &keyword[4..];
+        if !flags.chars().all(|c| c == 'e' || c == 'r') {
+            return self.error(format!(
+                "unknown keyword '{keyword}' (bind, binde, bindr, bindm, bindc)"
+            ));
+        }
         let p: Vec<&str> = v.splitn(4, ',').map(str::trim).collect();
         if p.len() < 3 {
             return self.error(format!("{keyword} expects 'MODS, KEY, dispatcher[, args]'"));
@@ -1089,20 +927,11 @@ impl Parser<'_> {
                 b.repeat = flags.contains('e');
                 b.release = flags.contains('r');
                 if b.release && !b.is_win_tap() {
-                    b.release = false;
-                    self.ignored(format!(
-                        "{keyword}: release binds only work on the Win key (SUPER_L), treated as a plain bind"
-                    ));
+                    return self.error(format!("{keyword}: release binds only work on the Win key (SUPER_L)"));
                 }
                 if !b.release && (b.vk == VK_LWIN || b.vk == VK_RWIN) {
                     return self.error(format!(
                         "{keyword}: a bind on the Win key itself must be 'bindr' (fires when Win is released alone)"
-                    ));
-                }
-                let other: String = flags.chars().filter(|c| *c != 'e' && *c != 'r').collect();
-                if !other.is_empty() {
-                    self.ignored(format!(
-                        "bind flags '{other}' are not supported, treated as a plain bind"
                     ));
                 }
                 // A later bind on the same key replaces the earlier one. A Win tap fires on
@@ -1140,24 +969,39 @@ impl Parser<'_> {
     fn animation(&mut self, v: &str) {
         let p: Vec<&str> = v.split(',').map(str::trim).collect();
         if p.len() < 2 {
-            return self.error("animation expects 'NAME, ONOFF, SPEED, CURVE[, STYLE]'");
+            return self.error("animation expects 'NAME, ONOFF, DURATION, CURVE[, STYLE]'");
+        }
+        if !ANIMATIONS.contains(&p[0]) {
+            return self.error(format!("unknown animation '{}' ({})", p[0], ANIMATIONS.join(", ")));
         }
         let Some(on) = parse_bool(p[1]) else {
             return self.error(format!("animation {}: bad on/off '{}'", p[0], p[1]));
         };
-        let speed = match p.get(2) {
+        let duration_ms = match p.get(2) {
             Some(s) => match s.parse::<f64>() {
                 Ok(f) if f > 0.0 && f.is_finite() => f,
-                _ => return self.error(format!("animation {}: bad speed '{s}'", p[0])),
+                _ => return self.error(format!("animation {}: bad duration '{s}' (ms)", p[0])),
             },
             None if !on => 1.0,
-            None => return self.error(format!("animation {}: missing speed", p[0])),
+            None => return self.error(format!("animation {}: missing duration (ms)", p[0])),
         };
         let curve = p.get(3).map(|s| s.to_string()).unwrap_or_else(|| "default".into());
         let style = p.get(4).map(|s| s.to_string()).filter(|s| !s.is_empty());
+        if let Some(s) = &style {
+            let ok = match p[0] {
+                "workspaces" => s == "slide" || s == "slidevert",
+                name => name.starts_with("windows") && s.split_whitespace().next() == Some("popin"),
+            };
+            if !ok {
+                return self.error(format!(
+                    "animation {}: bad style '{s}' (windows: popin N%, workspaces: slide or slidevert)",
+                    p[0]
+                ));
+            }
+        }
         let entry = AnimEntry {
             on,
-            speed,
+            duration_ms,
             curve,
             style,
             file: self.file.clone(),
@@ -1217,14 +1061,12 @@ impl Parser<'_> {
             None => return,
         };
         let mut matchers = Vec::new();
-        for (i, m) in parts[1..].iter().enumerate() {
+        for m in &parts[1..] {
             let m = m.trim();
             let (field, pat) = match m.split_once(':') {
                 Some((f, p)) if RULE_PREFIXES.contains(&format!("{}:", f.to_ascii_lowercase()).as_str()) => {
                     (f.to_ascii_lowercase(), p.trim())
                 }
-                // Short form: `windowrule = float, ^(kitty)$` matches the class.
-                _ if i == 0 => ("class".to_string(), m),
                 _ => return self.error(format!("windowrule: unknown matcher '{m}'")),
             };
             // An empty pattern (`float,`, `class:`) would match every window.
@@ -1243,8 +1085,8 @@ impl Parser<'_> {
                 Err(e) => return self.error(format!("windowrule: bad regex '{pat}': {e}")),
             };
             matchers.push(match field.as_str() {
-                "class" | "initialclass" => Matcher::Class(re),
-                "title" | "initialtitle" => Matcher::Title(re),
+                "class" => Matcher::Class(re),
+                "title" => Matcher::Title(re),
                 _ => Matcher::WClass(re),
             });
         }
@@ -1265,17 +1107,6 @@ impl Parser<'_> {
             Some("focus") => RuleEffect::Focus,
             Some("pin") => RuleEffect::Pin,
             Some("notitle") => RuleEffect::NoTitle,
-            Some("workspace") => match w.get(1).and_then(|n| n.parse::<i32>().ok()).filter(|n| *n >= 1) {
-                Some(n) => RuleEffect::Workspace {
-                    n,
-                    silent: w.get(2) == Some(&"silent"),
-                },
-                None => return bad(self),
-            },
-            Some("monitor") => match w.get(1).and_then(|n| n.parse::<usize>().ok()) {
-                Some(n) => RuleEffect::Monitor(n),
-                None => return bad(self),
-            },
             Some(k @ ("size" | "move")) => match (
                 w.get(1).and_then(|s| Dim::parse(s)),
                 w.get(2).and_then(|s| Dim::parse(s)),
@@ -1284,16 +1115,12 @@ impl Parser<'_> {
                 (Some(a), Some(b)) => RuleEffect::Move(a, b),
                 _ => return bad(self),
             },
-            Some(other) => {
-                self.ignored(format!("windowrule effect '{other}' is not supported, rule skipped"));
-                return None;
-            }
+            Some(_) => return bad(self),
             None => return bad(self),
         };
         // Words left over (`float notitle`: one effect per rule) would be dropped unseen.
         let used = match effect {
-            RuleEffect::Workspace { silent: true, .. } | RuleEffect::Size(..) | RuleEffect::Move(..) => 3,
-            RuleEffect::Workspace { .. } | RuleEffect::Monitor(_) => 2,
+            RuleEffect::Size(..) | RuleEffect::Move(..) => 3,
             _ => 1,
         };
         if w.len() > used {
@@ -1323,21 +1150,26 @@ impl Parser<'_> {
                 ..Default::default()
             };
         };
-        let (on, speed, curve_name, style, file, line) =
-            (e.on, e.speed, e.curve.clone(), e.style.clone(), e.file.clone(), e.line);
+        let (on, duration_ms, curve_name, style, file, line) = (
+            e.on,
+            e.duration_ms,
+            e.curve.clone(),
+            e.style.clone(),
+            e.file.clone(),
+            e.line,
+        );
         let curve = match self.beziers.get(&curve_name) {
             Some(c) => *c,
             None => {
                 self.diags.push(Diag {
                     file,
                     line,
-                    severity: Severity::Error,
                     msg: format!("animation uses unknown bezier '{curve_name}'"),
                 });
                 CubicBezier::DEFAULT
             }
         };
-        let mut spec = AnimSpec::from_speed(speed, curve);
+        let mut spec = AnimSpec::new(duration_ms, curve);
         spec.enabled = self.animations_enabled && on;
         if let Some(s) = style {
             let mut it = s.split_whitespace();
@@ -1373,23 +1205,10 @@ impl Parser<'_> {
         self.cfg.ws_anim = self.anim_spec("workspaces");
         let style = self.resolve_anim("workspaces").and_then(|e| e.style.clone());
         let ws_on = self.cfg.ws_anim.enabled;
-        self.cfg.ws_style = match style.as_deref().map(|s| s.split_whitespace().next().unwrap_or("")) {
+        self.cfg.ws_style = match style.as_deref() {
             _ if !ws_on => WsAnimStyle::None,
-            None | Some("slide") | Some("slidefade") => WsAnimStyle::Slide,
-            Some("slidevert") | Some("slidefadevert") => WsAnimStyle::SlideVert,
-            Some(other) => {
-                let other = other.to_string();
-                if let Some(e) = self.resolve_anim("workspaces") {
-                    let (file, line) = (e.file.clone(), e.line);
-                    self.diags.push(Diag {
-                        file,
-                        line,
-                        severity: Severity::Ignored,
-                        msg: format!("workspace animation style '{other}' not available yet, using slide"),
-                    });
-                }
-                WsAnimStyle::Slide
-            }
+            Some("slidevert") => WsAnimStyle::SlideVert,
+            _ => WsAnimStyle::Slide,
         };
     }
 }
@@ -1437,17 +1256,15 @@ mod tests {
             Some(ScreenCorner::TopLeft)
         );
         assert_eq!(p("wixen {\n urgent_popup = none\n}").config.urgent_popup, None);
-        assert_eq!(p("wixen {\n urgent_popup = middle\n}").errors().count(), 1);
-        assert!(!r.config.no_warps);
+        assert_eq!(p("wixen {\n urgent_popup = middle\n}").diags.len(), 1);
+        assert!(r.config.warp_cursor);
         assert!(r.config.border);
         assert!(!p("general:border = false").config.border);
-        // border_size still works: 0 hides, more than 1 is reported.
-        assert!(!p("general:border_size = 0").config.border);
-        let thick = p("general:border_size = 3");
-        assert!(thick.config.border && thick.errors().count() == 0 && !thick.diags.is_empty());
-        assert!(p("cursor {\n no_warps = true\n}\n").config.no_warps);
-        // On the Win key, only a release bind makes sense.
-        assert_eq!(p("bind = SUPER, SUPER_L, launcher").errors().count(), 1);
+        assert!(!p("wixen {\n warp_cursor = false\n}\n").config.warp_cursor);
+        // On the Win key, only a release bind makes sense; elsewhere, no release bind.
+        assert_eq!(p("bind = SUPER, SUPER_L, launcher").diags.len(), 1);
+        assert_eq!(p("bindr = SUPER, Q, killactive").diags.len(), 1);
+        assert_eq!(p("bindl = SUPER, Q, killactive").diags.len(), 1);
     }
 
     #[test]
@@ -1457,9 +1274,8 @@ mod tests {
             Path::new("main.conf"),
             &|_| Ok("general {\n gaps_in = 3\n".to_string()),
         );
-        let errors: Vec<&Diag> = r.errors().collect();
-        assert_eq!(errors.len(), 1);
-        assert_eq!(errors[0].file, Path::new("extra.conf"));
+        assert_eq!(r.diags.len(), 1);
+        assert_eq!(r.diags[0].file, Path::new("extra.conf"));
         // The including file goes on outside any section.
         assert_eq!((r.config.gaps.inner, r.config.gaps.outer), (3, 4));
     }
@@ -1467,14 +1283,14 @@ mod tests {
     #[test]
     fn a_value_ending_with_a_brace_opens_no_section() {
         let r = p("exec-once = foo {\ngeneral {\n gaps_in = 7\n}\n");
-        assert_eq!(r.errors().count(), 0);
+        assert!(r.diags.is_empty());
         assert_eq!(r.config.exec_once, vec!["foo {".to_string()]);
         assert_eq!(r.config.gaps.inner, 7);
     }
 
     #[test]
     fn later_binds_replace_earlier_ones() {
-        let m = p("bindm = SUPER, mouse:272, movewindow\nbindm = SUPER, mouse:272, resizewindow");
+        let m = p("bindm = SUPER, mouse:left, movewindow\nbindm = SUPER, mouse:left, resizewindow");
         assert_eq!(m.config.mouse_binds.len(), 1);
         assert_eq!(m.config.mouse_binds[0].action, MouseAction::Resize);
         // Win taps: SUPER among the modifiers or not, left or right Win, it is the same tap.
@@ -1490,34 +1306,32 @@ mod tests {
             "bezier = b, 0, NaN, 1, 1",
             "dwindle:split_width_multiplier = inf",
         ] {
-            assert_eq!(p(line).errors().count(), 1, "{line}");
+            assert_eq!(p(line).diags.len(), 1, "{line}");
         }
         assert!(Dim::parse("inf%").is_none());
-        let popin = p("animation = windowsIn, 1, 4, default, popin inf%");
+        let popin = p("animation = windowsIn, 1, 400, default, popin inf%");
         assert_eq!(popin.config.open_anim.style, crate::anim::AnimStyle::Popin(0.8));
     }
 
     #[test]
     fn default_config_is_clean() {
         let r = p(DEFAULT_CONFIG);
-        let errs: Vec<String> = r.errors().map(|d| d.to_string()).collect();
+        let errs: Vec<String> = r.diags.iter().map(|d| d.to_string()).collect();
         assert!(errs.is_empty(), "{errs:?}");
         assert!(r.config.binds.len() > 40);
         assert_eq!(r.config.mouse_binds.len(), 3);
         assert_eq!(r.config.ws_style, WsAnimStyle::SlideVert);
         assert_eq!(r.config.gaps, Gaps { inner: 5, outer: 10 });
         assert!((r.config.move_anim.duration_ms - 479.0).abs() < 1e-6);
-        // Colours follow Windows: the default config has none, an old one is only noted.
+        // Colours follow Windows: there is no colour option.
         assert_eq!(r.config.active_border, None);
-        let old = p("general {\n col.active_border = rgba(33ccffee)\n}\nbar {\n col.accent = rgb(33ccff)\n}\n");
-        assert_eq!(old.errors().count(), 0);
-        assert_eq!(old.diags.len(), 2);
+        assert_eq!(p("bar {\n col.accent = rgb(33ccff)\n}\n").diags.len(), 1);
         assert_eq!(r.config.corners, Some(Corners::Round));
         assert!(r.config.follow_mouse);
         assert!(!r.config.follow_mouse_floating);
         assert!(r.config.pin_minimized_follow_monitor);
         assert_eq!(r.config.drag_size, (Dim::Pct(60.0), Dim::Pct(60.0)));
-        let r = p("input:follow_mouse = 0\nwixen:drag_size = 800 500\nwixen:follow_mouse_delay = 40\nwixen:follow_mouse_floating = true\nwixen:pin_minimized_follow_monitor = false\n");
+        let r = p("wixen:follow_mouse = false\nwixen:drag_size = 800 500\nwixen:follow_mouse_delay = 40\nwixen:follow_mouse_floating = true\nwixen:pin_minimized_follow_monitor = false\n");
         assert!(r.diags.is_empty());
         assert!(!r.config.follow_mouse);
         assert!(r.config.follow_mouse_floating);
@@ -1529,9 +1343,9 @@ mod tests {
     #[test]
     fn vars_sections_and_binds() {
         let r = p("$mod = SUPER\n$t = wt.exe -p \"PS\"\ngeneral {\n  gaps_in = 3 # comment\n}\ngeneral:gaps_out = 7\n\
-                   bind = $mod SHIFT, 2, movetoworkspace, 2\nbind = $mod, Q, exec, $t, extra\nbinde = $mod, L, resizeactive, 10 0\n\
-                   bindm = $mod, mouse:273, resizewindow\nbindc = $mod, mouse:273, minimize\nbindc = $mod, mouse:272, pin\n\
-                   binds {\n drag_threshold = 8\n scroll_event_delay = 150\n}\n");
+                   bind = $mod SHIFT, pagedown, movetoworkspace, +1\nbind = $mod, Q, exec, $t, extra\nbinde = $mod, L, resizeactive, 10 0\n\
+                   bindm = $mod, mouse:right, resizewindow\nbindc = $mod, mouse:right, minimize\nbindc = $mod, mouse:left, pin\n\
+                   wixen {\n drag_threshold = 8\n scroll_event_delay = 150\n}\n");
         assert_eq!(
             r.diags.len(),
             0,
@@ -1541,7 +1355,7 @@ mod tests {
         let c = r.config;
         assert_eq!(c.gaps, Gaps { inner: 3, outer: 7 });
         assert_eq!(c.binds[0].mods, MOD_SUPER | MOD_SHIFT);
-        assert_eq!(c.binds[0].action, Action::MoveToWorkspace(WsTarget::Id(2)));
+        assert_eq!(c.binds[0].action, Action::MoveToWorkspace(WsTarget::Relative(1)));
         assert_eq!(c.binds[1].action, Action::Exec("wt.exe -p \"PS\", extra".into()));
         assert!(c.binds[2].repeat);
         assert_eq!(c.mouse_binds[0].action, MouseAction::Resize);
@@ -1556,35 +1370,24 @@ mod tests {
     }
 
     #[test]
-    fn former_options_are_only_ignored() {
-        let r = p("wixen:windows_effects = minimal\nwixen:animate_system_close = false\n");
-        assert_eq!(r.diags.len(), 2);
-        assert!(r.diags.iter().all(|d| d.severity == Severity::Ignored));
-    }
-
-    #[test]
-    fn errors_have_line_numbers_and_ignored_options() {
-        let r = p("general:gaps_inn = 3\ninput:kb_layout = fr\n");
-        assert_eq!(r.diags[0].severity, Severity::Error, "typo in an implemented section");
-        assert_eq!(r.diags[1].severity, Severity::Ignored, "known option, not applicable");
+    fn errors_have_line_numbers() {
         let r = p(
             "general {\n gaps_in = abc\n}\nfoo = 1\ndecoration:blur:enabled = true\nbind = SUPER, Q, nope,\n\
-                   monitor = ,preferred,auto,1\ngeneral {\n",
+                   input:follow_mouse = 1\ngeneral {\n",
         );
-        let e: Vec<(usize, Severity)> = r.diags.iter().map(|d| (d.line, d.severity)).collect();
-        assert!(e.contains(&(2, Severity::Error)));
-        assert!(e.contains(&(4, Severity::Error)));
-        assert!(e.contains(&(5, Severity::Ignored)));
-        assert!(e.contains(&(6, Severity::Error)));
-        assert!(e.contains(&(7, Severity::Ignored)));
+        let lines: Vec<usize> = r.diags.iter().map(|d| d.line).collect();
+        assert_eq!(&lines[..5], [2, 4, 5, 6, 7]);
+        assert!(r.diags[1].msg.contains("unknown keyword"));
+        assert!(r.diags[2].msg.contains("unknown option"));
+        assert!(r.diags[4].msg.contains("unknown section 'input'"));
         assert!(r.diags.iter().any(|d| d.msg.contains("missing '}'")));
     }
 
     #[test]
     fn animation_inheritance_and_styles() {
         let r = p(
-            "animations {\n bezier = q, 0.1, 0.2, 0.3, 1\n animation = global, 1, 10, default\n\
-                   animation = windows, 1, 3, q\n animation = workspaces, 0\n}\n",
+            "animations {\n bezier = q, 0.1, 0.2, 0.3, 1\n animation = global, 1, 1000, default\n\
+                   animation = windows, 1, 300, q\n animation = workspaces, 0\n}\n",
         );
         assert!(r.diags.is_empty());
         let c = r.config;
@@ -1601,54 +1404,73 @@ mod tests {
         assert_eq!(c.ws_style, WsAnimStyle::None);
         let r = p("animations {
  bezier = q, 0.1, 0.2, 0.3, 1
- animation = windowsCycle, 1, 8, q
+ animation = windowsCycle, 1, 800, q
 }
 ");
         assert!((r.config.cycle_anim.duration_ms - 800.0).abs() < 1e-6);
         assert_eq!(r.config.cycle_anim.curve, CubicBezier::new(0.1, 0.2, 0.3, 1.0));
         let r = p("animations {\n enabled = no\n}\n");
         assert!(!r.config.move_anim.enabled);
+        // Only the animations and styles Wixen-Shell plays.
+        for line in [
+            "animation = fadeIn, 1, 300, default",
+            "animation = workspaces, 1, 300, default, slidefade",
+            "animation = border, 1, 300, default, popin",
+        ] {
+            assert_eq!(p(line).diags.len(), 1, "{line}");
+        }
+        let r = p("animation = workspaces, 1, 300, default, slidevert");
+        assert_eq!(r.config.ws_style, WsAnimStyle::SlideVert);
     }
 
     #[test]
     fn notitle_rule() {
         // (Saved with a byte order mark, as some editors do.)
-        let r = p("\u{feff}windowrulev2 = notitle, class:^notepad$\n");
-        assert_eq!(r.errors().count(), 0);
+        let r = p("\u{feff}windowrule = notitle, class:^notepad$\n");
+        assert!(r.diags.is_empty());
         assert_eq!(r.config.rules[0].effect, RuleEffect::NoTitle);
     }
 
     #[test]
     fn window_rule_without_matcher_is_an_error() {
         // A forgotten matcher must not make the rule apply to every window.
-        let r = p("windowrulev2 = float,\nwindowrulev2 = notitle, class:\nwindowrulev2 = pin, title:  \n");
-        assert_eq!(r.errors().count(), 3);
+        let r = p("windowrule = float,\nwindowrule = notitle, class:\nwindowrule = pin, title:  \n");
+        assert_eq!(r.diags.len(), 3);
         assert!(r.config.rules.is_empty());
     }
 
     #[test]
     fn window_rule_with_two_effects_is_an_error() {
-        let r = p("windowrulev2 = float notitle, class:^a$
-windowrulev2 = workspace 2 loud, class:^a$
-                   windowrulev2 = workspace 2 silent, class:^a$
-windowrulev2 = size 50% 600, class:^a$
+        let r = p("windowrule = float notitle, class:^a$
+windowrule = size 50% 600 10, class:^a$
+windowrule = size 50% 600, class:^a$
 ");
-        assert_eq!(r.errors().count(), 2);
-        assert_eq!(r.config.rules.len(), 2);
+        assert_eq!(r.diags.len(), 2);
+        assert_eq!(r.config.rules.len(), 1);
     }
 
     #[test]
     fn window_rules() {
-        let r = p("windowrulev2 = float, class:^(notepad|Calc)$\nwindowrulev2 = size 50% 600, class:^notepad$, title:Untitled\n\
-                   windowrule = workspace 3 silent, ^(Spotify)$\nwindowrulev2 = opacity 0.9, class:.*\n\
-                   windowrulev2 = move 10 20, class:^a{1,2}$\n");
-        assert_eq!(
-            r.errors().count(),
-            0,
+        let r = p(
+            "windowrule = float, class:^(notepad|Calc)$\nwindowrule = size 50% 600, class:^notepad$, title:Untitled\n\
+                   windowrule = move 10 20, class:^a{1,2}$\n",
+        );
+        assert!(
+            r.diags.is_empty(),
             "{:?}",
             r.diags.iter().map(|d| d.to_string()).collect::<Vec<_>>()
         );
-        assert_eq!(r.config.rules.len(), 4);
+        assert_eq!(r.config.rules.len(), 3);
+        // Workspaces and monitors come and go: no rule names one; nor other configs' effects.
+        for line in [
+            "windowrule = workspace 3 silent, class:^(Spotify)$",
+            "windowrule = monitor 1, class:^a$",
+            "windowrule = opacity 0.9, class:.*",
+            "windowrule = float, ^(kitty)$",
+            "windowrulev2 = float, class:^a$",
+        ] {
+            assert_eq!(p(line).diags.len(), 1, "{line}");
+        }
         let w = WinInfo {
             class: "notepad",
             title: "Untitled - Notepad",
@@ -1658,16 +1480,6 @@ windowrulev2 = size 50% 600, class:^a$
         assert_eq!(
             r.config.rules_for(&w),
             vec![RuleEffect::Float, RuleEffect::Size(Dim::Pct(50.0), Dim::Px(600))]
-        );
-        let s = WinInfo {
-            class: "Spotify",
-            title: "",
-            wclass: "",
-            floating: false,
-        };
-        assert_eq!(
-            r.config.rules_for(&s),
-            vec![RuleEffect::Workspace { n: 3, silent: true }]
         );
         let a = WinInfo {
             class: "aa",
@@ -1685,16 +1497,16 @@ windowrulev2 = size 50% 600, class:^a$
         assert_eq!(p("wixen:language = fr\n").config.language, Language::French);
         assert_eq!(p("wixen {\n language = en\n}\n").config.language, Language::English);
         let bad = p("wixen:language = de\n");
-        assert_eq!(bad.errors().count(), 1);
+        assert_eq!(bad.diags.len(), 1);
         assert_eq!(bad.config.language, Language::Auto);
     }
 
     #[test]
     fn rules_added_since_a_reload() {
-        let before = p("windowrulev2 = float, class:^notepad$\nwindowrulev2 = pin, class:^ms-teams$\n");
+        let before = p("windowrule = float, class:^notepad$\nwindowrule = pin, class:^ms-teams$\n");
         let after = p(
-            "windowrulev2 = float, class:^notepad$\nwindowrulev2 = pin, class:^(ms-teams|mstsc)$\n\
-                       windowrulev2 = center, class:^notepad$\n",
+            "windowrule = float, class:^notepad$\nwindowrule = pin, class:^(ms-teams|mstsc)$\n\
+                       windowrule = center, class:^notepad$\n",
         );
         let added = after.config.rules_added_since(&before.config);
         // The unchanged rule is not applied again; the changed and the new one are.

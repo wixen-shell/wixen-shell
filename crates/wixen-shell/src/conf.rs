@@ -59,7 +59,6 @@ pub fn load(path: Option<&Path>) -> Loaded {
                         config::Diag {
                             file: p.to_path_buf(),
                             line: 0,
-                            severity: config::Severity::Error,
                             msg: format!("cannot read config ({e}), using built-in defaults"),
                         },
                     );

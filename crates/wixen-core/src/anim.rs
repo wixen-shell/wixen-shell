@@ -83,11 +83,10 @@ pub struct AnimSpec {
 }
 
 impl AnimSpec {
-    /// The speed unit is deciseconds.
-    pub fn from_speed(speed: f64, curve: CubicBezier) -> Self {
+    pub fn new(duration_ms: f64, curve: CubicBezier) -> Self {
         Self {
             enabled: true,
-            duration_ms: (speed * 100.0).max(1.0),
+            duration_ms: duration_ms.max(1.0),
             curve,
             style: AnimStyle::Popin(0.8),
         }
@@ -105,7 +104,7 @@ impl AnimSpec {
 
 impl Default for AnimSpec {
     fn default() -> Self {
-        Self::from_speed(4.0, CubicBezier::DEFAULT)
+        Self::new(400.0, CubicBezier::DEFAULT)
     }
 }
 

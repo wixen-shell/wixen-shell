@@ -20,13 +20,6 @@ pub static TEXTS: Texts = Texts {
     },
     more_errors: |n| format!("… et {} (voir le journal)", plural(n, "autre", "autres")),
     config_reloaded: "Wixen-Shell : configuration rechargée",
-    options_ignored: |n| {
-        if n <= 1 {
-            format!(" ({n} option ignorée sous Windows)")
-        } else {
-            format!(" ({n} options ignorées sous Windows)")
-        }
-    },
     taskbar_on_top: &[
         "Wixen-Shell : la barre des tâches Windows est en haut, où Windows refuse le masquage automatique",
         "(sa place reste réservée). Mettez-la en bas : Paramètres > Personnalisation > Barre des tâches.",
@@ -161,7 +154,7 @@ pub static TEXTS: Texts = Texts {
 
 fn workspace(t: &WsTarget) -> String {
     match t {
-        WsTarget::Id(n) => format!("l'espace {n}"),
+        WsTarget::Index(n) => format!("l'espace {n}"),
         WsTarget::Relative(n) | WsTarget::RelativeExisting(n) if *n > 0 => "l'espace suivant".into(),
         WsTarget::Relative(_) | WsTarget::RelativeExisting(_) => "l'espace précédent".into(),
         WsTarget::Previous => "l'espace affiché avant".into(),
@@ -229,7 +222,6 @@ fn action(a: &Action) -> String {
             "Activer l'écran du dessus",
             "Activer l'écran du dessous",
         ),
-        Action::FocusMonitor(MonTarget::Index(n)) => format!("Activer l'écran {n}"),
         Action::FocusMonitor(MonTarget::Relative(n)) if *n > 0 => "Activer l'écran suivant".into(),
         Action::FocusMonitor(MonTarget::Relative(_)) => "Activer l'écran précédent".into(),
         Action::CycleNext { prev: false } => "Activer la fenêtre suivante".into(),

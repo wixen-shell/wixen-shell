@@ -134,7 +134,7 @@ impl App {
         use launcher::items::{Do, Sys};
         debug!("launcher: {l:?}");
         let ws = l.ws.map(|c| match c {
-            launcher::WsChoice::Index(i) => WsTarget::Id(i),
+            launcher::WsChoice::Index(i) => WsTarget::Index(i),
             launcher::WsChoice::New => WsTarget::Empty,
         });
         // A window is focused first, then sent to the chosen workspace; the launcher hides
@@ -641,7 +641,7 @@ impl App {
                 if monitor < self.wm.monitors.len() {
                     self.wm.focused_monitor = monitor;
                 }
-                let mut fx = self.wm.dispatch(&Action::Workspace(WsTarget::Id(index as i32)));
+                let mut fx = self.wm.dispatch(&Action::Workspace(WsTarget::Index(index as i32)));
                 fx.focus = None;
                 self.handle(fx);
                 self.overview_focus_after();

@@ -7,28 +7,16 @@ impl App {
     /// (Re)load the config file and apply it. `first`: startup (runs `exec-once`).
     pub(super) fn load_config(&mut self, first: bool) {
         let loaded = conf::load(self.config_path.as_deref());
-        let errors: Vec<String> = loaded.parsed.errors().map(|d| d.to_string()).collect();
-        let ignored = loaded
-            .parsed
-            .diags
-            .iter()
-            .filter(|d| d.severity == Severity::Ignored)
-            .count();
-        for d in &loaded.parsed.diags {
-            match d.severity {
-                Severity::Error => warn!("config: {d}"),
-                Severity::Ignored => debug!("config: {d} (ignored)"),
-            }
+        let errors: Vec<String> = loaded.parsed.diags.iter().map(|d| d.to_string()).collect();
+        for e in &errors {
+            warn!("config: {e}");
         }
         let where_ = self
             .config_path
             .as_ref()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| "built-in".into());
-        info!(
-            "config loaded from {where_}: {} error(s), {ignored} ignored option(s)",
-            errors.len()
-        );
+        info!("config loaded from {where_}: {} error(s)", errors.len());
         let banner_area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
         // Colours follow Windows (accent colour, light / dark mode).
         let theme = crate::sys::theme::read();
@@ -47,14 +35,10 @@ impl App {
             }
             notify::show(&lines, notify::Kind::Error, banner_area, 12);
         } else if !first {
-            let mut msg = t.config_reloaded.to_string();
-            if ignored > 0 {
-                msg += &(t.options_ignored)(ignored);
-            }
-            notify::show(&[msg], notify::Kind::Info, banner_area, 3);
+            notify::show(&[t.config_reloaded.to_string()], notify::Kind::Info, banner_area, 3);
         }
 
-        if let Some(s) = self.speed_override {
+        if let Some(ms) = self.duration_override {
             for a in [
                 &mut cfg.move_anim,
                 &mut cfg.open_anim,
@@ -62,7 +46,7 @@ impl App {
                 &mut cfg.cycle_anim,
                 &mut cfg.ws_anim,
             ] {
-                a.duration_ms = s * 100.0;
+                a.duration_ms = ms;
             }
         }
         self.wm.gaps = cfg.gaps;
