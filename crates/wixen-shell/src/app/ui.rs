@@ -674,6 +674,15 @@ impl App {
         crate::ui::bar::raise();
     }
 
+    /// The changelog since version `from` (all of it for None), on the focused monitor.
+    pub(super) fn show_whats_new(&self, from: Option<&str>) {
+        let notes = crate::release::notes(crate::i18n::changelog(), from);
+        let m = self.wm.focused_monitor.min(self.mons.len().saturating_sub(1));
+        if let Some(mon) = self.mons.get(m) {
+            crate::ui::whatsnew::open(&notes, mon.work, mon.dpi, &self.cfg.bar);
+        }
+    }
+
     // ── Tray ─────────────────────────────────────────────────────────────────────────────────
 
     pub(super) fn on_tray(&mut self, t: tray::TrayCmd) {
@@ -694,6 +703,7 @@ impl App {
                 }
             }
             tray::TrayCmd::ToggleClassic => self.toggle_classic(),
+            tray::TrayCmd::WhatsNew => self.show_whats_new(None),
             tray::TrayCmd::Quit => self.exit = true,
         }
     }

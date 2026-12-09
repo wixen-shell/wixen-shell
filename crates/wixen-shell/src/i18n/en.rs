@@ -42,6 +42,10 @@ pub static TEXTS: Texts = Texts {
     start_with_windows: "Start with Windows",
     start_with_windows_admin: "Start with Windows (administrator)",
     quit: "Quit Wixen-Shell",
+    whats_new: "What's new",
+
+    whats_new_title: |v| format!("What's new in Wixen-Shell {v}"),
+    close: "Close",
 
     toggle_floating: "Toggle floating / tiled",
     fullscreen: "Fullscreen",

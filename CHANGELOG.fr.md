@@ -9,30 +9,44 @@ English: [CHANGELOG.md](CHANGELOG.md).
 
 ## [0.1.0] - Non publiée
 
-Première version.
+La première version numérotée. Votre configuration peut demander des retouches : voir **Modifié**.
 
 ### Ajouté
 
-- **Pavage** : disposition dwindle, fenêtres flottantes et épinglées, plein écran et mode focus,
-  règles de fenêtres, focus qui suit la souris, déplacement et redimensionnement à la souris ou
-  au clavier.
-- **Animations** à la fréquence de l'écran pour chaque changement de disposition, d'espace de
-  travail ou de fenêtre, dessinées à partir d'images en direct des fenêtres.
-- **Espaces de travail par écran**, restaurés après un redémarrage ; un écran branché ou
-  débranché garde ses espaces. Les instantanés mémorisent puis réaffichent l'espace de chaque
-  écran.
-- **Barre supérieure** sur chaque écran : espaces de travail, titre de la fenêtre, horloge,
-  utilisation du système, réseau, volume, média, notifications, icônes de la zone de
-  notification et fenêtres réduites.
-- **Lanceur** (`Win` seul) : applications, fenêtres ouvertes, commandes, actions système,
-  calculatrice, recherches web et vos propres entrées, avec une recherche approximative classée
-  par usage.
-- **Dock** avec les applications mises en favori dans le lanceur et les miniatures en direct de
-  leurs fenêtres.
-- **Vue d'ensemble** (`Win+Espace`) : tous les espaces de travail d'un écran en miniatures en
-  direct.
-- **Intégration à Windows** : barre des tâches masquable, Snap désactivé et réglages de Windows
-  incompatibles ajustés pendant que Wixen-Shell tourne, tout est rétabli à l'arrêt.
-- **Mode Windows classique** (`Win+Échap`) : met Wixen-Shell en pause et revient au même état.
-- **Anglais et français**, selon la langue de Windows.
-- **`wxm`**, un client en ligne de commande pour piloter Wixen-Shell depuis des scripts.
+- **Installateur** : Wixen-Shell-Setup installe Wixen-Shell pour tous les utilisateurs de
+  l'ordinateur, peut le lancer au démarrage de Windows en administrateur, met à jour une version
+  installée sur place et fournit un programme de désinstallation. Votre configuration est
+  conservée.
+- **Nouveautés** : cette fenêtre, affichée au premier lancement d'une nouvelle version et depuis
+  le menu de la zone de notification, qui indique aussi la version.
+- **Instantanés** : `Win+Maj+F1` à `F4` mémorisent l'espace de travail affiché sur chaque
+  écran, `Win+F1` à `F4` les réaffichent tous. Un module de la barre montre un carré par
+  instantané : un clic le rappelle, un clic droit l'oublie. Les instantanés survivent à un
+  redémarrage.
+- **Module de disposition** dans la barre : indique si l'espace affiché est en mosaïque ou en
+  mode focus (le nombre de fenêtres qu'il garde réduites dans son info-bulle) ; un clic bascule
+  le mode focus.
+
+### Modifié
+
+- **Configuration** : les espaces de travail et les écrans ne se désignent plus par numéro,
+  dans les raccourcis comme dans les règles de fenêtres : utilisez `+1` / `-1`, `e+1` / `e-1`,
+  `previous` ou `empty`.
+- **Configuration** : une option ou un mot-clé que Wixen-Shell ne gère pas est désormais signalé
+  comme une erreur au lieu d'être ignoré. `follow_mouse`, `warp_cursor`, `focus_on_activate`,
+  `drag_threshold` et `scroll_event_delay` vont dans la section `wixen` ; les durées
+  d'animation sont en millisecondes.
+- **Configuration par défaut** : flottant / épinglé sur `Win+S` / `Win+Maj+S` ;
+  `Win+Maj+PgPréc` / `Win+Maj+PgSuiv` envoient la fenêtre sur l'espace précédent / suivant ;
+  `Win+Maj+molette` déplace les espaces affichés vers l'écran voisin.
+- **`wxm`** : `wxm windows` remplace `wxm clients` ; les champs JSON sont en snake_case
+  (`hwnd`, `index`, `work_area`...).
+- **Fenêtres centrées** (règle de fenêtre `center`) : elles restent centrées. Déposées,
+  envoyées sur un autre espace ou redimensionnées, elles reviennent au centre de leur écran.
+- **Redémarrage et mode Windows classique** : tout l'état revient, fenêtres réduites comprises :
+  en mosaïque ou flottantes, épinglées, la disposition de chaque espace, sa fenêtre en plein
+  écran et le mode focus.
+
+### Corrigé
+
+- **Centre de notifications** : « Tout effacer » ne ferme plus la fenêtre située sous le bouton.

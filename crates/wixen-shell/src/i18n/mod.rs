@@ -34,6 +34,19 @@ pub fn set_language(language: Language) {
     CURRENT.store(if french { FRENCH } else { ENGLISH }, Ordering::Relaxed);
 }
 
+/// The changelog (`CHANGELOG.md`) in the current language.
+pub fn changelog() -> &'static str {
+    changelog_in(CURRENT.load(Ordering::Relaxed) == FRENCH)
+}
+
+pub(crate) fn changelog_in(french: bool) -> &'static str {
+    if french {
+        include_str!("../../../../CHANGELOG.fr.md")
+    } else {
+        include_str!("../../../../CHANGELOG.md")
+    }
+}
+
 fn windows_is_french() -> bool {
     const LANG_FRENCH: u16 = 0x0C;
     // SAFETY: no arguments, returns a language id.
@@ -67,6 +80,12 @@ pub struct Texts {
     pub start_with_windows: &'static str,
     pub start_with_windows_admin: &'static str,
     pub quit: &'static str,
+    pub whats_new: &'static str,
+
+    // ── What's new window ──
+    /// Its title, for a version.
+    pub whats_new_title: fn(&str) -> String,
+    pub close: &'static str,
 
     // ── Launcher: Wixen-Shell commands ──
     pub toggle_floating: &'static str,

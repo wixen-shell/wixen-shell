@@ -866,7 +866,7 @@ unsafe fn read_bitmap(dc: windows::Win32::Graphics::Gdi::HDC, hbm: HBITMAP) -> O
 }
 
 /// An icon as premultiplied BGRA `size` × `size` (alpha from the icon, else from its mask).
-unsafe fn icon_pixels(icon: HICON, size: u32) -> Option<Vec<u8>> {
+pub(crate) unsafe fn icon_pixels(icon: HICON, size: u32) -> Option<Vec<u8>> {
     let mut ii = ICONINFO::default();
     GetIconInfo(icon, &mut ii).ok()?;
     let screen = GetDC(None);

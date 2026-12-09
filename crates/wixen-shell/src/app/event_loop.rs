@@ -43,6 +43,7 @@ impl App {
         overview::release_graphics();
         launcher::release_graphics();
         dock::release_graphics();
+        crate::ui::whatsnew::close();
         veil::stop();
         recovery::restore_all();
         // Now, not by the thread-local destructors at exit: that call to Explorer deadlocks.

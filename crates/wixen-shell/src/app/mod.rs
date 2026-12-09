@@ -328,9 +328,11 @@ pub fn run(opts: Opts) -> Result<()> {
         app.monitor_watch.all = all_mons;
     }
     // Before the first config load, which creates the file on a first start.
-    if !test {
-        crate::release::check(&conf::default_path());
-    }
+    let launch = if test {
+        crate::release::Launch::Same
+    } else {
+        crate::release::check(&conf::default_path())
+    };
     app.load_config(true);
     // SAFETY: a thread timer without callback; its messages only wake the loop.
     unsafe {
@@ -354,6 +356,10 @@ pub fn run(opts: Opts) -> Result<()> {
     };
     app.startup();
     app.prewarm_overview();
+    // shortcut: a first start shows nothing until the welcome window exists (phase 5).
+    if let crate::release::Launch::Updated { from } = launch {
+        app.show_whats_new(from.as_deref());
+    }
     app.run_loop(&rx);
     app.shutdown();
     Ok(())
