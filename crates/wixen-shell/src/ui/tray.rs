@@ -73,6 +73,8 @@ unsafe fn show_menu(h: HWND) {
         let _ = AppendMenuW(menu, MF_STRING | flags, id, PCWSTR(t.as_ptr()));
     };
     let t = crate::i18n::tr();
+    item(0, &format!("Wixen-Shell {}", env!("CARGO_PKG_VERSION")), MF_GRAYED);
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
     item(ID_RELOAD, t.reload_config, MF_ENABLED);
     item(ID_CONFIG, t.open_config, MF_ENABLED);
     item(ID_LOG, t.open_log, MF_ENABLED);
@@ -213,7 +215,7 @@ impl Tray {
                 hIcon: tray_icon(hinst.into()).unwrap_or_else(|| LoadIconW(None, IDI_APPLICATION).unwrap_or_default()),
                 ..Default::default()
             };
-            let tip = wide("Wixen-Shell");
+            let tip = wide(&format!("Wixen-Shell {}", env!("CARGO_PKG_VERSION")));
             nid.szTip[..tip.len()].copy_from_slice(&tip);
             let added = Shell_NotifyIconW(NIM_ADD, &nid).as_bool();
             tracing::info!("tray icon {}", if added { "added" } else { "NOT added" });
