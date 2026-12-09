@@ -461,7 +461,7 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
                 Item::Space(4.0),
                 Item::Text(n.to_string(), false, c.accent),
             ],
-            None => vec![Item::icon(glyph::TILES, c.text)],
+            None => vec![Item::icon(glyph::TILES, c.accent)],
         },
         "title" => title_items(c, anim),
         "clock" => vec![Item::Text(format_now(true, &c.time_format), true, c.text)],
