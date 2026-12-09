@@ -163,8 +163,6 @@ The code is split into three crates:
   settings), `compositor/` the animation overlay.
 - `crates/wxm`: the command-line client.
 
-Known limitations: [TODO.md](TODO.md).
-
 ## License
 
 Wixen-Shell is free software: you can redistribute it and/or modify it under the terms of the
