@@ -9,7 +9,9 @@ English: [CHANGELOG.md](CHANGELOG.md).
 
 ## [0.1.0] - Non publiée
 
-La première version numérotée. Votre configuration peut demander des retouches : voir **Modifié**.
+La première version numérotée. Votre configuration demande sans doute des retouches : voir
+**Modifié**, ou laissez le bouton **Remplacer ma configuration** de la fenêtre Nouveautés
+mettre en place la nouvelle configuration par défaut.
 
 ### Ajouté
 
@@ -20,38 +22,57 @@ La première version numérotée. Votre configuration peut demander des retouche
 - **Bienvenue** : une fenêtre au premier lancement présente Wixen-Shell, les raccourcis
   essentiels tels que votre configuration les définit, et l'emplacement de la configuration. Le
   menu de la zone de notification la réaffiche.
-- **Nouveautés** : cette fenêtre, affichée au premier lancement d'une nouvelle version et depuis
-  le menu de la zone de notification, qui indique aussi la version. Après une mise à jour, son
-  bouton « Remplacer ma configuration » met en place la nouvelle configuration par défaut ; la
-  vôtre est gardée à côté, en copie `.bak`.
-- **Instantanés** : `Win+Maj+F1` à `F4` mémorisent l'espace de travail affiché sur chaque
-  écran, `Win+F1` à `F4` les réaffichent tous. Un module de la barre montre un carré par
-  instantané : un clic le rappelle, un clic droit l'oublie. Les instantanés survivent à un
-  redémarrage.
-- **Module de disposition** dans la barre : indique si l'espace affiché est en mosaïque ou en
-  mode focus (le nombre de fenêtres qu'il garde réduites dans son info-bulle) ; un clic bascule
-  le mode focus.
+- **Nouveautés** : une fenêtre affichée au premier lancement d'une nouvelle version et depuis
+  le menu de la zone de notification. Après une mise à jour, son bouton « Remplacer ma
+  configuration » met en place la nouvelle configuration par défaut ; la vôtre est gardée à
+  côté, en copie `.bak`.
+- **Version** en première ligne du menu de la zone de notification et dans l'info-bulle de son
+  icône.
+- **Instantanés** : `Win+Maj+F1` à `F4` mémorisent l'espace de travail affiché sur chaque écran
+  et l'écran actif, `Win+F1` à `F4` les réaffichent tous (un espace fermé depuis est ignoré :
+  son écran garde ce qu'il affiche). Les instantanés survivent à un redémarrage.
+- **Module d'instantanés** dans la barre : un carré par instantané, en couleur d'accent tant que
+  ses espaces sont affichés ; un clic le rappelle, un clic droit l'oublie.
+- **Module de disposition** dans la barre : une icône indique si l'espace affiché est en
+  mosaïque ou en mode focus ; un clic bascule le mode focus. Son info-bulle donne le nombre de
+  fenêtres que le mode focus garde réduites.
+- **Règles de fenêtres par défaut** : Outil Capture d'écran, Gestionnaire des tâches et Teams
+  sont épinglés (Teams centré) ; Bureau à distance est flottant, centré et sans barre de titre.
 
 ### Modifié
 
-- **Configuration** : les espaces de travail et les écrans ne se désignent plus par numéro,
-  dans les raccourcis comme dans les règles de fenêtres : utilisez `+1` / `-1`, `e+1` / `e-1`,
-  `previous` ou `empty`.
-- **Configuration** : une option ou un mot-clé que Wixen-Shell ne gère pas est désormais signalé
-  comme une erreur au lieu d'être ignoré. `follow_mouse`, `warp_cursor`, `focus_on_activate`,
-  `drag_threshold` et `scroll_event_delay` vont dans la section `wixen` ; les durées
-  d'animation sont en millisecondes.
-- **Configuration par défaut** : flottant / épinglé sur `Win+S` / `Win+Maj+S` ;
-  `Win+Maj+PgPréc` / `Win+Maj+PgSuiv` envoient la fenêtre sur l'espace précédent / suivant ;
-  `Win+Maj+molette` déplace les espaces affichés vers l'écran voisin.
+- **Configuration, espaces de travail et écrans** : ils ne se désignent plus par numéro.
+  `workspace`, `movetoworkspace`, `focusmonitor` et les règles de fenêtres `workspace` et
+  `monitor` prennent `+1` / `-1`, `e+1` / `e-1`, `previous` ou `empty` (`m+1` devient `+1`).
+- **Configuration, options déplacées dans la section `wixen`** : `follow_mouse = true | false`,
+  `warp_cursor` (remplace `cursor:no_warps`, dans l'autre sens), `focus_on_activate`,
+  `drag_threshold` et `scroll_event_delay`. Les sections `input`, `cursor` et `misc`
+  disparaissent.
+- **Configuration, écriture** : `windowrule` seulement (plus de `windowrulev2`) ; boutons de
+  souris `mouse:left` / `mouse:right` (plus de `mouse:272` / `mouse:273`) ; touches `pageup` /
+  `pagedown` ; durées d'animation en millisecondes (`4.79` devient `479`) ; le préfixe des
+  raccourcis dans le lanceur s'écrit `##` (un `#` seul commence un commentaire).
+- **Configuration, erreurs** : une option, un mot-clé, un indicateur de raccourci, une animation
+  ou un style d'animation que Wixen-Shell ne gère pas est signalé comme une erreur au lieu
+  d'être ignoré.
+- **Configuration par défaut** : flottant / épinglé sur `Win+S` / `Win+Maj+S` (au lieu de
+  `Win+V` / `Win+Maj+V`) ; `Win+Maj+1` à `0` (envoyer la fenêtre sur l'espace N) disparaissent,
+  `Win+Maj+PgPréc` / `Win+Maj+PgSuiv` l'envoient sur l'espace précédent / suivant. La barre
+  montre à gauche les espaces, la disposition, les instantanés et le média, au centre le titre
+  de la fenêtre, et à droite les fenêtres réduites, l'utilisation du système, les icônes de la
+  zone de notification, le réseau, le volume, les notifications et l'horloge.
 - **`wxm`** : `wxm windows` remplace `wxm clients` ; les champs JSON sont en snake_case
   (`hwnd`, `index`, `work_area`...).
-- **Fenêtres centrées** (règle de fenêtre `center`) : elles restent centrées. Déposées,
-  envoyées sur un autre espace ou redimensionnées, elles reviennent au centre de leur écran.
+- **Fenêtres centrées** (règle de fenêtre `center`) : elles restent centrées. Déposées n'importe
+  où (sur un autre écran compris), envoyées sur un autre espace ou redimensionnées, elles
+  reviennent au centre de leur écran. Redimensionnées à la souris, les deux bords bougent.
 - **Redémarrage et mode Windows classique** : tout l'état revient, fenêtres réduites comprises :
-  en mosaïque ou flottantes, épinglées, la disposition de chaque espace, sa fenêtre en plein
-  écran et le mode focus.
+  en mosaïque ou flottantes, épinglées, la position flottante, la disposition de chaque espace,
+  sa fenêtre en plein écran et le mode focus.
 
 ### Corrigé
 
-- **Centre de notifications** : « Tout effacer » ne ferme plus la fenêtre située sous le bouton.
+- **Démarrer, recherche et centre de notifications** : un clic dedans n'atteint plus la fenêtre
+  située dessous (« Tout effacer » fermait la fenêtre sous le bouton).
+- **Fenêtres réduites au démarrage** : restaurées plus tard, elles ne reviennent plus décalées
+  (leurs bordures invisibles comptées deux fois) ni sur un autre écran que celui de leur espace.

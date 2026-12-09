@@ -8,7 +8,8 @@ French translation: [CHANGELOG.fr.md](CHANGELOG.fr.md).
 
 ## [0.1.0] - Unreleased
 
-The first version with a number. Your configuration may need changes: see **Changed**.
+The first version with a number. Your configuration probably needs changes: see **Changed**,
+or let the **Replace my configuration** button of the What's new window put the new default one in place.
 
 ### Added
 
@@ -18,33 +19,53 @@ The first version with a number. Your configuration may need changes: see **Chan
 - **Welcome**: a window at the first start shows what Wixen-Shell does, the essential
   shortcuts as your configuration sets them, and where the configuration is. The tray menu
   shows it again.
-- **What's new**: this window, shown at the first start of a new version and from the tray
-  menu, which also shows the version. After an update, its "Replace my configuration" button
-  puts the new default configuration in place; yours is kept next to it as a `.bak` copy.
-- **Snapshots**: `Win+Shift+F1` to `F4` remember the workspace shown on every monitor,
-  `Win+F1` to `F4` show them all again. A bar module shows one square per snapshot: a click
-  recalls it, a right click forgets it. Snapshots survive a restart.
-- **Layout module** in the bar: whether the shown workspace is tiled or in focus mode (the
-  number of windows it keeps minimized in its tooltip); a click toggles the focus mode.
+- **What's new**: a window shown at the first start of a new version and from the tray
+  menu. After an update, its "Replace my configuration" button puts the new default
+  configuration in place; yours is kept next to it as a `.bak` copy.
+- **Version** on the first line of the tray menu and in the tray icon's tooltip.
+- **Snapshots**: `Win+Shift+F1` to `F4` remember the workspace shown on every monitor and the
+  focused monitor, `Win+F1` to `F4` show them all again (a workspace closed since is skipped:
+  its monitor keeps what it shows). Snapshots survive a restart.
+- **Snapshots module** in the bar: one square per snapshot, in the accent colour while its
+  workspaces are shown; a click recalls it, a right click forgets it.
+- **Layout module** in the bar: an icon says whether the shown workspace is tiled or in focus
+  mode; a click toggles the focus mode. Its tooltip gives the number of windows the focus mode
+  keeps minimized.
+- **Default window rules**: Snipping Tool, Task Manager and Teams are pinned (Teams centred);
+  Remote Desktop floats, centred and without a title bar.
 
 ### Changed
 
-- **Configuration**: workspaces and monitors are no longer reached by number, in binds as in
-  window rules: use `+1` / `-1`, `e+1` / `e-1`, `previous` or `empty`.
-- **Configuration**: an option or keyword Wixen-Shell does not support is now reported as an
-  error instead of being ignored. `follow_mouse`, `warp_cursor`, `focus_on_activate`,
-  `drag_threshold` and `scroll_event_delay` go in the `wixen` section; animation durations are
-  in milliseconds.
-- **Default configuration**: float / pin on `Win+S` / `Win+Shift+S`; `Win+Shift+PgUp` /
-  `Win+Shift+PgDn` move the window to the previous / next workspace; `Win+Shift+wheel` moves
-  the shown workspaces to the next monitor.
+- **Configuration, workspaces and monitors**: no longer reached by number. `workspace`,
+  `movetoworkspace`, `focusmonitor` and the window rules `workspace` and `monitor` take `+1` /
+  `-1`, `e+1` / `e-1`, `previous` or `empty` (`m+1` becomes `+1`).
+- **Configuration, options moved to the `wixen` section**: `follow_mouse = true | false`,
+  `warp_cursor` (replaces `cursor:no_warps`, the other way round), `focus_on_activate`,
+  `drag_threshold` and `scroll_event_delay`. The `input`, `cursor` and `misc` sections are gone.
+- **Configuration, spelling**: `windowrule` only (no more `windowrulev2`); mouse buttons
+  `mouse:left` / `mouse:right` (no more `mouse:272` / `mouse:273`); keys `pageup` /
+  `pagedown`; animation durations in milliseconds (`4.79` becomes `479`); the launcher's
+  key-bind prefix is written `##` (a lone `#` starts a comment).
+- **Configuration, errors**: an option, keyword, bind flag, animation or animation style
+  Wixen-Shell does not handle is reported as an error instead of being ignored.
+- **Default configuration**: float / pin on `Win+S` / `Win+Shift+S` (instead of `Win+V` /
+  `Win+Shift+V`); `Win+Shift+1` to `0` (move the window to workspace N) are gone,
+  `Win+Shift+PgUp` / `Win+Shift+PgDn` move it to the previous / next workspace. The bar shows
+  workspaces, layout, snapshots and media on the left, the window title in the centre, and
+  minimized windows, system usage, tray icons, network, volume, notifications and the clock on
+  the right.
 - **`wxm`**: `wxm windows` replaces `wxm clients`; JSON fields are in snake_case (`hwnd`,
   `index`, `work_area`...).
-- **Centred windows** (window rule `center`) stay centred: dropped, sent to another workspace
-  or resized, they go back to the centre of their monitor.
+- **Centred windows** (window rule `center`) stay centred: dropped anywhere (another monitor
+  included), sent to another workspace or resized, they go back to the centre of their monitor.
+  Resized with the mouse, both edges move.
 - **Restart and classic Windows mode** bring back the whole state, minimized windows included:
-  tiled or floating, pinned, the layout of each workspace, its fullscreen window and focus mode.
+  tiled or floating, pinned, the floating position, the layout of each workspace, its
+  fullscreen window and focus mode.
 
 ### Fixed
 
-- **Notification centre**: "Clear all" no longer closes the window under its button.
+- **Start, search and notification centre**: a click in them no longer reaches the window
+  underneath ("Clear all" closed the window under its button).
+- **Minimized windows at start**: restored later, they no longer come back shifted (their
+  invisible borders counted twice) nor on another monitor than their workspace's.
