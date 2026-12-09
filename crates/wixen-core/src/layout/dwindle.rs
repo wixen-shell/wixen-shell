@@ -39,6 +39,19 @@ pub struct Dwindle {
     pub split_width_multiplier: f64,
 }
 
+/// The tree as it is, without its node bookkeeping (saved between two runs).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape {
+    Leaf(WinId),
+    Split {
+        a: Box<Shape>,
+        b: Box<Shape>,
+        horizontal: bool,
+        ratio: f64,
+        auto: bool,
+    },
+}
+
 pub const MIN_RATIO: f64 = 0.05;
 
 /// Smallest side of a split of `total`, whatever the windows' minimums (never squeezed to nothing).
@@ -108,6 +121,70 @@ impl Dwindle {
             self.collect(r, &mut out);
         }
         out
+    }
+
+    pub fn shape(&self) -> Option<Shape> {
+        self.root.map(|r| self.shape_of(r))
+    }
+
+    fn shape_of(&self, i: usize) -> Shape {
+        match self.node(i).kind {
+            Kind::Leaf(w) => Shape::Leaf(w),
+            Kind::Split {
+                a,
+                b,
+                horizontal,
+                ratio,
+                auto,
+            } => Shape::Split {
+                a: Box::new(self.shape_of(a)),
+                b: Box::new(self.shape_of(b)),
+                horizontal,
+                ratio: ratio.clamp(MIN_RATIO, 1.0 - MIN_RATIO),
+                auto,
+            },
+        }
+    }
+
+    /// The tree becomes `shape` (options kept). Its splits keep their orientation, as laid out
+    /// before (`preserve_split`). None when a window is in it twice.
+    pub fn with_shape(&self, shape: &Shape) -> Option<Dwindle> {
+        let mut t = Dwindle {
+            preserve_split: self.preserve_split,
+            split_width_multiplier: self.split_width_multiplier,
+            ..Default::default()
+        };
+        let root = t.build(shape, None);
+        t.root = Some(root);
+        let mut ids = t.windows();
+        ids.sort_unstable();
+        ids.windows(2).all(|p| p[0] != p[1]).then_some(t)
+    }
+
+    fn build(&mut self, s: &Shape, parent: Option<usize>) -> usize {
+        // (A non-empty box: "laid out already", its orientation stays.)
+        let i = self.alloc(Node {
+            parent,
+            kind: Kind::Leaf(0),
+            bbox: Rect::new(0, 0, 1, 1),
+        });
+        self.node_mut(i).kind = match s {
+            Shape::Leaf(w) => Kind::Leaf(*w),
+            Shape::Split {
+                a,
+                b,
+                horizontal,
+                ratio,
+                auto,
+            } => Kind::Split {
+                a: self.build(a, Some(i)),
+                b: self.build(b, Some(i)),
+                horizontal: *horizontal,
+                ratio: ratio.clamp(MIN_RATIO, 1.0 - MIN_RATIO),
+                auto: *auto,
+            },
+        };
+        i
     }
 
     fn collect(&self, i: usize, out: &mut Vec<WinId>) {

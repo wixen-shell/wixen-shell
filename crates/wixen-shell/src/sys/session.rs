@@ -1,5 +1,10 @@
-//! Where each window was (monitor, workspace) when Wixen-Shell stopped: on the next start, the
-//! windows still open go back there instead of all landing on the first workspaces.
+//! The window manager's state when Wixen-Shell stopped (or went to classic Windows mode): on the
+//! next start, the windows still open, minimized ones included, go back where they were and as
+//! they were, instead of all landing on the first workspaces.
+//!
+//! Each window: its monitor, workspace and rank there, tiled or floating, pinned, its floating
+//! frame and the invisible borders it had shown. Each workspace: the shape of its tiling, its
+//! fullscreen window and its `focus` mode. Each monitor: the workspace it shows.
 //!
 //! Saved on exit and every few seconds (in case Wixen-Shell is killed), in
 //! `%APPDATA%\Wixen-Shell\session.json`. A window is recognised by its handle and process.
@@ -8,24 +13,44 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde_json::{json, Value};
+use wixen_core::geom::{Insets, Rect};
+use wixen_core::layout::Shape;
 use wixen_core::wm::Wm;
 
 use crate::sys::win::Win;
 
 /// One window: its monitor (stable key), workspace number on that monitor (1-based) and its
-/// rank there (tiling order).
+/// rank there (tiling order), then how it was (absent from an older session: as rules decide).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub pid: u32,
     pub monitor: String,
     pub ws: i32,
     pub order: usize,
+    pub floating: Option<bool>,
+    pub pinned: bool,
+    pub pin_floated: bool,
+    /// Floating frame, relative to its monitor's work area.
+    pub rect: Option<Rect>,
+    pub borders: Option<Insets>,
+}
+
+/// One workspace, by its monitor (key) and number there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedWs {
+    pub monitor: String,
+    pub ws: i32,
+    pub tree: Option<Shape>,
+    pub fullscreen: Option<u64>,
+    /// `focus` mode: the tiles it keeps minimized and the tiling to come back to.
+    pub focus: Option<(Vec<u64>, Option<Shape>)>,
 }
 
 #[derive(Default, Debug)]
 pub struct Session {
     /// By window handle.
     pub windows: HashMap<u64, Entry>,
+    pub workspaces: Vec<SavedWs>,
     /// Workspace number shown on each monitor (by key).
     pub active: Vec<(String, i32)>,
 }
@@ -34,9 +59,49 @@ fn path() -> PathBuf {
     crate::conf::default_path().with_file_name("session.json")
 }
 
-/// The current placement of every managed window.
+fn shape_json(s: &Shape) -> Value {
+    match s {
+        Shape::Leaf(w) => json!(w),
+        Shape::Split {
+            a,
+            b,
+            horizontal,
+            ratio,
+            auto,
+        } => json!({ "a": shape_json(a), "b": shape_json(b), "h": horizontal, "r": ratio, "auto": auto }),
+    }
+}
+
+fn shape_of(v: &Value) -> Option<Shape> {
+    if let Some(w) = v.as_u64() {
+        return Some(Shape::Leaf(w));
+    }
+    // (Null indexes to null: without this, a missing tree would recurse forever.)
+    if !v.is_object() {
+        return None;
+    }
+    Some(Shape::Split {
+        a: Box::new(shape_of(&v["a"])?),
+        b: Box::new(shape_of(&v["b"])?),
+        horizontal: v["h"].as_bool()?,
+        ratio: v["r"].as_f64()?,
+        auto: v["auto"].as_bool()?,
+    })
+}
+
+fn ints<const N: usize>(v: &Value) -> Option<[i32; N]> {
+    let a = v.as_array().filter(|a| a.len() == N)?;
+    let mut out = [0; N];
+    for (o, x) in out.iter_mut().zip(a) {
+        *o = i32::try_from(x.as_i64()?).ok()?;
+    }
+    Some(out)
+}
+
+/// The current state of every managed window and workspace.
 pub fn capture(wm: &Wm) -> Value {
     let mut windows = Vec::new();
+    let mut workspaces = Vec::new();
     let mut active = Vec::new();
     for m in &wm.monitors {
         if let Some(i) = m.channel.iter().position(|w| *w == m.active_ws) {
@@ -44,6 +109,16 @@ pub fn capture(wm: &Wm) -> Value {
         }
         for (i, ws_id) in m.channel.iter().enumerate() {
             let Some(ws) = wm.workspaces.get(ws_id) else { continue };
+            workspaces.push(json!({
+                "monitor": m.key,
+                "ws": i + 1,
+                "tree": ws.tree.shape().as_ref().map(shape_json),
+                "fullscreen": ws.fullscreen,
+                "focus": ws.focus.as_ref().map(|f| json!({
+                    "minimized": f.minimized,
+                    "saved": f.saved.shape().as_ref().map(shape_json),
+                })),
+            }));
             // Tiling order first, then the floating and minimized ones.
             let mut ids = ws.tree.windows();
             ids.extend(ws.floating.iter().copied());
@@ -56,17 +131,26 @@ pub fn capture(wm: &Wm) -> Value {
             rest.sort();
             ids.extend(rest);
             for (order, id) in ids.into_iter().enumerate() {
+                let Some(s) = wm.windows.get(&id) else { continue };
+                let w = Win::from_id(id);
+                let r = s.float_rect.translate(-m.work.x, -m.work.y);
                 windows.push(json!({
                     "hwnd": id,
-                    "pid": Win::from_id(id).pid(),
+                    "pid": w.pid(),
                     "monitor": m.key,
                     "ws": i + 1,
                     "order": order,
+                    "floating": s.floating,
+                    "pinned": s.pinned,
+                    "pin_floated": s.pin_floated,
+                    "minimized": s.minimized,
+                    "rect": [r.x, r.y, r.w, r.h],
+                    "borders": w.known_borders().map(|b| [b.l, b.t, b.r, b.b]),
                 }));
             }
         }
     }
-    json!({ "windows": windows, "active": active })
+    json!({ "windows": windows, "workspaces": workspaces, "active": active })
 }
 
 pub fn save(wm: &Wm) {
@@ -94,8 +178,31 @@ pub fn parse(v: &Value) -> Session {
                 monitor: monitor.to_string(),
                 ws: ws as i32,
                 order: order as usize,
+                floating: w["floating"].as_bool(),
+                pinned: w["pinned"].as_bool().unwrap_or(false),
+                pin_floated: w["pin_floated"].as_bool().unwrap_or(false),
+                rect: ints::<4>(&w["rect"])
+                    .map(|[x, y, w, h]| Rect::new(x, y, w, h))
+                    .filter(|r| r.w > 0 && r.h > 0),
+                borders: ints::<4>(&w["borders"]).map(|[l, t, r, b]| Insets { l, t, r, b }),
             },
         );
+    }
+    for x in v["workspaces"].as_array().into_iter().flatten() {
+        let (Some(monitor), Some(ws)) = (x["monitor"].as_str(), x["ws"].as_i64()) else {
+            continue;
+        };
+        let ids = |v: &Value| {
+            v.as_array()
+                .map(|a| a.iter().filter_map(Value::as_u64).collect::<Vec<_>>())
+        };
+        s.workspaces.push(SavedWs {
+            monitor: monitor.to_string(),
+            ws: ws as i32,
+            tree: shape_of(&x["tree"]),
+            fullscreen: x["fullscreen"].as_u64(),
+            focus: ids(&x["focus"]["minimized"]).map(|m| (m, shape_of(&x["focus"]["saved"]))),
+        });
     }
     for a in v["active"].as_array().into_iter().flatten() {
         if let (Some(m), Some(ws)) = (a["monitor"].as_str(), a["ws"].as_i64()) {
@@ -128,51 +235,32 @@ mod tests {
             MonitorArea::new("right", right, right),
         ];
         let mut wm = Wm::new(&mons, Gaps::default());
-        // 1, 2 on left #1; 3 on left #2; 4 on right #1; left shows #2.
-        wm.add_window(
-            1,
-            false,
-            Rect::new(10, 10, 100, 100),
-            AddPlace::Channel {
-                monitor: 0,
-                index: Some(1),
-            },
-        );
-        wm.add_window(
-            2,
-            false,
-            Rect::new(10, 10, 100, 100),
-            AddPlace::Channel {
-                monitor: 0,
-                index: Some(1),
-            },
-        );
-        wm.add_window(
-            3,
-            false,
-            Rect::new(10, 10, 100, 100),
-            AddPlace::Channel {
-                monitor: 0,
-                index: Some(2),
-            },
-        );
-        wm.add_window(
-            4,
-            false,
-            Rect::new(2000, 10, 100, 100),
-            AddPlace::Channel {
-                monitor: 1,
-                index: Some(1),
-            },
-        );
+        // 1, 2 on left #1; 3 on left #2; 4 on right #1 (floating, pinned); left shows #2.
+        let on = |monitor, index| AddPlace::Channel {
+            monitor,
+            index: Some(index),
+        };
+        wm.add_window(1, false, Rect::new(10, 10, 100, 100), on(0, 1));
+        wm.add_window(2, false, Rect::new(10, 10, 100, 100), on(0, 1));
+        wm.add_window(3, false, Rect::new(10, 10, 100, 100), on(0, 2));
+        wm.add_window(4, true, Rect::new(2000, 10, 300, 200), on(1, 1));
+        wm.toggle_pin(4);
         wm.monitors[0].active_ws = wm.monitors[0].channel[1];
+        wm.workspaces.get_mut(&wm.monitors[0].channel[0]).unwrap().fullscreen = Some(2);
         let s = parse(&capture(&wm));
         let at = |w: u64| s.windows.get(&w).map(|e| (e.monitor.as_str(), e.ws, e.order));
         assert_eq!(at(1), Some(("left", 1, 0)));
         assert_eq!(at(2), Some(("left", 1, 1)));
         assert_eq!(at(3), Some(("left", 2, 0)));
         assert_eq!(at(4), Some(("right", 1, 0)));
+        let four = &s.windows[&4];
+        assert_eq!((four.floating, four.pinned), (Some(true), true));
+        assert_eq!(four.rect, Some(Rect::new(80, 10, 300, 200)));
+        assert_eq!(s.windows[&1].floating, Some(false));
         assert!(s.active.contains(&("left".to_string(), 2)));
         assert!(s.active.contains(&("right".to_string(), 1)));
+        let left1 = s.workspaces.iter().find(|w| w.monitor == "left" && w.ws == 1).unwrap();
+        assert_eq!(left1.tree, wm.workspaces[&wm.monitors[0].channel[0]].tree.shape());
+        assert_eq!(left1.fullscreen, Some(2));
     }
 }

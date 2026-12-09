@@ -122,7 +122,12 @@ impl Rect {
     }
     /// Same size, centered in `area`.
     pub fn centered_in(&self, area: Rect) -> Rect {
-        Rect::new(area.x + (area.w - self.w) / 2, area.y + (area.h - self.h) / 2, self.w, self.h)
+        Rect::new(
+            area.x + (area.w - self.w) / 2,
+            area.y + (area.h - self.h) / 2,
+            self.w,
+            self.h,
+        )
     }
     /// At most `w` x `h`, centered where it was.
     pub fn at_most(&self, w: i32, h: i32) -> Rect {

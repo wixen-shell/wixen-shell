@@ -409,12 +409,12 @@ impl App {
         let new_window = place == AddPlace::Focused;
         let mut place = place;
         let mut rect = w.frame_rect();
-        // Minimized: its frame is off-screen and tiny; where it will be restored instead.
-        // shortcut: window rect (invisible borders included), fine for a floating window's place.
+        // Minimized: its frame is off-screen and tiny; where it will be restored instead (a window
+        // rect: without its invisible borders, as last known shown).
         if w.is_minimized() {
             let origin = self.mons.iter().find(|m| m.primary).map_or(Rect::default(), |m| m.work);
             if let Some(r) = w.normal_rect() {
-                rect = Rect::new(r.x + origin.x, r.y + origin.y, r.w, r.h);
+                rect = Rect::new(r.x + origin.x, r.y + origin.y, r.w, r.h).inset(w.invisible_borders());
             }
         }
         let mut silent = false;
@@ -423,7 +423,13 @@ impl App {
             AddPlace::ByRect => self.wm.monitor_at(rect),
             // Hyprland: new windows open on the focused monitor, which follows the mouse.
             AddPlace::Focused => self.open_monitor(),
-            _ => self.wm.focused_monitor,
+            // (Its geometry rules and its floating frame are about the monitor it goes to.)
+            AddPlace::Channel { monitor, .. } => monitor.min(self.wm.monitors.len() - 1),
+            AddPlace::Ws(ws) => self
+                .wm
+                .workspaces
+                .get(&ws)
+                .map_or(self.wm.focused_monitor, |x| x.monitor),
         };
         if place == AddPlace::Focused && target_mon != self.wm.focused_monitor {
             place = AddPlace::Channel {
@@ -592,6 +598,19 @@ impl App {
         };
         let keys: Vec<String> = self.wm.monitors.iter().map(|m| m.key.clone()).collect();
         let mon_of = |key: &str| keys.iter().position(|k| k == key);
+        let entry = |w: Win| saved.windows.get(&w.id()).filter(|e| e.pid == w.pid());
+        // Every workspace number saved exists: the windows go back to theirs, even past an empty
+        // one that was shown (removed again below unless it is still shown).
+        for (key, n) in saved
+            .windows
+            .values()
+            .map(|e| (&e.monitor, e.ws))
+            .chain(saved.active.iter().map(|(k, n)| (k, *n)))
+        {
+            if let Some(m) = mon_of(key) {
+                self.wm.ensure_ws(m, n.clamp(1, 100) as usize);
+            }
+        }
         /// Where a window was in the saved session (field order = restore order).
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
         struct SavedPlace {
@@ -604,14 +623,14 @@ impl App {
             .rev()
             // Minimized windows too when they have a saved place: managed as soon as restored,
             // they would otherwise land on the focused monitor as new windows.
-            .filter(|w| {
-                self.should_manage(*w)
-                    || w.is_minimized()
-                        && w.is_app_window()
-                        && saved.windows.get(&w.id()).is_some_and(|e| e.pid == w.pid())
-            })
+            .filter(|w| self.should_manage(*w) || w.is_minimized() && w.is_app_window() && entry(*w).is_some())
             .map(|w| {
-                let place = saved.windows.get(&w.id()).filter(|e| e.pid == w.pid()).and_then(|e| {
+                // Its invisible borders as it had them shown: still minimized, it would otherwise
+                // be placed with those of its minimized caption once restored.
+                if let Some(b) = entry(w).and_then(|e| e.borders) {
+                    w.remember_borders(b);
+                }
+                let place = entry(w).and_then(|e| {
                     Some(SavedPlace {
                         monitor: mon_of(&e.monitor)?,
                         workspace: e.ws,
@@ -636,7 +655,17 @@ impl App {
                 None => AddPlace::ByRect,
             };
             let minimized = w.is_minimized();
-            if self.manage(w, at) && minimized {
+            if !self.manage(w, at) {
+                continue;
+            }
+            // As it was: tiled or floating, pinned, its floating frame (on its monitor).
+            if let Some((e, floating)) = entry(w).and_then(|e| Some((e, e.floating?))) {
+                let work = self.wm.windows.get(&w.id()).and_then(|s| self.wm.workspaces.get(&s.ws));
+                let work = work.map(|x| self.wm.monitors[x.monitor].work);
+                let rect = e.rect.zip(work).map(|(r, k)| r.translate(k.x, k.y));
+                self.wm.restore_window(w.id(), floating, e.pinned, e.pin_floated, rect);
+            }
+            if minimized {
                 let _ = self.wm.set_minimized(w.id(), true);
             }
         }
@@ -646,12 +675,26 @@ impl App {
             "managing {} window(s), {restored} back on their workspace",
             self.wm.windows.len()
         );
+        // Each workspace as it was: its tiling, fullscreen window, `focus` mode.
+        let ws_at = |wm: &wixen_core::wm::Wm, key: &str, n: i32| {
+            wm.monitors[mon_of(key)?].channel.get((n.max(1) - 1) as usize).copied()
+        };
+        for x in &saved.workspaces {
+            if let Some(ws) = ws_at(&self.wm, &x.monitor, x.ws) {
+                let focus = x.focus.as_ref().map(|(m, s)| (m.clone(), s.as_ref()));
+                self.wm.restore_ws(ws, x.tree.as_ref(), x.fullscreen, focus);
+            }
+        }
         // Each monitor shows the workspace it showed.
         for (key, n) in &saved.active {
-            let Some(m) = mon_of(key) else { continue };
-            if let Some(ws) = self.wm.monitors[m].channel.get((*n).max(1) as usize - 1).copied() {
+            if let Some(ws) = ws_at(&self.wm, key, *n) {
+                let m = self.wm.workspaces[&ws].monitor;
                 self.wm.monitors[m].active_ws = ws;
             }
+        }
+        let all: Vec<_> = self.wm.workspaces.keys().copied().collect();
+        for ws in all {
+            self.wm.gc_ws(ws);
         }
         if !self.only_test {
             // Index the applications now, so the launcher has them on first use.

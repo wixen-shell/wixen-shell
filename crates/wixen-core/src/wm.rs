@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::actions::{Action, MonTarget, WsTarget};
 use crate::geom::{pick_neighbor, Direction, Rect};
-use crate::layout::{Dwindle, Gaps, WinId};
+use crate::layout::{Dwindle, Gaps, Shape, WinId};
 
 pub type WsId = i32;
 
@@ -41,7 +41,7 @@ pub struct FocusMode {
     /// Its tiles kept minimized, the next one to come back (the tile gone) last.
     pub minimized: Vec<WinId>,
     /// The tiling as it was: back when the mode ends.
-    saved: Dwindle,
+    pub saved: Dwindle,
 }
 
 #[derive(Clone, Debug)]
@@ -765,6 +765,94 @@ impl Wm {
         }
     }
 
+    /// `monitor`'s channel has at least `n` workspaces (restoring a session: its windows go back
+    /// to their numbers, even past an empty workspace that was shown).
+    pub fn ensure_ws(&mut self, monitor: usize, n: usize) {
+        while monitor < self.monitors.len() && self.monitors[monitor].channel.len() < n {
+            self.create_ws(monitor);
+        }
+    }
+
+    /// `w` as it was in a saved session: tiled or floating, pinned, its floating frame.
+    pub fn restore_window(&mut self, w: WinId, floating: bool, pinned: bool, pin_floated: bool, rect: Option<Rect>) {
+        let Some(st) = self.windows.get(&w).cloned() else {
+            return;
+        };
+        if st.floating != floating {
+            self.detach(w);
+            self.windows.get_mut(&w).unwrap().floating = floating;
+            self.attach(w);
+        }
+        let s = self.windows.get_mut(&w).unwrap();
+        s.pinned = pinned && floating;
+        s.pin_floated = pin_floated && s.pinned;
+        if let Some(r) = rect {
+            s.float_rect = r;
+        }
+    }
+
+    /// Workspace `ws` as it was in a saved session: the shape of its tiling (its tiles it does
+    /// not have go after, its windows that are not tiles there are left out), its fullscreen
+    /// window and its `focus` mode (the tiles it kept minimized, the tiling to come back to).
+    pub fn restore_ws(
+        &mut self,
+        ws: WsId,
+        shape: Option<&Shape>,
+        fullscreen: Option<WinId>,
+        focus: Option<(Vec<WinId>, Option<&Shape>)>,
+    ) {
+        let tile = |wm: &Wm, t: WinId, minimized: bool| {
+            wm.windows
+                .get(&t)
+                .is_some_and(|s| s.ws == ws && !s.floating && s.minimized == minimized)
+        };
+        let Some(base) = self.workspaces.get(&ws).map(|x| x.tree.clone()) else {
+            return;
+        };
+        if let Some(mut tree) = shape.and_then(|s| base.with_shape(s)) {
+            for t in tree.windows() {
+                if !tile(self, t, false) {
+                    tree.remove(t);
+                }
+            }
+            for t in base.windows() {
+                if !tree.contains(t) {
+                    tree.insert(t, None);
+                }
+            }
+            self.workspaces.get_mut(&ws).unwrap().tree = tree;
+        }
+        let shown = |wm: &Wm, t: WinId| wm.windows.get(&t).is_some_and(|s| s.ws == ws && !s.minimized);
+        if let Some(f) = fullscreen.filter(|f| shown(self, *f)) {
+            self.workspaces.get_mut(&ws).unwrap().fullscreen = Some(f);
+        }
+        let Some((minimized, saved)) = focus else { return };
+        let minimized: Vec<WinId> = minimized.into_iter().filter(|t| tile(self, *t, true)).collect();
+        let current = &self.workspaces[&ws].tree;
+        if minimized.is_empty() || current.is_empty() {
+            return;
+        }
+        // The tiling to come back to: the one saved, else the tile shown and those it keeps.
+        let saved = saved
+            .and_then(|s| {
+                let mut t = base.with_shape(s)?;
+                for x in t.windows() {
+                    if !tile(self, x, false) && !minimized.contains(&x) {
+                        t.remove(x);
+                    }
+                }
+                Some(t)
+            })
+            .unwrap_or_else(|| {
+                let mut t = current.clone();
+                for x in &minimized {
+                    t.insert(*x, None);
+                }
+                t
+            });
+        self.workspaces.get_mut(&ws).unwrap().focus = Some(FocusMode { minimized, saved });
+    }
+
     /// Floating window moved/resized by the user.
     pub fn set_float_rect(&mut self, w: WinId, r: Rect) {
         if let Some(s) = self.windows.get_mut(&w) {
@@ -1378,7 +1466,14 @@ impl Wm {
         let mut v = tree.layout_min(m.work, self.gaps, &|w| mins.get(&w).copied().unwrap_or((0, 0)));
         v.extend(wsr.floating.iter().map(|f| {
             let s = &self.windows[f];
-            (*f, if s.centered { s.float_rect.centered_in(m.work) } else { s.float_rect })
+            (
+                *f,
+                if s.centered {
+                    s.float_rect.centered_in(m.work)
+                } else {
+                    s.float_rect
+                },
+            )
         }));
         if let Some(fw) = wsr.fullscreen {
             if let Some(i) = v.iter().position(|(w, _)| *w == fw) {
@@ -1666,6 +1761,47 @@ mod tests {
         // Dropped on the other monitor: centered there.
         wm.drop_floating(2, Rect::new(2000, 10, 600, 300));
         assert_eq!(vis(&wm.placements(), 2), Some(Rect::new(2580, 390, 600, 300)));
+    }
+    #[test]
+    fn saved_tiling_and_focus_mode_come_back() {
+        let tiles = |wm: &mut Wm, ids: &[u64]| {
+            for id in ids {
+                wm.add_window(*id, false, Rect::new(0, 0, 100, 100), AddPlace::Focused);
+                wm.on_focus(*id);
+            }
+        };
+        let mut wm = two_monitors();
+        tiles(&mut wm, &[1, 2, 3]);
+        let ws = wm.current_ws();
+        wm.on_focus(1);
+        d(&mut wm, "togglesplit", "");
+        d(&mut wm, "resizeactive", "200 0");
+        wm.placements();
+        let shape = wm.workspaces[&ws].tree.shape().unwrap();
+        let before = vis(&wm.placements(), 2);
+        // Started again: the same windows, added in another order, then the saved shape.
+        let mut again = two_monitors();
+        tiles(&mut again, &[3, 1, 2, 4]);
+        let ws2 = again.current_ws();
+        again.restore_ws(ws2, Some(&shape), Some(9), None);
+        assert_eq!(again.workspaces[&ws2].tree.windows(), vec![1, 2, 3, 4]);
+        assert_eq!(again.workspaces[&ws2].fullscreen, None);
+        again.remove_window(4);
+        assert_eq!(vis(&again.placements(), 2), before);
+        // `focus` mode on 1, 2 and 3 kept minimized.
+        again.on_focus(1);
+        d(&mut again, "focus", "");
+        let saved = again.workspaces[&ws2].focus.as_ref().unwrap().saved.shape();
+        let mut third = two_monitors();
+        tiles(&mut third, &[1, 2, 3]);
+        let ws3 = third.current_ws();
+        third.set_minimized(2, true);
+        third.set_minimized(3, true);
+        third.restore_ws(ws3, Some(&Shape::Leaf(1)), None, Some((vec![3, 2], saved.as_ref())));
+        third.on_focus(1);
+        d(&mut third, "focus", "");
+        assert_eq!(third.take_requests().1, vec![3, 2]);
+        assert_eq!(third.workspaces[&ws3].tree.shape(), Some(shape));
     }
     use crate::actions::parse;
 

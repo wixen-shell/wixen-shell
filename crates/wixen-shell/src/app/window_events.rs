@@ -286,6 +286,16 @@ impl App {
     /// A managed window is restored from minimized.
     fn on_minimize_end(&mut self, w: Win) {
         debug!("restore {:?} '{}'", w, w.title());
+        // Never seen shown (minimized since before the start): it was placed with the borders of
+        // its minimized caption. Measured now, it goes where it should.
+        let guessed = w.known_borders();
+        if guessed != Some(w.invisible_borders()) {
+            debug!("{:?} '{}': borders known only now, placed again", w, w.title());
+            self.handle(Effects {
+                relayout: true,
+                ..Default::default()
+            });
+        }
         // Restored by `restore_animated`: already back in the layout, at its slot.
         if self.wm.windows.get(&w.id()).is_some_and(|s| !s.minimized) {
             return;

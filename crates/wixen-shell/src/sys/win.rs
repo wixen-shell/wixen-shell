@@ -28,6 +28,12 @@ pub fn to_rect(r: Rect) -> RECT {
     }
 }
 
+/// Invisible borders of each window, last measured while shown (`Win::invisible_borders`).
+// shortcut: entries of closed windows are never removed (a few bytes each), fine for a session;
+// prune on EVENT_OBJECT_DESTROY if it ever matters.
+static SHOWN_BORDERS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<u64, Insets>>> =
+    std::sync::LazyLock::new(Default::default);
+
 /// `HWND` wrapper that is `Send`, `Hash` and cheap to copy.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct Win(pub isize);
@@ -214,11 +220,7 @@ impl Win {
     /// Minimized, its rects are those of its minimized caption (no invisible borders): the ones
     /// it had when last measured shown, which it gets back once restored.
     pub fn invisible_borders(self) -> Insets {
-        // shortcut: entries of closed windows are never removed (a few bytes each), fine for
-        // a session; prune on EVENT_OBJECT_DESTROY if it ever matters.
-        static SHOWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<u64, Insets>>> =
-            std::sync::LazyLock::new(Default::default);
-        let Ok(mut shown) = SHOWN.lock() else {
+        let Ok(mut shown) = SHOWN_BORDERS.lock() else {
             return self.measured_borders();
         };
         if self.is_minimized() {
@@ -230,6 +232,19 @@ impl Win {
         let b = self.measured_borders();
         shown.insert(self.id(), b);
         b
+    }
+
+    /// Its invisible borders as last measured shown (saved with the session).
+    pub fn known_borders(self) -> Option<Insets> {
+        SHOWN_BORDERS.lock().ok()?.get(&self.id()).copied()
+    }
+
+    /// Its invisible borders as measured shown by a previous run: a window still minimized at
+    /// start would otherwise be placed with those of its minimized caption when restored.
+    pub fn remember_borders(self, b: Insets) {
+        if let Ok(mut shown) = SHOWN_BORDERS.lock() {
+            shown.entry(self.id()).or_insert(b);
+        }
     }
 
     fn measured_borders(self) -> Insets {

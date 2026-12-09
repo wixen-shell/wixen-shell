@@ -1,6 +1,6 @@
 pub mod dwindle;
 
-pub use dwindle::Dwindle;
+pub use dwindle::{Dwindle, Shape};
 
 /// Opaque window identifier used by layouts (the platform layer maps it to an HWND).
 pub type WinId = u64;
