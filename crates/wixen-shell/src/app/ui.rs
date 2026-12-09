@@ -675,23 +675,47 @@ impl App {
     }
 
     /// The changelog since version `from` (all of it for None), on the focused monitor.
-    pub(super) fn show_whats_new(&self, from: Option<&str>) {
+    /// `update`: after an update, with a button that replaces the configuration.
+    pub(super) fn show_whats_new(&self, from: Option<&str>, update: bool) {
         let notes = crate::release::notes(crate::i18n::changelog(), from);
         let title = (tr().whats_new_title)(crate::release::VERSION);
-        self.show_notes(&title, &notes, tr().close);
+        let action = update.then_some(tr().replace_config);
+        self.show_notes(&title, &notes, tr().close, action);
+    }
+
+    /// The configuration replaced by the default one (its copy kept), then loaded.
+    pub(super) fn replace_config(&mut self) {
+        let path = self.config_path.clone().unwrap_or_else(conf::default_path);
+        let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
+        match conf::replace_with_default(&path) {
+            Ok(copy) => {
+                info!(
+                    "configuration replaced by the default one, former one in {}",
+                    copy.display()
+                );
+                self.load_config(false);
+                let msg = (tr().config_replaced)(&copy.display().to_string());
+                notify::show(&[msg], notify::Kind::Info, area, 8);
+            }
+            Err(e) => {
+                warn!("cannot replace the configuration: {e}");
+                let msg = (tr().config_not_replaced)(&e.to_string());
+                notify::show(&[msg], notify::Kind::Error, area, 8);
+            }
+        }
     }
 
     /// The welcome, with the configured key binds, on the focused monitor.
     pub(super) fn show_welcome(&self) {
         let config = self.config_path.clone().unwrap_or_else(conf::default_path);
         let notes = crate::release::welcome(&self.cfg.binds, &config);
-        self.show_notes(tr().welcome_title, &notes, tr().lets_go);
+        self.show_notes(tr().welcome_title, &notes, tr().lets_go, None);
     }
 
-    fn show_notes(&self, title: &str, notes: &[crate::release::Note], button: &str) {
+    fn show_notes(&self, title: &str, notes: &[crate::release::Note], close: &str, action: Option<&str>) {
         let m = self.wm.focused_monitor.min(self.mons.len().saturating_sub(1));
         if let Some(mon) = self.mons.get(m) {
-            crate::ui::notes::open(title, notes, button, mon.work, mon.dpi, &self.cfg.bar);
+            crate::ui::notes::open(title, notes, close, action, mon.work, mon.dpi, &self.cfg.bar);
         }
     }
 
@@ -715,7 +739,7 @@ impl App {
                 }
             }
             tray::TrayCmd::ToggleClassic => self.toggle_classic(),
-            tray::TrayCmd::WhatsNew => self.show_whats_new(None),
+            tray::TrayCmd::WhatsNew => self.show_whats_new(None, false),
             tray::TrayCmd::Welcome => self.show_welcome(),
             tray::TrayCmd::Quit => self.exit = true,
         }

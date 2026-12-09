@@ -17,8 +17,13 @@ La première version numérotée. Votre configuration peut demander des retouche
   l'ordinateur, peut le lancer au démarrage de Windows en administrateur, met à jour une version
   installée sur place et fournit un programme de désinstallation. Votre configuration est
   conservée.
+- **Bienvenue** : une fenêtre au premier lancement présente Wixen-Shell, les raccourcis
+  essentiels tels que votre configuration les définit, et l'emplacement de la configuration. Le
+  menu de la zone de notification la réaffiche.
 - **Nouveautés** : cette fenêtre, affichée au premier lancement d'une nouvelle version et depuis
-  le menu de la zone de notification, qui indique aussi la version.
+  le menu de la zone de notification, qui indique aussi la version. Après une mise à jour, son
+  bouton « Remplacer ma configuration » met en place la nouvelle configuration par défaut ; la
+  vôtre est gardée à côté, en copie `.bak`.
 - **Instantanés** : `Win+Maj+F1` à `F4` mémorisent l'espace de travail affiché sur chaque
   écran, `Win+F1` à `F4` les réaffichent tous. Un module de la barre montre un carré par
   instantané : un clic le rappelle, un clic droit l'oublie. Les instantanés survivent à un

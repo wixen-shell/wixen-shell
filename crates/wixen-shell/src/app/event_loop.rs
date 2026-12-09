@@ -79,6 +79,9 @@ impl App {
             for t in tray::drain() {
                 self.on_tray(t);
             }
+            if crate::ui::notes::take_action() {
+                self.replace_config();
+            }
             for l in launcher::drain() {
                 self.on_launch(l);
             }

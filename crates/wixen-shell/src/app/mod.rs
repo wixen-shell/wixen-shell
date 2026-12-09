@@ -358,7 +358,7 @@ pub fn run(opts: Opts) -> Result<()> {
     app.prewarm_overview();
     match launch {
         crate::release::Launch::First => app.show_welcome(),
-        crate::release::Launch::Updated { from } => app.show_whats_new(from.as_deref()),
+        crate::release::Launch::Updated { from } => app.show_whats_new(from.as_deref(), true),
         crate::release::Launch::Same => {}
     }
     app.run_loop(&rx);

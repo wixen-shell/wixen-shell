@@ -46,6 +46,9 @@ pub static TEXTS: Texts = Texts {
 
     whats_new_title: |v| format!("What's new in Wixen-Shell {v}"),
     close: "Close",
+    replace_config: "Replace my configuration",
+    config_replaced: |copy| format!("Wixen-Shell: default configuration in place, yours is kept as {copy}"),
+    config_not_replaced: |e| format!("Wixen-Shell: the configuration was not replaced ({e})"),
 
     welcome: "Welcome",
     welcome_title: "Welcome to Wixen-Shell",

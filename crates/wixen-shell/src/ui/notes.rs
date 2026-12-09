@@ -1,10 +1,11 @@
-//! A window of notes: the logo and a title, then text blocks ([`Note`]) and one button. It shows
+//! A window of notes: the logo and a title, then text blocks ([`Note`]), a button that closes it
+//! and maybe a second one for an action, which the main loop picks up with [`take_action`]. It shows
 //! the welcome (first start) and what's new (first start of a new version, or the changelog from
 //! the tray menu), in the bar's font and colours, on acrylic. Centred on a monitor, always on
 //! top; it scrolls (wheel, arrows, Page Up / Down) and closes with its button, Escape or Enter,
 //! never on its own: shown at startup, the focus may move away before it is read.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -70,13 +71,20 @@ struct State {
     content: f32,
     view: f32,
     scroll: f32,
-    button: D2D_RECT_F,
-    hover: bool,
-    label: String,
+    /// The button that closes the window first, then the action's, if any.
+    buttons: Vec<(D2D_RECT_F, String)>,
+    hover: Option<usize>,
 }
 
 thread_local! {
     static ST: RefCell<Option<State>> = const { RefCell::new(None) };
+    /// The action's button was clicked.
+    static ACTION: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the action's button was clicked since the last call.
+pub fn take_action() -> bool {
+    ACTION.with(|a| a.replace(false))
 }
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
@@ -171,9 +179,17 @@ fn lay_out(notes: &[Note], g: &Surface<Fonts>, bar: &BarConfig, width: f32) -> (
     (items, y)
 }
 
-/// Show `title`, `notes` and a button `label` that closes the window, centred on work area `work`
-/// (monitor at `dpi`), in place of any shown.
-pub fn open(title: &str, notes: &[Note], label: &str, work: Rect, dpi: u32, bar: &BarConfig) {
+/// Show `title`, `notes`, a button `close_label` and, with `action`, a button for it (see
+/// [`take_action`]), centred on work area `work` (monitor at `dpi`), in place of any shown.
+pub fn open(
+    title: &str,
+    notes: &[Note],
+    close_label: &str,
+    action: Option<&str>,
+    work: Rect,
+    dpi: u32,
+    bar: &BarConfig,
+) {
     close();
     if notes.is_empty() {
         return;
@@ -194,9 +210,13 @@ pub fn open(title: &str, notes: &[Note], label: &str, work: Rect, dpi: u32, bar:
         let title_at = (PAD * s + logo + gap, (PAD * s + (logo - title_h) / 2.0).round());
         let top = PAD * s + logo.max(title_h) + 18.0 * s;
         let (items, content) = lay_out(notes, g, bar, width);
-        Some((title, title_at, top, items, content))
+        // The action's button fits its label.
+        let action_w = action
+            .and_then(|a| gfx::layout(&g.dw, a, &g.button, width))
+            .map(|l| (gfx::metrics(&l).width + 32.0 * s).max(BUTTON.0 * s));
+        Some((title, title_at, top, items, content, action_w))
     });
-    let Some((title, title_at, top, items, content)) = built else {
+    let Some((title, title_at, top, items, content, action_w)) = built else {
         // SAFETY: our own window, just made.
         let _ = unsafe { DestroyWindow(h) };
         return;
@@ -206,12 +226,13 @@ pub fn open(title: &str, notes: &[Note], label: &str, work: Rect, dpi: u32, bar:
     let ht = ((top + content + footer).min(work.h as f32 * MAX_HEIGHT)).round() as i32;
     let (bw, bh) = (BUTTON.0 * s, BUTTON.1 * s);
     let (wf, hf) = (w as f32, ht as f32);
-    let button = gfx::rect(
-        wf - PAD * s - bw,
-        hf - (footer + bh) / 2.0,
-        wf - PAD * s,
-        hf - (footer - bh) / 2.0,
-    );
+    let (top_y, bottom_y) = (hf - (footer + bh) / 2.0, hf - (footer - bh) / 2.0);
+    let right = wf - PAD * s;
+    let mut buttons = vec![(gfx::rect(right - bw, top_y, right, bottom_y), close_label.to_string())];
+    if let (Some(a), Some(aw)) = (action, action_w) {
+        let r = right - bw - 8.0 * s;
+        buttons.push((gfx::rect(r - aw, top_y, r, bottom_y), a.to_string()));
+    }
     ST.with(|st| {
         *st.borrow_mut() = Some(State {
             hwnd: h,
@@ -227,9 +248,8 @@ pub fn open(title: &str, notes: &[Note], label: &str, work: Rect, dpi: u32, bar:
             content,
             view: hf - top - footer,
             scroll: 0.0,
-            button,
-            hover: false,
-            label: label.to_string(),
+            buttons,
+            hover: None,
         })
     });
     let x = work.x + (work.w - w) / 2;
@@ -283,11 +303,12 @@ fn scroll_by(dy: f32) {
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let xy = || ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
-    let on_button = |(x, y): (f32, f32)| {
+    let button_at = |(x, y): (f32, f32)| {
         with(|st| {
-            let b = st.button;
-            x >= b.left && x < b.right && y >= b.top && y < b.bottom
-        }) == Some(true)
+            let inside = |b: &D2D_RECT_F| x >= b.left && x < b.right && y >= b.top && y < b.bottom;
+            st.buttons.iter().position(|(b, _)| inside(b))
+        })
+        .flatten()
     };
     match msg {
         WM_PAINT => {
@@ -299,14 +320,19 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_MOUSEMOVE => {
-            let over = on_button(xy());
+            let over = button_at(xy());
             if with(|st| std::mem::replace(&mut st.hover, over) != over) == Some(true) {
                 let _ = InvalidateRect(Some(h), None, false);
             }
             LRESULT(0)
         }
-        WM_LBUTTONUP if on_button(xy()) => {
-            close();
+        WM_LBUTTONUP => {
+            if let Some(i) = button_at(xy()) {
+                if i == 1 {
+                    ACTION.with(|a| a.set(true));
+                }
+                close();
+            }
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
@@ -381,14 +407,22 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Surface<Fonts>) -> bool {
     if st.scroll < st.content - st.view - 0.5 {
         p.fill(gfx::rect(pad, bottom, w - pad, bottom + 1.0), 0.0, c.text, 0.1);
     }
-    let b = st.button;
-    p.fill(b, 6.0 * s, c.accent, if st.hover { 1.0 } else { 0.85 });
-    if let Some((label, m)) = p.layout(&st.label, &g.button, b.right - b.left) {
-        let at = (
-            (b.left + (b.right - b.left - m.width) / 2.0).round(),
-            (b.top + (b.bottom - b.top - m.height) / 2.0).round(),
-        );
-        p.draw_text(&label, at, c.background, 1.0);
+    // The close button in the accent colour, the action's discreet.
+    for (i, (b, text)) in st.buttons.iter().enumerate() {
+        let hovered = st.hover == Some(i);
+        let (fill, alpha, ink) = match (i, hovered) {
+            (0, _) => (c.accent, if hovered { 1.0 } else { 0.85 }, c.background),
+            (_, true) => (c.text, 0.16, c.text),
+            _ => (c.text, 0.08, c.text),
+        };
+        p.fill(*b, 6.0 * s, fill, alpha);
+        if let Some((label, m)) = p.layout(text, &g.button, b.right - b.left) {
+            let at = (
+                (b.left + (b.right - b.left - m.width) / 2.0).round(),
+                (b.top + (b.bottom - b.top - m.height) / 2.0).round(),
+            );
+            p.draw_text(&label, at, ink, 1.0);
+        }
     }
     rt.EndDraw(None, None).is_ok()
 }

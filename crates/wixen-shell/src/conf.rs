@@ -25,6 +25,24 @@ pub fn write_atomic(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()> 
     std::fs::rename(&tmp, path)
 }
 
+/// Replace configuration `path` with the default one, after copying it next to it as
+/// `wixen-shell.conf.<date>-<time>.bak`; returns that copy. Never overwrites a copy.
+pub fn replace_with_default(path: &Path) -> std::io::Result<PathBuf> {
+    // SAFETY: no arguments, returns the local time.
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let backup = path.with_file_name(format!(
+        "{name}.{:04}-{:02}-{:02}-{:02}{:02}{:02}.bak",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+    ));
+    if backup.exists() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    std::fs::copy(path, &backup)?;
+    write_atomic(path, DEFAULT_CONFIG)?;
+    Ok(backup)
+}
+
 pub struct Loaded {
     pub parsed: Parsed,
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
@@ -86,6 +104,21 @@ impl Loaded {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn replace_with_default_keeps_a_copy() {
+        let dir = std::env::temp_dir().join(format!("wixen-replace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("wixen-shell.conf");
+        std::fs::write(&p, "mine").unwrap();
+        let backup = super::replace_with_default(&p).unwrap();
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "mine");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), super::DEFAULT_CONFIG);
+        // A second replace within the same second keeps the first copy.
+        assert!(super::replace_with_default(&p).is_err());
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "mine");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn write_atomic_replaces_and_leaves_no_temp_file() {
         let dir = std::env::temp_dir().join(format!("wixen-write-atomic-{}", std::process::id()));

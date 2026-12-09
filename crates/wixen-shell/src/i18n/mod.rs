@@ -86,6 +86,11 @@ pub struct Texts {
     /// Its title, for a version.
     pub whats_new_title: fn(&str) -> String,
     pub close: &'static str,
+    pub replace_config: &'static str,
+    /// (the copy of the former configuration)
+    pub config_replaced: fn(&str) -> String,
+    /// (error)
+    pub config_not_replaced: fn(&str) -> String,
 
     // ── Welcome window ──
     pub welcome: &'static str,
