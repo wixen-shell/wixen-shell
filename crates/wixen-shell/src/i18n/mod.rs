@@ -87,6 +87,22 @@ pub struct Texts {
     pub whats_new_title: fn(&str) -> String,
     pub close: &'static str,
 
+    // ── Welcome window ──
+    pub welcome: &'static str,
+    pub welcome_title: &'static str,
+    pub welcome_intro: &'static str,
+    pub welcome_keys: &'static str,
+    /// What the essential key binds do, in the order of `release::ESSENTIALS`.
+    pub essentials: [&'static str; 10],
+    /// "Win+arrows".
+    pub arrows: &'static str,
+    /// (keys, what they do)
+    pub key_line: fn(&str, &str) -> String,
+    pub welcome_config_heading: &'static str,
+    /// (configuration file)
+    pub welcome_config: fn(&str) -> String,
+    pub lets_go: &'static str,
+
     // ── Launcher: Wixen-Shell commands ──
     pub toggle_floating: &'static str,
     pub fullscreen: &'static str,

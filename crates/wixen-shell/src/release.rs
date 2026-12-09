@@ -3,6 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
+use wixen_core::actions::Action;
+use wixen_core::keys::Bind;
+
+use crate::i18n::tr;
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,9 +125,82 @@ fn newer(a: &str, b: &str) -> bool {
         .is_some_and(|(x, y)| x > y)
 }
 
+/// The essential key binds the welcome shows, in the order of `Texts::essentials`.
+const ESSENTIALS: [fn(&Action) -> bool; 10] = [
+    |a| matches!(a, Action::Launcher(t) if t.is_empty()),
+    |a| matches!(a, Action::MoveFocus(_)),
+    |a| matches!(a, Action::MoveWindow(_)),
+    |a| matches!(a, Action::Workspace(_)),
+    |a| matches!(a, Action::Overview),
+    |a| matches!(a, Action::ToggleFloating),
+    |a| matches!(a, Action::KillActive),
+    |a| matches!(a, Action::Launcher(t) if t == "#"),
+    |a| matches!(a, Action::ToggleClassic),
+    |a| matches!(a, Action::Exit),
+];
+
+/// The welcome: what Wixen-Shell is, the essential key binds as `binds` configure them (those
+/// not bound are left out), and where the configuration is.
+pub fn welcome(binds: &[Bind], config: &Path) -> Vec<Note> {
+    let t = tr();
+    let mut notes = vec![Note::Text(t.welcome_intro.into()), Note::Heading(t.welcome_keys.into())];
+    for (is, what) in ESSENTIALS.iter().zip(t.essentials) {
+        if let Some(keys) = keys_of(binds, is) {
+            notes.push(Note::Bullet((t.key_line)(&keys, what)));
+        }
+    }
+    notes.push(Note::Heading(t.welcome_config_heading.into()));
+    notes.push(Note::Text((t.welcome_config)(&config.display().to_string())));
+    notes
+}
+
+/// The keys of the binds doing `is`, at most four ("Win+PgDn / Win+PgUp"); the four arrows
+/// with the same modifiers as "Win+arrows". None if nothing does it.
+fn keys_of(binds: &[Bind], is: impl Fn(&Action) -> bool) -> Option<String> {
+    let mut keys: Vec<&str> = Vec::new();
+    for b in binds.iter().filter(|b| is(&b.action)) {
+        if !keys.contains(&b.keys.as_str()) {
+            keys.push(&b.keys);
+        }
+    }
+    let split: Vec<(&str, &str)> = keys.iter().map(|k| k.rsplit_once('+').unwrap_or(("", k))).collect();
+    let same_mods = split.iter().all(|(m, _)| *m == split[0].0);
+    let arrows = split.iter().all(|(_, k)| ["Left", "Right", "Up", "Down"].contains(k));
+    if split.len() == 4 && same_mods && arrows {
+        let mods = split[0].0;
+        let arrows = tr().arrows;
+        return Some(if mods.is_empty() {
+            arrows.into()
+        } else {
+            format!("{mods}+{arrows}")
+        });
+    }
+    (!keys.is_empty()).then(|| keys[..keys.len().min(4)].join(" / "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wixen_core::keys::{MOD_SHIFT, MOD_SUPER};
+
+    #[test]
+    fn essential_keys() {
+        let bind = |mods, key: &str, d: &str, arg: &str| Bind::new(mods, key, d, arg).unwrap();
+        let binds = [
+            bind(MOD_SUPER, "left", "movefocus", "l"),
+            bind(MOD_SUPER, "right", "movefocus", "r"),
+            bind(MOD_SUPER, "up", "movefocus", "u"),
+            bind(MOD_SUPER, "down", "movefocus", "d"),
+            bind(MOD_SUPER | MOD_SHIFT, "left", "movewindow", "l"),
+            bind(MOD_SUPER, "pagedown", "workspace", "+1"),
+            bind(MOD_SUPER, "pageup", "workspace", "-1"),
+        ];
+        let arrows = format!("Win+{}", tr().arrows);
+        assert_eq!(keys_of(&binds, ESSENTIALS[1]), Some(arrows));
+        assert_eq!(keys_of(&binds, ESSENTIALS[2]).as_deref(), Some("Win+Shift+Left"));
+        assert_eq!(keys_of(&binds, ESSENTIALS[3]).as_deref(), Some("Win+PgDn / Win+PgUp"));
+        assert_eq!(keys_of(&binds, ESSENTIALS[6]), None);
+    }
 
     #[test]
     fn notes_since_a_version() {

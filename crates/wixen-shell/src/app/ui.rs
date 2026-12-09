@@ -677,9 +677,21 @@ impl App {
     /// The changelog since version `from` (all of it for None), on the focused monitor.
     pub(super) fn show_whats_new(&self, from: Option<&str>) {
         let notes = crate::release::notes(crate::i18n::changelog(), from);
+        let title = (tr().whats_new_title)(crate::release::VERSION);
+        self.show_notes(&title, &notes, tr().close);
+    }
+
+    /// The welcome, with the configured key binds, on the focused monitor.
+    pub(super) fn show_welcome(&self) {
+        let config = self.config_path.clone().unwrap_or_else(conf::default_path);
+        let notes = crate::release::welcome(&self.cfg.binds, &config);
+        self.show_notes(tr().welcome_title, &notes, tr().lets_go);
+    }
+
+    fn show_notes(&self, title: &str, notes: &[crate::release::Note], button: &str) {
         let m = self.wm.focused_monitor.min(self.mons.len().saturating_sub(1));
         if let Some(mon) = self.mons.get(m) {
-            crate::ui::whatsnew::open(&notes, mon.work, mon.dpi, &self.cfg.bar);
+            crate::ui::notes::open(title, notes, button, mon.work, mon.dpi, &self.cfg.bar);
         }
     }
 
@@ -704,6 +716,7 @@ impl App {
             }
             tray::TrayCmd::ToggleClassic => self.toggle_classic(),
             tray::TrayCmd::WhatsNew => self.show_whats_new(None),
+            tray::TrayCmd::Welcome => self.show_welcome(),
             tray::TrayCmd::Quit => self.exit = true,
         }
     }

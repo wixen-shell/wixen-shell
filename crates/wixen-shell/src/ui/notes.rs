@@ -1,7 +1,8 @@
-//! The "What's new" window: the logo, then the changelog of the versions since the one started before (all of
-//! them from the tray menu), in the bar's font and colours, on acrylic. Centred on a monitor,
-//! always on top; it scrolls (wheel, arrows, Page Up / Down) and closes with its button,
-//! Escape or Enter, never on its own: shown at startup, the focus may move away before it is read.
+//! A window of notes: the logo and a title, then text blocks ([`Note`]) and one button. It shows
+//! the welcome (first start) and what's new (first start of a new version, or the changelog from
+//! the tray menu), in the bar's font and colours, on acrylic. Centred on a monitor, always on
+//! top; it scrolls (wheel, arrows, Page Up / Down) and closes with its button, Escape or Enter,
+//! never on its own: shown at startup, the focus may move away before it is read.
 
 use std::cell::RefCell;
 
@@ -21,12 +22,11 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
 
-use crate::i18n::tr;
 use crate::release::Note;
 use crate::sys::win32;
 use crate::ui::gfx::{self, Canvas, Surface};
 
-const CLASS: PCWSTR = w!("WixenWhatsNew");
+const CLASS: PCWSTR = w!("WixenNotes");
 /// At 96 dpi.
 const WIDTH: f32 = 580.0;
 const PAD: f32 = 24.0;
@@ -72,6 +72,7 @@ struct State {
     scroll: f32,
     button: D2D_RECT_F,
     hover: bool,
+    label: String,
 }
 
 thread_local! {
@@ -170,8 +171,9 @@ fn lay_out(notes: &[Note], g: &Surface<Fonts>, bar: &BarConfig, width: f32) -> (
     (items, y)
 }
 
-/// Show `notes` centred on work area `work` (monitor at `dpi`), in place of any shown.
-pub fn open(notes: &[Note], work: Rect, dpi: u32, bar: &BarConfig) {
+/// Show `title`, `notes` and a button `label` that closes the window, centred on work area `work`
+/// (monitor at `dpi`), in place of any shown.
+pub fn open(title: &str, notes: &[Note], label: &str, work: Rect, dpi: u32, bar: &BarConfig) {
     close();
     if notes.is_empty() {
         return;
@@ -185,10 +187,9 @@ pub fn open(notes: &[Note], work: Rect, dpi: u32, bar: &BarConfig) {
     let mut surface = None;
     let built = Surface::ensure(&mut surface, s, &bar.font, make_fonts).and_then(|g| {
         let width = (WIDTH - 2.0 * PAD) * s;
-        let title = tr().whats_new_title;
         let logo = (LOGO * s).round();
         let gap = 14.0 * s;
-        let title = gfx::layout(&g.dw, &title(crate::release::VERSION), &g.title, width - logo - gap)?;
+        let title = gfx::layout(&g.dw, title, &g.title, width - logo - gap)?;
         let title_h = gfx::metrics(&title).height;
         let title_at = (PAD * s + logo + gap, (PAD * s + (logo - title_h) / 2.0).round());
         let top = PAD * s + logo.max(title_h) + 18.0 * s;
@@ -228,6 +229,7 @@ pub fn open(notes: &[Note], work: Rect, dpi: u32, bar: &BarConfig) {
             scroll: 0.0,
             button,
             hover: false,
+            label: label.to_string(),
         })
     });
     let x = work.x + (work.w - w) / 2;
@@ -381,7 +383,7 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Surface<Fonts>) -> bool {
     }
     let b = st.button;
     p.fill(b, 6.0 * s, c.accent, if st.hover { 1.0 } else { 0.85 });
-    if let Some((label, m)) = p.layout(tr().close, &g.button, b.right - b.left) {
+    if let Some((label, m)) = p.layout(&st.label, &g.button, b.right - b.left) {
         let at = (
             (b.left + (b.right - b.left - m.width) / 2.0).round(),
             (b.top + (b.bottom - b.top - m.height) / 2.0).round(),

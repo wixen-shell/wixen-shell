@@ -356,9 +356,10 @@ pub fn run(opts: Opts) -> Result<()> {
     };
     app.startup();
     app.prewarm_overview();
-    // shortcut: a first start shows nothing until the welcome window exists (phase 5).
-    if let crate::release::Launch::Updated { from } = launch {
-        app.show_whats_new(from.as_deref());
+    match launch {
+        crate::release::Launch::First => app.show_welcome(),
+        crate::release::Launch::Updated { from } => app.show_whats_new(from.as_deref()),
+        crate::release::Launch::Same => {}
     }
     app.run_loop(&rx);
     app.shutdown();

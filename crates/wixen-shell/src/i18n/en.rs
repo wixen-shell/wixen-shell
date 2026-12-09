@@ -47,6 +47,34 @@ pub static TEXTS: Texts = Texts {
     whats_new_title: |v| format!("What's new in Wixen-Shell {v}"),
     close: "Close",
 
+    welcome: "Welcome",
+    welcome_title: "Welcome to Wixen-Shell",
+    welcome_intro: "Wixen-Shell places your windows side by side as they open, gives each monitor its own \
+        workspaces, and adds a bar, a launcher and a dock. Quitting it puts every window back.",
+    welcome_keys: "The essentials",
+    essentials: [
+        "the launcher: applications, open windows, commands, calculations",
+        "go to the window in that direction",
+        "move the window",
+        "previous / next workspace",
+        "every workspace at a glance",
+        "float the window, or tile it again",
+        "close the window",
+        "every shortcut, searchable",
+        "classic Windows, and back",
+        "quit Wixen-Shell (every window is put back)",
+    ],
+    arrows: "arrows",
+    key_line: |keys, what| format!("**{keys}**: {what}"),
+    welcome_config_heading: "Make it yours",
+    welcome_config: |path| {
+        format!(
+            "Shortcuts, animations, bar, rules for each application: everything is in {path}, applied as \
+            soon as you save it. The tray icon's menu opens it; wxm drives Wixen-Shell from a terminal."
+        )
+    },
+    lets_go: "Let's go",
+
     toggle_floating: "Toggle floating / tiled",
     fullscreen: "Fullscreen",
     focus: "Focus (the other tiled windows minimize)",

@@ -25,6 +25,7 @@ pub enum TrayCmd {
     ToggleAutostart,
     ToggleClassic,
     WhatsNew,
+    Welcome,
     Quit,
 }
 
@@ -36,6 +37,7 @@ const ID_AUTOSTART: usize = 4;
 const ID_QUIT: usize = 5;
 const ID_CLASSIC: usize = 6;
 const ID_WHATS_NEW: usize = 7;
+const ID_WELCOME: usize = 8;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 /// Classic Windows mode on (the menu item is checked).
@@ -76,6 +78,7 @@ unsafe fn show_menu(h: HWND) {
     };
     let t = crate::i18n::tr();
     item(0, &format!("Wixen-Shell {}", env!("CARGO_PKG_VERSION")), MF_GRAYED);
+    item(ID_WELCOME, t.welcome, MF_ENABLED);
     item(ID_WHATS_NEW, t.whats_new, MF_ENABLED);
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
     item(ID_RELOAD, t.reload_config, MF_ENABLED);
@@ -127,6 +130,7 @@ unsafe fn show_menu(h: HWND) {
         ID_QUIT => push(TrayCmd::Quit),
         ID_CLASSIC => push(TrayCmd::ToggleClassic),
         ID_WHATS_NEW => push(TrayCmd::WhatsNew),
+        ID_WELCOME => push(TrayCmd::Welcome),
         _ => {}
     }
 }

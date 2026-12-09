@@ -49,6 +49,36 @@ pub static TEXTS: Texts = Texts {
     whats_new_title: |v| format!("Nouveautés de Wixen-Shell {v}"),
     close: "Fermer",
 
+    welcome: "Présentation",
+    welcome_title: "Bienvenue dans Wixen-Shell",
+    welcome_intro: "Wixen-Shell place vos fenêtres côte à côte dès leur ouverture, donne à chaque écran ses \
+        propres espaces de travail et ajoute une barre, un lanceur et un dock. Le quitter remet chaque fenêtre \
+        en place.",
+    welcome_keys: "L'essentiel",
+    essentials: [
+        "le lanceur : applications, fenêtres ouvertes, commandes, calculs",
+        "aller à la fenêtre dans cette direction",
+        "déplacer la fenêtre",
+        "espace de travail précédent / suivant",
+        "tous les espaces de travail d'un coup d'œil",
+        "rendre la fenêtre flottante, ou la remettre en mosaïque",
+        "fermer la fenêtre",
+        "tous les raccourcis, avec recherche",
+        "Windows classique, et retour",
+        "quitter Wixen-Shell (chaque fenêtre est remise en place)",
+    ],
+    arrows: "flèches",
+    key_line: |keys, what| format!("**{keys}** : {what}"),
+    welcome_config_heading: "À votre façon",
+    welcome_config: |path| {
+        format!(
+            "Raccourcis, animations, barre, règles par application : tout est dans {path}, appliqué dès \
+            l'enregistrement. Le menu de l'icône de la zone de notification l'ouvre ; wxm pilote Wixen-Shell \
+            depuis un terminal."
+        )
+    },
+    lets_go: "C'est parti",
+
     toggle_floating: "Basculer flottant / tuilé",
     fullscreen: "Plein écran",
     focus: "Focus (les autres fenêtres tuilées se réduisent)",
