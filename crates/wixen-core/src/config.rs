@@ -1320,6 +1320,9 @@ mod tests {
         assert!(errs.is_empty(), "{errs:?}");
         assert!(r.config.binds.len() > 40);
         assert_eq!(r.config.mouse_binds.len(), 3);
+        // A lone `#` starts a comment: the key binds' prefix is written `##`.
+        let keys = r.config.binds.iter().find(|b| b.keys == "Win+K").map(|b| &b.action);
+        assert_eq!(keys, Some(&Action::Launcher("#".into())));
         assert_eq!(r.config.ws_style, WsAnimStyle::SlideVert);
         assert_eq!(r.config.gaps, Gaps { inner: 5, outer: 10 });
         assert!((r.config.move_anim.duration_ms - 479.0).abs() < 1e-6);

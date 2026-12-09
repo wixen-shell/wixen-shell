@@ -491,7 +491,7 @@ impl App {
         if effects.contains(&RuleEffect::NoTitle) {
             recovery::remove_title(w);
         }
-        // Opened by a keyboard shortcut: it splits the tile under the mouse, on the mouse's side
+        // Opened by a keyboard shortcut: it splits the tile under the mouse, on the mouse's side.
         // Not from a click on the dock or the launcher: the mouse is on them.
         // (Kept for the next window while this one floats: a splash screen.)
         let mouse = if new_window && !floating {
