@@ -75,6 +75,13 @@ pub static TEXTS: Texts = Texts {
     },
     minimized: "Minimized",
     workspace_n: |n| format!("Workspace {n}"),
+    layout_tip: |focus| match focus {
+        None => "Tiling".into(),
+        Some(n) => {
+            let s = if n > 1 { "s" } else { "" };
+            format!("Focus mode: {n} minimized window{s}")
+        }
+    },
     monitor_workspace: |m, n| format!("Monitor {m} · Workspace {n}"),
     wikipedia: "Wikipedia",
     wikipedia_search_url: "https://en.wikipedia.org/w/index.php?search=",

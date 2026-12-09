@@ -164,8 +164,9 @@ impl WindowRule {
 }
 
 /// Modules the top bar can show.
-pub const BAR_MODULES: [&str; 14] = [
+pub const BAR_MODULES: [&str; 15] = [
     "workspaces",
+    "layout",
     "minimized",
     "title",
     "clock",
@@ -222,7 +223,7 @@ impl Default for BarConfig {
             warning: 0xf38ba8,
             time_format: "HH:mm".into(),
             date_format: "ddd d MMM".into(),
-            modules_left: s(&["workspaces", "title"]),
+            modules_left: s(&["workspaces", "layout", "title"]),
             modules_center: s(&["clock", "date"]),
             modules_right: s(&[
                 "media",

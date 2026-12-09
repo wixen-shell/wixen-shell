@@ -78,6 +78,13 @@ pub static TEXTS: Texts = Texts {
     },
     minimized: "Réduite",
     workspace_n: |n| format!("Espace {n}"),
+    layout_tip: |focus| match focus {
+        None => "Tuilage".into(),
+        Some(n) => {
+            let s = if n > 1 { "s" } else { "" };
+            format!("Mode focus : {n} fenêtre{s} réduite{s}")
+        }
+    },
     monitor_workspace: |m, n| format!("Écran {m} · Espace {n}"),
     wikipedia: "Wikipédia",
     wikipedia_search_url: "https://fr.wikipedia.org/w/index.php?search=",

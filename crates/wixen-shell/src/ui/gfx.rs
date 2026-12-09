@@ -411,6 +411,9 @@ pub mod glyph {
     pub const PREVIOUS: char = '\u{E892}';
     pub const NEXT: char = '\u{E893}';
     pub const OPEN: char = '\u{E8A7}';
+    /// The `layout` module: tiled as usual, `focus` mode.
+    pub const TILES: char = '\u{E8A9}';
+    pub const FOCUS: char = '\u{E890}';
 
     /// Wi-Fi signal for a quality of 0..100: one more bar per quarter.
     pub fn wifi(quality: u8) -> char {

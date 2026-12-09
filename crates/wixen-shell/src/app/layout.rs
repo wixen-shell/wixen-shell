@@ -195,6 +195,12 @@ impl App {
                     title_win,
                     focused: self.wm.focused_monitor == i,
                     fullscreen: ws.is_some_and(|w| w.fullscreen.is_some()),
+                    focus: ws.and_then(|w| w.focus.as_ref()).map(|f| {
+                        f.minimized
+                            .iter()
+                            .filter(|t| self.wm.windows.get(t).is_some_and(|s| s.minimized))
+                            .count()
+                    }),
                     primary: i == primary,
                     minimized: {
                         // The shown workspace's minimized windows, in a stable order.

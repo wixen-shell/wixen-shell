@@ -55,6 +55,9 @@ pub struct BarState {
     pub focused: bool,
     /// A window is in real fullscreen on this monitor: hide the bar.
     pub fullscreen: bool,
+    /// The shown workspace is in `focus` mode, with this many windows kept minimized by it
+    /// (None: tiled as usual).
+    pub focus: Option<usize>,
     /// The main monitor (the only one with the network / volume / notifications modules).
     pub primary: bool,
     /// Minimized windows of the shown workspace: (window id, executable path for the icon).
@@ -77,6 +80,8 @@ pub enum BarEvent {
     Close(u64),
     /// Bring a window to the front (the application playing), on its workspace.
     Show(u64),
+    /// Click on the `layout` module of a monitor: toggle the `focus` mode of its workspace.
+    Layout { monitor: usize },
 }
 
 const WM_APPBAR: u32 = WM_APP + 60;
@@ -450,6 +455,14 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
     let c = &sh.cfg;
     match name {
         "workspaces" => workspace_items(st, anim),
+        "layout" => match st.focus {
+            Some(n) => vec![
+                Item::icon(glyph::FOCUS, c.accent),
+                Item::Space(4.0),
+                Item::Text(n.to_string(), false, c.accent),
+            ],
+            None => vec![Item::icon(glyph::TILES, c.text)],
+        },
         "title" => title_items(c, anim),
         "clock" => vec![Item::Text(format_now(true, &c.time_format), true, c.text)],
         "date" => vec![Item::Text(format_now(false, &c.date_format), false, c.dim)],
@@ -1438,7 +1451,8 @@ unsafe fn paint(h: HWND) {
 }
 
 /// Modules with a hit zone: they react to clicks, or show a tooltip.
-const CLICKABLE: [&str; 8] = [
+const CLICKABLE: [&str; 9] = [
+    "layout",
     "volume",
     "network",
     "notifications",
@@ -1787,6 +1801,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             match hit {
                 Some((_, Hit::Tray(key), span)) => tray_label(h, Some((key, span))),
                 Some((_, Hit::Module(m @ ("cpu" | "ram" | "disks")), span)) => stat_label(h, m, span),
+                Some((_, Hit::Module("layout"), span)) => {
+                    let focus = BARS.with(|b| b.borrow().get(&(h.0 as isize)).and_then(|x| x.state.focus));
+                    text_label(h, Some((crate::i18n::tr().layout_tip)(focus)), span)
+                }
                 Some((_, Hit::Module("media"), _)) => {
                     tray_label(h, None);
                     media_hover(h);
@@ -1921,6 +1939,7 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
         Some((monitor, Hit::Workspace(index), _)) if msg == WM_LBUTTONUP => {
             push(BarEvent::Workspace { monitor, index })
         }
+        Some((monitor, Hit::Module("layout"), _)) if msg == WM_LBUTTONUP => push(BarEvent::Layout { monitor }),
         Some((_, Hit::Window(id), _)) if msg == WM_LBUTTONUP => push(BarEvent::Restore(id)),
         Some((_, Hit::Window(id), _)) if msg == WM_MBUTTONUP => push(BarEvent::Close(id)),
         Some((_, Hit::Module(_), span)) if msg == WM_LBUTTONUP && panel.is_some() => {

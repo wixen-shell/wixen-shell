@@ -129,6 +129,15 @@ impl App {
                         win::close_window(Win::from_id(id));
                         continue;
                     }
+                    bar::BarEvent::Layout { monitor } => {
+                        // On that monitor's workspace: its tile last focused.
+                        if let Some(ws) = self.wm.monitors.get(monitor).map(|m| m.active_ws) {
+                            if !self.wm.focused.is_some_and(|f| self.wm.windows.get(&f).is_some_and(|s| s.ws == ws)) {
+                                self.wm.focused = self.wm.mru_on(ws, true, None);
+                            }
+                        }
+                        (monitor, Action::Focus)
+                    }
                     bar::BarEvent::Show(id) => {
                         let w = Win::from_id(id);
                         if self.restore_animated(w) {

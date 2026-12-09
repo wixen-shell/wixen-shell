@@ -94,6 +94,8 @@ pub struct Texts {
     /// Badge of a window minimized before Wixen-Shell started.
     pub minimized: &'static str,
     pub workspace_n: fn(usize) -> String,
+    /// Tooltip of the bar's `layout` module: tiled, or `focus` mode with N windows minimized.
+    pub layout_tip: fn(Option<usize>) -> String,
     /// (monitor, workspace)
     pub monitor_workspace: fn(usize, usize) -> String,
     pub wikipedia: &'static str,
