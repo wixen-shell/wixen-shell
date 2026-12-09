@@ -1,0 +1,166 @@
+﻿; Wixen-Shell installer (Inno Setup 6), per machine, as administrator.
+; Built by installer\build.ps1, which passes the version: ISCC /DAppVersion=x.y.z wixen-shell.iss
+;
+; Like install.ps1: stops a running Wixen-Shell cleanly (wxm dispatch exit puts every window
+; back), installs in Program Files, adds that folder to the PATH, creates a Start menu shortcut,
+; creates the administrator logon task (optional) and starts Wixen-Shell.
+; The configuration (%APPDATA%\Wixen-Shell) is never touched, uninstall included.
+
+#ifndef AppVersion
+  #error Pass the version: ISCC /DAppVersion=x.y.z (installer\build.ps1 does)
+#endif
+#define Root ".."
+
+[Setup]
+; Never change AppId: it ties every version to the same installation (updates, uninstall).
+AppId={{00B42900-3580-42BF-BDD0-4A2C06DE8D89}
+AppName=Wixen-Shell
+AppVersion={#AppVersion}
+AppVerName=Wixen-Shell {#AppVersion}
+AppPublisher=Noha PONCELET
+DefaultDirName={autopf}\Wixen-Shell
+; The administrator logon task only starts a program a normal process cannot replace:
+; the folder stays in Program Files.
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+PrivilegesRequired=admin
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+; Windows 11.
+MinVersion=10.0.22000
+ChangesEnvironment=yes
+; Wixen-Shell is stopped by [Code] (wxm dispatch exit puts every window back), not by the
+; Restart Manager.
+CloseApplications=no
+SetupIconFile={#Root}\assets\wixen.ico
+UninstallDisplayIcon={app}\wixen-shell.exe
+UninstallDisplayName=Wixen-Shell
+OutputDir={#Root}\target\installer
+OutputBaseFilename=Wixen-Shell-Setup-{#AppVersion}
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
+
+[CustomMessages]
+en.Autostart=Start with Windows, as administrator (Wixen-Shell can then manage administrator windows too)
+fr.Autostart=Démarrer avec Windows, en administrateur (Wixen-Shell peut alors gérer aussi les fenêtres administrateur)
+en.Launch=Start Wixen-Shell
+fr.Launch=Lancer Wixen-Shell
+en.Comment=Tiling window manager and desktop shell
+fr.Comment=Gestionnaire de fenêtres en mosaïque et shell de bureau
+en.StillRunning=Wixen-Shell is still running: quit it from its tray menu, then try again.
+fr.StillRunning=Wixen-Shell est toujours en cours d'exécution : quittez-le depuis son menu dans la zone de notification, puis réessayez.
+
+[Tasks]
+Name: "autostart"; Description: "{cm:Autostart}"
+
+[Files]
+Source: "{#Root}\target\release\wixen-shell.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}\target\release\wxm.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}\config\wixen-shell.conf"; DestDir: "{app}"; DestName: "wixen-shell.default.conf"; Flags: ignoreversion
+
+[InstallDelete]
+; Left by an install made with install.ps1.
+Type: files; Name: "{app}\README.md"
+
+[Icons]
+Name: "{autoprograms}\Wixen-Shell"; Filename: "{app}\wixen-shell.exe"; WorkingDir: "{app}"; Comment: "{cm:Comment}"
+
+[Registry]
+; wxm everywhere. Removed from the PATH by [Code] on uninstall (never the whole value).
+Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Check: NeedsAddPath(ExpandConstant('{app}'))
+
+[Run]
+; Elevated (as Setup): the task runs Wixen-Shell with the highest rights at logon, without a UAC prompt.
+Filename: "{app}\wixen-shell.exe"; Parameters: "autostart admin"; Tasks: autostart; Flags: runhidden
+Filename: "{app}\wixen-shell.exe"; Parameters: "autostart off"; Tasks: not autostart; Flags: runhidden
+; Started with normal rights, Wixen-Shell restarts itself through the administrator task.
+; Not skipped when silent: a silent update starts it again.
+Filename: "{app}\wixen-shell.exe"; Description: "{cm:Launch}"; Flags: postinstall nowait runasoriginaluser
+
+[UninstallRun]
+Filename: "{app}\wixen-shell.exe"; Parameters: "autostart off"; Flags: runhidden; RunOnceId: "AutostartOff"
+
+[Code]
+const
+  EnvKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
+
+function IsRunning: Boolean;
+var
+  Code: Integer;
+begin
+  // find succeeds (0) only when tasklist lists the process.
+  Result := Exec(ExpandConstant('{cmd}'),
+    '/C tasklist /NH /FI "IMAGENAME eq wixen-shell.exe" | find /I "wixen-shell.exe"',
+    '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
+// Quit Wixen-Shell the way its tray menu does (windows and Windows settings put back).
+function StopWixen: Boolean;
+var
+  Code, I: Integer;
+  Wxm: String;
+begin
+  Result := True;
+  if not IsRunning then Exit;
+  Wxm := ExpandConstant('{app}\wxm.exe');
+  if FileExists(Wxm) then
+    Exec(Wxm, 'dispatch exit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  for I := 1 to 20 do
+  begin
+    if not IsRunning then Exit;
+    Sleep(250);
+  end;
+  // Last resort; the next start rescues windows left off-screen.
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM wixen-shell.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(500);
+  Result := not IsRunning;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  if StopWixen then
+    Result := ''
+  else
+    Result := CustomMessage('StillRunning');
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  Result := StopWixen;
+  if not Result then
+    MsgBox(CustomMessage('StillRunning'), mbError, MB_OK);
+end;
+
+function NeedsAddPath(Dir: String): Boolean;
+var
+  Path: String;
+begin
+  if not RegQueryStringValue(HKLM, EnvKey, 'Path', Path) then
+    Result := True
+  else
+    Result := Pos(';' + Uppercase(Dir) + ';', ';' + Uppercase(Path) + ';') = 0;
+end;
+
+procedure RemovePath(Dir: String);
+var
+  Path: String;
+  P: Integer;
+begin
+  if not RegQueryStringValue(HKLM, EnvKey, 'Path', Path) then Exit;
+  Path := ';' + Path + ';';
+  P := Pos(';' + Uppercase(Dir) + ';', Uppercase(Path));
+  if P = 0 then Exit;
+  Delete(Path, P, Length(Dir) + 1);
+  RegWriteExpandStringValue(HKLM, EnvKey, 'Path', Copy(Path, 2, Length(Path) - 2));
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+    RemovePath(ExpandConstant('{app}'));
+end;

@@ -82,6 +82,15 @@ receive keys over administrator windows, which Windows refuses to a normal proce
 Wixen-Shell launches (`exec`, binds, launcher) still runs with normal rights.
 `wixen-shell autostart [on | admin | off | status]` manages the task.
 
+### Installer
+
+`.\installer\build.ps1` builds `target\installer\Wixen-Shell-Setup-<version>.exe` with
+[Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`). The
+setup installs like `install.ps1` (Program Files, PATH, Start menu, administrator logon task as an
+option), updates an installed version in place and adds an uninstaller to the Windows settings.
+`/VERYSILENT` installs without a window. A tag `vX.Y.Z` (the version in `Cargo.toml`) builds it on
+GitHub Actions (`release.yml`).
+
 ## Configuration
 
 The configuration is `%APPDATA%\Wixen-Shell\wixen-shell.conf`, created on the first run and applied
