@@ -561,7 +561,15 @@ impl App {
     /// Topmost window under the cursor if it is a managed window on a shown workspace.
     /// Uses only z-order and rects (no messages sent, so a hung app cannot block us).
     pub(super) fn hover_target(&self, x: i32, y: i32) -> Option<Win> {
-        for w in win::enum_windows() {
+        let windows = win::enum_windows();
+        // Shell flyouts (notification centre, Start, search) sit in a z-band above every window
+        // EnumWindows lists, and are absent from it: the foreground one covering the cursor blocks.
+        if let Some(fg) = win::foreground() {
+            if !windows.contains(&fg) && fg.is_visible() && !fg.is_cloaked() && fg.window_rect().contains(x, y) {
+                return None;
+            }
+        }
+        for w in windows {
             if self.overlays.contains(&w) || !w.is_visible() || w.is_minimized() || w.is_cloaked() {
                 continue;
             }
