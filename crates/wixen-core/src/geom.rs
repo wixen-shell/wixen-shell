@@ -120,6 +120,10 @@ impl Rect {
         let (x, y) = (f(self.x, cx), f(self.y, cy));
         Rect::from_ltrb(x, y, f(self.right(), cx).max(x + 1), f(self.bottom(), cy).max(y + 1))
     }
+    /// Same size, centered in `area`.
+    pub fn centered_in(&self, area: Rect) -> Rect {
+        Rect::new(area.x + (area.w - self.w) / 2, area.y + (area.h - self.h) / 2, self.w, self.h)
+    }
     /// At most `w` x `h`, centered where it was.
     pub fn at_most(&self, w: i32, h: i32) -> Rect {
         let (nw, nh) = (self.w.min(w), self.h.min(h));

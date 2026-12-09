@@ -454,7 +454,14 @@ impl App {
                 } else {
                     b = (b + dy).max(t + MIN_H);
                 }
-                let nf = Rect::from_ltrb(l, t, r, b);
+                let mut nf = Rect::from_ltrb(l, t, r, b);
+                // Centered (`center` rule): the opposite edge moves too, the center stays.
+                if floating && self.wm.windows.get(&id).is_some_and(|s| s.centered) {
+                    let nw = (2 * nf.w - s.w).max(MIN_W);
+                    let nh = (2 * nf.h - s.h).max(MIN_H);
+                    let (cx, cy) = s.center();
+                    nf = Rect::new(cx - nw / 2, cy - nh / 2, nw, nh);
+                }
                 if nf == d.last {
                     return;
                 }

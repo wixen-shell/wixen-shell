@@ -485,14 +485,12 @@ impl App {
                 RuleEffect::Move(x, y) => {
                     rect = Rect::new(wk.x + x.resolve(wk.w), wk.y + y.resolve(wk.h), rect.w, rect.h)
                 }
-                RuleEffect::Center => {
-                    rect = Rect::new(wk.x + (wk.w - rect.w) / 2, wk.y + (wk.h - rect.h) / 2, rect.w, rect.h)
-                }
+                RuleEffect::Center => rect = rect.centered_in(wk),
                 _ => {}
             }
         }
         if floating && !wk.intersects(&rect) {
-            rect = Rect::new(wk.x + (wk.w - rect.w) / 2, wk.y + (wk.h - rect.h) / 2, rect.w, rect.h);
+            rect = rect.centered_in(wk);
         }
         // shortcut: a removed `notitle` rule gives the title back only to windows managed again
         // (restart, classic mode); re-check open windows on reload if that matters.
@@ -511,6 +509,9 @@ impl App {
         };
         let added = self.wm.add_window_at(w.id(), floating, rect, place, mouse);
         if added {
+            if let Some(s) = self.wm.windows.get_mut(&w.id()) {
+                s.centered = effects.contains(&RuleEffect::Center);
+            }
             veil::set_managed(w, true);
             debug!(
                 "manage {:?} '{}' [{}] class={class} floating={floating} rules={effects:?} mouse={mouse:?}",

@@ -55,6 +55,9 @@ pub struct WindowState {
     pub pinned: bool,
     /// It was tiled and pinning floated it: unpinning tiles it again.
     pub pin_floated: bool,
+    /// `center` rule: floating, it stays centered in its monitor's work area (moved, resized or
+    /// sent elsewhere).
+    pub centered: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -631,6 +634,7 @@ impl Wm {
                 minimized: false,
                 pinned: false,
                 pin_floated: false,
+                centered: false,
             },
         );
         self.attach_at(w, at);
@@ -1335,7 +1339,13 @@ impl Wm {
             let mut vis: Vec<(WinId, Rect)> = ws
                 .tree
                 .layout_min(work, gaps, &|w| mins.get(&w).copied().unwrap_or((0, 0)));
-            vis.extend(ws.floating.iter().map(|f| (*f, self.windows[f].float_rect)));
+            for f in &ws.floating {
+                let Some(s) = self.windows.get_mut(f) else { continue };
+                if s.centered {
+                    s.float_rect = s.float_rect.centered_in(work);
+                }
+                vis.push((*f, s.float_rect));
+            }
             if let Some(fw) = ws.fullscreen {
                 if let Some(e) = vis.iter_mut().find(|(w, _)| *w == fw) {
                     e.1 = self.monitors[m].full;
@@ -1366,7 +1376,10 @@ impl Wm {
         let mins = &self.min_sizes;
         let mut tree = wsr.tree.clone();
         let mut v = tree.layout_min(m.work, self.gaps, &|w| mins.get(&w).copied().unwrap_or((0, 0)));
-        v.extend(wsr.floating.iter().map(|f| (*f, self.windows[f].float_rect)));
+        v.extend(wsr.floating.iter().map(|f| {
+            let s = &self.windows[f];
+            (*f, if s.centered { s.float_rect.centered_in(m.work) } else { s.float_rect })
+        }));
         if let Some(fw) = wsr.fullscreen {
             if let Some(i) = v.iter().position(|(w, _)| *w == fw) {
                 let (w, _) = v.remove(i);
@@ -1640,6 +1653,19 @@ mod tests {
         assert_eq!(wm.pins_come_to(1).focus, None);
         wm.set_minimized(2, true);
         assert_eq!(wm.pins_come_to(0).focus, None);
+    }
+    #[test]
+    fn centered_window_stays_centered_on_its_monitor() {
+        let mut wm = two_monitors();
+        wm.add_window(2, true, Rect::new(100, 100, 400, 300), AddPlace::Focused);
+        wm.windows.get_mut(&2).unwrap().centered = true;
+        assert_eq!(vis(&wm.placements(), 2), Some(Rect::new(760, 390, 400, 300)));
+        // Dropped elsewhere on its monitor, resized: back to the center.
+        wm.drop_floating(2, Rect::new(10, 10, 600, 300));
+        assert_eq!(vis(&wm.placements(), 2), Some(Rect::new(660, 390, 600, 300)));
+        // Dropped on the other monitor: centered there.
+        wm.drop_floating(2, Rect::new(2000, 10, 600, 300));
+        assert_eq!(vis(&wm.placements(), 2), Some(Rect::new(2580, 390, 600, 300)));
     }
     use crate::actions::parse;
 
