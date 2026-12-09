@@ -327,6 +327,10 @@ pub fn run(opts: Opts) -> Result<()> {
         app.monitor_watch.simulated = true;
         app.monitor_watch.all = all_mons;
     }
+    // Before the first config load, which creates the file on a first start.
+    if !test {
+        crate::release::check(&conf::default_path());
+    }
     app.load_config(true);
     // SAFETY: a thread timer without callback; its messages only wake the loop.
     unsafe {

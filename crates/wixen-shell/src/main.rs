@@ -6,6 +6,7 @@ mod compositor;
 mod conf;
 mod dev;
 mod i18n;
+mod release;
 mod sys;
 mod ui;
 
