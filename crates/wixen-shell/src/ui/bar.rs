@@ -66,6 +66,8 @@ pub struct BarState {
     pub pinned: Vec<u64>,
     /// Windows asking for attention (flashing), by id.
     pub urgent: Vec<u64>,
+    /// Snapshots (`savesnapshot`), in order: (number, its workspaces are the ones shown).
+    pub snapshots: Vec<(u8, bool)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -82,6 +84,8 @@ pub enum BarEvent {
     Show(u64),
     /// Click on the `layout` module of a monitor: toggle the `focus` mode of its workspace.
     Layout { monitor: usize },
+    /// Click on a snapshot's pill: show it again (`forget`: right click, forget it).
+    Snapshot { monitor: usize, n: u8, forget: bool },
 }
 
 const WM_APPBAR: u32 = WM_APP + 60;
@@ -100,6 +104,8 @@ enum Hit {
     Window(u64),
     /// A notification-area icon (systray key).
     Tray(String),
+    /// A snapshot's pill, by number.
+    Snapshot(u8),
 }
 
 struct Bar {
@@ -413,6 +419,8 @@ enum Item {
     Art(u64, Vec<u8>),
     /// Items over a thin progress line filled to this fraction (0..1).
     Underline(f32, Vec<Item>),
+    /// A snapshot's pill: its number, filled with the accent when its workspaces are shown.
+    Snapshot(u8, bool),
 }
 
 /// Size of a minimized window's icon in the bar.
@@ -427,6 +435,7 @@ const GROUP_RADIUS: f32 = 8.0;
 static TRAY_OPEN: AtomicBool = AtomicBool::new(false);
 
 const PILL_GAP: f32 = 6.0;
+const SNAPSHOT_H: f32 = 18.0;
 const DOT: f32 = 8.0;
 const PILL_ACTIVE: f32 = 26.0;
 /// Usage meters: rings of this diameter and stroke.
@@ -455,6 +464,15 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
     let c = &sh.cfg;
     match name {
         "workspaces" => workspace_items(st, anim),
+        "snapshots" => st
+            .snapshots
+            .iter()
+            .enumerate()
+            .flat_map(|(i, (n, on))| {
+                let gap = (i > 0).then_some(Item::Space(PILL_GAP));
+                gap.into_iter().chain([Item::Snapshot(*n, *on)])
+            })
+            .collect(),
         "layout" => match st.focus {
             Some(n) => vec![
                 Item::icon(glyph::FOCUS, c.accent),
@@ -751,6 +769,11 @@ fn glyph_metrics(sh: &Shared, ch: char) -> (f32, f32) {
     (m.widthIncludingTrailingWhitespace, m.height)
 }
 
+/// A snapshot's pill: its number with some room, at least square.
+fn snapshot_width(sh: &Shared, n: u8) -> f32 {
+    (text_width(sh, &n.to_string(), true) + 10.0).max(SNAPSHOT_H).round()
+}
+
 fn items_width(sh: &Shared, items: &[Item]) -> f32 {
     items
         .iter()
@@ -780,6 +803,7 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
             Item::Space(s) => *s,
             Item::Art(..) => crate::sys::media::ART as f32,
             Item::Underline(_, inner) => items_width(sh, inner),
+            Item::Snapshot(n, _) => snapshot_width(sh, *n),
         })
         .sum()
 }
@@ -863,6 +887,7 @@ fn hash_items(hs: &mut std::collections::hash_map::DefaultHasher, items: &[Item]
                 }
             }
             Item::Art(stamp, _) => (14u8, stamp).hash(hs),
+            Item::Snapshot(n, on) => (16u8, n, on).hash(hs),
             Item::Underline(f, inner) => {
                 (15u8, f.to_bits()).hash(hs);
                 hash_items(hs, inner);
@@ -1004,6 +1029,7 @@ impl Painter<'_> {
             Item::Group(frac, inner) => self.group(x, *frac, inner, hits),
             Item::Art(stamp, px) => self.art(x, *stamp, px),
             Item::Underline(frac, inner) => self.underline(x, *frac, inner, hits),
+            Item::Snapshot(n, on) => self.snapshot(x, *n, *on, hits),
         }
     }
 
@@ -1228,6 +1254,29 @@ impl Painter<'_> {
             self.alpha,
         );
         x + full
+    }
+
+    /// A snapshot's pill, with its hit box.
+    unsafe fn snapshot(&mut self, x: f32, n: u8, on: bool, hits: &mut Vec<HitZone>) -> f32 {
+        let c = &self.sh.cfg;
+        let (w, label) = (snapshot_width(self.sh, n), n.to_string());
+        let top = ((self.height - SNAPSHOT_H) / 2.0).round();
+        let (fill, text) = if on {
+            (c.accent, c.background)
+        } else {
+            (container_color(c.background), c.dim)
+        };
+        let pill = gfx::rect(x, top, x + w, top + SNAPSHOT_H);
+        self.canvas.fill(pill, 4.0, fill, self.alpha);
+        let tw = text_width(self.sh, &label, true);
+        let at = ((x + (w - tw) / 2.0).round(), self.height);
+        draw_text(&self.canvas, self.sh, &label, true, text, at, self.alpha);
+        hits.push(HitZone {
+            left: x - PILL_GAP / 2.0,
+            right: x + w + PILL_GAP / 2.0,
+            hit: Hit::Snapshot(n),
+        });
+        x + w
     }
 
     /// The workspace pills, each with its hit box.
@@ -1809,6 +1858,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     tray_label(h, None);
                     media_hover(h);
                 }
+                Some((_, Hit::Snapshot(n), span)) => text_label(h, Some((crate::i18n::tr().snapshot_tip)(n)), span),
                 Some((_, Hit::Window(id), span)) => {
                     let title = crate::sys::win::Win::from_id(id).title();
                     text_label(h, Some(title).filter(|t| !t.trim().is_empty()), span)
@@ -1940,6 +1990,11 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
             push(BarEvent::Workspace { monitor, index })
         }
         Some((monitor, Hit::Module("layout"), _)) if msg == WM_LBUTTONUP => push(BarEvent::Layout { monitor }),
+        Some((monitor, Hit::Snapshot(n), _)) if msg != WM_MBUTTONUP => push(BarEvent::Snapshot {
+            monitor,
+            n,
+            forget: msg == WM_RBUTTONUP,
+        }),
         Some((_, Hit::Window(id), _)) if msg == WM_LBUTTONUP => push(BarEvent::Restore(id)),
         Some((_, Hit::Window(id), _)) if msg == WM_MBUTTONUP => push(BarEvent::Close(id)),
         Some((_, Hit::Module(_), span)) if msg == WM_LBUTTONUP && panel.is_some() => {

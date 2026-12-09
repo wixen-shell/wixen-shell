@@ -77,6 +77,14 @@ pub enum Action {
     /// `appview`: the view of the focused window's application's windows (as from its dock
     /// icon), on its monitor; or close it.
     AppView,
+    /// `savesnapshot N`: remember the workspace shown on each monitor, and the focused monitor, as
+    /// snapshot N (replacing it).
+    SaveSnapshot(u8),
+    /// `snapshot N`: show again the workspaces snapshot N remembers, on every monitor at once,
+    /// focus on the monitor that had it. A monitor whose workspace is gone keeps what it shows.
+    Snapshot(u8),
+    /// `deletesnapshot N`: forget snapshot N.
+    DeleteSnapshot(u8),
 }
 
 impl Action {
@@ -135,6 +143,13 @@ fn parse_ws(arg: &str) -> Result<WsTarget, String> {
         Ok(n) if n >= 1 => Ok(WsTarget::Id(n)),
         _ => Err(format!("bad workspace '{a}'")),
     }
+}
+
+fn parse_snapshot(arg: &str) -> Result<u8, String> {
+    arg.parse()
+        .ok()
+        .filter(|n| *n >= 1)
+        .ok_or_else(|| format!("bad snapshot '{arg}' (1 to 255)"))
 }
 
 fn parse_dir(arg: &str) -> Result<Direction, String> {
@@ -206,6 +221,9 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
                 .filter(|n| (1..=10).contains(n))
                 .ok_or_else(|| format!("bad dock position '{arg}' (1 to 10)"))?,
         ),
+        "savesnapshot" => Action::SaveSnapshot(parse_snapshot(arg)?),
+        "snapshot" => Action::Snapshot(parse_snapshot(arg)?),
+        "deletesnapshot" => Action::DeleteSnapshot(parse_snapshot(arg)?),
         other => return Err(format!("unknown dispatcher '{other}'")),
     })
 }
@@ -245,6 +263,10 @@ mod tests {
         assert_eq!(parse("dock", "10"), Ok(Action::Dock(10)));
         assert!(parse("dock", "0").is_err() && parse("dock", "11").is_err());
         assert!(parse("rotateworkspaces", "0").is_err());
+        assert_eq!(parse("savesnapshot", "1"), Ok(Action::SaveSnapshot(1)));
+        assert_eq!(parse("snapshot", "12"), Ok(Action::Snapshot(12)));
+        assert_eq!(parse("deletesnapshot", "3"), Ok(Action::DeleteSnapshot(3)));
+        assert!(parse("snapshot", "0").is_err() && parse("snapshot", "").is_err());
         assert!(parse("workspace", "0").is_err());
         assert!(parse("nope", "").is_err());
     }

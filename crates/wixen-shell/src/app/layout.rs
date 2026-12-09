@@ -202,6 +202,12 @@ impl App {
                             .count()
                     }),
                     primary: i == primary,
+                    snapshots: self
+                        .wm
+                        .snapshots
+                        .iter()
+                        .map(|(n, s)| (*n, s.iter().all(|w| self.wm.is_ws_visible(*w))))
+                        .collect(),
                     minimized: {
                         // The shown workspace's minimized windows, in a stable order.
                         let mut v: Vec<(u64, String)> = self

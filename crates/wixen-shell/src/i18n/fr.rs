@@ -78,6 +78,7 @@ pub static TEXTS: Texts = Texts {
     },
     minimized: "Réduite",
     workspace_n: |n| format!("Espace {n}"),
+    snapshot_tip: |n| format!("Agencement {n} : cliquer pour le rappeler, clic droit pour l'oublier"),
     layout_tip: |focus| match focus {
         None => "Tuilage".into(),
         Some(n) => {
@@ -257,5 +258,8 @@ fn action(a: &Action) -> String {
         Action::Dock(n) => format!("Ouvrir l'application {n} du dock"),
         Action::FocusUrgent => "Aller à la fenêtre qui demande l'attention".into(),
         Action::AppView => "Afficher les fenêtres de l'application".into(),
+        Action::SaveSnapshot(n) => format!("Enregistrer les espaces affichés comme agencement {n}"),
+        Action::Snapshot(n) => format!("Rappeler les espaces de l'agencement {n}"),
+        Action::DeleteSnapshot(n) => format!("Oublier l'agencement {n}"),
     }
 }

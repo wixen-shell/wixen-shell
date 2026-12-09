@@ -35,7 +35,8 @@ options that make no sense on Windows are accepted and ignored, and there are no
 - **Tiling**: dwindle layout, floating and pinned windows, fullscreen and focus mode, window rules
   (`windowrulev2`), focus follows the mouse, move and resize with the mouse or the keyboard.
 - **Workspaces per monitor**, animated (slide), restored after a restart; monitors plugged in or
-  out keep their workspaces.
+  out keep their workspaces. Snapshots: one key remembers the workspace shown on every monitor,
+  another shows them all again.
 - **Top bar** on each monitor: workspaces, focused window title, clock, date, CPU, RAM and disk
   usage, network (Ethernet, Wi-Fi, VPN), volume, what plays (cover, title, progress),
   notifications, notification-area icons and

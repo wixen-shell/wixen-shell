@@ -692,6 +692,13 @@ impl App {
                 self.wm.monitors[m].active_ws = ws;
             }
         }
+        // The snapshots, on those workspaces (one left empty is dropped below with it).
+        for (n, shown) in &saved.snapshots {
+            let ids: Vec<_> = shown.iter().filter_map(|(k, i)| ws_at(&self.wm, k, *i)).collect();
+            if !ids.is_empty() {
+                self.wm.snapshots.insert(*n, ids);
+            }
+        }
         let all: Vec<_> = self.wm.workspaces.keys().copied().collect();
         for ws in all {
             self.wm.gc_ws(ws);

@@ -136,6 +136,8 @@ pub struct Wm {
     pub gaps: Gaps,
     pub preserve_split: bool,
     pub split_width_multiplier: f64,
+    /// `savesnapshot`: the workspaces shown on the monitors, the focused monitor's first.
+    pub snapshots: BTreeMap<u8, Vec<WsId>>,
     /// Focus history, most recent last.
     history: Vec<WinId>,
     prev_ws: Option<WsId>,
@@ -194,6 +196,7 @@ impl Wm {
             // Hyprland's default config sets dwindle:preserve_split = true.
             preserve_split: true,
             split_width_multiplier: 1.0,
+            snapshots: BTreeMap::new(),
             history: Vec::new(),
             prev_ws: None,
             last_rects: HashMap::new(),
@@ -586,6 +589,11 @@ impl Wm {
         }
         if let Some(w) = self.workspaces.remove(&ws) {
             self.monitors[w.monitor].channel.retain(|x| *x != ws);
+            // Snapshots forget it; one left with none is gone.
+            self.snapshots.retain(|_, s| {
+                s.retain(|x| *x != ws);
+                !s.is_empty()
+            });
         }
         if self.prev_ws == Some(ws) {
             self.prev_ws = None;
@@ -1380,6 +1388,22 @@ impl Wm {
                 fx.relayout = true;
                 fx.focus = Some(w);
             }
+            Action::SaveSnapshot(n) => {
+                let f = self.focused_monitor;
+                let others = self.monitors.iter().enumerate().filter(|(i, _)| *i != f);
+                let shown = std::iter::once(f).chain(others.map(|(i, _)| i));
+                self.snapshots.insert(*n, shown.map(|m| self.monitors[m].active_ws).collect());
+            }
+            Action::Snapshot(n) => {
+                // Focused monitor's last: it keeps the focus; a monitor listed twice (a workspace
+                // moved since) shows the first one.
+                for ws in self.snapshots.get(n).cloned().unwrap_or_default().into_iter().rev() {
+                    self.show_ws(ws, &mut fx);
+                }
+            }
+            Action::DeleteSnapshot(n) => {
+                self.snapshots.remove(n);
+            }
             Action::RotateWorkspaces(n) => {
                 // The monitors from left to right (top to bottom when stacked).
                 let mut mons: Vec<usize> = (0..self.monitors.len()).collect();
@@ -1864,6 +1888,43 @@ mod tests {
         assert_ne!(wm.monitors[1].active_ws, before);
         // Not the window left behind: focusing it would switch back.
         assert_eq!(fx.focus, None);
+    }
+
+    #[test]
+    fn a_snapshot_shows_its_workspaces_on_every_monitor_again() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::new(100, 100, 500, 500), AddPlace::ByRect);
+        wm.add_window(2, false, Rect::new(2020, 100, 500, 500), AddPlace::ByRect);
+        // m1 shows a 2nd workspace (window 3), focus on m0.
+        wm.on_focus(2);
+        d(&mut wm, "workspace", "2");
+        wm.add_window(3, false, Rect::default(), AddPlace::Focused);
+        wm.on_focus(1);
+        let shown = (wm.monitors[0].active_ws, wm.monitors[1].active_ws);
+        d(&mut wm, "savesnapshot", "1");
+        // Both monitors elsewhere, focus on m1.
+        d(&mut wm, "workspace", "+1");
+        wm.add_window(4, false, Rect::default(), AddPlace::Focused);
+        wm.on_focus(2);
+        let fx = d(&mut wm, "snapshot", "1");
+        assert_eq!((wm.monitors[0].active_ws, wm.monitors[1].active_ws), shown);
+        assert_eq!((wm.focused_monitor, fx.focus), (0, Some(1)));
+        // m1's workspace gone (its window closed, then hidden): m1 keeps what it shows.
+        d(&mut wm, "workspace", "+1");
+        wm.remove_window(4);
+        wm.on_focus(2);
+        d(&mut wm, "workspace", "1");
+        wm.remove_window(3);
+        wm.on_focus(1);
+        d(&mut wm, "workspace", "2");
+        wm.on_focus(2);
+        d(&mut wm, "workspace", "2");
+        let m1 = wm.monitors[1].active_ws;
+        assert_eq!(wm.snapshots[&1], vec![shown.0]);
+        d(&mut wm, "snapshot", "1");
+        assert_eq!((wm.monitors[0].active_ws, wm.monitors[1].active_ws), (shown.0, m1));
+        d(&mut wm, "deletesnapshot", "1");
+        assert!(wm.snapshots.is_empty());
     }
 
     #[test]

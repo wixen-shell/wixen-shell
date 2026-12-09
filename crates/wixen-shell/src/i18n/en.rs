@@ -75,6 +75,7 @@ pub static TEXTS: Texts = Texts {
     },
     minimized: "Minimized",
     workspace_n: |n| format!("Workspace {n}"),
+    snapshot_tip: |n| format!("Snapshot {n}: click to show it again, right click to forget it"),
     layout_tip: |focus| match focus {
         None => "Tiling".into(),
         Some(n) => {
@@ -253,5 +254,8 @@ fn action(a: &Action) -> String {
         Action::Dock(n) => format!("Open the dock's application {n}"),
         Action::FocusUrgent => "Go to the window asking for attention".into(),
         Action::AppView => "Show the windows of the application".into(),
+        Action::SaveSnapshot(n) => format!("Save the workspaces shown as snapshot {n}"),
+        Action::Snapshot(n) => format!("Show the workspaces of snapshot {n}"),
+        Action::DeleteSnapshot(n) => format!("Forget snapshot {n}"),
     }
 }

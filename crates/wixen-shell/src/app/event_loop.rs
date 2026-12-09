@@ -129,6 +129,8 @@ impl App {
                         win::close_window(Win::from_id(id));
                         continue;
                     }
+                    bar::BarEvent::Snapshot { monitor, n, forget: true } => (monitor, Action::DeleteSnapshot(n)),
+                    bar::BarEvent::Snapshot { monitor, n, .. } => (monitor, Action::Snapshot(n)),
                     bar::BarEvent::Layout { monitor } => {
                         // On that monitor's workspace: its tile last focused.
                         if let Some(ws) = self.wm.monitors.get(monitor).map(|m| m.active_ws) {

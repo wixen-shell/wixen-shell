@@ -4,7 +4,8 @@
 //!
 //! Each window: its monitor, workspace and rank there, tiled or floating, pinned, its floating
 //! frame and the invisible borders it had shown. Each workspace: the shape of its tiling, its
-//! fullscreen window and its `focus` mode. Each monitor: the workspace it shows.
+//! fullscreen window and its `focus` mode. Each monitor: the workspace it shows. Each snapshot
+//! (`savesnapshot`): the workspaces it shows.
 //!
 //! Saved on exit and every few seconds (in case Wixen-Shell is killed), in
 //! `%APPDATA%\Wixen-Shell\session.json`. A window is recognised by its handle and process.
@@ -53,6 +54,9 @@ pub struct Session {
     pub workspaces: Vec<SavedWs>,
     /// Workspace number shown on each monitor (by key).
     pub active: Vec<(String, i32)>,
+    /// Snapshot number, then the workspaces it shows (monitor key and number), the focused
+    /// monitor's first.
+    pub snapshots: Vec<(u8, Vec<(String, i32)>)>,
 }
 
 fn path() -> PathBuf {
@@ -150,7 +154,16 @@ pub fn capture(wm: &Wm) -> Value {
             }
         }
     }
-    json!({ "windows": windows, "workspaces": workspaces, "active": active })
+    let place = |ws: &i32| {
+        let m = &wm.monitors[wm.workspaces.get(ws)?.monitor];
+        Some(json!({ "monitor": m.key, "ws": m.channel.iter().position(|x| x == ws)? + 1 }))
+    };
+    let snapshots: Vec<Value> = wm
+        .snapshots
+        .iter()
+        .map(|(n, shown)| json!({ "n": n, "shown": shown.iter().filter_map(place).collect::<Vec<_>>() }))
+        .collect();
+    json!({ "windows": windows, "workspaces": workspaces, "active": active, "snapshots": snapshots })
 }
 
 pub fn save(wm: &Wm) {
@@ -204,12 +217,22 @@ pub fn parse(v: &Value) -> Session {
             focus: ids(&x["focus"]["minimized"]).map(|m| (m, shape_of(&x["focus"]["saved"]))),
         });
     }
-    for a in v["active"].as_array().into_iter().flatten() {
-        if let (Some(m), Some(ws)) = (a["monitor"].as_str(), a["ws"].as_i64()) {
-            s.active.push((m.to_string(), ws as i32));
+    s.active = places(&v["active"]);
+    for x in v["snapshots"].as_array().into_iter().flatten() {
+        if let Some(n) = x["n"].as_u64().and_then(|n| u8::try_from(n).ok()) {
+            s.snapshots.push((n, places(&x["shown"])));
         }
     }
     s
+}
+
+/// A list of workspaces, each by its monitor (key) and number there.
+fn places(v: &Value) -> Vec<(String, i32)> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| Some((a["monitor"].as_str()?.to_string(), a["ws"].as_i64()? as i32)))
+        .collect()
 }
 
 pub fn load() -> Session {
@@ -247,7 +270,11 @@ mod tests {
         wm.toggle_pin(4);
         wm.monitors[0].active_ws = wm.monitors[0].channel[1];
         wm.workspaces.get_mut(&wm.monitors[0].channel[0]).unwrap().fullscreen = Some(2);
+        wm.focused_monitor = 1;
+        wm.dispatch(&wixen_core::actions::Action::SaveSnapshot(3));
         let s = parse(&capture(&wm));
+        let shown = vec![("right".to_string(), 1), ("left".to_string(), 2)];
+        assert_eq!(s.snapshots, vec![(3, shown)]);
         let at = |w: u64| s.windows.get(&w).map(|e| (e.monitor.as_str(), e.ws, e.order));
         assert_eq!(at(1), Some(("left", 1, 0)));
         assert_eq!(at(2), Some(("left", 1, 1)));

@@ -96,6 +96,8 @@ pub struct Texts {
     pub workspace_n: fn(usize) -> String,
     /// Tooltip of the bar's `layout` module: tiled, or `focus` mode with N windows minimized.
     pub layout_tip: fn(Option<usize>) -> String,
+    /// Tooltip of snapshot N's pill in the bar.
+    pub snapshot_tip: fn(u8) -> String,
     /// (monitor, workspace)
     pub monitor_workspace: fn(usize, usize) -> String,
     pub wikipedia: &'static str,
