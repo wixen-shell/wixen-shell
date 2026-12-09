@@ -1,5 +1,5 @@
 //! `wxm` socket: a named pipe served on its own thread. Each connection carries one request
-//! (`[j/]command args`, like Hyprland's socket) answered by the main thread.
+//! (`[j/]command args`) answered by the main thread.
 
 use std::sync::mpsc::{self, Sender};
 use std::time::Duration;

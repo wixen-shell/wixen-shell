@@ -117,7 +117,7 @@ impl App {
             }
         }
         // The focused window closed: with follow_mouse, the focus goes to the window the layout
-        // now puts under the cursor (Hyprland), not the one focused before it. Otherwise the
+        // now puts under the cursor, not the one focused before it. Otherwise the
         // next `killactive` closes a window the mouse is not on (the mouse did not move).
         if std::mem::take(&mut self.refocus_cursor) && self.cfg.follow_mouse && self.drag.is_none() {
             let (x, y) = win::cursor_pos();

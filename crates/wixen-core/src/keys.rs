@@ -1,4 +1,4 @@
-//! Modifier masks, key names (Hyprland/xkb style) mapped to Windows virtual-key codes, and binds.
+//! Modifier masks, key names (xkb style) mapped to Windows virtual-key codes, and binds.
 
 use crate::actions::Action;
 
@@ -7,11 +7,11 @@ pub const MOD_SHIFT: u8 = 2;
 pub const MOD_CTRL: u8 = 4;
 pub const MOD_ALT: u8 = 8;
 
-/// Pseudo key codes for the mouse wheel (`mouse_down` / `mouse_up` in Hyprland binds).
+/// Pseudo key codes for the mouse wheel (`mouse_down` / `mouse_up` in binds).
 pub const VK_WHEEL_DOWN: u32 = 0x1_0001;
 pub const VK_WHEEL_UP: u32 = 0x1_0002;
 
-/// Hyprland/evdev button codes used by `bindm = MODS, mouse:272, movewindow`.
+/// evdev button codes used by `bindm = MODS, mouse:272, movewindow`.
 pub const BTN_LEFT: u32 = 272;
 pub const BTN_RIGHT: u32 = 273;
 

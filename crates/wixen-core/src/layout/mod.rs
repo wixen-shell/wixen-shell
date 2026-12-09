@@ -15,7 +15,6 @@ pub struct Gaps {
 
 impl Default for Gaps {
     fn default() -> Self {
-        // Hyprland defaults.
         Self { inner: 5, outer: 20 }
     }
 }

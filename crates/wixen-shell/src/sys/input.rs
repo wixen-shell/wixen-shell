@@ -157,7 +157,7 @@ pub fn set_binds(b: Vec<Bind>, m: Vec<MouseBind>, c: Vec<ClickBind>, drag_thresh
 }
 
 /// A wheel event at `tick` (message time) comes less than `binds:scroll_event_delay` after the
-/// previous one: part of a burst, it runs nothing (Hyprland's rule: every event restarts the delay).
+/// previous one: part of a burst, it runs nothing (every event restarts the delay).
 pub fn wheel_burst(tick: u32) -> bool {
     in_burst(
         LAST_WHEEL.swap(tick, Ordering::Relaxed),

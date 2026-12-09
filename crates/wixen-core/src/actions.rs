@@ -1,4 +1,4 @@
-//! Hyprland dispatchers (`bind = MODS, KEY, dispatcher, arg` / `wxm dispatch`).
+//! Dispatchers (`bind = MODS, KEY, dispatcher, arg` / `wxm dispatch`).
 
 use crate::geom::Direction;
 
@@ -56,7 +56,7 @@ pub enum Action {
     ToggleTaskbar,
     /// Show the focused (floating) window on every workspace of its monitor, or stop.
     Pin,
-    /// Minimize the focused window (Wixen-Shell; Hyprland has no minimize).
+    /// Minimize the focused window.
     Minimize,
     /// `togglepinned`: minimize the pinned windows shown on the focused monitor, or, none shown,
     /// bring back those it minimized there last time.

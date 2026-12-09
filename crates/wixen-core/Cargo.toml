@@ -2,7 +2,7 @@
 name = "wixen-core"
 version.workspace = true
 edition.workspace = true
-description = "Platform-independent core of Wixen-Shell: workspaces, dwindle layout, dispatchers and the Hyprland-syntax config parser."
+description = "Platform-independent core of Wixen-Shell: workspaces, dwindle layout, dispatchers and the config parser."
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

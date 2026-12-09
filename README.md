@@ -16,19 +16,15 @@
 Wixen-Shell tiles your windows automatically (dwindle layout), gives each monitor its own
 workspaces, and adds a top bar, a launcher and a workspace overview.
 
-It is inspired by [Hyprland](https://hyprland.org), and above all by its fluidity: every change of
-layout, workspace or window is animated, smoothly, at the refresh rate of the screen. On Windows,
+Its signature is fluidity: every change of layout, workspace or window is animated, smoothly, at the refresh rate of the screen. On Windows,
 moving and resizing real applications on every frame stutters, so Wixen-Shell animates live images
 of the windows instead (a GPU overlay made of DWM thumbnails) and moves the real windows only once
 per transition.
 
-The configuration uses the Hyprland syntax: keywords, sections, variables, binds, dispatchers,
-animations and window rules, so a Hyprland user feels at home. The compatibility is partial: the
-options that make no sense on Windows are accepted and ignored, and there are no plugins, layers or
-`hyprctl` (its counterpart is `wxm`).
+The configuration is a plain text file: keywords, sections, variables, binds, dispatchers,
+animations and window rules. `wxm` drives Wixen-Shell from the command line.
 
-> Wixen-Shell is an independent project. It is not affiliated with, nor endorsed by, Hyprland or
-> Microsoft.
+> Wixen-Shell is an independent project. It is not affiliated with, nor endorsed by, Microsoft.
 
 ## Features
 
@@ -89,8 +85,7 @@ Wixen-Shell launches (`exec`, binds, launcher) still runs with normal rights.
 ## Configuration
 
 The configuration is `%APPDATA%\Wixen-Shell\wixen-shell.conf`, created on the first run and applied
-as soon as it is saved. It uses the Hyprland syntax; the options Hyprland has that make no sense on
-Windows are accepted and ignored. The default configuration,
+as soon as it is saved. The default configuration,
 [`config/wixen-shell.conf`](config/wixen-shell.conf), documents every option.
 
 Some options of Wixen-Shell itself (section `wixen { ... }`):

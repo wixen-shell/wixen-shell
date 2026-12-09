@@ -49,7 +49,7 @@ impl App {
         } else if !first {
             let mut msg = t.config_reloaded.to_string();
             if ignored > 0 {
-                msg += &(t.hyprland_options_ignored)(ignored);
+                msg += &(t.options_ignored)(ignored);
             }
             notify::show(&[msg], notify::Kind::Info, banner_area, 3);
         }

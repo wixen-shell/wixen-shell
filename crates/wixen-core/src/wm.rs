@@ -193,7 +193,7 @@ impl Wm {
             focused: None,
             focused_monitor: 0,
             gaps,
-            // Hyprland's default config sets dwindle:preserve_split = true.
+            // The default config sets dwindle:preserve_split = true.
             preserve_split: true,
             split_width_multiplier: 1.0,
             snapshots: BTreeMap::new(),
@@ -268,7 +268,7 @@ impl Wm {
 
     /// The monitors changed (hotplug, resolution, DPI, taskbar). `primary`: index in `new` that
     /// takes the workspaces of removed monitors. Workspaces go back to their home monitor when it
-    /// returns (Hyprland behaviour).
+    /// returns.
     pub fn set_monitors(&mut self, new: &[MonitorArea], primary: usize) -> Effects {
         if new.is_empty() {
             return Effects::default();
@@ -1534,7 +1534,7 @@ impl Wm {
     }
 
     /// The user starts moving a tiled window with the mouse: lift it out of the layout so
-    /// its neighbours fill the space while it follows the cursor (Hyprland behaviour).
+    /// its neighbours fill the space while it follows the cursor.
     pub fn begin_move(&mut self, w: WinId) -> Effects {
         let Some(st) = self.windows.get(&w).cloned() else {
             return Effects::default();
@@ -1611,7 +1611,7 @@ impl Wm {
 
     /// A tiled window was dragged with the mouse and dropped with the cursor at (x, y):
     /// it is re-inserted next to the window under the cursor, on the side the cursor is
-    /// closest to (Hyprland behaviour), or onto the monitor under the cursor.
+    /// closest to, or onto the monitor under the cursor.
     fn drop_tiled(&mut self, w: WinId, x: i32, y: i32) -> Effects {
         let fx = Effects {
             relayout: true,

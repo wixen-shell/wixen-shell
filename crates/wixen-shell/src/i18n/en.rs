@@ -20,12 +20,7 @@ pub static TEXTS: Texts = Texts {
     },
     more_errors: |n| format!("… and {n} more (see the log)"),
     config_reloaded: "Wixen-Shell: configuration reloaded",
-    hyprland_options_ignored: |n| {
-        format!(
-            " ({} ignored on Windows)",
-            plural(n, "Hyprland option", "Hyprland options")
-        )
-    },
+    options_ignored: |n| format!(" ({} ignored on Windows)", plural(n, "option", "options")),
     taskbar_on_top: &[
         "Wixen-Shell: Windows' taskbar is at the top, where Windows refuses to hide it automatically",
         "(its space stays reserved). Move it to the bottom: Settings > Personalization > Taskbar.",

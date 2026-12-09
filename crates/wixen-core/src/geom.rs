@@ -136,7 +136,7 @@ impl Rect {
     }
 }
 
-/// Pick the best candidate in direction `dir` from `cur`, Hyprland-style:
+/// Pick the best candidate in direction `dir` from `cur`:
 /// candidates must lie on that side and overlap on the perpendicular axis if possible;
 /// nearest edge wins, ties broken by largest overlap.
 pub fn pick_neighbor<T: Copy>(cur: &Rect, candidates: &[(T, Rect)], dir: Direction) -> Option<T> {

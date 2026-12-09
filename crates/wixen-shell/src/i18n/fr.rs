@@ -20,11 +20,11 @@ pub static TEXTS: Texts = Texts {
     },
     more_errors: |n| format!("… et {} (voir le journal)", plural(n, "autre", "autres")),
     config_reloaded: "Wixen-Shell : configuration rechargée",
-    hyprland_options_ignored: |n| {
+    options_ignored: |n| {
         if n <= 1 {
-            format!(" ({n} option Hyprland ignorée sous Windows)")
+            format!(" ({n} option ignorée sous Windows)")
         } else {
-            format!(" ({n} options Hyprland ignorées sous Windows)")
+            format!(" ({n} options ignorées sous Windows)")
         }
     },
     taskbar_on_top: &[

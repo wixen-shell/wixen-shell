@@ -51,7 +51,7 @@ pub struct Texts {
     pub config_errors: fn(usize) -> String,
     pub more_errors: fn(usize) -> String,
     pub config_reloaded: &'static str,
-    pub hyprland_options_ignored: fn(usize) -> String,
+    pub options_ignored: fn(usize) -> String,
     pub taskbar_on_top: &'static [&'static str],
     pub classic_paused: &'static str,
     pub active_again: &'static str,

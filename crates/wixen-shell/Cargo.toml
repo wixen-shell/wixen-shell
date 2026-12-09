@@ -2,7 +2,7 @@
 name = "wixen-shell"
 version.workspace = true
 edition.workspace = true
-description = "A Hyprland-style tiling window manager and desktop shell for Windows 11."
+description = "A tiling window manager and desktop shell for Windows 11."
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

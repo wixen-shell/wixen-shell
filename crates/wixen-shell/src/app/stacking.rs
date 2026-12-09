@@ -28,7 +28,7 @@ pub(super) struct Stacking {
     pub(super) sync_once: bool,
 }
 impl App {
-    /// Hyprland keeps floating (and fullscreen) windows above tiled ones.
+    /// Floating (and fullscreen) windows stay above tiled ones.
     pub(super) fn schedule_raise(&mut self) {
         let now = Instant::now();
         self.stacking.raise_at = vec![
@@ -208,7 +208,7 @@ impl App {
         }
     }
 
-    /// Hyprland keeps floating windows above tiled ones. Raising them is not enough on Windows (the
+    /// Floating windows stay above tiled ones. Raising them is not enough on Windows (the
     /// activated tiled window jumps back above), so a shown floating window is made always-on-top
     /// while it floats on a workspace with no fullscreen window; that is undone when it is
     /// tiled / unmanaged / under a fullscreen window and on exit. Windows already topmost by the user are left alone.

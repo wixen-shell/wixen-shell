@@ -1,5 +1,5 @@
 //! Small click-through banner at the top of the primary monitor (config errors, reloads,
-//! monitors added / removed), like Hyprland's error bar. It uses the bar's font and colours,
+//! monitors added / removed). It uses the bar's font and colours,
 //! follows the monitor's scale, and fades in and out.
 
 use std::cell::RefCell;

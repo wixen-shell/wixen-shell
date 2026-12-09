@@ -1,5 +1,5 @@
 //! Dwindle layout: a binary tree where each new window splits the focused one,
-//! orientation following the box aspect ratio (like Hyprland's dwindle).
+//! orientation following the box aspect ratio.
 
 use super::{Gaps, WinId};
 use crate::geom::{pick_neighbor, Direction, Insets, Rect};
@@ -33,9 +33,9 @@ pub struct Dwindle {
     free: Vec<usize>,
     root: Option<usize>,
     last_inserted: Option<WinId>,
-    /// Hyprland `dwindle:preserve_split`: never recompute orientation automatically.
+    /// `dwindle:preserve_split`: never recompute orientation automatically.
     pub preserve_split: bool,
-    /// Hyprland `dwindle:split_width_multiplier`.
+    /// `dwindle:split_width_multiplier`.
     pub split_width_multiplier: f64,
 }
 
@@ -203,7 +203,7 @@ impl Dwindle {
     }
 
     /// `insert`, the new window going on the half of the split box `at` (the mouse) is in:
-    /// left/top or right/bottom (Hyprland's `force_split = 0`).
+    /// left/top or right/bottom.
     pub fn insert_toward(&mut self, w: WinId, target: Option<WinId>, at: Option<(i32, i32)>) {
         if self.contains(w) {
             return;
@@ -340,7 +340,7 @@ impl Dwindle {
     }
 
     fn auto_orientation(&self, bbox: Rect) -> bool {
-        // Hyprland: split top/bottom when h * multiplier > w.
+        // Split top/bottom when h * multiplier > w.
         bbox.h as f64 * self.split_width_multiplier <= bbox.w as f64
     }
 
@@ -392,7 +392,7 @@ impl Dwindle {
         }
     }
 
-    /// Grow `w` by (dx, dy) pixels by moving the nearest matching dividers (Hyprland `resizeactive`).
+    /// Grow `w` by (dx, dy) pixels by moving the nearest matching dividers (`resizeactive`).
     pub fn resize(&mut self, w: WinId, dx: i32, dy: i32) {
         let Some(l) = self.leaf_of(w) else { return };
         for (delta, want_h) in [(dx, true), (dy, false)] {

@@ -661,7 +661,7 @@ impl App {
         }
         let Some(t) = target else {
             self.hover.pending = None;
-            // Over an empty area: that monitor becomes the focused one anyway (Hyprland), so a
+            // Over an empty area: that monitor becomes the focused one anyway, so a
             // window opened now (launcher, Win+E...) lands where the mouse is.
             if let Some(m) = self.wm.monitors.iter().position(|m| m.full.contains(x, y)) {
                 if m != self.wm.focused_monitor {
@@ -732,7 +732,7 @@ impl App {
         }
     }
 
-    /// Hyprland's cursor warp (`cursor:no_warps = false`): focus moved by the keyboard to a window
+    /// Cursor warp (`cursor:no_warps = false`): focus moved by the keyboard to a window
     /// the cursor is not over → put the cursor at its centre, so focus-follows-mouse does not
     /// hand the focus straight back to the window under the cursor.
     pub(super) fn warp_cursor_to(&self, id: u64) {

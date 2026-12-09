@@ -421,7 +421,7 @@ impl App {
         let mut mode = None;
         let mut target_mon = match place {
             AddPlace::ByRect => self.wm.monitor_at(rect),
-            // Hyprland: new windows open on the focused monitor, which follows the mouse.
+            // New windows open on the focused monitor, which follows the mouse.
             AddPlace::Focused => self.open_monitor(),
             // (Its geometry rules and its floating frame are about the monitor it goes to.)
             AddPlace::Channel { monitor, .. } => monitor.min(self.wm.monitors.len() - 1),
@@ -504,7 +504,7 @@ impl App {
             recovery::remove_title(w);
         }
         // Opened by a keyboard shortcut: it splits the tile under the mouse, on the mouse's side
-        // (Hyprland). Not from a click on the dock or the launcher: the mouse is on them.
+        // Not from a click on the dock or the launcher: the mouse is on them.
         // (Kept for the next window while this one floats: a splash screen.)
         let mouse = if new_window && !floating {
             self.key_launch

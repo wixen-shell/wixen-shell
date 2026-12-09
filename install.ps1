@@ -18,9 +18,6 @@
     - launches Wixen-Shell
   Your configuration (%APPDATA%\Wixen-Shell\wixen-shell.conf) is never touched.
 
-  An installation made under the project's former name (hyprwin) is removed, and its
-  configuration copied to the new folder (the old folder %APPDATA%\hyprwin is kept).
-
 .EXAMPLE
   .\install.ps1                 # install or update (Wixen-Shell as administrator)
   .\install.ps1 -NoAdmin        # same, Wixen-Shell with normal rights (no UAC prompt)
@@ -42,7 +39,7 @@ $userDest = Join-Path $env:LOCALAPPDATA 'Programs\Wixen-Shell'
 # From the shell, not $env:ProgramFiles, which a normal process can override.
 $adminDest = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wixen-Shell'
 
-# Everything that names one installation: the current one and the one under the former name.
+# Everything that names the installation.
 $current = @{
     Name     = 'Wixen-Shell'
     Process  = 'wixen-shell'
@@ -50,14 +47,6 @@ $current = @{
     Task     = 'Wixen-Shell'
     Dests    = @($userDest, $adminDest)
     Shortcut = Join-Path $startMenu 'Wixen-Shell.lnk'
-}
-$legacy = @{
-    Name     = 'hyprwin'
-    Process  = 'hyprwin'
-    Ctl      = 'hyprctl.exe'
-    Task     = 'hyprwin'
-    Dests    = @(Join-Path $env:LOCALAPPDATA 'Programs\hyprwin')
-    Shortcut = Join-Path $startMenu 'hyprwin.lnk'
 }
 # Installed files and where they come from.
 $files = [ordered]@{
@@ -67,7 +56,6 @@ $files = [ordered]@{
     'wixen-shell.default.conf' = Join-Path $repo 'config\wixen-shell.conf'
 }
 $dataDir = Join-Path $env:APPDATA 'Wixen-Shell'
-$legacyDataDir = Join-Path $env:APPDATA 'hyprwin'
 
 function Test-Running($App) { [bool](Get-Process $App.Process -ErrorAction SilentlyContinue) }
 
@@ -174,47 +162,6 @@ function Remove-App($App) {
     foreach ($d in $App.Dests | Where-Object { Test-Path $_ }) { Write-Warning "Could not delete $d." }
 }
 
-# The configuration of the former name, with its options and wording renamed.
-function Convert-LegacyConfig([string]$Text) {
-    $Text `
-        -creplace '(?m)^(\s*)hyprwin(\s*\{)', '${1}wixen${2}' `
-        -creplace 'hyprwin:(?=[a-z_])', 'wixen:' `
-        -creplace '(windows_effects\s*=\s*)hyprwin', '${1}standard' `
-        -creplace '\bhyprctl\b', 'wxm' `
-        -creplace '\bhyprwin\b', 'Wixen-Shell'
-}
-
-# Remove an installation made under the former name and copy its data, once.
-function Move-LegacyInstall {
-    $installed = (Test-Path $legacy.Dests[0]) -or (Test-Task $legacy) -or (Test-Running $legacy)
-    if ($installed) {
-        Write-Host 'Removing the installation made under the former name (hyprwin)...'
-        Remove-App $legacy
-    }
-    # Keyed on the config file, not the folder: a test run may already have created the folder.
-    # A config identical to the default one was written by a first start: it holds nothing of the user's.
-    $config = Join-Path $dataDir 'wixen-shell.conf'
-    $default = Join-Path $repo 'config\wixen-shell.conf'
-    $pristine = (Test-Path $config) -and ((Get-FileHash $config).Hash -eq (Get-FileHash $default).Hash)
-    if ($pristine) { Remove-Item $config }
-    if ((Test-Path $legacyDataDir) -and -not (Test-Path $config)) {
-        Write-Host "Copying the configuration from $legacyDataDir to $dataDir..."
-        New-Item -ItemType Directory -Force $dataDir | Out-Null
-        $utf8 = New-Object System.Text.UTF8Encoding($false)
-        foreach ($file in Get-ChildItem $legacyDataDir -File | Where-Object { $_.Extension -ne '.log' }) {
-            $target = Join-Path $dataDir ($file.Name -creplace '^hyprwin', 'wixen-shell')
-            if (Test-Path $target) { continue }
-            if ($file.Name -like 'hyprwin.conf*') {
-                $text = [IO.File]::ReadAllText($file.FullName, $utf8)
-                [IO.File]::WriteAllText($target, (Convert-LegacyConfig $text), $utf8)
-            } else {
-                Copy-Item $file.FullName $target
-            }
-        }
-        Write-Host "  (the old folder $legacyDataDir is kept: delete it once everything works)"
-    }
-}
-
 if ($Uninstall) {
     Remove-App $current
     Write-Host "Wixen-Shell uninstalled (configuration kept in $dataDir)."
@@ -236,7 +183,6 @@ if (-not $NoBuild) {
     } finally { Pop-Location }
 }
 
-Move-LegacyInstall
 Stop-App $current
 
 $admin = $false

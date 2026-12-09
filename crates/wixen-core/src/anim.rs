@@ -1,4 +1,4 @@
-//! Animation curves and specs, mirroring Hyprland's `bezier` / `animation` keywords.
+//! Animation curves and specs, from the `bezier` / `animation` keywords.
 
 /// CSS-style cubic bezier with implicit endpoints (0,0) and (1,1).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -11,8 +11,8 @@ pub struct CubicBezier {
 
 impl CubicBezier {
     pub const LINEAR: Self = Self::new(0.0, 0.0, 1.0, 1.0);
-    /// Hyprland's built-in `default` curve.
-    pub const HYPRLAND_DEFAULT: Self = Self::new(0.05, 0.9, 0.1, 1.05);
+    /// The built-in `default` curve.
+    pub const DEFAULT: Self = Self::new(0.05, 0.9, 0.1, 1.05);
 
     pub const fn new(x1: f64, y1: f64, x2: f64, y2: f64) -> Self {
         Self { x1, y1, x2, y2 }
@@ -83,7 +83,7 @@ pub struct AnimSpec {
 }
 
 impl AnimSpec {
-    /// Hyprland speed unit is deciseconds.
+    /// The speed unit is deciseconds.
     pub fn from_speed(speed: f64, curve: CubicBezier) -> Self {
         Self {
             enabled: true,
@@ -105,7 +105,7 @@ impl AnimSpec {
 
 impl Default for AnimSpec {
     fn default() -> Self {
-        Self::from_speed(4.0, CubicBezier::HYPRLAND_DEFAULT)
+        Self::from_speed(4.0, CubicBezier::DEFAULT)
     }
 }
 
@@ -129,9 +129,9 @@ mod tests {
     }
 
     #[test]
-    fn hyprland_default_overshoots() {
+    fn default_overshoots() {
         let max = (0..1000)
-            .map(|i| CubicBezier::HYPRLAND_DEFAULT.ease(i as f64 / 1000.0))
+            .map(|i| CubicBezier::DEFAULT.ease(i as f64 / 1000.0))
             .fold(0.0, f64::max);
         assert!(max > 1.0 && max < 1.1);
     }

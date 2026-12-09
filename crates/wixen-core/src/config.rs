@@ -1,6 +1,6 @@
-//! Configuration in Hyprland syntax: `$vars`, `section { key = value }`, `section:key = value`,
+//! Configuration syntax: `$vars`, `section { key = value }`, `section:key = value`,
 //! `bind*`, `bezier`, `animation`, `windowrule[v2]`, `exec[-once]`, `source`.
-//! Hyprland options that do not apply on Windows are accepted and reported as ignored.
+//! Known options that do not apply on Windows are accepted and reported as ignored.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ pub const DEFAULT_CONFIG: &str = include_str!("../../../config/wixen-shell.conf"
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
     Error,
-    /// Valid Hyprland, but not applicable / not implemented on Windows.
+    /// A known option, but not applicable / not implemented on Windows.
     Ignored,
 }
 
@@ -307,8 +307,8 @@ pub struct Config {
     pub pin_minimized_follow_monitor: bool,
     /// `wixen:disable_windows_focus_tracking`: turn off Windows' own (slow) "activate on hover".
     pub disable_windows_focus_tracking: bool,
-    /// `misc:focus_on_activate`: follow applications that activate themselves (default false,
-    /// like Hyprland): otherwise only the taskbar / Alt+Tab can switch to a hidden window.
+    /// `misc:focus_on_activate`: follow applications that activate themselves (default false):
+    /// otherwise only the taskbar / Alt+Tab can switch to a hidden window.
     pub focus_on_activate: bool,
     /// `wixen:taskbar_per_workspace`: the taskbar only shows windows of the shown workspaces.
     pub taskbar_per_workspace: bool,
@@ -366,12 +366,11 @@ impl Default for Config {
             disable_windows_snap: true,
             hide_desktop_icons: true,
             language: Language::Auto,
-            // Hyprland's default.
             follow_mouse: true,
             follow_mouse_delay_ms: 0,
             follow_mouse_floating: false,
             pin_minimized_follow_monitor: true,
-            // Hyprland's default: warp.
+            // Default: warp.
             no_warps: false,
             disable_windows_focus_tracking: true,
             drag_size: (Dim::Pct(40.0), Dim::Pct(40.0)),
@@ -386,7 +385,7 @@ impl Default for Config {
             binds: Vec::new(),
             mouse_binds: Vec::new(),
             click_binds: Vec::new(),
-            // (Hyprland's default is 0, which leaves no room for a click with a hand-held mouse.)
+            // (0 would leave no room for a click with a hand-held mouse.)
             drag_threshold: 5,
             scroll_event_delay: 300,
             rules: Vec::new(),
@@ -457,7 +456,7 @@ struct Parser<'a> {
 /// Parse `text` (the content of `path`). `read` loads `source`d files.
 pub fn parse(text: &str, path: &Path, read: &dyn Fn(&Path) -> std::io::Result<String>) -> Parsed {
     let mut beziers = HashMap::new();
-    beziers.insert("default".to_string(), CubicBezier::HYPRLAND_DEFAULT);
+    beziers.insert("default".to_string(), CubicBezier::DEFAULT);
     beziers.insert("linear".to_string(), CubicBezier::LINEAR);
     let mut p = Parser {
         cfg: Config::default(),
@@ -516,9 +515,9 @@ fn first_int(v: &str) -> Option<i32> {
         .ok()
 }
 
-/// Real Hyprland options of the sections Wixen-Shell implements, that it does not (yet) apply.
+/// Known options of the sections Wixen-Shell implements, that it does not (yet) apply.
 /// Anything else in those sections is a typo and reported as an error.
-fn is_known_hyprland_option(k: &str) -> bool {
+fn is_known_unapplied_option(k: &str) -> bool {
     const KNOWN: [&str; 35] = [
         "general:float_gaps",
         "general:gaps_workspaces",
@@ -754,7 +753,7 @@ impl Parser<'_> {
             "gaps_in" => self.cfg.gaps.inner = int!(self, key, v).clamp(0, 500),
             "gaps_out" => self.cfg.gaps.outer = int!(self, key, v).clamp(0, 500),
             "border" => self.cfg.border = boolean!(self, key, v),
-            // Hyprland's option (configs brought over): Windows cannot change the thickness.
+            // Kept for configs brought over: Windows cannot change the thickness.
             "border_size" => {
                 let size = int!(self, key, v);
                 self.cfg.border = size > 0;
@@ -821,7 +820,7 @@ impl Parser<'_> {
         true
     }
 
-    /// The few Hyprland options of `input:`, `cursor:`, `misc:` and `binds:` Wixen-Shell uses.
+    /// The few options of `input:`, `cursor:`, `misc:` and `binds:` Wixen-Shell uses.
     fn set_input(&mut self, key: &str, v: &str) -> bool {
         match key {
             "input:follow_mouse" => match int!(self, key, v) {
@@ -1019,7 +1018,7 @@ impl Parser<'_> {
         ));
     }
 
-    /// A key no setter took: a valid Hyprland option that makes no sense on Windows is
+    /// A key no setter took: a known option that makes no sense on Windows is
     /// ignored, anything else is an error.
     fn unknown(&mut self, key: &str) {
         const UNSUPPORTED_KEYWORDS: [&str; 9] = [
@@ -1043,7 +1042,7 @@ impl Parser<'_> {
             "launcher",
             "dock",
         ];
-        const HYPRLAND_SECTIONS: [&str; 16] = [
+        const IGNORED_SECTIONS: [&str; 16] = [
             "input",
             "gestures",
             "group",
@@ -1064,11 +1063,11 @@ impl Parser<'_> {
         let section = key.split_once(':').map(|(section, _)| section);
         if UNSUPPORTED_KEYWORDS.contains(&key) {
             self.ignored(format!("'{key}' is not supported on Windows"));
-        } else if is_known_hyprland_option(key) {
+        } else if is_known_unapplied_option(key) {
             self.ignored(format!("option '{key}' is not supported on Windows"));
         } else if section.is_some_and(|s| OWN_SECTIONS.contains(&s)) {
             self.error(format!("unknown option '{key}'"));
-        } else if section.is_some_and(|s| HYPRLAND_SECTIONS.contains(&s)) {
+        } else if section.is_some_and(|s| IGNORED_SECTIONS.contains(&s)) {
             self.ignored(format!("option '{key}' is not supported on Windows"));
         } else {
             self.error(format!("unknown keyword '{key}'"));
@@ -1224,7 +1223,7 @@ impl Parser<'_> {
                 Some((f, p)) if RULE_PREFIXES.contains(&format!("{}:", f.to_ascii_lowercase()).as_str()) => {
                     (f.to_ascii_lowercase(), p.trim())
                 }
-                // Hyprland v1: `windowrule = float, ^(kitty)$` matches the class.
+                // Short form: `windowrule = float, ^(kitty)$` matches the class.
                 _ if i == 0 => ("class".to_string(), m),
                 _ => return self.error(format!("windowrule: unknown matcher '{m}'")),
             };
@@ -1335,7 +1334,7 @@ impl Parser<'_> {
                     severity: Severity::Error,
                     msg: format!("animation uses unknown bezier '{curve_name}'"),
                 });
-                CubicBezier::HYPRLAND_DEFAULT
+                CubicBezier::DEFAULT
             }
         };
         let mut spec = AnimSpec::from_speed(speed, curve);
@@ -1417,7 +1416,7 @@ mod tests {
 
     #[test]
     fn win_tap_and_launcher() {
-        let r = p("bindr = SUPER, SUPER_L, launcher\nlauncher {\n entry = Hypr, code C:\\x\n max_results = 5\n}\n");
+        let r = p("bindr = SUPER, SUPER_L, launcher\nlauncher {\n entry = Code, code C:\\x\n max_results = 5\n}\n");
         assert!(
             r.diags.is_empty(),
             "{:?}",
@@ -1428,7 +1427,7 @@ mod tests {
         assert_eq!(b.action, Action::Launcher(String::new()));
         assert_eq!(
             r.config.launcher.entries,
-            vec![("Hypr".to_string(), "code C:\\x".to_string())]
+            vec![("Code".to_string(), "code C:\\x".to_string())]
         );
         assert_eq!(r.config.launcher.max_results, 5);
         assert_eq!(p("dock {\n size = 56\n}").config.dock_size, 56);
@@ -1442,7 +1441,7 @@ mod tests {
         assert!(!r.config.no_warps);
         assert!(r.config.border);
         assert!(!p("general:border = false").config.border);
-        // Hyprland's border_size still works: 0 hides, more than 1 is reported.
+        // border_size still works: 0 hides, more than 1 is reported.
         assert!(!p("general:border_size = 0").config.border);
         let thick = p("general:border_size = 3");
         assert!(thick.config.border && thick.errors().count() == 0 && !thick.diags.is_empty());
@@ -1567,11 +1566,7 @@ mod tests {
     fn errors_have_line_numbers_and_ignored_options() {
         let r = p("general:gaps_inn = 3\ninput:kb_layout = fr\n");
         assert_eq!(r.diags[0].severity, Severity::Error, "typo in an implemented section");
-        assert_eq!(
-            r.diags[1].severity,
-            Severity::Ignored,
-            "valid Hyprland option, not applicable"
-        );
+        assert_eq!(r.diags[1].severity, Severity::Ignored, "known option, not applicable");
         let r = p(
             "general {\n gaps_in = abc\n}\nfoo = 1\ndecoration:blur:enabled = true\nbind = SUPER, Q, nope,\n\
                    monitor = ,preferred,auto,1\ngeneral {\n",
