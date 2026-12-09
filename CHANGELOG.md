@@ -6,7 +6,7 @@ What changes from one version of Wixen-Shell to the next. Versions follow
 
 French translation: [CHANGELOG.fr.md](CHANGELOG.fr.md).
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-09
 
 The first version with a number. Your configuration probably needs changes: see **Changed**,
 or let the **Replace my configuration** button of the What's new window put the new default one in place.

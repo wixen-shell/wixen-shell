@@ -7,7 +7,7 @@ attention.
 
 English: [CHANGELOG.md](CHANGELOG.md).
 
-## [0.1.0] - Non publiée
+## [0.1.0] - 2026-12-09
 
 La première version numérotée. Votre configuration demande sans doute des retouches : voir
 **Modifié**, ou laissez le bouton **Remplacer ma configuration** de la fenêtre Nouveautés
