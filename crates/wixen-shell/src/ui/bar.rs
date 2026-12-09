@@ -473,14 +473,10 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
                 gap.into_iter().chain([Item::Snapshot(*n, *on)])
             })
             .collect(),
-        "layout" => match st.focus {
-            Some(n) => vec![
-                Item::icon(glyph::FOCUS, c.accent),
-                Item::Space(4.0),
-                Item::Text(n.to_string(), false, c.accent),
-            ],
-            None => vec![Item::icon(glyph::TILES, c.accent)],
-        },
+        "layout" => vec![Item::icon(
+            if st.focus.is_some() { glyph::FOCUS } else { glyph::TILES },
+            c.accent,
+        )],
         "title" => title_items(c, anim),
         "clock" => vec![Item::Text(format_now(true, &c.time_format), true, c.text)],
         "date" => vec![Item::Text(format_now(false, &c.date_format), false, c.dim)],
