@@ -333,6 +333,14 @@ pub fn run(opts: Opts) -> Result<()> {
     } else {
         crate::release::check(&conf::default_path())
     };
+    // No tray icon for test runs. Before the config load: the bar's systray capture then starts
+    // with a broadcast that makes this icon register again through it (else, at Windows startup,
+    // it may go to Explorer's taskbar, in front at that moment, and miss the bar).
+    let _tray = if !test || std::env::var_os("WIXEN_TEST_TRAY").is_some() {
+        tray::Tray::create()
+    } else {
+        None
+    };
     app.load_config(true);
     // SAFETY: a thread timer without callback; its messages only wake the loop.
     unsafe {
@@ -348,12 +356,6 @@ pub fn run(opts: Opts) -> Result<()> {
             wake();
         });
     }
-    // No tray icon for test runs.
-    let _tray = if !test || std::env::var_os("WIXEN_TEST_TRAY").is_some() {
-        tray::Tray::create()
-    } else {
-        None
-    };
     app.startup();
     app.prewarm_overview();
     match launch {
