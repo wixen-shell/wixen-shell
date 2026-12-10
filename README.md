@@ -91,7 +91,7 @@ option), updates an installed version in place and adds an uninstaller to the Wi
 `/VERYSILENT` installs without a window. A tag `vX.Y.Z` (the version in `Cargo.toml`) builds it on
 GitHub Actions (`release.yml`) and makes a draft release with it, its notes taken from
 `CHANGELOG.md`: once checked, publish it on the repository's Releases page, where users download
-the setup.
+the setup. The steps of a release are in [RELEASING.md](RELEASING.md).
 
 ## Configuration
 
