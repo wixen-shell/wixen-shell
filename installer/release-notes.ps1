@@ -16,4 +16,4 @@ $m = [regex]::Match($text, "(?ms)^## \[$([regex]::Escape($Version))\][^\n]*\n(.*
 if (-not $m.Success) { throw "No section for $Version in CHANGELOG.md" }
 $m.Groups[1].Value.Trim()
 ''
-"French translation: [CHANGELOG.fr.md](https://github.com/wixen-shell/wixen-shell/blob/v$Version/CHANGELOG.fr.md)"
+"French translation: [docs/fr/CHANGELOG.md](https://github.com/wixen-shell/wixen-shell/blob/v$Version/docs/fr/CHANGELOG.md)"

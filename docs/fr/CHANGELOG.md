@@ -5,7 +5,7 @@ Ce qui change d'une version de Wixen-Shell à la suivante. Les versions suivent 
 version mineure (0.x) peut modifier la configuration ou `wxm` d'une façon qui demande votre
 attention.
 
-English: [CHANGELOG.md](CHANGELOG.md).
+English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ## [Unreleased]
 
@@ -19,6 +19,8 @@ English: [CHANGELOG.md](CHANGELOG.md).
   en veille, fermer la session, redémarrer ou éteindre ; un clic du milieu verrouille, un clic
   droit ouvre les paramètres du compte. Il est au bout à droite de la configuration par défaut ;
   ajoutez `user` à l'une de vos lignes `modules_*` pour l'avoir.
+- **Documentation** : le README est réécrit (installation, configuration, mises à jour) et a
+  une version française, dans `docs/fr` avec ce journal des modifications.
 
 ### Corrigé
 

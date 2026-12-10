@@ -42,7 +42,7 @@ pub fn changelog() -> &'static str {
 /// The changelog's file name in the current language (in the repository).
 pub fn changelog_file() -> &'static str {
     if CURRENT.load(Ordering::Relaxed) == FRENCH {
-        "CHANGELOG.fr.md"
+        "docs/fr/CHANGELOG.md"
     } else {
         "CHANGELOG.md"
     }
@@ -50,7 +50,7 @@ pub fn changelog_file() -> &'static str {
 
 pub(crate) fn changelog_in(french: bool) -> &'static str {
     if french {
-        include_str!("../../../../CHANGELOG.fr.md")
+        include_str!("../../../../docs/fr/CHANGELOG.md")
     } else {
         include_str!("../../../../CHANGELOG.md")
     }

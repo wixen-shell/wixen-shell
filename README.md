@@ -5,164 +5,347 @@
 <h1 align="center">Wixen-Shell</h1>
 
 <p align="center">
-  A tiling window manager and desktop shell for Windows 11, written in Rust.
+  A desktop shell and dynamic tiling window manager for Windows 11, written in Rust.
 </p>
 
 <p align="center">
+  <a href="https://github.com/wixen-shell/wixen-shell/releases/latest"><img src="https://img.shields.io/github/v/release/wixen-shell/wixen-shell" alt="Latest release"></a>
   <a href="https://github.com/wixen-shell/wixen-shell/actions/workflows/ci.yml"><img src="https://github.com/wixen-shell/wixen-shell/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
 </p>
 
-Wixen-Shell tiles your windows automatically (dwindle layout), gives each monitor its own
-workspaces, and adds a top bar, a launcher and a workspace overview.
+<p align="center"><b>English</b> · <a href="docs/fr/README.md">Français</a></p>
 
-Its signature is fluidity: every change of layout, workspace or window is animated, smoothly, at the refresh rate of the screen. On Windows,
-moving and resizing real applications on every frame stutters, so Wixen-Shell animates live images
-of the windows instead (a GPU overlay made of DWM thumbnails) and moves the real windows only once
-per transition.
+---
 
-The configuration is a plain text file: keywords, sections, variables, binds, dispatchers,
-animations and window rules. `wxm` drives Wixen-Shell from the command line.
+Wixen-Shell replaces the way you work with windows on Windows 11.
+
+- **A dynamic tiling window manager.** Windows are laid out side by side as they open and close
+  (dwindle layout): no dragging, no overlapping, no lost window. Each monitor has its own
+  workspaces, created and removed as you need them. Floating, pinned and fullscreen windows,
+  window rules and keyboard or mouse control are there when the layout is not what you want.
+- **A desktop shell.** A bar on each monitor, a launcher on the `Win` key, a dock, an overview
+  of your workspaces, and panels for the network, the volume, what is playing and your session.
+
+Its signature is fluidity: every change of layout, workspace or window is animated at the
+refresh rate of the screen. Moving real applications on every frame stutters on Windows, so
+Wixen-Shell animates live images of the windows (a GPU overlay of DWM thumbnails) and moves the
+real windows once per transition.
+
+Everything is set in one plain text file, applied as soon as you save it. Quitting Wixen-Shell
+puts every window and every Windows setting back.
 
 > Wixen-Shell is an independent project. It is not affiliated with, nor endorsed by, Microsoft.
 
+## Contents
+
+- [Features](#features)
+- [Installation](#installation)
+- [Getting started](#getting-started)
+- [Configuration](#configuration)
+- [Default key binds](#default-key-binds)
+- [Updates](#updates)
+- [Command line: wxm](#command-line-wxm)
+- [Building from source](#building-from-source)
+- [License](#license)
+
 ## Features
 
-- **Tiling**: dwindle layout, floating and pinned windows, fullscreen and focus mode, window rules
-  (`windowrule`), focus follows the mouse, move and resize with the mouse or the keyboard.
-- **Workspaces per monitor**, animated (slide), restored after a restart; monitors plugged in or
-  out keep their workspaces. Snapshots: one key remembers the workspace shown on every monitor,
-  another shows them all again.
-- **Top bar** on each monitor: workspaces, focused window title, clock, date, CPU, RAM and disk
-  usage, network (Ethernet, Wi-Fi, VPN), volume, what plays (cover, title, progress),
-  notifications, notification-area icons and
-  minimized windows with their badges (unread counts...). Network and volume open panels.
-- **Launcher** (`Win` alone): applications, open windows, Wixen-Shell commands,
-  system actions, calculator, web searches and your own entries, with fuzzy search ranked by use.
-- **Dock**: the applications starred in the launcher, at the bottom of the screen while no
-  window covers its place, or with the mouse on the bottom edge; a dot marks the running ones (an icon bounces
-  when its application asks for attention), the other
-  running applications follow past a separator, and the hovered icon grows and shows its
-  windows as live thumbnails (click one to go to it; its × button or a middle click closes it). A click opens a new window or instance
-  (a single-instance application shows its window); right click for a menu (new window, close its windows, file location, pin or unpin); drag to
-  reorder.
-- **Overview** (`Win+Space`): every workspace of a monitor as live miniatures; drag a window to
-  another workspace.
-- **Windows integration**: optional hiding of the Windows taskbar, Windows Snap turned off and
-  the Windows settings that would fight its animations adjusted (minimize / maximize animation,
-  window shadows, window contents while dragging) while it runs, everything put back when it
-  stops (even after a crash).
-- **English and French**, following the language of Windows.
-- **`wxm`**, a command-line client to drive it from scripts.
+| | |
+|---|---|
+| **Tiling** | Dwindle layout, floating and pinned windows, focus mode and fullscreen, window rules, focus follows the mouse, move and resize with the keyboard or the mouse. |
+| **Workspaces** | Per monitor and dynamic, animated, restored after a restart; a monitor unplugged and plugged back finds its workspaces again. Snapshots remember what every monitor shows and bring it back with one key. |
+| **Bar** | Workspaces, layout, window title, clock, date, CPU, RAM, disks, network (Ethernet, Wi-Fi, VPN), volume, media (cover, title, progress), notifications, notification-area icons, minimized windows with their badges, and your account with lock, sleep, sign out, restart and shut down. |
+| **Launcher** | `Win` alone: applications, open windows, Wixen-Shell commands, system actions, calculator, web searches and your own entries, with fuzzy search ranked by use. |
+| **Dock** | The applications you star, at the bottom of the screen; running applications, live thumbnails of their windows, `Win+1..0` to open them. |
+| **Overview** | `Win+Space`: every workspace of a monitor as live miniatures; drag a window to another workspace. |
+| **Windows integration** | Optional hiding of the Windows taskbar; Windows Snap and the Windows settings that would fight the animations are turned off while it runs and put back when it stops, even after a crash. Can manage administrator windows too. |
+| **Languages** | English and French, following the language of Windows. |
+| **Scripting** | `wxm` drives Wixen-Shell from a terminal or a script. |
 
-## Requirements
+## Installation
 
-- Windows 11.
-- To build: [Rust](https://rustup.rs) 1.88 or newer with the MSVC toolchain, and the Windows SDK
-  (installed with the Visual Studio C++ build tools; it provides `rc.exe`, used to embed the icon).
+**Requirements:** Windows 11, 64-bit.
 
-## Install
+1. Download `Wixen-Shell-Setup-<version>.exe` from the
+   [latest release](https://github.com/wixen-shell/wixen-shell/releases/latest).
+2. Run it. The setup is not signed: Windows SmartScreen may warn you first
+   (**More info**, then **Run anyway**).
+3. Keep **Start with Windows, as administrator** ticked unless you have a reason not to (see below).
 
-From a normal (non-administrator) PowerShell, in a clone of this repository:
+The setup installs Wixen-Shell in `Program Files\Wixen-Shell` for every user of the computer,
+adds `wxm` to the `PATH`, creates a Start menu shortcut and starts Wixen-Shell. A Welcome window
+shows the essential shortcuts and where your configuration is.
 
-```powershell
-.\install.ps1                 # build, install, start with Windows (as administrator), launch
-.\install.ps1 -NoAdmin        # same, with normal rights (no UAC prompt)
-.\install.ps1 -NoAutostart    # same, without starting with Windows (normal rights)
-.\install.ps1 -Uninstall      # remove it (your configuration is kept)
-```
+**Why as administrator?** Windows does not let a normal program move, tile or send keys to the
+windows of a program running as administrator. Started with Windows as administrator (through
+the `Wixen-Shell` scheduled task: one UAC prompt during the setup, none at logon), Wixen-Shell
+manages every window. What it launches for you (launcher, binds, `exec`) still runs with normal
+rights. The tray menu, or `wixen-shell autostart on | admin | off | status`, changes this later.
 
-Wixen-Shell is installed in `%ProgramFiles%\Wixen-Shell` (in `%LOCALAPPDATA%\Programs\Wixen-Shell`
-with `-NoAdmin` or `-NoAutostart`), `wxm` is added to your PATH and a Start menu shortcut is created. Run `.\install.ps1` again after `git pull` to update.
+**Silent install:** `Wixen-Shell-Setup-<version>.exe /VERYSILENT`.
 
-It starts at logon through the `Wixen-Shell` scheduled task. By default that task runs it as
-administrator (one UAC prompt during the install, none at logon; refused, the install stops and
-nothing changes: choose `-NoAdmin` for normal rights), so that it can also tile and
-receive keys over administrator windows, which Windows refuses to a normal process. What
-Wixen-Shell launches (`exec`, binds, launcher) still runs with normal rights.
-`wixen-shell autostart [on | admin | off | status]` manages the task.
+**Uninstall:** Windows Settings > Apps > Installed apps > Wixen-Shell. Your configuration
+(`%APPDATA%\Wixen-Shell`) is kept.
 
-### Installer
+## Getting started
 
-`.\installer\build.ps1` builds `target\installer\Wixen-Shell-Setup-<version>.exe` with
-[Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`). The
-setup installs like `install.ps1` (Program Files, PATH, Start menu, administrator logon task as an
-option), updates an installed version in place and adds an uninstaller to the Windows settings.
-`/VERYSILENT` installs without a window. A tag `vX.Y.Z` (the version in `Cargo.toml`) builds it on
-GitHub Actions (`release.yml`) and makes a draft release with it, its notes taken from
-`CHANGELOG.md`: once checked, publish it on the repository's Releases page, where users download
-the setup. The steps of a release are in [RELEASING.md](RELEASING.md).
+| Keys | Action |
+|---|---|
+| `Win` | launcher |
+| `Win+W` / `Win+E` | terminal / Explorer |
+| `Win+arrows` | move the focus |
+| `Win+Shift+arrows` | move the window |
+| `Win+Q` | close the window |
+| `Win+S` | float / tile the window |
+| `Win+wheel`, `Win+PgUp` / `Win+PgDn` | previous / next workspace |
+| `Win+Space` | overview of the workspaces |
+| `Win+K` | search every key bind |
+| `Win+Escape` | classic Windows (Wixen-Shell paused) and back |
+
+The full list is under [Default key binds](#default-key-binds); `Win+K` always shows the binds of
+your own configuration.
+
+The **tray icon** menu reloads or opens the configuration, opens the log, pauses Wixen-Shell
+(classic Windows), sets the start with Windows, shows the Welcome and What's new windows, and
+quits. Quitting (`Win+M`) puts every window back where Windows would have it.
 
 ## Configuration
 
-The configuration is `%APPDATA%\Wixen-Shell\wixen-shell.conf`, created on the first run and applied
-as soon as it is saved. The default configuration,
-[`config/wixen-shell.conf`](config/wixen-shell.conf), documents every option.
+Your configuration is `%APPDATA%\Wixen-Shell\wixen-shell.conf`, created at the first start from
+the default one. Open it from the tray menu. It is applied as soon as you save it; a mistake
+shows at the top of the screen with its line, and the rest still applies.
 
-Some options of Wixen-Shell itself (section `wixen { ... }`):
+The default configuration, [`config/wixen-shell.conf`](config/wixen-shell.conf), documents every
+option in comments: it is the reference. A copy of it is installed next to `wixen-shell.exe` as
+`wixen-shell.default.conf`.
 
-| Option | Effect |
+### Syntax
+
+```ini
+# A comment
+$terminal = wt.exe                  # a variable, used as $terminal below
+
+general {                           # a section
+    gaps_in = 5
+    gaps_out = 10
+}
+decoration:rounding = 8             # the same as one line in a section
+
+exec-once = $terminal               # run once, when Wixen-Shell starts
+exec = my-script.cmd                # run at every start and reload
+source = ~/wixen/binds.conf         # include another file (relative to this one)
+```
+
+### Sections
+
+| Section | What it sets |
 |---|---|
-| `language = auto \| en \| fr` | Language of the menus, launcher and messages (`auto`: the language of Windows) |
-| `hide_desktop_icons = false` | Keep the desktop icons (default `true`: hidden while Wixen-Shell runs) |
-| `hide_taskbar = true` | Hide the Windows taskbar while Wixen-Shell runs (`Win+B` shows it for a moment) |
-| `follow_mouse = false` | Click to focus (default `true`: the window under the mouse gets the focus) |
-| `follow_mouse_delay = 40` | Delay (ms) before the hovered window gets the focus |
-| `update_check = false` | Never look for a new version (default `true`: GitHub is checked once a day, a new version is offered with its changes) |
-| `warp_cursor = false` | Leave the cursor where it is when the keyboard focuses a window (default `true`: it moves onto it) |
-| `pin_minimized_follow_monitor = false` | A minimized pinned window stays on its monitor (default `true`: it goes to the focused monitor, in its bar, and is restored there) |
-| `follow_mouse_floating = true` | Hovering a floating (or pinned) window focuses it too (default `false`: a click or `cyclefloating` only, and a focused one keeps the focus over the tiled windows of its monitor until one is clicked) |
-| `drag_size = 60% 60%` | Size of a tiled window while it is dragged |
-| `urgent_popup = bottom_right` | Corner where a hidden window asking for attention shows its thumbnail (`top_left`, `top_right`, `bottom_left`, `bottom_right`, `none`) |
+| `general` | Gaps between windows and to the screen edges, window border. |
+| `decoration` | Rounded corners, dimming of the windows without the focus. |
+| `animations` | Animations on or off, `bezier` curves, `animation` lines (duration, curve, style) for windows, borders and workspaces. |
+| `dwindle` | Tiling layout: keep the split direction, split ratio. |
+| `wixen` | Wixen-Shell itself: language, update check, focus and mouse, Windows taskbar, Windows Snap, desktop icons, windows asking for attention. |
+| `bar` | Height, margins, font, time and date formats, and the modules on its left, centre and right. |
+| `launcher` | Number of results, translucent background, your own entries. |
+| `dock` | Icon size. |
 
-The log is `%APPDATA%\Wixen-Shell\wixen-shell.log` (recreated at each start).
+The options of the `wixen` section you are most likely to change:
 
-## Default binds
+| Option | Default | Effect |
+|---|---|---|
+| `language` | `auto` | `auto` (the language of Windows), `en` or `fr`. |
+| `follow_mouse` | `true` | The window under the mouse gets the focus; `false`: click to focus. |
+| `follow_mouse_delay` | `0` | Milliseconds before the hovered window gets the focus (30-50 avoids flicker). |
+| `hide_taskbar` | `true` | Hide the Windows taskbar while Wixen-Shell runs (`Win+B` shows it for a moment). |
+| `hide_desktop_icons` | `true` | Hide the desktop icons while Wixen-Shell runs. |
+| `update_check` | `true` | Look for a new version once a day (see [Updates](#updates)). |
+| `urgent_popup` | `bottom_right` | Corner where a hidden window asking for attention shows its thumbnail, or `none`. |
+
+### Bar modules
+
+```ini
+bar {
+    modules_left = workspaces layout snapshots space media
+    modules_center = title
+    modules_right = minimized space cpu ram space tray network volume notifications clock user
+}
+```
+
+Available modules: `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`, `date`,
+`cpu`, `ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`, and `space`
+(one more gap; repeat it for more). `tray`, `network`, `volume`, `notifications`, `media` and
+`user` show on the main monitor only. Colours follow Windows (accent colour, light or dark mode).
+
+### Key binds
+
+```ini
+bind  = MODS, KEY, DISPATCHER, ARGS      # a key
+binde = MODS, KEY, DISPATCHER, ARGS      # repeats while held
+bindr = , SUPER_L, launcher,             # the Win key released alone
+bindm = MODS, mouse:left, movewindow     # drag with a mouse button (movewindow, resizewindow, moveworkspace)
+bindc = MODS, mouse:right, minimize      # click with a mouse button
+```
+
+Modifiers: `SUPER` (Win), `SHIFT`, `CTRL`, `ALT`, combined with spaces (`SUPER SHIFT`). Keys:
+letters, digits, `left`, `pageup`, `F1`, `SPACE`, `Escape`..., and `mouse_up` / `mouse_down` for
+the wheel.
+
+Dispatchers (also usable with `wxm dispatch`):
+
+| Dispatcher | Effect |
+|---|---|
+| `exec CMD` | Run a command. |
+| `launcher [TEXT]` | Open the launcher, with text already typed (`#` key binds, `@` open windows, `=` calculator...). |
+| `killactive`, `minimize` | Close / minimize the focused window. |
+| `movefocus l\|r\|u\|d`, `movewindow DIR`, `swapwindow DIR` | Focus, move, swap in a direction. |
+| `resizeactive DX DY` | Resize the focused window. |
+| `togglefloating`, `pin`, `togglepinned` | Float, pin (on every workspace of its monitor), minimize / bring back the pinned windows. |
+| `focus`, `fullscreen`, `togglesplit` | Focus mode, fullscreen, split direction. |
+| `cyclenext [prev]`, `cyclefloating [prev]` | Next window, turn the pile of floating windows. |
+| `workspace +1\|-1\|e+1\|e-1` | Next / previous workspace (`e`: existing ones only). |
+| `movetoworkspace +1\|-1`, `movetoworkspacesilent ...` | Send the window to another workspace (and follow it, or not). |
+| `rotateworkspaces +1\|-1`, `focusmonitor DIR` | Shift the shown workspaces one monitor over, focus another monitor. |
+| `savesnapshot N`, `snapshot N`, `deletesnapshot N` | Remember, show again, forget what every monitor shows. |
+| `overview`, `appview`, `dock N`, `focusurgent` | Overview, windows of the focused application, N-th dock application, window asking for attention. |
+| `toggletaskbar`, `toggleclassic`, `reload`, `exit` | Windows taskbar for a moment, classic Windows, reload, quit. |
+
+### Window rules
+
+```ini
+# windowrule = EFFECT, MATCHER[, MATCHER...]   (every matcher must match; values are regexes)
+windowrule = float, class:^(CalculatorApp)$
+windowrule = size 60% 70%, class:^(notepad)$
+windowrule = center, class:^(notepad)$
+windowrule = pin, class:^(Taskmgr)$
+```
+
+Matchers: `class` (executable name without `.exe`), `title`, `wclass` (Win32 window class),
+`floating`. Effects: `float`, `tile`, `size W H`, `move X Y`, `center`, `fullscreen`, `focus`,
+`pin`, `notitle`. `wxm windows` shows the class and title of every open window.
+
+### Launcher entries
+
+```ini
+launcher {
+    entry = My project, code C:\Users\me\my-project
+}
+```
+
+Prefixes in the launcher: `=` calculator, `>` command (like `Win+R`), `:` Wixen-Shell dispatcher,
+`!` system actions, `@` open windows, `?` web search, `#` key binds. Web keywords: `g`, `yt`, `w`,
+`gh`, `ddg`, `maps` followed by a space. `Ctrl+Enter` runs as administrator, `Shift+Enter` on a
+new workspace, `Ctrl+D` stars an application for the dock.
+
+### Files
+
+| File | |
+|---|---|
+| `%APPDATA%\Wixen-Shell\wixen-shell.conf` | Your configuration. |
+| `%APPDATA%\Wixen-Shell\wixen-shell.log` | The log, recreated at each start (tray menu > Open the log). |
+| `Program Files\Wixen-Shell\wixen-shell.default.conf` | The default configuration of the installed version. |
+
+## Default key binds
 
 | Keys | Action |
 |---|---|
 | `Win+W` / `Win+E` | terminal / Explorer |
 | `Win` alone | launcher |
 | `Win+Tab` | launcher on the open windows |
-| `Win+K` | launcher on the key binds (`#`; type to filter, Enter runs one) |
+| `Win+K` | launcher on the key binds (type to filter, Enter runs one) |
 | `Win+Space` | overview of the workspaces |
-| `Win+U` | go to the window asking for attention (`focusurgent`) |
-| `Win+A` | the windows of the focused window's application, as from its dock icon (`appview`; wheel: next / previous application) |
+| `Win+U` | go to the window asking for attention |
+| `Win+A` | the windows of the focused window's application (wheel: next / previous application) |
 | `Win+Q` / `Alt+F4` | close the window (animated) |
 | `Win+arrows` / `Win+Shift+arrows` / `Win+Ctrl+arrows` | focus / move / resize |
 | `Win+S` / `Win+Shift+S` | float / pin (shown on every workspace of its monitor) |
-| `Win+X` | minimize the pinned windows shown on the monitor; again: bring back those (`togglepinned`; with `pin_minimized_follow_monitor`, those shown on another monitor come first) |
-| `Win+C` / `Win+Shift+C` | turn the pile of floating windows like a deck of cards (`cyclefloating`) |
-| `Win+J` / `Win+F` / `Win+Shift+F` | toggle split / focus / fullscreen |
+| `Win+X` | minimize the pinned windows shown on the monitor; again: bring them back |
+| `Win+C` / `Win+Shift+C` | turn the pile of floating windows like a deck of cards |
+| `Win+J` / `Win+F` / `Win+Shift+F` | toggle split / focus mode / fullscreen |
 | `Win+1..0` | N-th application of the dock (hold `Win` to see the numbers) |
 | `Win+wheel`, `Win+PgUp` / `Win+PgDn` | previous / next workspace of the monitor |
 | `Win+Shift+PgUp` / `Win+Shift+PgDn` | move the window to the previous / next workspace |
 | `Win+Shift+wheel` | the shown workspaces move one monitor to the right / left |
-| `Win+Shift+F1..F4` / `Win+F1..F4` | remember / show again the workspaces shown on every monitor (snapshot) |
+| `Win+Shift+F1..F4` / `Win+F1..F4` | remember / show again what every monitor shows (snapshot) |
 | `Win+left drag` / `Win+right drag` | move / resize |
+| `Win+Shift+left drag` | take the shown workspace to another monitor (the two swap) |
 | `Win+left click` / `Win+right click` | pin / minimize the window under the cursor |
 | `Win+B` | show the Windows taskbar for a moment |
 | `Win+Escape` | classic Windows (Wixen-Shell paused) and back |
 | `Win+Shift+R` | reload the configuration |
 | `Win+M` | quit Wixen-Shell (every window is put back) |
 
-## wxm
+## Updates
+
+Once a day (a minute after it starts, then every 24 hours), Wixen-Shell looks for a newer release
+on GitHub. When there is one, a window shows its changes in your language: **Install** downloads
+the setup and runs it silently, and Wixen-Shell starts again on the new version. **Later** asks
+again at the next check. It only reads the latest release and its changelog from GitHub; without
+a network, nothing shows.
+
+After an update, the **What's new** window shows what changed (the tray menu shows it again). When
+a version changes the configuration, its **Replace my configuration** button puts the new default
+configuration in place and keeps yours next to it as a copy.
+
+You can also update by hand: download the latest setup and run it over the installed version.
+To turn the check off:
+
+```ini
+wixen {
+    update_check = false
+}
+```
+
+Every change is listed in the [changelog](CHANGELOG.md) ([en français](docs/fr/CHANGELOG.md)). While
+the version starts with `0.`, a minor version (`0.x`) may change the configuration or `wxm` in a
+way that needs your attention: its changelog says what to do.
+
+## Command line: wxm
+
+`wxm` talks to the running Wixen-Shell; it is in the `PATH` after the installation.
 
 ```powershell
 wxm dispatch workspace +1     # any dispatcher of the configuration
 wxm dispatch exec wt.exe
-wxm dispatch launcher =       # open the launcher with text already typed
-wxm windows                   # managed windows (-j for JSON)
+wxm dispatch launcher =       # the launcher with text already typed
+wxm reload                    # reload the configuration
+wxm windows                   # managed windows (class, title...)
+wxm activewindow
+wxm workspaces
 wxm monitors
-wxm reload
+wxm -j windows                # JSON output, for scripts
+wxm version
 ```
 
-## Development
+## Building from source
+
+**Requirements:** [Rust](https://rustup.rs) 1.88 or newer with the MSVC toolchain, and the
+Windows SDK (installed with the Visual Studio C++ build tools; it provides `rc.exe`, used to embed
+the icon).
 
 ```powershell
 cargo build --release
-cargo test --workspace                                       # layout, workspaces, config parser...
-.\target\release\wixen-shell.exe --test 3 --no-keys          # manage 3 synthetic windows only
+cargo test --workspace
+```
+
+`install.ps1` builds and installs your working copy, for development or to run an unreleased
+version. Run it from a normal (non-administrator) PowerShell, and again after each `git pull`:
+
+```powershell
+.\install.ps1                 # build, install in Program Files, start with Windows as administrator, launch
+.\install.ps1 -NoAdmin        # the same with normal rights, in %LOCALAPPDATA%\Programs (no UAC prompt)
+.\install.ps1 -NoAutostart    # without starting with Windows (normal rights)
+.\install.ps1 -Uninstall      # remove it (your configuration is kept)
+```
+
+An installation made this way is updated with `install.ps1`, not by the update check: set
+`update_check = false` in it, or the setup offered by the update check would install a released
+version over (or, with `-NoAdmin`, next to) your build.
+
+Test mode runs a separate instance on synthetic windows, without touching yours:
+
+```powershell
+.\target\release\wixen-shell.exe --test 3 --no-keys
 .\target\release\wixen-shell.exe --test 2 --script "workspace +1; sleep 500; snap out.bmp; quit"
 ```
 
@@ -171,9 +354,13 @@ The code is split into three crates:
 - `crates/wixen-core`: the platform-independent part (workspaces, dwindle layout, dispatchers,
   configuration parser), covered by unit tests.
 - `crates/wixen-shell`: the application. `app/` is the window manager itself, `ui/` what it draws
-  (bar, panels, launcher, overview), `sys/` the Windows side (windows, monitors, hooks, taskbar,
-  settings), `compositor/` the animation overlay.
+  (bar, panels, launcher, overview, dock), `sys/` the Windows side (windows, monitors, hooks,
+  taskbar, settings), `compositor/` the animation overlay.
 - `crates/wxm`: the command-line client.
+
+`.\installer\build.ps1` builds the setup with [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+(`winget install JRSoftware.InnoSetup`). Releases are made by pushing a `vX.Y.Z` tag: see
+[RELEASING.md](RELEASING.md).
 
 ## License
 

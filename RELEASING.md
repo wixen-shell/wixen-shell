@@ -8,7 +8,7 @@ public).
 ## While developing
 
 Note every visible change, as it is made, in a `## [Unreleased]` section at the top of both
-`CHANGELOG.md` and `CHANGELOG.fr.md`. The What's new window and the update check skip that section.
+`CHANGELOG.md` and `docs/fr/CHANGELOG.md`. The What's new window and the update check skip that section.
 
 ## Making a release
 

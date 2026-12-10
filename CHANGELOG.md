@@ -4,7 +4,7 @@ What changes from one version of Wixen-Shell to the next. Versions follow
 [Semantic Versioning](https://semver.org): while the version starts with 0, a minor version
 (0.x) may change the configuration or `wxm` in a way that needs your attention.
 
-French translation: [CHANGELOG.fr.md](CHANGELOG.fr.md).
+French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ## [Unreleased]
 
@@ -17,6 +17,8 @@ French translation: [CHANGELOG.fr.md](CHANGELOG.fr.md).
   your account and whether it is an administrator, and can lock, sleep, sign out, restart or
   shut down; a middle click locks, a right click opens the account settings. It is at the right
   end of the default configuration; add `user` to a `modules_*` line of yours to get it.
+- **Documentation**: the README is rewritten (installation, configuration, updates) and has a
+  French version, in `docs/fr` with the French changelog.
 
 ### Fixed
 
