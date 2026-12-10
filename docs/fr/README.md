@@ -156,6 +156,7 @@ source = ~/wixen/binds.conf         # inclut un autre fichier (relatif à celui-
 | `bar` | Hauteur, marges, police, formats de l'heure et de la date, et les modules à gauche, au centre et à droite. |
 | `launcher` | Nombre de résultats, fond translucide, vos propres entrées. |
 | `dock` | Taille des icônes. |
+| `menubar` | Les menus de l'autre face de la barre (voir [Menus de la barre](#menus-de-la-barre)). |
 
 Les options de la section `wixen` que vous changerez le plus probablement :
 
@@ -174,16 +175,38 @@ Les options de la section `wixen` que vous changerez le plus probablement :
 ```ini
 bar {
     modules_left = workspaces layout snapshots space media
-    modules_center = title
+    modules_center = title menus
     modules_right = minimized space cpu ram space tray network volume notifications clock user
 }
 ```
 
 Modules disponibles : `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`, `date`,
-`cpu`, `ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`, et `space`
-(un espace de plus ; répétez-le pour en ajouter). `tray`, `network`, `volume`, `notifications`,
+`cpu`, `ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`, `space`
+(un espace de plus ; répétez-le pour en ajouter) et `menus` (voir
+[Menus de la barre](#menus-de-la-barre)). `tray`, `network`, `volume`, `notifications`,
 `media` et `user` ne s'affichent que sur l'écran principal. Les couleurs suivent Windows (couleur
 d'accentuation, mode clair ou sombre).
+
+### Menus de la barre
+
+La molette vers le bas sur la barre (ailleurs que sur les pastilles des espaces, le volume et le
+média) fait basculer la section qui contient le module `menus` (gauche, centre ou droite ; sa
+place dans la section ne compte pas) sur une rangée de menus, les autres sections restant
+affichées ; la molette vers le haut la ramène, de même que quitter la barre quelques secondes.
+Un clic sur un titre ouvre son menu ; un menu ouvert, survoler un autre titre ouvre celui-ci. Chaque entrée fait ce que fait un raccourci et
+affiche la touche liée à la même action :
+
+```ini
+menubar {
+    menu = Window
+    item = Float, togglefloating,
+    item = ---                            # un séparateur
+    item = Close, killactive,
+}
+```
+
+Sans aucun `menu` ni module `menus`, la molette sur la barre change d'espace de travail, comme
+avant.
 
 ### Raccourcis
 

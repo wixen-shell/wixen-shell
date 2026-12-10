@@ -70,7 +70,7 @@ pub struct BarState {
     pub snapshots: Vec<(u8, bool)>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum BarEvent {
     /// Click on the N-th workspace (1-based) of a monitor.
     Workspace { monitor: usize, index: i32 },
@@ -86,6 +86,11 @@ pub enum BarEvent {
     Layout { monitor: usize },
     /// Click on a snapshot's pill: show it again (`forget`: right click, forget it).
     Snapshot { monitor: usize, n: u8, forget: bool },
+    /// An item chosen in a menu of the menus face: its action, on that monitor.
+    Menu {
+        monitor: usize,
+        action: wixen_core::actions::Action,
+    },
 }
 
 const WM_APPBAR: u32 = WM_APP + 60;
@@ -106,6 +111,8 @@ enum Hit {
     Tray(String),
     /// A snapshot's pill, by number.
     Snapshot(u8),
+    /// The title of the N-th menu (0-based) of the menus face.
+    Menu(usize),
 }
 
 struct Bar {
@@ -134,6 +141,12 @@ struct Bar {
     drawn: Option<u64>,
     /// Explorer's taskbar the bar is registered with: a new one (Explorer restarted) forgot it.
     taskbar: isize,
+    /// The wheel turned the bar to its menus face: the section with the `menus` module shows them.
+    menus_on: bool,
+    /// How far the bar has turned to its menus face (0: modules, 1: menus).
+    face: Tween,
+    /// The menu whose popup is open (its title is highlighted).
+    open_menu: Option<usize>,
 }
 
 /// Length of the bar's animations.
@@ -509,6 +522,7 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
         }],
         // Zero wide: the module gaps around it make one more gap.
         "space" => vec![Item::Space(0.0)],
+        // Nothing: it marks the section the wheel turns to the menus.
         _ => vec![],
     }
 }
@@ -1418,6 +1432,10 @@ unsafe fn paint(h: HWND) {
             sync_fades(&mut bar.mins, &mut bar.titles, &bar.state, ms);
             let playing = crate::sys::media::state().is_some_and(|m| m.active);
             bar.media.set(if playing { 1.0 } else { 0.0 }, ms);
+            let section = sh.cfg.menus_section();
+            let menus = bar.menus_on && section.is_some();
+            bar.face.set(if menus { 1.0 } else { 0.0 }, ms);
+            let face = bar.face.value(ms);
             let anim = Anim {
                 pills: bar.pills.iter().map(|t| t.value(ms)).collect(),
                 tray: bar.tray.value(ms),
@@ -1438,7 +1456,8 @@ unsafe fn paint(h: HWND) {
                 .iter()
                 .map(|m| &m.fade)
                 .chain(bar.titles.iter().map(|t| &t.fade));
-            if bar.pills.iter().chain(fading).any(|t| !t.done(ms)) || !bar.tray.done(ms) || !bar.media.done(ms) {
+            let moving = !bar.tray.done(ms) || !bar.media.done(ms) || !bar.face.done(ms);
+            if bar.pills.iter().chain(fading).any(|t| !t.done(ms)) || moving {
                 SetTimer(Some(h), TIMER_ANIM, 15, None);
             } else {
                 let _ = KillTimer(Some(h), TIMER_ANIM);
@@ -1472,6 +1491,12 @@ unsafe fn paint(h: HWND) {
                     hash_items(&mut hs, part);
                     0xFFu8.hash(&mut hs);
                 }
+                (
+                    face.to_bits(),
+                    bar.open_menu,
+                    &sh.cfg.menus.iter().map(|m| &m.title).collect::<Vec<_>>(),
+                )
+                    .hash(&mut hs);
                 hs.finish()
             };
             if bar.drawn == Some(sig) {
@@ -1480,20 +1505,35 @@ unsafe fn paint(h: HWND) {
             bar.drawn = Some(sig);
             rt.BeginDraw();
             rt.Clear(Some(&color(sh.cfg.background, 1.0)));
-            let icons = &mut bar.icons;
-            let mut hits = draw_items(&rt, sh, &left, pad, hgt, icons, 1.0);
-            let cw = items_width(sh, &center);
-            hits.extend(draw_items(
-                &rt,
-                sh,
-                &center,
-                ((wdt - cw) / 2.0).max(pad),
-                hgt,
-                icons,
-                1.0,
-            ));
-            let rw = items_width(sh, &right);
-            hits.extend(draw_items(&rt, sh, &right, (wdt - pad - rw).max(pad), hgt, icons, 1.0));
+            // Left edge of a section `w` wide: left, centred, right.
+            let place = |i: usize, w: f32| match i {
+                0 => pad,
+                1 => ((wdt - w) / 2.0).max(pad),
+                _ => (wdt - pad - w).max(pad),
+            };
+            let mut hits = Vec::new();
+            for (i, part) in [&left, &center, &right].into_iter().enumerate() {
+                // The section with the menus rolls up: its modules leave by the top, the menus
+                // come from the bottom; clicks go to the face it turns to.
+                let turning = section == Some(i);
+                let shift = if turning { (face * hgt).round() } else { 0.0 };
+                if !turning || face < 1.0 {
+                    rt.SetTransform(&translation(-shift));
+                    let x = place(i, items_width(sh, part));
+                    let part_hits = draw_items(&rt, sh, part, x, hgt, &mut bar.icons, 1.0);
+                    if !(turning && menus) {
+                        hits.extend(part_hits);
+                    }
+                }
+                if turning && face > 0.0 {
+                    rt.SetTransform(&translation(hgt - shift));
+                    let menu_hits = draw_menus(&rt, sh, place(i, menus_width(sh)), hgt, bar.open_menu);
+                    if menus {
+                        hits.extend(menu_hits);
+                    }
+                }
+            }
+            rt.SetTransform(&translation(0.0));
             bar.hits = hits;
             if rt.EndDraw(None, None).is_err() {
                 // Device lost (sleep, driver update): recreated and drawn again right away,
@@ -1504,6 +1544,59 @@ unsafe fn paint(h: HWND) {
             }
         });
     });
+}
+
+/// A vertical move by `dy`, for `SetTransform`.
+fn translation(dy: f32) -> windows_numerics::Matrix3x2 {
+    windows_numerics::Matrix3x2 {
+        M11: 1.0,
+        M12: 0.0,
+        M21: 0.0,
+        M22: 1.0,
+        M31: 0.0,
+        M32: dy,
+    }
+}
+
+/// Room around a menu's title (its highlight, its hit zone).
+const MENU_PAD: f32 = 8.0;
+
+/// Width of the menus' titles in a row, from the first's text to the last's.
+fn menus_width(sh: &Shared) -> f32 {
+    let titles = sh.cfg.menus.iter().enumerate();
+    let w: f32 = titles.map(|(i, m)| text_width(sh, &m.title, i == 0)).sum();
+    w + 2.0 * MENU_PAD * sh.cfg.menus.len().saturating_sub(1) as f32
+}
+
+/// The menus face: the menus' titles from `x`, the first in bold, the `open` one on a container;
+/// returns their hit zones.
+unsafe fn draw_menus(rt: &ID2D1RenderTarget, sh: &Shared, mut x: f32, h: f32, open: Option<usize>) -> Vec<HitZone> {
+    let canvas = Canvas::new(rt.clone(), &sh.dw);
+    let c = &sh.cfg;
+    let mut hits = Vec::new();
+    for (i, menu) in c.menus.iter().enumerate() {
+        let bold = i == 0;
+        let w = text_width(sh, &menu.title, bold);
+        let (left, right) = (x - MENU_PAD, x + w + MENU_PAD);
+        if open == Some(i) {
+            let hh = (h - 6.0).min(WIN_ICON + 8.0);
+            let top = ((h - hh) / 2.0).round();
+            canvas.fill(
+                gfx::rect(left, top, right, top + hh),
+                GROUP_RADIUS,
+                container_color(c.background),
+                1.0,
+            );
+        }
+        draw_text(&canvas, sh, &menu.title, bold, c.text, (x, h), 1.0);
+        hits.push(HitZone {
+            left,
+            right,
+            hit: Hit::Menu(i),
+        });
+        x = right + MENU_PAD;
+    }
+    hits
 }
 
 /// Modules with a hit zone: they react to clicks, or show a tooltip.
@@ -1528,6 +1621,8 @@ static TRAY_FOLDING: AtomicBool = AtomicBool::new(false);
 /// Opens the media mini player, once the mouse has rested on its module.
 const TIMER_MEDIA: usize = 5;
 static MEDIA_PENDING: AtomicBool = AtomicBool::new(false);
+/// Turns the bar back to its modules, a few seconds after the mouse left its menus face.
+const TIMER_FACE: usize = 6;
 
 thread_local! {
     /// The tray icon whose name is shown, or the statistics tooltip shown.
@@ -1875,8 +1970,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 _ => tray_label(h, None),
             }
-            // To fold the accordion, or hide a label, when the mouse leaves the bar.
-            if TRAY_OPEN.load(Ordering::Relaxed) || LABELLED.with(|l| l.borrow().is_some()) {
+            let menus = menus_on(h);
+            if menus {
+                let _ = KillTimer(Some(h), TIMER_FACE);
+            }
+            // To fold the accordion, hide a label, or turn back to the modules when the mouse
+            // leaves the bar.
+            if TRAY_OPEN.load(Ordering::Relaxed) || LABELLED.with(|l| l.borrow().is_some()) || menus {
                 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
                 let mut t = TRACKMOUSEEVENT {
                     cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1891,6 +1991,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         0x02A3 /* WM_MOUSELEAVE */ => {
             tray_hover(h, false);
             tray_label(h, None);
+            if menus_on(h) {
+                SetTimer(Some(h), TIMER_FACE, 3000, None);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            // A press the bar sees itself: no menu closed by it.
+            MENU_CLOSED.set(false);
             LRESULT(0)
         }
         WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
@@ -1946,6 +2054,21 @@ unsafe fn on_timer(h: HWND, timer: usize) {
     if timer == TIMER_MEDIA {
         let _ = KillTimer(Some(h), TIMER_MEDIA);
         media_hovered(h);
+        return;
+    }
+    if timer == TIMER_FACE {
+        // Not while a menu is open or the mouse is back over the bar: the timer goes on.
+        let mut pt = windows::Win32::Foundation::POINT::default();
+        let over = GetCursorPos(&mut pt).is_ok()
+            && BARS.with(|b| {
+                b.borrow().get(&(h.0 as isize)).is_some_and(|x| {
+                    x.open_menu.is_some()
+                        || (pt.x >= x.rect.x && pt.x < x.rect.right() && pt.y >= x.rect.y && pt.y < x.rect.bottom())
+                })
+            });
+        if !over {
+            show_menus(h, false);
+        }
         return;
     }
     if timer == TIMER_SOON {
@@ -2013,6 +2136,8 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
         }
         Some((_, Hit::Module(m), _)) => module_click(m, msg),
         Some((_, Hit::Tray(key), span)) => tray_click(h, msg, &key, span),
+        Some((_, Hit::Menu(_), _)) if msg == WM_LBUTTONUP && MENU_CLOSED.take() => {}
+        Some((monitor, Hit::Menu(i), span)) if msg == WM_LBUTTONUP => open_menu(h, monitor, i, span),
         _ => {}
     }
 }
@@ -2058,7 +2183,9 @@ fn tray_popup_open() -> bool {
     }
 }
 
-/// `WM_MOUSEWHEEL`: the volume over the volume module, the workspaces anywhere else.
+/// `WM_MOUSEWHEEL`: the volume over the volume module, the track over the media one, the
+/// workspaces over their pills; anywhere else, down turns the section with the `menus` module to
+/// the menus and up back to its modules (without menus or that module: the workspaces).
 unsafe fn on_wheel(h: HWND, wp: WPARAM, lp: LPARAM) {
     let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16;
     // Wheel coordinates are on the screen.
@@ -2077,7 +2204,7 @@ unsafe fn on_wheel(h: HWND, wp: WPARAM, lp: LPARAM) {
         Some((_, Hit::Module("media"))) if delta > 0 => crate::sys::media::previous(),
         Some((_, Hit::Module("media"))) => crate::sys::media::next(),
         _ if crate::sys::input::wheel_burst(GetMessageTime() as u32) => {}
-        _ => {
+        hit if matches!(hit, Some((_, Hit::Workspace(_)))) || !has_menus() => {
             if let Some(monitor) = bar_monitor(h) {
                 push(BarEvent::Scroll {
                     monitor,
@@ -2085,6 +2212,153 @@ unsafe fn on_wheel(h: HWND, wp: WPARAM, lp: LPARAM) {
                 });
             }
         }
+        _ => show_menus(h, delta < 0),
+    }
+}
+
+/// The config has menus, and a section with the `menus` module to show them.
+fn has_menus() -> bool {
+    SHARED.with(|s| s.borrow().as_ref().is_some_and(|sh| sh.cfg.menus_section().is_some()))
+}
+
+/// Bar `h` shows its menus face.
+fn menus_on(h: HWND) -> bool {
+    BARS.with(|b| b.borrow().get(&(h.0 as isize)).is_some_and(|x| x.menus_on))
+}
+
+/// Turn bar `h` to its menus face, or back to its modules.
+fn show_menus(h: HWND, on: bool) {
+    BARS.with(|b| {
+        if let Some(bar) = b.borrow_mut().get_mut(&(h.0 as isize)) {
+            bar.menus_on = on;
+        }
+    });
+    // SAFETY: plain calls on our own window.
+    unsafe {
+        let _ = KillTimer(Some(h), TIMER_FACE);
+        let _ = InvalidateRect(Some(h), None, false);
+    }
+}
+
+/// The highlighted title of bar `h` (the menu open).
+fn set_open_menu(h: HWND, open: Option<usize>) {
+    BARS.with(|b| {
+        if let Some(bar) = b.borrow_mut().get_mut(&(h.0 as isize)) {
+            bar.open_menu = open;
+        }
+    });
+    // SAFETY: plain calls on our own window; painted now, before the menu's modal loop.
+    unsafe {
+        let _ = InvalidateRect(Some(h), None, false);
+        let _ = windows::Win32::Graphics::Gdi::UpdateWindow(h);
+    }
+}
+
+thread_local! {
+    /// While a menu of the menus face is open: (bar, its menu), for `menu_hook`.
+    static MENU_OPEN: std::cell::Cell<Option<(isize, usize)>> = const { std::cell::Cell::new(None) };
+    /// The menu to open next, its title hovered while another was open: (menu, screen span).
+    static MENU_NEXT: std::cell::Cell<Option<(usize, (i32, i32))>> = const { std::cell::Cell::new(None) };
+    /// The open menu's own title was pressed: that closed it, the button's release must not open
+    /// it again.
+    static MENU_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Messages of an open menu's modal loop: the mouse over another title of the bar closes the
+/// menu, to open that one (as a menu bar does); a press on its own title closes it for good.
+unsafe extern "system" fn menu_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // SAFETY: for MSGF_MENU, `lp` is the message being processed.
+    let msg = (code == MSGF_MENU as i32).then(|| *(lp.0 as *const MSG));
+    let mouse = msg.filter(|m| m.message == WM_MOUSEMOVE || m.message == WM_LBUTTONDOWN);
+    if let (Some(msg), Some((bar, open))) = (mouse, MENU_OPEN.get()) {
+        let h = HWND(bar as *mut _);
+        let mut pt = msg.pt;
+        let height = BARS.with(|b| b.borrow().get(&bar).map_or(0, |x| x.rect.h));
+        let inside = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt).as_bool() && pt.y >= 0 && pt.y < height;
+        match hit_span(h, pt.x as f32).filter(|_| inside) {
+            Some((_, Hit::Menu(i), _)) if i == open && msg.message == WM_LBUTTONDOWN => MENU_CLOSED.set(true),
+            Some((_, Hit::Menu(i), span)) if i != open && MENU_NEXT.get().is_none() => {
+                MENU_NEXT.set(Some((i, span)));
+                let _ = EndMenu();
+            }
+            _ => {}
+        }
+    }
+    CallNextHookEx(None, code, wp, lp)
+}
+
+/// Open menu `i` of the menus face of bar `h` (on `monitor`) under its title, at screen span
+/// `span`; hovering another title meanwhile opens that one instead. The chosen item's action goes
+/// to the window manager, and the bar shows its modules again.
+fn open_menu(h: HWND, monitor: usize, i: usize, span: (i32, i32)) {
+    let Some(bottom) = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect.bottom())) else {
+        return;
+    };
+    // The menu closes on a click elsewhere only if its window is in the foreground: give the
+    // foreground back afterwards, before the action (it acts on the focused window).
+    // SAFETY: plain window queries.
+    let previous = unsafe { GetForegroundWindow() };
+    let mut next = Some((i, span));
+    let mut chosen = None;
+    while let Some((i, span)) = next.take() {
+        let Some(menu) = SHARED.with(|s| s.borrow().as_ref().and_then(|sh| sh.cfg.menus.get(i).cloned())) else {
+            break;
+        };
+        // SAFETY: a menu and a hook of our own, both gone before the next round; the bars are
+        // not borrowed during the menu's modal loop (which paints them).
+        let cmd = unsafe {
+            let Ok(popup) = CreatePopupMenu() else { break };
+            for (k, item) in menu.items.iter().enumerate() {
+                let Some(item) = item else {
+                    let _ = AppendMenuW(popup, MF_SEPARATOR, 0, None);
+                    continue;
+                };
+                // After a tab: right-aligned, as Windows shows the shortcuts in its menus.
+                let text = match item.keys.as_str() {
+                    "" => item.label.clone(),
+                    keys => format!("{}\t{keys}", item.label),
+                };
+                let text = wide(&text);
+                let _ = AppendMenuW(popup, MF_STRING, k + 1, PCWSTR(text.as_ptr()));
+            }
+            set_open_menu(h, Some(i));
+            win32::dark_menus(h);
+            let _ = SetForegroundWindow(h);
+            let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96) as i32;
+            MENU_OPEN.set(Some((h.0 as isize, i)));
+            let thread = windows::Win32::System::Threading::GetCurrentThreadId();
+            let hook = SetWindowsHookExW(WH_MSGFILTER, Some(menu_hook), None, thread).ok();
+            let cmd = TrackPopupMenu(
+                popup,
+                TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                span.0,
+                bottom + 4 * dpi / 96,
+                Some(0),
+                h,
+                None,
+            );
+            if let Some(hook) = hook {
+                let _ = UnhookWindowsHookEx(hook);
+            }
+            MENU_OPEN.set(None);
+            let _ = PostMessageW(Some(h), WM_NULL, WPARAM(0), LPARAM(0));
+            let _ = DestroyMenu(popup);
+            cmd.0 as usize
+        };
+        next = MENU_NEXT.take();
+        chosen = cmd.checked_sub(1).and_then(|k| menu.items.get(k).cloned().flatten());
+    }
+    if !previous.is_invalid() {
+        // SAFETY: plain window call.
+        let _ = unsafe { SetForegroundWindow(previous) };
+    }
+    set_open_menu(h, None);
+    if let Some(item) = chosen {
+        push(BarEvent::Menu {
+            monitor,
+            action: item.action,
+        });
+        show_menus(h, false);
     }
 }
 
@@ -2405,6 +2679,9 @@ impl Bars {
                             media: Tween::fixed(0.0),
                             drawn: None,
                             taskbar: taskbar_now(),
+                            menus_on: false,
+                            face: Tween::fixed(0.0),
+                            open_menu: None,
                         },
                     )
                 });

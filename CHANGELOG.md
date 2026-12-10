@@ -10,6 +10,15 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **Bar menus**: scrolling down on the bar turns the section holding the new `menus` module (the
+  centre by default) to a row of menus, the other sections staying as they are: by default
+  System, Network, Security and Tools, Windows' administration consoles and settings. Scrolling
+  up turns it back, and so does leaving the bar for a few seconds. A click on a title opens its
+  menu; with a menu open, hovering another title opens that one, as in a menu bar. Each entry
+  runs a dispatcher, as a key bind does, and shows its key. The menus are in the new `menubar`
+  section; the wheel on the workspace pills still changes workspace. Copy the `menubar` section
+  of the default configuration into yours and add `menus` to one of your `modules_*` lines to
+  get them.
 - **Updates**: once a day, Wixen-Shell looks for a new version on GitHub and offers it with
   its changes; **Install** downloads it and installs it, then Wixen-Shell starts again.
   `update_check = false` in the `wixen` section turns it off.

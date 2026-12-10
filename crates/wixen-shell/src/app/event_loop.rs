@@ -156,6 +156,7 @@ impl App {
                         }
                         (monitor, Action::Focus)
                     }
+                    bar::BarEvent::Menu { monitor, action } => (monitor, action),
                     bar::BarEvent::Show(id) => {
                         let w = Win::from_id(id);
                         if self.restore_animated(w) {

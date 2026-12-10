@@ -149,6 +149,7 @@ source = ~/wixen/binds.conf         # include another file (relative to this one
 | `bar` | Height, margins, font, time and date formats, and the modules on its left, centre and right. |
 | `launcher` | Number of results, translucent background, your own entries. |
 | `dock` | Icon size. |
+| `menubar` | The menus of the bar's other face (see [Bar menus](#bar-menus)). |
 
 The options of the `wixen` section you are most likely to change:
 
@@ -167,15 +168,34 @@ The options of the `wixen` section you are most likely to change:
 ```ini
 bar {
     modules_left = workspaces layout snapshots space media
-    modules_center = title
+    modules_center = title menus
     modules_right = minimized space cpu ram space tray network volume notifications clock user
 }
 ```
 
 Available modules: `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`, `date`,
-`cpu`, `ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`, and `space`
-(one more gap; repeat it for more). `tray`, `network`, `volume`, `notifications`, `media` and
+`cpu`, `ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`, `space`
+(one more gap; repeat it for more) and `menus` (see [Bar menus](#bar-menus)). `tray`, `network`, `volume`, `notifications`, `media` and
 `user` show on the main monitor only. Colours follow Windows (accent colour, light or dark mode).
+
+### Bar menus
+
+Scrolling down on the bar (anywhere but the workspace pills, the volume and the media) turns
+the section holding the `menus` module (left, centre or right; its place in it does not matter)
+to a row of menus, the other sections staying as they are; scrolling up turns it back, and so
+does leaving the bar for a few seconds. Click a title to open its menu; with a menu open,
+hovering another title opens that one. Each entry does what a key bind does and shows the key bound to the same action:
+
+```ini
+menubar {
+    menu = Window
+    item = Float, togglefloating,
+    item = ---                            # a separator
+    item = Close, killactive,
+}
+```
+
+Without any `menu` or the `menus` module, scrolling on the bar changes workspace, as before.
 
 ### Key binds
 

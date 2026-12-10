@@ -11,6 +11,16 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **Menus de la barre** : la molette vers le bas sur la barre fait basculer la section qui
+  contient le nouveau module `menus` (le centre par défaut) sur une rangée de menus, les autres
+  sections restant affichées : par défaut System, Network, Security et Tools, les consoles
+  d'administration et les paramètres de Windows. La molette vers le haut la ramène, de même que
+  quitter la barre quelques secondes. Un clic sur un titre ouvre son menu ; un menu ouvert,
+  survoler un autre titre ouvre celui-ci, comme dans une barre de menus. Chaque entrée lance un
+  dispatcher, comme un raccourci, et affiche sa touche. Les menus sont dans la nouvelle section
+  `menubar` ; la molette sur les pastilles des espaces change toujours d'espace de travail.
+  Copiez la section `menubar` de la configuration par défaut dans la vôtre et ajoutez `menus` à
+  l'une de vos lignes `modules_*` pour les avoir.
 - **Mises à jour** : une fois par jour, Wixen-Shell cherche une nouvelle version sur GitHub et
   la propose avec ses changements ; **Installer** la télécharge et l'installe, puis
   Wixen-Shell redémarre. `update_check = false` dans la section `wixen` la désactive.

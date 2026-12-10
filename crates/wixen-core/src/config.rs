@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 
 use regex::Regex;
 
+use crate::actions::Action;
 use crate::anim::{AnimSpec, AnimStyle, CubicBezier};
-use crate::keys::{parse_mods, Bind, ClickBind, MouseBind, MOD_SUPER, VK_LWIN, VK_RWIN};
+use crate::keys::{parse_mods, Bind, ClickBind, MouseBind, MOD_SUPER, VK_LWIN, VK_RWIN, VK_WHEEL_DOWN, VK_WHEEL_UP};
 use crate::layout::Gaps;
 
 /// The configuration shipped with Wixen-Shell (written to disk on first run).
@@ -149,7 +150,7 @@ impl WindowRule {
 }
 
 /// Modules the top bar can show.
-pub const BAR_MODULES: [&str; 17] = [
+pub const BAR_MODULES: [&str; 18] = [
     "workspaces",
     "layout",
     "snapshots",
@@ -167,6 +168,7 @@ pub const BAR_MODULES: [&str; 17] = [
     "media",
     "user",
     "space",
+    "menus",
 ];
 
 /// The top bar (`bar { ... }`). Colours are 0xRRGGBB.
@@ -192,6 +194,37 @@ pub struct BarConfig {
     pub modules_right: Vec<String>,
     /// Animate the workspace pills and the tray accordion (`bar:animate`, off with `animations:enabled = no`).
     pub animate: bool,
+    /// The menus (`menubar { ... }`) the section with the `menus` module turns to with the wheel.
+    pub menus: Vec<BarMenu>,
+}
+
+impl BarConfig {
+    /// The section (0 left, 1 centre, 2 right) that turns to the menus: the first with the
+    /// `menus` module, if there are menus.
+    pub fn menus_section(&self) -> Option<usize> {
+        if self.menus.is_empty() {
+            return None;
+        }
+        [&self.modules_left, &self.modules_center, &self.modules_right]
+            .iter()
+            .position(|s| s.iter().any(|m| m == "menus"))
+    }
+}
+
+/// A menu of the bar's menus face: `menu = Title`, then its `item = Label, dispatcher[, args]`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BarMenu {
+    pub title: String,
+    /// None: a separator (`item = ---`).
+    pub items: Vec<Option<MenuItem>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuItem {
+    pub label: String,
+    pub action: Action,
+    /// The key bind doing the same action ("Win+Q"), or empty.
+    pub keys: String,
 }
 
 impl Default for BarConfig {
@@ -223,6 +256,7 @@ impl Default for BarConfig {
                 "notifications",
             ]),
             animate: true,
+            menus: Vec::new(),
         }
     }
 }
@@ -661,6 +695,7 @@ impl Parser<'_> {
             Some(("bar", name)) => self.set_bar(key, name, v),
             Some(("launcher", name)) => self.set_launcher(key, name, v),
             Some(("dock", name)) => self.set_dock(key, name, v),
+            Some(("menubar", name)) => self.set_menubar(key, name, v),
             Some(_) => false,
             None => self.set_keyword(key, v),
         };
@@ -839,6 +874,41 @@ impl Parser<'_> {
         true
     }
 
+    /// `menubar:...`: `menu = Title` starts a menu, `item = Label, dispatcher[, args]` (or `---`,
+    /// a separator) adds to it.
+    fn set_menubar(&mut self, key: &str, name: &str, v: &str) -> bool {
+        match name {
+            "menu" if v.trim().is_empty() => self.error(format!("{key}: expected a title")),
+            "menu" => self.cfg.bar.menus.push(BarMenu {
+                title: v.trim().to_string(),
+                items: Vec::new(),
+            }),
+            "item" => {
+                let p: Vec<&str> = v.splitn(3, ',').map(str::trim).collect();
+                let item = match p[..] {
+                    ["---"] => Ok(None),
+                    [label, dispatcher, ..] if !label.is_empty() => {
+                        crate::actions::parse(dispatcher, p.get(2).copied().unwrap_or("")).map(|action| {
+                            Some(MenuItem {
+                                label: label.to_string(),
+                                action,
+                                keys: String::new(),
+                            })
+                        })
+                    }
+                    _ => Err(format!("expected 'Label, dispatcher[, args]' or '---', got '{v}'")),
+                };
+                match (item, self.cfg.bar.menus.last_mut()) {
+                    (Ok(item), Some(menu)) => menu.items.push(item),
+                    (Ok(_), None) => self.error(format!("{key}: no 'menu = Title' before it")),
+                    (Err(e), _) => self.error(format!("{key}: {e}")),
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// Keywords outside any section: `exec`, `source`, window rules, binds...
     fn set_keyword(&mut self, key: &str, v: &str) -> bool {
         match key {
@@ -895,7 +965,7 @@ impl Parser<'_> {
 
     /// A key no setter took.
     fn unknown(&mut self, key: &str) {
-        const SECTIONS: [&str; 8] = [
+        const SECTIONS: [&str; 9] = [
             "general",
             "decoration",
             "animations",
@@ -904,6 +974,7 @@ impl Parser<'_> {
             "bar",
             "launcher",
             "dock",
+            "menubar",
         ];
         match key.split_once(':') {
             Some((section, _)) if SECTIONS.contains(&section) => self.error(format!("unknown option '{key}'")),
@@ -1192,6 +1263,17 @@ impl Parser<'_> {
 
     fn finish(&mut self) {
         self.cfg.bar.animate &= self.animations_enabled;
+        // Each menu item shows the key doing the same (once every bind is known: later ones
+        // replace earlier ones); a wheel bind is not a key to show.
+        let binds = &self.cfg.binds;
+        for item in self.cfg.bar.menus.iter_mut().flat_map(|m| &mut m.items).flatten() {
+            if let Some(b) = binds
+                .iter()
+                .find(|b| b.action == item.action && b.vk != VK_WHEEL_DOWN && b.vk != VK_WHEEL_UP)
+            {
+                item.keys.clone_from(&b.keys);
+            }
+        }
         self.cfg.move_anim = self.anim_spec("windowsMove");
         self.cfg.open_anim = self.anim_spec("windowsIn");
         self.cfg.close_anim = self.anim_spec("windowsOut");
@@ -1228,6 +1310,42 @@ mod tests {
         parse(text, Path::new("test.conf"), &|_| {
             Err(std::io::Error::other("no files"))
         })
+    }
+
+    #[test]
+    fn menubar_menus_items_and_their_keys() {
+        let r = p("bind = SUPER, Q, killactive\nbind = SUPER, mouse_down, workspace, +1\n\
+                   bind = SUPER, pagedown, workspace, +1\nmenubar {\n item = Orphan, exit\n menu = Window\n \
+                   item = Close, killactive\n item = ---\n item = Next, workspace, +1\n item = Run, exec, a, b\n \
+                   item = Bad, nope\n}\n");
+        let menus = &r.config.bar.menus;
+        assert_eq!(menus.len(), 1);
+        assert_eq!(menus[0].title, "Window");
+        let items = &menus[0].items;
+        assert_eq!(items.len(), 4);
+        let item = |i: usize| items[i].as_ref().unwrap();
+        assert_eq!(
+            (item(0).label.as_str(), &item(0).action, item(0).keys.as_str()),
+            ("Close", &Action::KillActive, "Win+Q")
+        );
+        assert!(items[1].is_none());
+        // The wheel bind comes first but is not shown.
+        assert_eq!(item(2).keys, "Win+PgDn");
+        assert_eq!(
+            (&item(3).action, item(3).keys.as_str()),
+            (&Action::Exec("a, b".into()), "")
+        );
+        assert_eq!(r.diags.len(), 2, "{:?}", r.diags);
+        assert!(r.diags[0].msg.contains("no 'menu"));
+        // Shown by the first section with the `menus` module, none without it.
+        assert_eq!(r.config.bar.menus_section(), None);
+        let mut bar = r.config.bar.clone();
+        bar.modules_right.push("menus".into());
+        assert_eq!(bar.menus_section(), Some(2));
+        bar.modules_center.push("menus".into());
+        assert_eq!(bar.menus_section(), Some(1));
+        bar.menus.clear();
+        assert_eq!(bar.menus_section(), None);
     }
 
     #[test]
