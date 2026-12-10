@@ -1996,11 +1996,6 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             LRESULT(0)
         }
-        WM_LBUTTONDOWN => {
-            // A press the bar sees itself: no menu closed by it.
-            MENU_CLOSED.set(false);
-            LRESULT(0)
-        }
         WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
             // The icon's menu or window takes over (no label again until another icon).
             crate::ui::label::hide();
@@ -2136,7 +2131,12 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
         }
         Some((_, Hit::Module(m), _)) => module_click(m, msg),
         Some((_, Hit::Tray(key), span)) => tray_click(h, msg, &key, span),
-        Some((_, Hit::Menu(_), _)) if msg == WM_LBUTTONUP && MENU_CLOSED.take() => {}
+        // The release of the press on the open menu's title that closed it.
+        Some((_, Hit::Menu(i), _))
+            if msg == WM_LBUTTONUP
+                && MENU_CLOSED
+                    .take()
+                    .is_some_and(|(j, t)| j == i && t.elapsed().as_millis() < 500) => {}
         Some((monitor, Hit::Menu(i), span)) if msg == WM_LBUTTONUP => open_menu(h, monitor, i, span),
         _ => {}
     }
@@ -2259,24 +2259,23 @@ thread_local! {
     static MENU_OPEN: std::cell::Cell<Option<(isize, usize)>> = const { std::cell::Cell::new(None) };
     /// The menu to open next, its title hovered while another was open: (menu, screen span).
     static MENU_NEXT: std::cell::Cell<Option<(usize, (i32, i32))>> = const { std::cell::Cell::new(None) };
-    /// The open menu's own title was pressed: that closed it, the button's release must not open
-    /// it again.
-    static MENU_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A menu closed with the mouse on its own title, and when: the release of that press (Windows
+    /// passes it on to the bar) must not open it again.
+    static MENU_CLOSED: std::cell::Cell<Option<(usize, Instant)>> = const { std::cell::Cell::new(None) };
 }
 
 /// Messages of an open menu's modal loop: the mouse over another title of the bar closes the
-/// menu, to open that one (as a menu bar does); a press on its own title closes it for good.
+/// menu, to open that one (as a menu bar does).
 unsafe extern "system" fn menu_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // SAFETY: for MSGF_MENU, `lp` is the message being processed.
     let msg = (code == MSGF_MENU as i32).then(|| *(lp.0 as *const MSG));
-    let mouse = msg.filter(|m| m.message == WM_MOUSEMOVE || m.message == WM_LBUTTONDOWN);
+    let mouse = msg.filter(|m| m.message == WM_MOUSEMOVE);
     if let (Some(msg), Some((bar, open))) = (mouse, MENU_OPEN.get()) {
         let h = HWND(bar as *mut _);
         let mut pt = msg.pt;
         let height = BARS.with(|b| b.borrow().get(&bar).map_or(0, |x| x.rect.h));
         let inside = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt).as_bool() && pt.y >= 0 && pt.y < height;
         match hit_span(h, pt.x as f32).filter(|_| inside) {
-            Some((_, Hit::Menu(i), _)) if i == open && msg.message == WM_LBUTTONDOWN => MENU_CLOSED.set(true),
             Some((_, Hit::Menu(i), span)) if i != open && MENU_NEXT.get().is_none() => {
                 MENU_NEXT.set(Some((i, span)));
                 let _ = EndMenu();
@@ -2285,6 +2284,19 @@ unsafe extern "system" fn menu_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
         }
     }
     CallNextHookEx(None, code, wp, lp)
+}
+
+/// The menu whose title of bar `h` is under the mouse.
+fn title_under_cursor(h: HWND) -> Option<usize> {
+    let mut pt = windows::Win32::Foundation::POINT::default();
+    let height = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map_or(0, |x| x.rect.h));
+    // SAFETY: plain queries filling a local struct.
+    let inside =
+        unsafe { GetCursorPos(&mut pt).is_ok() && windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt).as_bool() };
+    match hit_at(h, pt.x as f32) {
+        Some((_, Hit::Menu(i))) if inside && pt.y >= 0 && pt.y < height => Some(i),
+        _ => None,
+    }
 }
 
 /// Open menu `i` of the menus face of bar `h` (on `monitor`) under its title, at screen span
@@ -2347,6 +2359,9 @@ fn open_menu(h: HWND, monitor: usize, i: usize, span: (i32, i32)) {
         };
         next = MENU_NEXT.take();
         chosen = cmd.checked_sub(1).and_then(|k| menu.items.get(k).cloned().flatten());
+        if next.is_none() && chosen.is_none() && title_under_cursor(h) == Some(i) {
+            MENU_CLOSED.set(Some((i, Instant::now())));
+        }
     }
     if !previous.is_invalid() {
         // SAFETY: plain window call.
