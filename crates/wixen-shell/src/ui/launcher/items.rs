@@ -39,6 +39,29 @@ pub enum Sys {
     Logoff,
 }
 
+impl Sys {
+    /// Lock, sleep, restart, shut down or sign out now.
+    pub fn run(self) {
+        let cmd = match self {
+            // SAFETY (both): plain calls, nothing to keep alive.
+            Sys::Lock => {
+                let _ = unsafe { windows::Win32::System::Shutdown::LockWorkStation() };
+                return;
+            }
+            Sys::Sleep => {
+                let _ = unsafe { windows::Win32::System::Power::SetSuspendState(false, false, false) };
+                return;
+            }
+            Sys::Restart => "shutdown.exe /r /t 0",
+            Sys::Shutdown => "shutdown.exe /s /t 0",
+            Sys::Logoff => "shutdown.exe /l",
+        };
+        if let Err(e) = crate::sys::autostart::launch(cmd) {
+            tracing::warn!("system: '{cmd}' failed: {e:#}");
+        }
+    }
+}
+
 /// What choosing an entry does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {

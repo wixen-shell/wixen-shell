@@ -13,6 +13,10 @@ French translation: [CHANGELOG.fr.md](CHANGELOG.fr.md).
 - **Updates**: once a day, Wixen-Shell looks for a new version on GitHub and offers it with
   its changes; **Install** downloads it and installs it, then Wixen-Shell starts again.
   `update_check = false` in the `wixen` section turns it off.
+- **Bar**: a `user` module shows your account picture in a disc. Its panel shows your name,
+  your account and whether it is an administrator, and can lock, sleep, sign out, restart or
+  shut down; a middle click locks, a right click opens the account settings. It is at the right
+  end of the default configuration; add `user` to a `modules_*` line of yours to get it.
 
 ### Fixed
 

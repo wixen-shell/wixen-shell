@@ -131,7 +131,7 @@ impl App {
 
     /// Carry out what was chosen in the launcher.
     pub(super) fn on_launch(&mut self, l: launcher::Launch) {
-        use launcher::items::{Do, Sys};
+        use launcher::items::Do;
         debug!("launcher: {l:?}");
         let ws = l.ws.map(|c| match c {
             launcher::WsChoice::Index(i) => WsTarget::Index(i),
@@ -206,17 +206,7 @@ impl App {
                     .unwrap_or_else(conf::default_path)
                     .with_file_name("wixen-shell.log"),
             ),
-            Do::System(s) => match s {
-                Sys::Lock => unsafe {
-                    let _ = windows::Win32::System::Shutdown::LockWorkStation();
-                },
-                Sys::Sleep => unsafe {
-                    let _ = windows::Win32::System::Power::SetSuspendState(false, false, false);
-                },
-                Sys::Restart => run("shutdown.exe /r /t 0"),
-                Sys::Shutdown => run("shutdown.exe /s /t 0"),
-                Sys::Logoff => run("shutdown.exe /l"),
-            },
+            Do::System(s) => s.run(),
             Do::Window(_) | Do::Copy(_) | Do::Complete(_) => {}
         }
     }

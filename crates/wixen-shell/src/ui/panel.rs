@@ -1,6 +1,7 @@
 //! Small panels that open under a bar icon, in Wixen-Shell's style (acrylic, bar colours):
 //! network (connection, Internet, VPN, links to Windows' settings), sound (volume slider,
-//! mute, output device) and the media mini player (cover, progress, controls). Windows' own
+//! mute, output device), the media mini player (cover, progress, controls) and the user's
+//! (picture, names, role, lock / sleep / sign out / restart / shut down). Windows' own
 //! flyouts open at its (hidden) taskbar's edge instead.
 //!
 //! Main thread; one panel at a time. A click on the same icon closes it, as does a click
@@ -33,6 +34,7 @@ pub enum Kind {
     Network,
     Volume,
     Media,
+    User,
 }
 
 enum Row {
@@ -56,10 +58,17 @@ enum Row {
         name: String,
         selected: bool,
     },
+    /// A line that opens a Windows page (`Hit::Open`, with a chevron) or runs a system action.
     Button {
         glyph: char,
         label: String,
-        uri: &'static str,
+        hit: Hit,
+    },
+    /// The signed-in user: picture, display name, account, role; opens the account settings.
+    Profile {
+        name: String,
+        account: String,
+        role: String,
     },
     Sep,
     /// The mini player: what plays, its progress and its controls; the application's volume
@@ -75,6 +84,7 @@ impl Row {
             Row::Slider { .. } => 52.0,
             Row::Label(_) => 26.0,
             Row::Device { .. } | Row::Button { .. } => 36.0,
+            Row::Profile { .. } => 88.0,
             Row::Sep => 9.0,
             Row::Player(..) => 178.0,
         }
@@ -92,6 +102,7 @@ enum Hit {
     Next,
     /// Bring the application playing to the front.
     App,
+    System(crate::ui::launcher::items::Sys),
 }
 
 /// Clickable areas of a drawing.
@@ -209,17 +220,17 @@ fn build(kind: Kind) -> Vec<Row> {
             rows.push(Row::Button {
                 glyph: glyph::WIFI[3],
                 label: t.wifi_networks.into(),
-                uri: "ms-availablenetworks:",
+                hit: Hit::Open("ms-availablenetworks:"),
             });
             rows.push(Row::Button {
                 glyph: glyph::VPN,
                 label: "VPN".into(),
-                uri: "ms-settings:network-vpn",
+                hit: Hit::Open("ms-settings:network-vpn"),
             });
             rows.push(Row::Button {
                 glyph: glyph::SETTINGS,
                 label: t.network_settings.into(),
-                uri: "ms-settings:network-status",
+                hit: Hit::Open("ms-settings:network-status"),
             });
             rows
         }
@@ -240,12 +251,12 @@ fn build(kind: Kind) -> Vec<Row> {
             rows.push(Row::Button {
                 glyph: glyph::MIXER,
                 label: t.volume_mixer.into(),
-                uri: "ms-settings:apps-volume",
+                hit: Hit::Open("ms-settings:apps-volume"),
             });
             rows.push(Row::Button {
                 glyph: glyph::SETTINGS,
                 label: t.sound_settings.into(),
-                uri: "ms-settings:sound",
+                hit: Hit::Open("ms-settings:sound"),
             });
             rows
         }
@@ -253,6 +264,37 @@ fn build(kind: Kind) -> Vec<Row> {
             let m = crate::sys::media::state().unwrap_or_default();
             let volume = crate::sys::audio::app_state(&m.app);
             vec![Row::Player(Box::new(m), volume)]
+        }
+        Kind::User => {
+            use crate::ui::launcher::items::{glyph as g, Sys};
+            let mut rows = vec![match crate::sys::user::info() {
+                Some(i) => Row::Profile {
+                    name: i.name.clone(),
+                    account: i.account.clone(),
+                    role: if i.admin { t.administrator } else { t.standard_user }.into(),
+                },
+                // Until the names are read (a moment, on a thread).
+                None => Row::Profile {
+                    name: std::env::var("USERNAME").unwrap_or_default(),
+                    account: String::new(),
+                    role: String::new(),
+                },
+            }];
+            rows.push(Row::Sep);
+            for (glyph, label, sys) in [
+                (g::LOCK, t.lock.0, Sys::Lock),
+                (g::SLEEP, t.sleep.0, Sys::Sleep),
+                (g::SIGNOUT, t.sign_out.0, Sys::Logoff),
+                (g::RESTART, t.restart.0, Sys::Restart),
+                (g::POWER, t.shut_down.0, Sys::Shutdown),
+            ] {
+                rows.push(Row::Button {
+                    glyph,
+                    label: label.into(),
+                    hit: Hit::System(sys),
+                });
+            }
+            rows
         }
     }
 }
@@ -541,6 +583,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Hit::App) => {
                     hide();
                     crate::sys::media::show_app();
+                }
+                Some(Hit::System(sys)) => {
+                    hide();
+                    sys.run();
                 }
                 None => {}
             }
@@ -992,13 +1038,13 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
                 );
                 hits.push((r, hit));
             }
-            Row::Button { glyph: gl, label, uri } => {
+            Row::Button { glyph: gl, label, hit } => {
                 let r = inner(y, rh);
-                let hit = Hit::Open(uri);
-                if st.hover.as_ref() == Some(&hit) {
+                if st.hover.as_ref() == Some(hit) {
                     p.fill(r, 6.0 * s, c.text, 0.07);
                 }
-                p.glyph(*gl, None, x, cy, 24.0 * s, c.text);
+                let glyph_color = if matches!(hit, Hit::System(_)) { c.accent } else { c.text };
+                p.glyph(*gl, None, x, cy, 24.0 * s, glyph_color);
                 p.text_centered(
                     label,
                     &g.text,
@@ -1007,7 +1053,41 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
                     c.text,
                     1.0,
                 );
-                p.glyph(glyph::CHEVRON_RIGHT, None, w - x - 20.0 * s, cy, 20.0 * s, c.dim);
+                if matches!(hit, Hit::Open(_)) {
+                    p.glyph(glyph::CHEVRON_RIGHT, None, w - x - 20.0 * s, cy, 20.0 * s, c.dim);
+                }
+                hits.push((r, hit.clone()));
+            }
+            Row::Profile { name, account, role } => {
+                let r = inner(y, rh);
+                let hit = Hit::Open("ms-settings:yourinfo");
+                if st.hover.as_ref() == Some(&hit) {
+                    p.fill(r, 6.0 * s, c.text, 0.07);
+                }
+                let px = (64.0 * s).round() as u32;
+                let d = px as f32;
+                let top = (cy - d / 2.0).round();
+                let left = x.round();
+                // An accent ring around the picture.
+                p.fill_circle((left + d / 2.0, top + d / 2.0), d / 2.0 + 2.0 * s, c.accent, 1.0);
+                match crate::sys::user::picture(px).and_then(|(_, b)| gfx::bitmap(&p.rt, px, &b)) {
+                    Some(b) => p.rt.DrawBitmap(
+                        &b,
+                        Some(&gfx::rect(left, top, left + d, top + d)),
+                        1.0,
+                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        None,
+                    ),
+                    None => {
+                        p.fill_circle((left + d / 2.0, cy), d / 2.0, c.text, 0.08);
+                        p.glyph(glyph::PERSON, None, left, cy, d, c.dim);
+                    }
+                }
+                let tx = left + d + 16.0 * s;
+                let tw = w - x - tx;
+                p.text_centered(name, &g.header, (tx, cy - 18.0 * s), tw, c.text, 1.0);
+                p.text_centered(account, &g.small, (tx, cy + 1.0 * s), tw, c.dim, 1.0);
+                p.text_centered(role, &g.small, (tx, cy + 18.0 * s), tw, c.dim, 1.0);
                 hits.push((r, hit));
             }
             Row::Sep => {

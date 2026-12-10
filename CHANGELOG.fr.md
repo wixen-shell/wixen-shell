@@ -14,6 +14,11 @@ English: [CHANGELOG.md](CHANGELOG.md).
 - **Mises à jour** : une fois par jour, Wixen-Shell cherche une nouvelle version sur GitHub et
   la propose avec ses changements ; **Installer** la télécharge et l'installe, puis
   Wixen-Shell redémarre. `update_check = false` dans la section `wixen` la désactive.
+- **Barre** : un module `user` affiche la photo de votre compte dans un rond. Son panneau
+  montre votre nom, votre compte et s'il est administrateur, et permet de verrouiller, mettre
+  en veille, fermer la session, redémarrer ou éteindre ; un clic du milieu verrouille, un clic
+  droit ouvre les paramètres du compte. Il est au bout à droite de la configuration par défaut ;
+  ajoutez `user` à l'une de vos lignes `modules_*` pour l'avoir.
 
 ### Corrigé
 

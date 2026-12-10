@@ -15,7 +15,7 @@ use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize,
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, FOLDERID_CommonStartup, FOLDERID_Startup, IEnumShellItems, IShellItem,
     IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName, SHGetKnownFolderItem, KF_FLAG_DEFAULT,
-    SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+    SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF, SIIGBF_THUMBNAILONLY,
 };
 
 /// Shell parsing name of application `id`: an AppsFolder id, or the path of a shortcut outside
@@ -213,6 +213,16 @@ pub fn icon(parsing: &str, size: u32) -> Option<Icon> {
 }
 
 unsafe fn load_icon(parsing: &str, size: u32) -> Option<Icon> {
+    shell_image(parsing, size, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+}
+
+/// The picture of image file `path` (its thumbnail, not its file type's icon), `size` × `size`;
+/// not cached.
+pub fn thumbnail(path: &str, size: u32) -> Option<Icon> {
+    unsafe { shell_image(path, size, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK) }
+}
+
+unsafe fn shell_image(parsing: &str, size: u32, flags: SIIGBF) -> Option<Icon> {
     let wide = crate::sys::win32::wide(parsing);
     let f: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
     let hbm = f
@@ -221,7 +231,7 @@ unsafe fn load_icon(parsing: &str, size: u32) -> Option<Icon> {
                 cx: size as i32,
                 cy: size as i32,
             },
-            SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
+            flags,
         )
         .ok()?;
     let icon = bitmap_pixels(hbm, size);

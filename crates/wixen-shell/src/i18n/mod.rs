@@ -232,6 +232,8 @@ pub struct Texts {
     pub volume_mixer: &'static str,
     pub sound_settings: &'static str,
     pub audio_device: &'static str,
+    pub administrator: &'static str,
+    pub standard_user: &'static str,
 }
 
 #[cfg(test)]

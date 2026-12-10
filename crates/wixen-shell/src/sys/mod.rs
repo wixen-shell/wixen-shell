@@ -20,6 +20,7 @@ pub mod stats;
 pub mod systray;
 pub mod taskbar;
 pub mod theme;
+pub mod user;
 pub mod veil;
 pub mod win;
 pub mod win32;

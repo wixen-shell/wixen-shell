@@ -188,6 +188,8 @@ pub static TEXTS: Texts = Texts {
     volume_mixer: "Volume mixer",
     sound_settings: "Sound settings",
     audio_device: "Audio device",
+    administrator: "Administrator",
+    standard_user: "Standard user",
 };
 
 fn workspace(t: &WsTarget) -> String {

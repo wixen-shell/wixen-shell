@@ -411,6 +411,7 @@ pub mod glyph {
     pub const PREVIOUS: char = '\u{E892}';
     pub const NEXT: char = '\u{E893}';
     pub const OPEN: char = '\u{E8A7}';
+    pub const PERSON: char = '\u{E77B}';
     /// The `layout` module: tiled as usual, `focus` mode.
     pub const TILES: char = '\u{E8A9}';
     pub const FOCUS: char = '\u{E890}';

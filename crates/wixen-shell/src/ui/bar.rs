@@ -417,6 +417,8 @@ enum Item {
     Group(f32, Vec<Item>),
     /// The playing track's cover: (stamp, premultiplied BGRA `media::ART` square).
     Art(u64, Vec<u8>),
+    /// The account picture as a disc: (stamp, premultiplied BGRA `AVATAR` square).
+    Avatar(u64, Vec<u8>),
     /// Items over a thin progress line filled to this fraction (0..1).
     Underline(f32, Vec<Item>),
     /// A snapshot's pill: its number, filled with the accent when its workspaces are shown.
@@ -426,6 +428,8 @@ enum Item {
 /// Size of a minimized window's icon in the bar.
 const WIN_ICON: f32 = 18.0;
 const WIN_ICON_GAP: f32 = 8.0;
+/// Size of the account picture (`user` module).
+const AVATAR: f32 = 22.0;
 const TRAY_GAP: f32 = 8.0;
 /// Space between a container's edge and its icons, and its corner radius.
 const GROUP_PAD: f32 = 8.0;
@@ -483,7 +487,7 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
         "cpu" => stat_items(c, "CPU".into(), sh.stats.cpu),
         "ram" => stat_items(c, "RAM".into(), sh.stats.ram),
         // System modules: on the main monitor only.
-        "volume" | "network" | "notifications" | "tray" | "media" if !st.primary => vec![],
+        "volume" | "network" | "notifications" | "tray" | "media" | "user" if !st.primary => vec![],
         "tray" => tray_items(c, anim),
         "minimized" => minimized_items(st, anim),
         "volume" => volume_items(c, sh.volume),
@@ -499,6 +503,10 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
         }
         "disks" => disk_items(sh),
         "media" => media_items(c, anim.media),
+        "user" => vec![match crate::sys::user::picture(AVATAR as u32) {
+            Some((stamp, px)) => Item::Avatar(stamp, px),
+            None => Item::icon(glyph::PERSON, c.text),
+        }],
         // Zero wide: the module gaps around it make one more gap.
         "space" => vec![Item::Space(0.0)],
         _ => vec![],
@@ -798,6 +806,7 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
             Item::Meter(_) => METER_W,
             Item::Space(s) => *s,
             Item::Art(..) => crate::sys::media::ART as f32,
+            Item::Avatar(..) => AVATAR,
             Item::Underline(_, inner) => items_width(sh, inner),
             Item::Snapshot(n, _) => snapshot_width(sh, *n),
         })
@@ -883,6 +892,7 @@ fn hash_items(hs: &mut std::collections::hash_map::DefaultHasher, items: &[Item]
                 }
             }
             Item::Art(stamp, _) => (14u8, stamp).hash(hs),
+            Item::Avatar(stamp, _) => (17u8, stamp).hash(hs),
             Item::Snapshot(n, on) => (16u8, n, on).hash(hs),
             Item::Underline(f, inner) => {
                 (15u8, f.to_bits()).hash(hs);
@@ -1023,17 +1033,18 @@ impl Painter<'_> {
                 x + full
             }
             Item::Group(frac, inner) => self.group(x, *frac, inner, hits),
-            Item::Art(stamp, px) => self.art(x, *stamp, px),
+            Item::Art(stamp, px) => self.picture(x, "media:", crate::sys::media::ART, *stamp, px),
+            Item::Avatar(stamp, px) => self.picture(x, "user:", AVATAR as u32, *stamp, px),
             Item::Underline(frac, inner) => self.underline(x, *frac, inner, hits),
             Item::Snapshot(n, on) => self.snapshot(x, *n, *on, hits),
         }
     }
 
-    /// The playing track's cover, centred on the bar's height.
-    unsafe fn art(&mut self, x: f32, stamp: u64, px: &[u8]) -> f32 {
-        let size = crate::sys::media::ART;
+    /// A `size` square picture (the playing track's cover, the account picture), centred on the
+    /// bar's height and cached under `prefix`.
+    unsafe fn picture(&mut self, x: f32, prefix: &str, size: u32, stamp: u64, px: &[u8]) -> f32 {
         let s = size as f32;
-        if let Some(b) = cached_bitmap(&self.canvas.rt, self.icons, "media:", stamp, size, px) {
+        if let Some(b) = cached_bitmap(&self.canvas.rt, self.icons, prefix, stamp, size, px) {
             let top = ((self.height - s) / 2.0).round();
             let r = gfx::rect(x.round(), top, x.round() + s, top + s);
             self.canvas
@@ -1496,7 +1507,7 @@ unsafe fn paint(h: HWND) {
 }
 
 /// Modules with a hit zone: they react to clicks, or show a tooltip.
-const CLICKABLE: [&str; 9] = [
+const CLICKABLE: [&str; 10] = [
     "layout",
     "volume",
     "network",
@@ -1506,6 +1517,7 @@ const CLICKABLE: [&str; 9] = [
     "ram",
     "disks",
     "media",
+    "user",
 ];
 const TIMER_SOON: usize = 2;
 /// Animation frames (~60 per second) while a pill or the accordion moves.
@@ -1710,6 +1722,8 @@ fn module_click(module: &str, msg: u32) {
         // Right click: the application playing comes to the front.
         "media" if right => crate::sys::media::show_app(),
         "media" => crate::sys::media::toggle(),
+        "user" if msg == WM_MBUTTONUP => crate::ui::launcher::items::Sys::Lock.run(),
+        "user" => open_uri("ms-settings:yourinfo"),
         _ => {}
     }
 }
@@ -1975,6 +1989,7 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
     let panel = match &hit {
         Some((_, Hit::Module("network"), _)) => Some(crate::ui::panel::Kind::Network),
         Some((_, Hit::Module("volume"), _)) => Some(crate::ui::panel::Kind::Volume),
+        Some((_, Hit::Module("user"), _)) => Some(crate::ui::panel::Kind::User),
         _ => None,
     };
     let media = matches!(&hit, Some((_, Hit::Module("media"), _)));

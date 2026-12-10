@@ -149,7 +149,7 @@ impl WindowRule {
 }
 
 /// Modules the top bar can show.
-pub const BAR_MODULES: [&str; 16] = [
+pub const BAR_MODULES: [&str; 17] = [
     "workspaces",
     "layout",
     "snapshots",
@@ -165,6 +165,7 @@ pub const BAR_MODULES: [&str; 16] = [
     "volume",
     "notifications",
     "media",
+    "user",
     "space",
 ];
 

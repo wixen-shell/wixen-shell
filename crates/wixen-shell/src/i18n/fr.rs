@@ -193,6 +193,8 @@ pub static TEXTS: Texts = Texts {
     volume_mixer: "Mélangeur de volume",
     sound_settings: "Paramètres son",
     audio_device: "Périphérique audio",
+    administrator: "Administrateur",
+    standard_user: "Utilisateur standard",
 };
 
 fn workspace(t: &WsTarget) -> String {
