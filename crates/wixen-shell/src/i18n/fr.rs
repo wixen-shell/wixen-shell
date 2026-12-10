@@ -49,6 +49,12 @@ pub static TEXTS: Texts = Texts {
     whats_new_title: |v| format!("Nouveautés de Wixen-Shell {v}"),
     close: "Fermer",
     replace_config: "Remplacer ma configuration",
+
+    update_title: |v| format!("Wixen-Shell {v} est disponible"),
+    install: "Installer",
+    later: "Plus tard",
+    update_downloading: |v| format!("Wixen-Shell : téléchargement de la {v}, l'installation suit"),
+    update_failed: |e| format!("Wixen-Shell : la mise à jour a échoué ({e})"),
     config_replaced: |copy| format!("Wixen-Shell : configuration par défaut en place, la vôtre est gardée dans {copy}"),
     config_not_replaced: |e| format!("Wixen-Shell : la configuration n'a pas été remplacée ({e})"),
 

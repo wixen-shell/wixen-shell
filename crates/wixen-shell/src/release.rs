@@ -75,9 +75,9 @@ pub enum Note {
     Text(String),
 }
 
-/// The sections of `changelog` for the versions after `from` (all of them for None) up to this
-/// one, newest first as written. Everything before the first section is left out.
-pub fn notes(changelog: &str, from: Option<&str>) -> Vec<Note> {
+/// The sections of `changelog` for the versions after `from` (all of them for None) up to
+/// `upto`, newest first as written. Everything before the first section is left out.
+pub fn notes(changelog: &str, from: Option<&str>, upto: &str) -> Vec<Note> {
     let mut out = Vec::new();
     // Inside a section that is shown.
     let mut shown = false;
@@ -87,10 +87,10 @@ pub fn notes(changelog: &str, from: Option<&str>) -> Vec<Note> {
         let t = line.trim();
         if let Some(head) = t.strip_prefix("## ") {
             let version = head.split(']').next().unwrap_or("").trim_start_matches('[').trim();
-            // (Not `[Unreleased]`, nor a version after this one.)
+            // (Not `[Unreleased]`, nor a version after `upto`.)
             shown = version.starts_with(|c: char| c.is_ascii_digit())
                 && from.is_none_or(|f| newer(version, f))
-                && !newer(version, VERSION);
+                && !newer(version, upto);
             if shown {
                 out.push(Note::Version(version.to_string()));
             }
@@ -116,7 +116,7 @@ pub fn notes(changelog: &str, from: Option<&str>) -> Vec<Note> {
 }
 
 /// Is version `a` (x.y.z) after `b`? Missing or non-numeric parts count as 0.
-fn newer(a: &str, b: &str) -> bool {
+pub fn newer(a: &str, b: &str) -> bool {
     let parts = |v: &str| -> Vec<u64> { v.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
     let (a, b) = (parts(a), parts(b));
     (0..a.len().max(b.len()))
@@ -240,9 +240,12 @@ on two lines.
             Note::Bullet("**One**: a long one.".into()),
             Note::Bullet("Two.".into()),
         ];
-        assert_eq!(notes(&log, Some("0.0.1")), current);
-        assert_eq!(notes(&log, Some(VERSION)), vec![]);
-        let all = notes(&log, None);
+        assert_eq!(notes(&log, Some("0.0.1"), VERSION), current);
+        assert_eq!(notes(&log, Some(VERSION), VERSION), vec![]);
+        // An update: the versions after this one, up to the new one.
+        let update = notes(&log, Some(VERSION), "99.0.0");
+        assert_eq!(update, [Note::Version("99.0.0".into()), Note::Bullet("Future.".into())]);
+        let all = notes(&log, None, VERSION);
         assert_eq!(all[..5], current[..]);
         assert_eq!(all[5..], [Note::Version("0.0.1".into()), Note::Bullet("Old.".into())]);
     }
@@ -258,7 +261,7 @@ on two lines.
     #[test]
     fn shipped_changelogs_have_this_version() {
         for log in [crate::i18n::changelog_in(false), crate::i18n::changelog_in(true)] {
-            assert_eq!(notes(log, None).first(), Some(&Note::Version(VERSION.into())));
+            assert_eq!(notes(log, None, VERSION).first(), Some(&Note::Version(VERSION.into())));
         }
     }
 

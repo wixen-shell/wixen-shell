@@ -281,6 +281,8 @@ pub struct Config {
     pub follow_mouse: bool,
     /// `wixen:warp_cursor`: move the cursor onto a window focused with the keyboard.
     pub warp_cursor: bool,
+    /// `wixen:update_check`: look for a new version on GitHub once a day.
+    pub update_check: bool,
     /// `wixen:follow_mouse_delay` (ms) before focusing the hovered window.
     pub follow_mouse_delay_ms: u32,
     /// `wixen:follow_mouse_floating`: hovering a floating (or pinned) window focuses it too.
@@ -356,6 +358,7 @@ impl Default for Config {
             follow_mouse_floating: false,
             pin_minimized_follow_monitor: true,
             warp_cursor: true,
+            update_check: true,
             disable_windows_focus_tracking: true,
             drag_size: (Dim::Pct(40.0), Dim::Pct(40.0)),
             focus_on_activate: false,
@@ -735,6 +738,7 @@ impl Parser<'_> {
             },
             "follow_mouse" => self.cfg.follow_mouse = boolean!(self, key, v),
             "warp_cursor" => self.cfg.warp_cursor = boolean!(self, key, v),
+            "update_check" => self.cfg.update_check = boolean!(self, key, v),
             "focus_on_activate" => self.cfg.focus_on_activate = boolean!(self, key, v),
             "drag_threshold" => self.cfg.drag_threshold = int!(self, key, v).clamp(0, 100),
             "scroll_event_delay" => self.cfg.scroll_event_delay = int!(self, key, v).clamp(0, 2000) as u32,
@@ -1261,6 +1265,8 @@ mod tests {
         assert!(r.config.border);
         assert!(!p("general:border = false").config.border);
         assert!(!p("wixen {\n warp_cursor = false\n}\n").config.warp_cursor);
+        assert!(r.config.update_check);
+        assert!(!p("wixen {\n update_check = false\n}\n").config.update_check);
         // On the Win key, only a release bind makes sense; elsewhere, no release bind.
         assert_eq!(p("bind = SUPER, SUPER_L, launcher").diags.len(), 1);
         assert_eq!(p("bindr = SUPER, Q, killactive").diags.len(), 1);

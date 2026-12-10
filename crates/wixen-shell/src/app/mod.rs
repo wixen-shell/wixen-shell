@@ -73,6 +73,14 @@ pub enum Cmd {
     SimDragEnd(usize, i32, i32),
     /// The veil thread hid this new window as it showed (`sys::veil`).
     Veiled(Win),
+    /// A newer version, or an update that failed (`update`).
+    Update(crate::update::Event),
+}
+
+/// What the action button of the notes window does (`ui::notes`).
+enum NotesAction {
+    ReplaceConfig,
+    Install(crate::update::Update),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,6 +224,8 @@ struct App {
     tabs: event_loop::TaskbarTabs,
     /// Windows asking for attention (flashing), oldest first, until they get the focus.
     urgent: Vec<Win>,
+    /// The action button of the notes window shown, if it has one.
+    notes_action: Option<NotesAction>,
 
     // ── Monitors and session ──
     monitor_watch: monitors::MonitorWatch,
@@ -358,6 +368,13 @@ pub fn run(opts: Opts) -> Result<()> {
     }
     app.startup();
     app.prewarm_overview();
+    if !test {
+        let (tx, wake) = (tx.clone(), wake.clone());
+        crate::update::start(move |e| {
+            let _ = tx.send(Cmd::Update(e));
+            wake();
+        });
+    }
     match launch {
         crate::release::Launch::First => app.show_welcome(),
         crate::release::Launch::Updated { from } => app.show_whats_new(from.as_deref(), true),
@@ -511,6 +528,7 @@ impl App {
             unmanaged_min_at: None,
             tabs: Default::default(),
             urgent: Vec::new(),
+            notes_action: None,
             monitor_watch: monitors::MonitorWatch::new(mons.clone()),
             mons,
             last_session_save: Instant::now(),

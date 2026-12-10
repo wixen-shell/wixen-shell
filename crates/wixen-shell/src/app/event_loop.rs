@@ -80,7 +80,11 @@ impl App {
                 self.on_tray(t);
             }
             if crate::ui::notes::take_action() {
-                self.replace_config();
+                match self.notes_action.take() {
+                    Some(NotesAction::ReplaceConfig) => self.replace_config(),
+                    Some(NotesAction::Install(u)) => self.install_update(&u),
+                    None => {}
+                }
             }
             for l in launcher::drain() {
                 self.on_launch(l);
@@ -494,6 +498,7 @@ impl App {
                 self.apply_monitors(mons);
             }
             Cmd::Veiled(w) => self.on_veiled(w),
+            Cmd::Update(e) => self.on_update(e),
             Cmd::SimDragStart(i) => {
                 if let Some(w) = self.test_window(i) {
                     self.on_event(EVENT_SYSTEM_MOVESIZESTART, w);

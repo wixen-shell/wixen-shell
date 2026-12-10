@@ -108,6 +108,7 @@ Some options of Wixen-Shell itself (section `wixen { ... }`):
 | `hide_taskbar = true` | Hide the Windows taskbar while Wixen-Shell runs (`Win+B` shows it for a moment) |
 | `follow_mouse = false` | Click to focus (default `true`: the window under the mouse gets the focus) |
 | `follow_mouse_delay = 40` | Delay (ms) before the hovered window gets the focus |
+| `update_check = false` | Never look for a new version (default `true`: GitHub is checked once a day, a new version is offered with its changes) |
 | `warp_cursor = false` | Leave the cursor where it is when the keyboard focuses a window (default `true`: it moves onto it) |
 | `pin_minimized_follow_monitor = false` | A minimized pinned window stays on its monitor (default `true`: it goes to the focused monitor, in its bar, and is restored there) |
 | `follow_mouse_floating = true` | Hovering a floating (or pinned) window focuses it too (default `false`: a click or `cyclefloating` only, and a focused one keeps the focus over the tiled windows of its monitor until one is clicked) |

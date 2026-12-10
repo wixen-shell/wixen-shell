@@ -9,6 +9,7 @@ mod i18n;
 mod release;
 mod sys;
 mod ui;
+mod update;
 
 use sys::{autostart, taskbar, win};
 

@@ -39,6 +39,15 @@ pub fn changelog() -> &'static str {
     changelog_in(CURRENT.load(Ordering::Relaxed) == FRENCH)
 }
 
+/// The changelog's file name in the current language (in the repository).
+pub fn changelog_file() -> &'static str {
+    if CURRENT.load(Ordering::Relaxed) == FRENCH {
+        "CHANGELOG.fr.md"
+    } else {
+        "CHANGELOG.md"
+    }
+}
+
 pub(crate) fn changelog_in(french: bool) -> &'static str {
     if french {
         include_str!("../../../../CHANGELOG.fr.md")
@@ -87,6 +96,16 @@ pub struct Texts {
     pub whats_new_title: fn(&str) -> String,
     pub close: &'static str,
     pub replace_config: &'static str,
+
+    // ── Updates ──
+    /// (version)
+    pub update_title: fn(&str) -> String,
+    pub install: &'static str,
+    pub later: &'static str,
+    /// (version)
+    pub update_downloading: fn(&str) -> String,
+    /// (error)
+    pub update_failed: fn(&str) -> String,
     /// (the copy of the former configuration)
     pub config_replaced: fn(&str) -> String,
     /// (error)

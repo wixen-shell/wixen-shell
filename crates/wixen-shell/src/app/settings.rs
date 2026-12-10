@@ -26,6 +26,7 @@ impl App {
         // The banner looks like the bar (font, colours).
         notify::set_style(&cfg.bar);
         i18n::set_language(cfg.language);
+        crate::update::set_enabled(cfg.update_check);
         let t = tr();
         if !errors.is_empty() {
             let mut lines: Vec<String> = vec![(t.config_errors)(errors.len())];

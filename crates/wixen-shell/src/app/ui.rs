@@ -676,11 +676,38 @@ impl App {
 
     /// The changelog since version `from` (all of it for None), on the focused monitor.
     /// `update`: after an update, with a button that replaces the configuration.
-    pub(super) fn show_whats_new(&self, from: Option<&str>, update: bool) {
-        let notes = crate::release::notes(crate::i18n::changelog(), from);
-        let title = (tr().whats_new_title)(crate::release::VERSION);
+    pub(super) fn show_whats_new(&mut self, from: Option<&str>, update: bool) {
+        let version = crate::release::VERSION;
+        let notes = crate::release::notes(crate::i18n::changelog(), from, version);
+        let title = (tr().whats_new_title)(version);
         let action = update.then_some(tr().replace_config);
         self.show_notes(&title, &notes, tr().close, action);
+        self.notes_action = update.then_some(super::NotesAction::ReplaceConfig);
+    }
+
+    /// A newer version found (offered with its changes), or an update that failed.
+    pub(super) fn on_update(&mut self, e: crate::update::Event) {
+        match e {
+            crate::update::Event::Found(u) => {
+                let title = (tr().update_title)(&u.version);
+                self.show_notes(&title, &u.notes, tr().later, Some(tr().install));
+                self.notes_action = Some(super::NotesAction::Install(u));
+            }
+            crate::update::Event::Failed(e) => {
+                let msg = (tr().update_failed)(&e);
+                notify::show(&[msg], notify::Kind::Error, self.banner_area(), 8);
+            }
+        }
+    }
+
+    pub(super) fn install_update(&self, u: &crate::update::Update) {
+        let msg = (tr().update_downloading)(&u.version);
+        notify::show(&[msg], notify::Kind::Info, self.banner_area(), 8);
+        crate::update::install(u);
+    }
+
+    fn banner_area(&self) -> Rect {
+        self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work
     }
 
     /// The configuration replaced by the default one (its copy kept), then loaded.
@@ -706,10 +733,11 @@ impl App {
     }
 
     /// The welcome, with the configured key binds, on the focused monitor.
-    pub(super) fn show_welcome(&self) {
+    pub(super) fn show_welcome(&mut self) {
         let config = self.config_path.clone().unwrap_or_else(conf::default_path);
         let notes = crate::release::welcome(&self.cfg.binds, &config);
         self.show_notes(tr().welcome_title, &notes, tr().lets_go, None);
+        self.notes_action = None;
     }
 
     fn show_notes(&self, title: &str, notes: &[crate::release::Note], close: &str, action: Option<&str>) {
