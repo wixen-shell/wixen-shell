@@ -1043,7 +1043,11 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
                 if st.hover.as_ref() == Some(hit) {
                     p.fill(r, 6.0 * s, c.text, 0.07);
                 }
-                let glyph_color = if matches!(hit, Hit::System(_)) { c.accent } else { c.text };
+                let glyph_color = if matches!(hit, Hit::System(_)) {
+                    c.accent
+                } else {
+                    c.text
+                };
                 p.glyph(*gl, None, x, cy, 24.0 * s, glyph_color);
                 p.text_centered(
                     label,

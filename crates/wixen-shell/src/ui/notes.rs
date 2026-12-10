@@ -176,9 +176,7 @@ fn code_rects(layout: &IDWriteTextLayout, range: DWRITE_TEXT_RANGE, s: f32) -> V
     let mut hits = [DWRITE_HIT_TEST_METRICS::default(); 8];
     let mut n = 0;
     // SAFETY: plain COM call on a live layout, writing at most `hits.len()` metrics.
-    let ok = unsafe {
-        layout.HitTestTextRange(range.startPosition, range.length, 0.0, 0.0, Some(&mut hits), &mut n)
-    };
+    let ok = unsafe { layout.HitTestTextRange(range.startPosition, range.length, 0.0, 0.0, Some(&mut hits), &mut n) };
     if ok.is_err() {
         return Vec::new();
     }

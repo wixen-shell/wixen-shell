@@ -167,7 +167,9 @@ pub fn picture(px: u32) -> Option<(u64, Vec<u8>)> {
 
 fn load(px: u32) {
     let path = picture_path(px);
-    let same = pictures().get(&px).is_some_and(|p| p.checked.is_some() && p.path == path && p.disc.is_some());
+    let same = pictures()
+        .get(&px)
+        .is_some_and(|p| p.checked.is_some() && p.path == path && p.disc.is_some());
     let disc = if same {
         None
     } else {
