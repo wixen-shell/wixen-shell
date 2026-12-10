@@ -7,6 +7,19 @@ attention.
 
 English: [CHANGELOG.md](CHANGELOG.md).
 
+## [Unreleased]
+
+### Ajouté
+
+- **Mises à jour** : une fois par jour, Wixen-Shell cherche une nouvelle version sur GitHub et
+  la propose avec ses changements ; **Installer** la télécharge et l'installe, puis
+  Wixen-Shell redémarre. `update_check = false` dans la section `wixen` la désactive.
+
+### Corrigé
+
+- **Icône de la zone de notification** : quand Wixen-Shell démarre avec Windows, son icône est
+  dans la barre, et non plus dans la barre des tâches de l'Explorateur.
+
 ## [0.1.0] - 2026-12-09
 
 La première version numérotée. Votre configuration demande sans doute des retouches : voir

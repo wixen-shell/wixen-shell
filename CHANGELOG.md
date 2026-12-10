@@ -6,6 +6,19 @@ What changes from one version of Wixen-Shell to the next. Versions follow
 
 French translation: [CHANGELOG.fr.md](CHANGELOG.fr.md).
 
+## [Unreleased]
+
+### Added
+
+- **Updates**: once a day, Wixen-Shell looks for a new version on GitHub and offers it with
+  its changes; **Install** downloads it and installs it, then Wixen-Shell starts again.
+  `update_check = false` in the `wixen` section turns it off.
+
+### Fixed
+
+- **Tray icon**: when Wixen-Shell starts with Windows, its icon is in the bar, no longer in
+  Explorer's taskbar.
+
 ## [0.1.0] - 2026-12-09
 
 The first version with a number. Your configuration probably needs changes: see **Changed**,
