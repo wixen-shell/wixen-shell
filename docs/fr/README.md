@@ -113,7 +113,7 @@ toujours les raccourcis de votre propre configuration.
 
 Le menu de l'**icône de la zone de notification** recharge ou ouvre la configuration, ouvre le
 journal, met Wixen-Shell en pause (Windows classique), règle le démarrage avec Windows, affiche
-les fenêtres Présentation et Nouveautés, et quitte. Quitter (`Win+M`) remet chaque fenêtre là où
+les fenêtres À propos et Nouveautés, et quitte. Quitter (`Win+M`) remet chaque fenêtre là où
 Windows l'aurait mise.
 
 ## Configuration

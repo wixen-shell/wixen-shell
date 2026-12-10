@@ -112,9 +112,16 @@ pub struct Texts {
     pub config_not_replaced: fn(&str) -> String,
 
     // ── Welcome window ──
-    pub welcome: &'static str,
+    /// The tray menu item, also the window's title when opened from it.
+    pub about: &'static str,
+    pub about_title: &'static str,
     pub welcome_title: &'static str,
+    /// What Wixen-Shell is, in one line.
     pub welcome_intro: &'static str,
+    /// Tiling, shell, fluidity (Markdown).
+    pub welcome_points: [&'static str; 3],
+    /// What quitting does.
+    pub welcome_restore: &'static str,
     pub welcome_keys: &'static str,
     /// What the essential key binds do, in the order of `release::ESSENTIALS`.
     pub essentials: [&'static str; 10],
@@ -125,6 +132,8 @@ pub struct Texts {
     pub welcome_config_heading: &'static str,
     /// (configuration file)
     pub welcome_config: fn(&str) -> String,
+    /// (version) The last line: version, licence, repository.
+    pub about_footer: fn(&str) -> String,
     pub lets_go: &'static str,
 
     // ── Launcher: Wixen-Shell commands ──

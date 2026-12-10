@@ -107,7 +107,7 @@ The full list is under [Default key binds](#default-key-binds); `Win+K` always s
 your own configuration.
 
 The **tray icon** menu reloads or opens the configuration, opens the log, pauses Wixen-Shell
-(classic Windows), sets the start with Windows, shows the Welcome and What's new windows, and
+(classic Windows), sets the start with Windows, shows the About and What's new windows, and
 quits. Quitting (`Win+M`) puts every window back where Windows would have it.
 
 ## Configuration

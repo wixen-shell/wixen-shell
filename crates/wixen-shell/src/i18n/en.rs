@@ -56,10 +56,19 @@ pub static TEXTS: Texts = Texts {
     config_replaced: |copy| format!("Wixen-Shell: default configuration in place, yours is kept as {copy}"),
     config_not_replaced: |e| format!("Wixen-Shell: the configuration was not replaced ({e})"),
 
-    welcome: "Welcome",
+    about: "About",
+    about_title: "About Wixen-Shell",
     welcome_title: "Welcome to Wixen-Shell",
-    welcome_intro: "Wixen-Shell places your windows side by side as they open, gives each monitor its own \
-        workspaces, and adds a bar, a launcher and a dock. Quitting it puts every window back.",
+    welcome_intro: "A desktop shell and a dynamic tiling window manager for Windows 11.",
+    welcome_points: [
+        "**Dynamic tiling**: windows are laid out side by side as they open and close, with no overlapping \
+        and no lost window. Each monitor has its own workspaces, created and removed as you need them.",
+        "**Desktop shell**: a bar on each monitor, a launcher on the `Win` key, a dock, an overview of your \
+        workspaces, and panels for the network, the volume, what is playing and your session.",
+        "**Fluidity**: every change of layout, workspace or window is animated at the refresh rate of the \
+        screen.",
+    ],
+    welcome_restore: "Quitting Wixen-Shell puts every window and every Windows setting back.",
     welcome_keys: "The essentials",
     essentials: [
         "the launcher: applications, open windows, commands, calculations",
@@ -74,14 +83,16 @@ pub static TEXTS: Texts = Texts {
         "quit Wixen-Shell (every window is put back)",
     ],
     arrows: "arrows",
-    key_line: |keys, what| format!("**{keys}**: {what}"),
+    key_line: |keys, what| format!("`{keys}`: {what}"),
     welcome_config_heading: "Make it yours",
     welcome_config: |path| {
         format!(
-            "Shortcuts, animations, bar, rules for each application: everything is in {path}, applied as \
-            soon as you save it. The tray icon's menu opens it; wxm drives Wixen-Shell from a terminal."
+            "Shortcuts, animations, bar, window rules: everything is in `{path}`, applied as soon as you save \
+            it; an error is shown with its line. The tray icon's menu opens it, and `Win+K` shows your \
+            shortcuts. `wxm` drives Wixen-Shell from a terminal or a script."
         )
     },
+    about_footer: |v| format!("Wixen-Shell {v} · GPL-3.0-or-later · github.com/wixen-shell/wixen-shell"),
     lets_go: "Let's go",
 
     toggle_floating: "Toggle floating / tiled",

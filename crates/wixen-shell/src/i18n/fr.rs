@@ -58,11 +58,21 @@ pub static TEXTS: Texts = Texts {
     config_replaced: |copy| format!("Wixen-Shell : configuration par défaut en place, la vôtre est gardée dans {copy}"),
     config_not_replaced: |e| format!("Wixen-Shell : la configuration n'a pas été remplacée ({e})"),
 
-    welcome: "Présentation",
+    about: "À propos",
+    about_title: "À propos de Wixen-Shell",
     welcome_title: "Bienvenue dans Wixen-Shell",
-    welcome_intro: "Wixen-Shell place vos fenêtres côte à côte dès leur ouverture, donne à chaque écran ses \
-        propres espaces de travail et ajoute une barre, un lanceur et un dock. Le quitter remet chaque fenêtre \
-        en place.",
+    welcome_intro: "Un shell de bureau et un gestionnaire de fenêtres en mosaïque dynamique pour Windows 11.",
+    welcome_points: [
+        "**Mosaïque dynamique** : les fenêtres se placent côte à côte à mesure qu'elles s'ouvrent et se \
+        ferment, sans chevauchement ni fenêtre perdue. Chaque écran a ses propres espaces de travail, créés et \
+        supprimés selon vos besoins.",
+        "**Shell de bureau** : une barre sur chaque écran, un lanceur sur la touche `Win`, un dock, une vue \
+        d'ensemble de vos espaces de travail, et des panneaux pour le réseau, le volume, la musique en cours \
+        et votre session.",
+        "**Fluidité** : chaque changement de disposition, d'espace de travail ou de fenêtre est animé à la \
+        fréquence de l'écran.",
+    ],
+    welcome_restore: "Quitter Wixen-Shell remet en place chaque fenêtre et chaque réglage de Windows.",
     welcome_keys: "L'essentiel",
     essentials: [
         "le lanceur : applications, fenêtres ouvertes, commandes, calculs",
@@ -77,15 +87,16 @@ pub static TEXTS: Texts = Texts {
         "quitter Wixen-Shell (chaque fenêtre est remise en place)",
     ],
     arrows: "flèches",
-    key_line: |keys, what| format!("**{keys}** : {what}"),
+    key_line: |keys, what| format!("`{keys}` : {what}"),
     welcome_config_heading: "À votre façon",
     welcome_config: |path| {
         format!(
-            "Raccourcis, animations, barre, règles par application : tout est dans {path}, appliqué dès \
-            l'enregistrement. Le menu de l'icône de la zone de notification l'ouvre ; wxm pilote Wixen-Shell \
-            depuis un terminal."
+            "Raccourcis, animations, barre, règles de fenêtres : tout est dans `{path}`, appliqué dès que vous \
+            l'enregistrez ; une erreur s'affiche avec sa ligne. Le menu de l'icône de la zone de notification \
+            l'ouvre, et `Win+K` montre vos raccourcis. `wxm` pilote Wixen-Shell depuis un terminal ou un script."
         )
     },
+    about_footer: |v| format!("Wixen-Shell {v} · GPL-3.0-or-later · github.com/wixen-shell/wixen-shell"),
     lets_go: "C'est parti",
 
     toggle_floating: "Basculer flottant / tuilé",

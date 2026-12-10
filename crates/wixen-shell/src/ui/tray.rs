@@ -78,7 +78,7 @@ unsafe fn show_menu(h: HWND) {
     };
     let t = crate::i18n::tr();
     item(0, &format!("Wixen-Shell {}", env!("CARGO_PKG_VERSION")), MF_GRAYED);
-    item(ID_WELCOME, t.welcome, MF_ENABLED);
+    item(ID_WELCOME, t.about, MF_ENABLED);
     item(ID_WHATS_NEW, t.whats_new, MF_ENABLED);
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
     item(ID_RELOAD, t.reload_config, MF_ENABLED);

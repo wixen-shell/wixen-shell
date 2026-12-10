@@ -22,6 +22,14 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Documentation** : le README est réécrit (installation, configuration, mises à jour) et a
   une version française, dans `docs/fr` avec ce journal des modifications.
 
+### Modifié
+
+- **Nouveautés et À propos** : leur texte s'affiche comme du Markdown rendu : le code en police
+  à chasse fixe sur fond gris, les liens en couleur d'accent, le titre de chaque version
+  souligné d'un trait.
+- **À propos** (anciennement Présentation dans le menu de l'icône) : réécrit d'après le README,
+  avec la version en bas. Au premier lancement, la fenêtre s'intitule toujours Bienvenue.
+
 ### Corrigé
 
 - **Icône de la zone de notification** : quand Wixen-Shell démarre avec Windows, son icône est

@@ -73,6 +73,8 @@ pub enum Note {
     Bullet(String),
     /// A paragraph.
     Text(String),
+    /// A horizontal line (`---`).
+    Rule,
 }
 
 /// The sections of `changelog` for the versions after `from` (all of them for None) up to
@@ -98,6 +100,9 @@ pub fn notes(changelog: &str, from: Option<&str>, upto: &str) -> Vec<Note> {
         } else if !shown {
         } else if let Some(h) = t.strip_prefix("### ") {
             out.push(Note::Heading(h.to_string()));
+            open = false;
+        } else if t == "---" {
+            out.push(Note::Rule);
             open = false;
         } else if let Some(b) = t.strip_prefix("- ") {
             out.push(Note::Bullet(b.to_string()));
@@ -143,7 +148,10 @@ const ESSENTIALS: [fn(&Action) -> bool; 10] = [
 /// not bound are left out), and where the configuration is.
 pub fn welcome(binds: &[Bind], config: &Path) -> Vec<Note> {
     let t = tr();
-    let mut notes = vec![Note::Text(t.welcome_intro.into()), Note::Heading(t.welcome_keys.into())];
+    let mut notes = vec![Note::Text(t.welcome_intro.into())];
+    notes.extend(t.welcome_points.iter().map(|p| Note::Bullet(p.to_string())));
+    notes.push(Note::Text(t.welcome_restore.into()));
+    notes.push(Note::Heading(t.welcome_keys.into()));
     for (is, what) in ESSENTIALS.iter().zip(t.essentials) {
         if let Some(keys) = keys_of(binds, is) {
             notes.push(Note::Bullet((t.key_line)(&keys, what)));
@@ -151,6 +159,8 @@ pub fn welcome(binds: &[Bind], config: &Path) -> Vec<Note> {
     }
     notes.push(Note::Heading(t.welcome_config_heading.into()));
     notes.push(Note::Text((t.welcome_config)(&config.display().to_string())));
+    notes.push(Note::Rule);
+    notes.push(Note::Text((t.about_footer)(VERSION)));
     notes
 }
 

@@ -1,7 +1,7 @@
 //! A window of notes: the logo and a title, then text blocks ([`Note`]), a button that closes it
 //! and maybe a second one for an action, which the main loop picks up with [`take_action`]. It shows
 //! the welcome (first start) and what's new (first start of a new version, or the changelog from
-//! the tray menu), in the bar's font and colours, on acrylic. Centred on a monitor, always on
+//! the tray menu), in the bar's font and colours, on acrylic, styled like rendered Markdown. Centred on a monitor, always on
 //! top; it scrolls (wheel, arrows, Page Up / Down) and closes with its button, Escape or Enter,
 //! never on its own: shown at startup, the focus may move away before it is read.
 
@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_WRAP,
+    DWRITE_HIT_TEST_METRICS, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -37,6 +37,9 @@ const BUTTON: (f32, f32) = (104.0, 32.0);
 const MAX_HEIGHT: f32 = 0.8;
 /// The logo's side, at 96 dpi.
 const LOGO: f32 = 48.0;
+/// Of inline code (Windows 11 ships it), and its size at 96 dpi.
+const MONO: &str = "Cascadia Mono";
+const MONO_SIZE: f32 = 13.0;
 
 struct Fonts {
     title: IDWriteTextFormat,
@@ -52,6 +55,10 @@ struct Item {
     x: f32,
     y: f32,
     rgb: u32,
+    /// Behind inline code, from the item's origin.
+    code: Vec<D2D_RECT_F>,
+    /// Link texts, in the accent colour.
+    links: Vec<DWRITE_TEXT_RANGE>,
 }
 
 struct State {
@@ -66,6 +73,8 @@ struct State {
     logo: Option<Vec<u8>>,
     logo_size: u32,
     items: Vec<Item>,
+    /// Horizontal lines, `y` from the content's top.
+    rules: Vec<f32>,
     /// Top of the scrolled content, its height and the visible height (pixels).
     top: f32,
     content: f32,
@@ -100,57 +109,120 @@ fn make_fonts(dw: &IDWriteFactory, font: &str, scale: f32) -> Option<Fonts> {
     };
     Some(Fonts {
         title: format(DWRITE_FONT_WEIGHT_SEMI_BOLD, 20.0)?,
-        version: format(DWRITE_FONT_WEIGHT_SEMI_BOLD, 16.0)?,
+        version: format(DWRITE_FONT_WEIGHT_SEMI_BOLD, 18.0)?,
         heading: format(DWRITE_FONT_WEIGHT_SEMI_BOLD, 14.0)?,
         text: format(DWRITE_FONT_WEIGHT_NORMAL, 14.0)?,
         button: format(DWRITE_FONT_WEIGHT_NORMAL, 14.0)?,
     })
 }
 
-/// `text` without its Markdown marks (`**`, backquotes) and the UTF-16 ranges that were bold.
-// shortcut: links ([text](url)) are shown as written; handle them once a changelog has one.
-fn inline(text: &str) -> (String, Vec<DWRITE_TEXT_RANGE>) {
-    let mut out = String::new();
-    let mut bold = Vec::new();
-    let mut start = None;
-    let mut at = 0u32;
-    for (i, part) in text.replace('`', "").split("**").enumerate() {
-        if i > 0 {
-            match start.take() {
-                None => start = Some(at),
-                Some(s) => bold.push(DWRITE_TEXT_RANGE {
-                    startPosition: s,
-                    length: at - s,
-                }),
-            }
-        }
-        out.push_str(part);
-        at += part.encode_utf16().count() as u32;
-    }
-    (out, bold)
+/// The UTF-16 ranges of `inline`'s text set apart by Markdown marks.
+#[derive(Debug, Default)]
+struct Marks {
+    bold: Vec<DWRITE_TEXT_RANGE>,
+    code: Vec<DWRITE_TEXT_RANGE>,
+    links: Vec<DWRITE_TEXT_RANGE>,
 }
 
-/// Lay out `notes` in a column `width` wide; returns the items and the content's height.
-fn lay_out(notes: &[Note], g: &Surface<Fonts>, bar: &BarConfig, width: f32) -> (Vec<Item>, f32) {
+/// `text` without its Markdown marks (`**bold**`, `` `code` ``, `[link](url)`, whose url is left
+/// out) and where they were. A mark left open is dropped.
+fn inline(text: &str) -> (String, Marks) {
+    let mut out = String::new();
+    let mut marks = Marks::default();
+    let (mut bold, mut code) = (None, None);
+    let at = |out: &String| out.encode_utf16().count() as u32;
+    let range = |start: u32, end: u32| DWRITE_TEXT_RANGE {
+        startPosition: start,
+        length: end - start,
+    };
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if c == '`' {
+            match code.take() {
+                None => code = Some(at(&out)),
+                Some(s) => marks.code.push(range(s, at(&out))),
+            }
+            rest = &rest[1..];
+            continue;
+        }
+        if code.is_none() && rest.starts_with("**") {
+            match bold.take() {
+                None => bold = Some(at(&out)),
+                Some(s) => marks.bold.push(range(s, at(&out))),
+            }
+            rest = &rest[2..];
+            continue;
+        }
+        let link = (code.is_none() && c == '[')
+            .then(|| rest[1..].split_once("]("))
+            .flatten()
+            .filter(|(label, _)| !label.contains(['[', ']']))
+            .and_then(|(label, url)| Some((label, url.split_once(')')?.1)));
+        if let Some((label, after)) = link {
+            let s = at(&out);
+            out.push_str(label);
+            marks.links.push(range(s, at(&out)));
+            rest = after;
+            continue;
+        }
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    (out, marks)
+}
+
+/// Where `range` of `layout` is drawn, one rectangle per line, padded like inline code.
+fn code_rects(layout: &IDWriteTextLayout, range: DWRITE_TEXT_RANGE, s: f32) -> Vec<D2D_RECT_F> {
+    let mut hits = [DWRITE_HIT_TEST_METRICS::default(); 8];
+    let mut n = 0;
+    // SAFETY: plain COM call on a live layout, writing at most `hits.len()` metrics.
+    let ok = unsafe {
+        layout.HitTestTextRange(range.startPosition, range.length, 0.0, 0.0, Some(&mut hits), &mut n)
+    };
+    if ok.is_err() {
+        return Vec::new();
+    }
+    let pad = 3.0 * s;
+    hits[..(n as usize).min(hits.len())]
+        .iter()
+        .map(|m| gfx::rect(m.left - pad, m.top, m.left + m.width + pad, m.top + m.height))
+        .collect()
+}
+
+/// Lay out `notes` in a column `width` wide; returns the items, the horizontal lines and the
+/// content's height.
+fn lay_out(notes: &[Note], g: &Surface<Fonts>, bar: &BarConfig, width: f32) -> (Vec<Item>, Vec<f32>, f32) {
     let s = g.scale;
     let several = notes.iter().filter(|n| matches!(n, Note::Version(_))).count() > 1;
     let mut items = Vec::new();
+    let mut rules = Vec::new();
     let mut y = 0.0;
+    let mono = win32::wide(MONO);
     let mut add = |text: &str, format: &IDWriteTextFormat, x: f32, y: f32, rgb: u32| -> f32 {
-        let (plain, bold) = inline(text);
+        let (plain, marks) = inline(text);
         let Some(layout) = gfx::layout(&g.dw, &plain, format, width - x) else {
             return 0.0;
         };
-        for range in bold {
-            // SAFETY: plain COM call on a live layout.
-            let _ = unsafe { layout.SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, range) };
+        // SAFETY: plain COM calls on a live layout; `mono` is null-terminated and outlives them.
+        unsafe {
+            for &range in &marks.bold {
+                let _ = layout.SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, range);
+            }
+            for &range in &marks.code {
+                let _ = layout.SetFontFamilyName(PCWSTR(mono.as_ptr()), range);
+                let _ = layout.SetFontSize(MONO_SIZE * s, range);
+            }
         }
+        // (After the font changes, which move the text.)
+        let code = marks.code.iter().flat_map(|&r| code_rects(&layout, r, s)).collect();
         let h = gfx::metrics(&layout).height;
         items.push(Item {
             layout,
             x: PAD * s + x,
             y,
             rgb,
+            code,
+            links: marks.links,
         });
         h
     };
@@ -159,7 +231,9 @@ fn lay_out(notes: &[Note], g: &Surface<Fonts>, bar: &BarConfig, width: f32) -> (
         match note {
             Note::Version(v) if several => {
                 y += gap * 24.0 * s;
-                y += add(v, &g.version, 0.0, y, bar.text) + 2.0 * s;
+                y += add(v, &g.version, 0.0, y, bar.text) + 6.0 * s;
+                rules.push(y);
+                y += 8.0 * s;
             }
             Note::Version(_) => {}
             Note::Heading(t) => {
@@ -174,9 +248,14 @@ fn lay_out(notes: &[Note], g: &Surface<Fonts>, bar: &BarConfig, width: f32) -> (
             Note::Text(t) => {
                 y += add(t, &g.text, 0.0, y, bar.text) + 10.0 * s;
             }
+            Note::Rule => {
+                y += 6.0 * s;
+                rules.push(y);
+                y += 14.0 * s;
+            }
         }
     }
-    (items, y)
+    (items, rules, y)
 }
 
 /// Show `title`, `notes`, a button `close_label` and, with `action`, a button for it (see
@@ -209,14 +288,14 @@ pub fn open(
         let title_h = gfx::metrics(&title).height;
         let title_at = (PAD * s + logo + gap, (PAD * s + (logo - title_h) / 2.0).round());
         let top = PAD * s + logo.max(title_h) + 18.0 * s;
-        let (items, content) = lay_out(notes, g, bar, width);
+        let (items, rules, content) = lay_out(notes, g, bar, width);
         // The action's button fits its label.
         let action_w = action
             .and_then(|a| gfx::layout(&g.dw, a, &g.button, width))
             .map(|l| (gfx::metrics(&l).width + 32.0 * s).max(BUTTON.0 * s));
-        Some((title, title_at, top, items, content, action_w))
+        Some((title, title_at, top, items, rules, content, action_w))
     });
-    let Some((title, title_at, top, items, content, action_w)) = built else {
+    let Some((title, title_at, top, items, rules, content, action_w)) = built else {
         // SAFETY: our own window, just made.
         let _ = unsafe { DestroyWindow(h) };
         return;
@@ -244,6 +323,7 @@ pub fn open(
             logo: logo((LOGO * s).round() as i32),
             logo_size: (LOGO * s).round() as u32,
             items,
+            rules,
             top,
             content,
             view: hf - top - footer,
@@ -395,9 +475,24 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Surface<Fonts>) -> bool {
     p.draw_text(&st.title, st.title_at, c.text, 1.0);
     let bottom = st.top + st.view;
     rt.PushAxisAlignedClip(&gfx::rect(0.0, st.top, w, bottom), D2D1_ANTIALIAS_MODE_ALIASED);
+    let accent = p.brush(c.accent, 1.0);
     for item in &st.items {
         let y = (st.top + item.y - st.scroll).round();
+        for r in &item.code {
+            let at = gfx::rect(item.x + r.left, y + r.top, item.x + r.right, y + r.bottom);
+            p.fill(at, 4.0 * s, c.text, 0.1);
+        }
+        // (The brush is the render target's, so set at each paint: a lost device makes another.)
+        if let Some(brush) = &accent {
+            for &range in &item.links {
+                let _ = item.layout.SetDrawingEffect(brush, range);
+            }
+        }
         p.draw_text(&item.layout, (item.x, y), item.rgb, 1.0);
+    }
+    for &r in &st.rules {
+        let y = (st.top + r - st.scroll).round();
+        p.fill(gfx::rect(pad, y, w - pad, y + 1.0), 0.0, c.text, 0.12);
     }
     rt.PopAxisAlignedClip();
     // Lines where the content is cut.
@@ -430,12 +525,18 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Surface<Fonts>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::inline;
+    use windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_RANGE;
+
+    fn pairs(ranges: &[DWRITE_TEXT_RANGE]) -> Vec<(u32, u32)> {
+        ranges.iter().map(|r| (r.startPosition, r.length)).collect()
+    }
 
     #[test]
     fn inline_marks() {
-        let (text, bold) = inline("**Dock**: `wxm` and **é**");
-        assert_eq!(text, "Dock: wxm and é");
-        let ranges: Vec<(u32, u32)> = bold.iter().map(|r| (r.startPosition, r.length)).collect();
-        assert_eq!(ranges, [(0, 4), (14, 1)]);
+        let (text, m) = inline("**Dock**: `wxm` and **é**, `a**b` [semver](https://semver.org) [x] y");
+        assert_eq!(text, "Dock: wxm and é, a**b semver [x] y");
+        assert_eq!(pairs(&m.bold), [(0, 4), (14, 1)]);
+        assert_eq!(pairs(&m.code), [(6, 3), (17, 4)]);
+        assert_eq!(pairs(&m.links), [(22, 6)]);
     }
 }

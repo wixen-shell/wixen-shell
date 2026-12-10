@@ -722,11 +722,17 @@ impl App {
         }
     }
 
-    /// The welcome, with the configured key binds, on the focused monitor.
-    pub(super) fn show_welcome(&mut self) {
+    /// The welcome, with the configured key binds, on the focused monitor. `first`: at the first
+    /// start (else from the tray menu's About).
+    pub(super) fn show_welcome(&mut self, first: bool) {
         let config = self.config_path.clone().unwrap_or_else(conf::default_path);
         let notes = crate::release::welcome(&self.cfg.binds, &config);
-        self.show_notes(tr().welcome_title, &notes, tr().lets_go, None);
+        let (title, close) = if first {
+            (tr().welcome_title, tr().lets_go)
+        } else {
+            (tr().about_title, tr().close)
+        };
+        self.show_notes(title, &notes, close, None);
         self.notes_action = None;
     }
 
@@ -758,7 +764,7 @@ impl App {
             }
             tray::TrayCmd::ToggleClassic => self.toggle_classic(),
             tray::TrayCmd::WhatsNew => self.show_whats_new(None, false),
-            tray::TrayCmd::Welcome => self.show_welcome(),
+            tray::TrayCmd::Welcome => self.show_welcome(false),
             tray::TrayCmd::Quit => self.exit = true,
         }
     }

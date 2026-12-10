@@ -20,6 +20,13 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Documentation**: the README is rewritten (installation, configuration, updates) and has a
   French version, in `docs/fr` with the French changelog.
 
+### Changed
+
+- **What's new and About**: their text looks like rendered Markdown: code in a monospaced font
+  on a grey background, links in the accent colour, each version's heading underlined.
+- **About** (formerly Welcome in the tray menu): rewritten after the README, with the version
+  at the bottom. At the first start it is still titled Welcome.
+
 ### Fixed
 
 - **Tray icon**: when Wixen-Shell starts with Windows, its icon is in the bar, no longer in
