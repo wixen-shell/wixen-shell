@@ -80,6 +80,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 - **Icône de la zone de notification** : quand Wixen-Shell démarre avec Windows, son icône est
   dans la barre, et non plus dans la barre des tâches de l'Explorateur.
+- **Fenêtres d'un espace caché** : si le fond d'écran ou la couleur d'accent changeait pendant
+  qu'elles étaient cachées, certaines (applications Electron comme Claude) revenaient quelques
+  pixels trop petites de chaque côté.
 
 ## [0.1.0] - 2026-12-09
 

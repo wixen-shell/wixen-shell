@@ -72,6 +72,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 - **Tray icon**: when Wixen-Shell starts with Windows, its icon is in the bar, no longer in
   Explorer's taskbar.
+- **Windows of a hidden workspace**: when the wallpaper or the accent colour changed while they
+  were hidden, some (Electron apps such as Claude) came back a few pixels too small on every
+  side.
 
 ## [0.1.0] - 2026-12-09
 

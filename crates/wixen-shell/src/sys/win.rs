@@ -135,6 +135,11 @@ impl Win {
     pub fn is_minimized(self) -> bool {
         unsafe { IsIconic(self.hwnd()).as_bool() }
     }
+    /// On no monitor at all (parked).
+    pub fn off_screen(self) -> bool {
+        use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONULL};
+        unsafe { MonitorFromWindow(self.hwnd(), MONITOR_DEFAULTTONULL) }.is_invalid()
+    }
     /// False while a modal window of it is open.
     pub fn is_enabled(self) -> bool {
         unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(self.hwnd()).as_bool() }
@@ -217,13 +222,14 @@ impl Win {
     }
 
     /// Invisible border thickness between the window rect and the visible frame.
-    /// Minimized, its rects are those of its minimized caption (no invisible borders): the ones
-    /// it had when last measured shown, which it gets back once restored.
+    /// Minimized, its rects are those of its minimized caption (no invisible borders); parked off
+    /// every monitor (a hidden workspace), Windows recomputes its frame without them when the
+    /// colours change: either way the ones it had when last measured shown, which it gets back.
     pub fn invisible_borders(self) -> Insets {
         let Ok(mut shown) = SHOWN_BORDERS.lock() else {
             return self.measured_borders();
         };
-        if self.is_minimized() {
+        if self.is_minimized() || self.off_screen() {
             return shown
                 .get(&self.id())
                 .copied()
@@ -399,6 +405,20 @@ pub fn enum_windows() -> Vec<Win> {
         let _ = EnumWindows(Some(cb), LPARAM(&mut v as *mut _ as isize));
     }
     v
+}
+
+/// Asks `w` to compute its frame again (after its move, both asynchronous). Off every monitor, an
+/// app may drop its invisible borders when the colours change (Electron): back on screen, it
+/// would keep them off until resized.
+pub fn refresh_frame(w: Win) {
+    let flags = SWP_NOMOVE
+        | SWP_NOSIZE
+        | SWP_NOZORDER
+        | SWP_NOOWNERZORDER
+        | SWP_NOACTIVATE
+        | SWP_FRAMECHANGED
+        | SWP_ASYNCWINDOWPOS;
+    let _ = unsafe { SetWindowPos(w.hwnd(), None, 0, 0, 0, 0, flags) };
 }
 
 /// Move without resizing: the app does not relayout or repaint (used for parking).

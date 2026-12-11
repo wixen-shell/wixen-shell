@@ -304,6 +304,7 @@ impl App {
             has_open: false,
             hidden: HashSet::new(),
             parks: Vec::new(),
+            unparked: Vec::new(),
         };
         for (id, placement) in self.wm.placements() {
             let w = Win::from_id(id);
@@ -339,6 +340,7 @@ impl App {
         let was_parked = self.parked.remove(&w).is_some();
         if was_parked {
             recovery::unpark(w);
+            plan.unparked.push(w);
         }
         let real = w.window_rect();
         let shown = self.anim.displayed(w).unwrap_or(real);
@@ -443,7 +445,11 @@ impl App {
     /// windows waiting for the end of their close animation are closed right away).
     fn run_placements(&mut self, plan: Plan, final_rects: Vec<(Win, Rect)>, animate: bool) {
         let Plan {
-            moves, hidden, parks, ..
+            moves,
+            hidden,
+            parks,
+            unparked,
+            ..
         } = plan;
         // Minimized windows brought back by `restore_animated`: restored at their slot once the
         // overlay covers it (workspace coordinates: from the main monitor's work area).
@@ -464,6 +470,9 @@ impl App {
                 win::minimize_window(*w);
             }
             win::set_window_rects(&final_rects, true);
+            for w in &unparked {
+                win::refresh_frame(*w);
+            }
             win::move_windows(&parks);
         };
         if animate && self.anim.spec.enabled {
@@ -496,6 +505,8 @@ struct Plan {
     has_close: bool,
     /// A new window pops in.
     has_open: bool,
+    /// Windows back from a hidden workspace (their frame is computed again on screen).
+    unparked: Vec<Win>,
 }
 
 /// Size of a workspace out of the screen in a `slidevert` switch (it zooms to full size as it lands).
