@@ -225,7 +225,7 @@ Activé, il remplace Windows à la une de Windows ; sa dernière image reste à 
 wallpaper {
     enabled = true
     source = spotlight      # ou favorites : les favoris seulement
-    interval = 60           # minutes entre deux images (0 : seulement à la demande)
+    interval = daily        # daily / weekly (au changement de date / de semaine), ou 2h, 45m (0 : seulement à la demande)
     lock_screen = true      # la même image sur l'écran de verrouillage
     keep = 100              # images gardées dans l'historique (les favoris le sont toujours)
 }

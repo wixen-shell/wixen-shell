@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 use windows::core::{HSTRING, PCWSTR};
 use wixen_core::actions::WallpaperCmd;
-use wixen_core::config::WallpaperConfig;
+use wixen_core::config::{WallpaperConfig, WallpaperInterval};
 
 /// The service behind Windows Spotlight on the desktop (4 pictures per answer).
 const API: &str = "https://fd.api.iris.microsoft.com/v4/api/selection?placement=88000820&bcnt=4&fmt=json";
@@ -264,6 +264,47 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// When the next picture is due (Unix seconds) after one shown at `changed`, if on a timer.
+fn due(changed: u64, interval: WallpaperInterval) -> Option<u64> {
+    next_change(changed as i64, interval, utc_offset()).map(|t| t.max(0) as u64)
+}
+
+/// `changed` + the interval, or the next local midnight (Monday's, weekly) after it.
+fn next_change(changed: i64, interval: WallpaperInterval, offset: i64) -> Option<i64> {
+    const DAY: i64 = 24 * 3600;
+    let day = (changed + offset).div_euclid(DAY);
+    let next = match interval {
+        WallpaperInterval::Minutes(0) => return None,
+        WallpaperInterval::Minutes(m) => return Some(changed + i64::from(m) * 60),
+        WallpaperInterval::Daily => day + 1,
+        // 1970-01-01 was a Thursday: Monday is 0.
+        WallpaperInterval::Weekly => day - (day + 3).rem_euclid(7) + 7,
+    };
+    Some(next * DAY - offset)
+}
+
+/// Local time minus UTC, in seconds.
+// shortcut: today's offset, also for a midnight across a DST change (an hour off once or twice a
+// year); SystemTimeToTzSpecificLocalTime if it ever matters.
+fn utc_offset() -> i64 {
+    use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
+    // SAFETY: plain reads of the clock.
+    let (l, u) = unsafe { (GetLocalTime(), GetSystemTime()) };
+    let secs = |t: &windows::Win32::Foundation::SYSTEMTIME| {
+        i64::from(t.wHour) * 3600 + i64::from(t.wMinute) * 60 + i64::from(t.wSecond)
+    };
+    let mut d = secs(&l) - secs(&u);
+    // Across midnight: the offset is within a day.
+    if l.wDay != u.wDay {
+        d += if (l.wYear, l.wMonth, l.wDay) > (u.wYear, u.wMonth, u.wDay) {
+            86400
+        } else {
+            -86400
+        };
+    }
+    d
+}
+
 fn run(rx: Receiver<Msg>) {
     // SAFETY: COM for this thread (the desktop wallpaper, the lock screen, downloads).
     unsafe {
@@ -275,13 +316,13 @@ fn run(rx: Receiver<Msg>) {
     publish(&st);
     let mut cfg: Option<WallpaperConfig> = None;
     loop {
-        // Until the next change on the timer.
-        let wait = match &cfg {
-            Some(c) if c.interval > 0 && !st.paused => {
-                Duration::from_secs((st.changed + c.interval as u64 * 60).saturating_sub(now()))
-            }
-            _ => Duration::from_secs(24 * 3600),
-        };
+        // Until the next change on the timer; the clock looked at again every few minutes (the
+        // wait does not count the time asleep, and a new day comes on waking).
+        let due = cfg
+            .as_ref()
+            .filter(|_| !st.paused)
+            .and_then(|c| due(st.changed, c.interval));
+        let wait = Duration::from_secs(due.map_or(300, |d| d.saturating_sub(now()).min(300)));
         let msg = match rx.recv_timeout(wait) {
             Ok(m) => Some(m),
             Err(RecvTimeoutError::Timeout) => None,
@@ -301,7 +342,7 @@ fn run(rx: Receiver<Msg>) {
                 None => continue,
             },
             None => match &cfg {
-                Some(cf) if cf.interval > 0 && !st.paused => step(&mut st, cf, 1),
+                Some(cf) if due.is_some_and(|d| d <= now()) => step(&mut st, cf, 1),
                 _ => continue,
             },
         }
@@ -624,6 +665,24 @@ pub fn set_test_favorites(v: Vec<Picture>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn next_change_on_the_calendar() {
+        // Wednesday 2026-12-09 23:30 local, an hour ahead of UTC.
+        let (offset, wed) = (3600, 1_796_855_400);
+        let local = |t: i64| t + offset;
+        let at = |i| next_change(wed, i, offset).map(local);
+        assert_eq!(at(WallpaperInterval::Minutes(0)), None);
+        assert_eq!(at(WallpaperInterval::Minutes(90)), Some(local(wed) + 5400));
+        // Thursday 00:00, then Monday 2026-12-14 00:00 (local).
+        assert_eq!(at(WallpaperInterval::Daily), Some(1_796_860_800));
+        assert_eq!(at(WallpaperInterval::Weekly), Some(1_797_206_400));
+        // Shown at midnight sharp: the next day.
+        assert_eq!(
+            next_change(1_796_860_800 - offset, WallpaperInterval::Daily, offset).map(local),
+            Some(1_796_947_200)
+        );
+    }
+
     use super::*;
 
     fn pic(id: &str, favorite: bool) -> Picture {

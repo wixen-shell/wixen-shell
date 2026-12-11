@@ -298,12 +298,38 @@ pub struct WallpaperConfig {
     pub enabled: bool,
     /// `source = spotlight | favorites`: new pictures, or the favorites only.
     pub favorites_only: bool,
-    /// Minutes between two pictures (0: only on demand).
-    pub interval: u32,
+    /// When the picture changes by itself.
+    pub interval: WallpaperInterval,
     /// The same picture on the lock screen.
     pub lock_screen: bool,
     /// Pictures kept in the history (favorites are always kept).
     pub keep: usize,
+}
+
+/// `interval = daily | weekly | 1h | 30m | 30`: when the wallpaper changes by itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WallpaperInterval {
+    /// That long after the last change (0: only on demand).
+    Minutes(u32),
+    /// When the date changes.
+    Daily,
+    /// When the week changes (on Monday).
+    Weekly,
+}
+
+impl WallpaperInterval {
+    fn parse(v: &str) -> Option<Self> {
+        let v = v.trim().to_ascii_lowercase();
+        let minutes = |n: &str, unit: u32| n.trim().parse::<u32>().ok().map(|n| n.saturating_mul(unit));
+        let m = match v.as_str() {
+            "daily" => return Some(Self::Daily),
+            "weekly" => return Some(Self::Weekly),
+            _ if v.ends_with('h') => minutes(&v[..v.len() - 1], 60)?,
+            _ if v.ends_with('m') => minutes(&v[..v.len() - 1], 1)?,
+            _ => minutes(&v, 1)?,
+        };
+        Some(Self::Minutes(m.min(7 * 24 * 60)))
+    }
 }
 
 impl Default for WallpaperConfig {
@@ -311,7 +337,7 @@ impl Default for WallpaperConfig {
         Self {
             enabled: false,
             favorites_only: false,
-            interval: 60,
+            interval: WallpaperInterval::Minutes(60),
             lock_screen: true,
             keep: 100,
         }
@@ -939,7 +965,13 @@ impl Parser<'_> {
                 "favorites" => self.cfg.wallpaper.favorites_only = true,
                 other => self.error(format!("{key}: expected spotlight or favorites, got '{other}'")),
             },
-            "interval" => self.cfg.wallpaper.interval = int!(self, key, v).clamp(0, 7 * 24 * 60) as u32,
+            "interval" => match WallpaperInterval::parse(v) {
+                Some(i) => self.cfg.wallpaper.interval = i,
+                None => self.error(format!(
+                    "{key}: expected daily, weekly, 1h, 30m or minutes, got '{}'",
+                    v.trim()
+                )),
+            },
             "lock_screen" => self.cfg.wallpaper.lock_screen = boolean!(self, key, v),
             "keep" => self.cfg.wallpaper.keep = int!(self, key, v).clamp(5, 10_000) as usize,
             _ => return false,
@@ -1426,7 +1458,17 @@ mod tests {
     fn wallpaper_section() {
         let r = p("wallpaper {\n enabled = true\n source = favorites\n interval = 0\n keep = 1\n}\n");
         let w = &r.config.wallpaper;
-        assert!(r.diags.is_empty() && w.enabled && w.favorites_only && w.interval == 0 && w.keep == 5);
+        assert!(r.diags.is_empty() && w.enabled && w.favorites_only && w.keep == 5);
+        assert_eq!(w.interval, WallpaperInterval::Minutes(0));
+        let interval = |v: &str| p(&format!("wallpaper:interval = {v}\n")).config.wallpaper.interval;
+        assert_eq!(interval("daily"), WallpaperInterval::Daily);
+        assert_eq!(interval("Weekly"), WallpaperInterval::Weekly);
+        assert_eq!(interval("1h"), WallpaperInterval::Minutes(60));
+        assert_eq!(interval("2 h"), WallpaperInterval::Minutes(120));
+        assert_eq!(interval("45m"), WallpaperInterval::Minutes(45));
+        assert_eq!(interval("90"), WallpaperInterval::Minutes(90));
+        assert_eq!(interval("1000h"), WallpaperInterval::Minutes(7 * 24 * 60));
+        assert_eq!(p("wallpaper:interval = monthly\n").diags.len(), 1);
         assert!(w.lock_screen);
         assert_eq!(p("wallpaper:source = bing\nwallpaper:nope = 1\n").diags.len(), 2);
         assert_eq!(

@@ -11,7 +11,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 ### Added
 
 - **Wallpapers**: the new `wallpaper` section shows Windows Spotlight's pictures on your terms,
-  the same on every monitor: the next one when you ask and on a timer (`interval`), back in the
+  the same on every monitor: the next one when you ask and on a timer (`interval = daily`, `weekly`:
+  when the date or the week changes; or a duration such as `2h`, `45m`), back in the
   history, favorites (`source = favorites` shows only them), pictures never to show again, and
   the same picture on the lock screen (`lock_screen`). The pictures cross-fade, and the next
   one is downloaded ahead.
