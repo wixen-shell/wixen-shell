@@ -10,6 +10,17 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **Wallpapers**: the new `wallpaper` section shows Windows Spotlight's pictures on your terms,
+  the same on every monitor: the next one when you ask and on a timer (`interval`), back in the
+  history, favorites (`source = favorites` shows only them), pictures never to show again, and
+  the same picture on the lock screen (`lock_screen`). The next picture is downloaded ahead.
+  The new `wallpaper` bar module shows it (tooltip: what it shows; click next, middle click
+  favorite, right click a menu), the new `wallpaper` dispatcher (`next`, `prev`, `favorite`,
+  `ban`, `info`, `pause`, `folder`) does the same from a bind, a menu or `wxm`, and the
+  launcher's new `*` prefix lists the favorites as thumbnails (Enter shows one). On in the default configuration (with the module
+  before the clock); a configuration without the section keeps it off (`enabled = true` to turn
+  it on). Turned on, it replaces Windows' own Spotlight. Pictures are kept in
+  `%APPDATA%\Wixen-Shell\wallpapers`.
 - **Breeze pointers**: the mouse pointers are KDE's Breeze pointers while Wixen-Shell runs, the
   busy pointers animated; Windows' own pointers come back on exit (`breeze_cursor = false` in the
   `wixen` section keeps Windows' ones).

@@ -867,11 +867,17 @@ fn make_gfx(dw: &IDWriteFactory, font: &str, scale: f32) -> Option<Gfx> {
     })
 }
 
-fn icon_bitmap(st: &mut State, rt: &ID2D1RenderTarget, src: &str, px: u32) -> Option<ID2D1Bitmap> {
+fn icon_bitmap(
+    st: &mut State,
+    rt: &ID2D1RenderTarget,
+    src: &str,
+    px: u32,
+    load: fn(&str, u32) -> Option<apps::Icon>,
+) -> Option<ID2D1Bitmap> {
     if let Some(b) = st.bitmaps.get(src) {
         return b.clone();
     }
-    let bmp = apps::icon(src, px).and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
+    let bmp = load(src, px).and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
     if bmp.is_some() {
         st.bitmaps.insert(src.to_string(), bmp.clone());
     }
@@ -1072,7 +1078,8 @@ unsafe fn draw_row(st: &mut State, frame: &Frame, rt: &ID2D1RenderTarget, index:
     let icon_y = (y + (row_h - icon_size) / 2.0).round();
     let icon_rect = gfx::rect(icon_x, icon_y, icon_x + icon_size, icon_y + icon_size);
     let bitmap = match &item.icon {
-        IconSrc::Shell(src) => icon_bitmap(st, rt, src, icon_size as u32),
+        IconSrc::Shell(src) => icon_bitmap(st, rt, src, icon_size as u32, apps::icon),
+        IconSrc::Thumb(src) => icon_bitmap(st, rt, src, icon_size as u32, apps::thumbnail),
         IconSrc::Glyph(_) => None,
     };
     if let Some(bitmap) = bitmap {
@@ -1088,6 +1095,7 @@ unsafe fn draw_row(st: &mut State, frame: &Frame, rt: &ID2D1RenderTarget, index:
             IconSrc::Glyph(ch) => *ch,
             IconSrc::Shell(_) if matches!(item.act, Do::Window(_)) => items::glyph::WINDOW,
             IconSrc::Shell(_) => items::glyph::APP,
+            IconSrc::Thumb(_) => items::glyph::PHOTO,
         };
         p.fill(icon_rect, 8.0 * s, c.accent, 0.16);
         if let Some((layout, m)) = p.layout(&glyph.to_string(), &g.glyph, ICON * s) {
@@ -1199,8 +1207,15 @@ fn draw_footer(st: &State, frame: &Frame, y: f32, rows: usize, text: &str) {
         ("!", t.hint_system),
         ("@", t.hint_windows),
         ("#", t.hint_shortcuts),
+        ("*", t.hint_wallpapers),
         ("?", "web"),
     ];
+    // (`*` only while the wallpapers are turned on.)
+    let wallpapers = crate::sys::wallpaper::enabled();
+    let prefix_hints: Vec<(&str, &str)> = prefix_hints
+        .into_iter()
+        .filter(|(k, _)| *k != "*" || wallpapers)
+        .collect();
     let hints: &[(&str, &str)] = if text.is_empty() { &prefix_hints } else { t.key_hints };
     let mut x = frame.pad + 4.0 * s;
     for (key, label) in hints {

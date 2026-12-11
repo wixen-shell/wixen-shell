@@ -1,7 +1,7 @@
 //! Textes français.
 
 use super::Texts;
-use wixen_core::actions::{Action, MonTarget, WsTarget};
+use wixen_core::actions::{Action, MonTarget, WallpaperCmd, WsTarget};
 use wixen_core::geom::Direction;
 
 /// « 1 fenêtre », « 3 fenêtres » (0 et 1 au singulier, comme en français).
@@ -134,6 +134,20 @@ pub static TEXTS: Texts = Texts {
         }
     },
     monitor_workspace: |m, n| format!("Écran {m} · Espace {n}"),
+    wallpaper_item: |c, on| match c {
+        WallpaperCmd::Next => "Suivant",
+        WallpaperCmd::Previous => "Précédent",
+        WallpaperCmd::Favorite if on => "Retirer des favoris",
+        WallpaperCmd::Favorite => "Ajouter aux favoris",
+        WallpaperCmd::Ban => "Ne plus afficher",
+        WallpaperCmd::Info => "En savoir plus",
+        WallpaperCmd::Pause if on => "Reprendre le changement",
+        WallpaperCmd::Pause => "Suspendre le changement",
+        WallpaperCmd::Folder => "Ouvrir le dossier",
+        WallpaperCmd::Show(_) => "Afficher",
+    },
+    favorite_wallpaper: "Fond d'écran favori",
+    wallpaper_paused: "Changement suspendu",
     wikipedia: "Wikipédia",
     wikipedia_search_url: "https://fr.wikipedia.org/w/index.php?search=",
     search_on: |q, site| format!("Rechercher « {q} » sur {site}"),
@@ -162,11 +176,17 @@ pub static TEXTS: Texts = Texts {
     mode_system: "Système",
     mode_windows: "Fenêtres",
     mode_shortcuts: "Raccourcis",
+    mode_wallpapers: "Fonds d'écran",
     hint_calculator: "calcul",
     hint_command: "commande",
     hint_system: "système",
     hint_windows: "fenêtres",
     hint_shortcuts: "raccourcis",
+    hint_wallpapers: "fonds d'écran",
+    no_favorite_wallpaper: (
+        "Aucun fond d'écran favori",
+        "Un clic du milieu sur le module fond d'écran de la barre met l'image affichée en favori",
+    ),
     dock_full: "Le dock est plein (10 applications) : désépinglez-en une d'abord",
     dock_new_window: "Nouvelle fenêtre",
     dock_close_windows: "Fermer toutes les fenêtres",
@@ -288,6 +308,7 @@ fn action(a: &Action) -> String {
             None => "Ouvrir le lanceur".into(),
             Some('@') => "Chercher parmi les fenêtres ouvertes".into(),
             Some('#') => "Afficher les raccourcis clavier".into(),
+            Some('*') => "Afficher les fonds d'écran favoris".into(),
             Some('=') => "Ouvrir la calculatrice".into(),
             Some('>') => "Lancer une commande".into(),
             Some(':') => "Commandes Wixen-Shell".into(),
@@ -309,5 +330,15 @@ fn action(a: &Action) -> String {
         Action::SaveSnapshot(n) => format!("Enregistrer les espaces affichés comme agencement {n}"),
         Action::Snapshot(n) => format!("Rappeler les espaces de l'agencement {n}"),
         Action::DeleteSnapshot(n) => format!("Oublier l'agencement {n}"),
+        Action::Wallpaper(c) => match c {
+            WallpaperCmd::Next => "Fond d'écran suivant".into(),
+            WallpaperCmd::Previous => "Fond d'écran précédent".into(),
+            WallpaperCmd::Favorite => "Ajouter le fond d'écran aux favoris, ou l'en retirer".into(),
+            WallpaperCmd::Ban => "Ne plus jamais afficher ce fond d'écran".into(),
+            WallpaperCmd::Info => "En savoir plus sur le fond d'écran".into(),
+            WallpaperCmd::Pause => "Suspendre ou reprendre le changement de fond d'écran".into(),
+            WallpaperCmd::Folder => "Ouvrir le dossier des fonds d'écran".into(),
+            WallpaperCmd::Show(id) => format!("Afficher le fond d'écran {id}"),
+        },
     }
 }

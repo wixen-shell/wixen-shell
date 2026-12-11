@@ -33,6 +33,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::Vector2;
+use wixen_core::actions::WallpaperCmd;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
 
@@ -500,7 +501,7 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
         "cpu" => stat_items(c, "CPU".into(), sh.stats.cpu),
         "ram" => stat_items(c, "RAM".into(), sh.stats.ram),
         // System modules: on the main monitor only.
-        "volume" | "network" | "notifications" | "tray" | "media" | "user" if !st.primary => vec![],
+        "volume" | "network" | "notifications" | "tray" | "media" | "user" | "wallpaper" if !st.primary => vec![],
         "tray" => tray_items(c, anim),
         "minimized" => minimized_items(st, anim),
         "volume" => volume_items(c, sh.volume),
@@ -520,6 +521,15 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
             Some((stamp, px)) => Item::Avatar(stamp, px),
             None => Item::icon(glyph::PERSON, c.text),
         }],
+        // Accent: a favorite; dimmed: the changes are paused. Nothing while turned off.
+        "wallpaper" if crate::sys::wallpaper::enabled() => {
+            let color = match crate::sys::wallpaper::shown() {
+                Some((p, _)) if p.favorite => c.accent,
+                Some((_, true)) => c.dim,
+                _ => c.text,
+            };
+            vec![Item::icon(glyph::PHOTO, color)]
+        }
         // Zero wide: the module gaps around it make one more gap.
         "space" => vec![Item::Space(0.0)],
         // Nothing: it marks the section the wheel turns to the menus.
@@ -1600,7 +1610,7 @@ unsafe fn draw_menus(rt: &ID2D1RenderTarget, sh: &Shared, mut x: f32, h: f32, op
 }
 
 /// Modules with a hit zone: they react to clicks, or show a tooltip.
-const CLICKABLE: [&str; 10] = [
+const CLICKABLE: [&str; 11] = [
     "layout",
     "volume",
     "network",
@@ -1611,6 +1621,7 @@ const CLICKABLE: [&str; 10] = [
     "disks",
     "media",
     "user",
+    "wallpaper",
 ];
 const TIMER_SOON: usize = 2;
 /// Animation frames (~60 per second) while a pill or the accordion moves.
@@ -1819,7 +1830,67 @@ fn module_click(module: &str, msg: u32) {
         "media" => crate::sys::media::toggle(),
         "user" if msg == WM_MBUTTONUP => crate::ui::launcher::items::Sys::Lock.run(),
         "user" => open_uri("ms-settings:yourinfo"),
+        "wallpaper" if msg == WM_MBUTTONUP => crate::sys::wallpaper::command(WallpaperCmd::Favorite),
+        "wallpaper" => crate::sys::wallpaper::command(WallpaperCmd::Next),
         _ => {}
+    }
+}
+
+/// The `wallpaper` module's menu, under its span `span` of bar `h`.
+fn wallpaper_menu(h: HWND, span: (i32, i32)) {
+    let Some(bottom) = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect.bottom())) else {
+        return;
+    };
+    let (favorite, paused) = crate::sys::wallpaper::shown().map_or((false, false), |(p, paused)| (p.favorite, paused));
+    use WallpaperCmd::*;
+    let items = [
+        Some(Next),
+        Some(Previous),
+        None,
+        Some(Favorite),
+        Some(Ban),
+        Some(Info),
+        None,
+        Some(Pause),
+        Some(Folder),
+    ];
+    // SAFETY: a menu of our own, gone before returning; the foreground goes back as it was.
+    let cmd = unsafe {
+        let Ok(popup) = CreatePopupMenu() else { return };
+        for (k, item) in items.iter().enumerate() {
+            match item {
+                None => {
+                    let _ = AppendMenuW(popup, MF_SEPARATOR, 0, None);
+                }
+                Some(c) => {
+                    let on = matches!(c, Favorite) && favorite || matches!(c, Pause) && paused;
+                    let text = wide((crate::i18n::tr().wallpaper_item)(c, on));
+                    let _ = AppendMenuW(popup, MF_STRING, k + 1, PCWSTR(text.as_ptr()));
+                }
+            }
+        }
+        let previous = GetForegroundWindow();
+        win32::dark_menus(h);
+        let _ = SetForegroundWindow(h);
+        let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96) as i32;
+        let cmd = TrackPopupMenu(
+            popup,
+            TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+            span.0,
+            bottom + 4 * dpi / 96,
+            Some(0),
+            h,
+            None,
+        );
+        let _ = PostMessageW(Some(h), WM_NULL, WPARAM(0), LPARAM(0));
+        let _ = DestroyMenu(popup);
+        if !previous.is_invalid() {
+            let _ = SetForegroundWindow(previous);
+        }
+        cmd.0 as usize
+    };
+    if let Some(Some(c)) = cmd.checked_sub(1).and_then(|k| items.get(k)) {
+        crate::sys::wallpaper::command(c.clone());
     }
 }
 
@@ -1964,6 +2035,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     media_hover(h);
                 }
                 Some((_, Hit::Snapshot(n), span)) => text_label(h, Some((crate::i18n::tr().snapshot_tip)(n)), span),
+                Some((_, Hit::Module("wallpaper"), span)) => {
+                    let tip = crate::sys::wallpaper::shown().map(|(p, paused)| match paused {
+                        true => format!("{}\n{}", p.caption(), crate::i18n::tr().wallpaper_paused),
+                        false => p.caption(),
+                    });
+                    text_label(h, tip, span)
+                }
                 Some((_, Hit::Window(id), span)) => {
                     let title = crate::sys::win::Win::from_id(id).title();
                     text_label(h, Some(title).filter(|t| !t.trim().is_empty()), span)
@@ -2129,6 +2207,7 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
         Some((_, Hit::Module(_), span)) if msg == WM_LBUTTONUP && panel.is_some() => {
             toggle_panel_under(h, panel.unwrap(), span)
         }
+        Some((_, Hit::Module("wallpaper"), span)) if msg == WM_RBUTTONUP => wallpaper_menu(h, span),
         Some((_, Hit::Module(m), _)) => module_click(m, msg),
         Some((_, Hit::Tray(key), span)) => tray_click(h, msg, &key, span),
         // The release of the press on the open menu's title that closed it.

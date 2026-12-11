@@ -157,6 +157,7 @@ source = ~/wixen/binds.conf         # inclut un autre fichier (relatif à celui-
 | `launcher` | Nombre de résultats, fond translucide, vos propres entrées. |
 | `dock` | Taille des icônes. |
 | `menubar` | Les menus de l'autre face de la barre (voir [Menus de la barre](#menus-de-la-barre)). |
+| `wallpaper` | Fonds d'écran Windows à la une (voir [Fonds d'écran](#fonds-décran)). |
 
 Les options de la section `wixen` que vous changerez le plus probablement :
 
@@ -185,10 +186,11 @@ bar {
 ```
 
 Modules disponibles : `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`, `date`,
-`cpu`, `ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`, `space`
-(un espace de plus ; répétez-le pour en ajouter) et `menus` (voir
-[Menus de la barre](#menus-de-la-barre)). `tray`, `network`, `volume`, `notifications`,
-`media` et `user` ne s'affichent que sur l'écran principal. Les couleurs suivent Windows (couleur
+`cpu`, `ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`,
+`wallpaper` (voir [Fonds d'écran](#fonds-décran)), `space` (un espace de plus ; répétez-le pour
+en ajouter) et `menus` (voir [Menus de la barre](#menus-de-la-barre)). `tray`, `network`,
+`volume`, `notifications`, `media`, `user` et `wallpaper` ne s'affichent que sur l'écran
+principal. Les couleurs suivent Windows (couleur
 d'accentuation, mode clair ou sombre).
 
 ### Menus de la barre
@@ -211,6 +213,31 @@ menubar {
 
 Sans aucun `menu` ni module `menus`, la molette sur la barre change d'espace de travail, comme
 avant.
+
+### Fonds d'écran
+
+Wixen-Shell peut afficher les images de Windows à la une (celles que Windows montre avec
+« Windows à la une ») comme vous le voulez : l'image suivante quand vous le demandez, des
+favoris, des images à ne plus jamais revoir, et la même image sur l'écran de verrouillage.
+Activé, il remplace Windows à la une de Windows ; sa dernière image reste à la sortie.
+
+```ini
+wallpaper {
+    enabled = true
+    source = spotlight      # ou favorites : les favoris seulement
+    interval = 60           # minutes entre deux images (0 : seulement à la demande)
+    lock_screen = true      # la même image sur l'écran de verrouillage
+    keep = 100              # images gardées dans l'historique (les favoris le sont toujours)
+}
+```
+
+Le module de barre `wallpaper` l'affiche, à la couleur d'accent quand c'est un favori ; son
+info-bulle dit ce que montre l'image. Clic : image suivante ; clic du milieu : ajouter aux
+favoris ou en retirer ; clic droit : un menu (précédente, ne plus afficher, en savoir plus,
+suspendre le changement, ouvrir le dossier). Le dispatcher `wallpaper` fait de même depuis un
+raccourci, un menu ou `wxm`. Dans le lanceur, `*` liste les favoris en miniatures, les plus
+récents d'abord (tapez pour chercher leur titre ou leur lieu) ; Entrée affiche celui choisi. L'image suivante est téléchargée d'avance : elle s'affiche aussitôt. Les images sont
+gardées dans `%APPDATA%\Wixen-Shell\wallpapers`, les favoris dans son dossier `favorites`.
 
 ### Raccourcis
 
@@ -244,6 +271,7 @@ Dispatchers (aussi utilisables avec `wxm dispatch`) :
 | `savesnapshot N`, `snapshot N`, `deletesnapshot N` | Mémorise, réaffiche, oublie ce qu'affiche chaque écran. |
 | `overview`, `appview`, `dock N`, `focusurgent` | Vue d'ensemble, fenêtres de l'application active, N-ième application du dock, fenêtre qui demande l'attention. |
 | `toggletaskbar`, `toggleclassic`, `reload`, `exit` | Barre des tâches de Windows un instant, Windows classique, rechargement, quitter. |
+| `wallpaper next\|prev\|favorite\|ban\|info\|pause\|folder` | Image suivante / précédente, la mettre en favori, ne plus l'afficher, en savoir plus, suspendre le changement, ouvrir le dossier (voir [Fonds d'écran](#fonds-décran)). |
 
 ### Règles de fenêtres
 
@@ -268,7 +296,7 @@ launcher {
 ```
 
 Préfixes dans le lanceur : `=` calculatrice, `>` commande (comme `Win+R`), `:` dispatcher de
-Wixen-Shell, `!` actions système, `@` fenêtres ouvertes, `?` recherche web, `#` raccourcis. Mots-clés
+Wixen-Shell, `!` actions système, `@` fenêtres ouvertes, `?` recherche web, `#` raccourcis, `*` fonds d'écran favoris. Mots-clés
 web : `g`, `yt`, `w`, `gh`, `ddg`, `maps` suivis d'un espace. `Ctrl+Entrée` lance en
 administrateur, `Maj+Entrée` sur un nouvel espace de travail, `Ctrl+D` met une application en
 favori dans le dock.

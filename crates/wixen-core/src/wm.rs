@@ -1432,6 +1432,7 @@ impl Wm {
             | Action::Overview
             | Action::FocusUrgent
             | Action::AppView
+            | Action::Wallpaper(_)
             | Action::Dock(_) => {}
         }
         fx

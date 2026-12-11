@@ -22,6 +22,27 @@ pub enum MonTarget {
     Relative(i32),
 }
 
+/// `wallpaper ...`: the Windows Spotlight wallpapers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WallpaperCmd {
+    /// `next` (the default): the next picture (forward in the history first).
+    Next,
+    /// `prev`: back in the history.
+    Previous,
+    /// `favorite`: star the picture shown, or unstar it.
+    Favorite,
+    /// `ban`: never show the picture shown again, and go to the next.
+    Ban,
+    /// `info`: open the page about the picture shown.
+    Info,
+    /// `pause`: stop changing the picture on a timer, or start again.
+    Pause,
+    /// `folder`: open the folder of the pictures.
+    Folder,
+    /// `show ID`: show this picture again (a favorite, from the launcher).
+    Show(String),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     Exec(String),
@@ -86,6 +107,7 @@ pub enum Action {
     Snapshot(u8),
     /// `deletesnapshot N`: forget snapshot N.
     DeleteSnapshot(u8),
+    Wallpaper(WallpaperCmd),
 }
 
 impl Action {
@@ -206,6 +228,21 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         "savesnapshot" => Action::SaveSnapshot(parse_snapshot(arg)?),
         "snapshot" => Action::Snapshot(parse_snapshot(arg)?),
         "deletesnapshot" => Action::DeleteSnapshot(parse_snapshot(arg)?),
+        "wallpaper" => Action::Wallpaper(match arg.split_once(' ').unwrap_or((arg, "")) {
+            ("" | "next", _) => WallpaperCmd::Next,
+            ("prev", _) => WallpaperCmd::Previous,
+            ("favorite", _) => WallpaperCmd::Favorite,
+            ("ban", _) => WallpaperCmd::Ban,
+            ("info", _) => WallpaperCmd::Info,
+            ("pause", _) => WallpaperCmd::Pause,
+            ("folder", _) => WallpaperCmd::Folder,
+            ("show", id) if !id.trim().is_empty() => WallpaperCmd::Show(id.trim().to_string()),
+            _ => {
+                return Err(format!(
+                    "bad wallpaper command '{arg}' (next, prev, favorite, ban, info, pause, folder or show ID)"
+                ))
+            }
+        }),
         other => return Err(format!("unknown dispatcher '{other}'")),
     })
 }
@@ -256,6 +293,13 @@ mod tests {
         assert_eq!(parse("snapshot", "12"), Ok(Action::Snapshot(12)));
         assert_eq!(parse("deletesnapshot", "3"), Ok(Action::DeleteSnapshot(3)));
         assert!(parse("snapshot", "0").is_err() && parse("snapshot", "").is_err());
+        assert_eq!(parse("wallpaper", ""), Ok(Action::Wallpaper(WallpaperCmd::Next)));
+        assert_eq!(parse("wallpaper", "ban"), Ok(Action::Wallpaper(WallpaperCmd::Ban)));
+        assert_eq!(
+            parse("wallpaper", "show 123"),
+            Ok(Action::Wallpaper(WallpaperCmd::Show("123".into())))
+        );
+        assert!(parse("wallpaper", "show").is_err() && parse("wallpaper", "nope").is_err());
         assert!(parse("nope", "").is_err());
     }
 }

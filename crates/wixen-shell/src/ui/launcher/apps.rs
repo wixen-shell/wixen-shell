@@ -214,23 +214,25 @@ pub fn icon(parsing: &str, size: u32) -> Option<Icon> {
 }
 
 unsafe fn load_icon(parsing: &str, size: u32) -> Option<Icon> {
-    shell_image(parsing, size, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+    shell_image(parsing, size, size, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
 }
 
-/// The picture of image file `path` (its thumbnail, not its file type's icon), `size` × `size`;
-/// not cached.
+/// The picture of image file `path` (its thumbnail, not its file type's icon), `size` × `size`,
+/// its middle when it is not square; not cached.
 pub fn thumbnail(path: &str, size: u32) -> Option<Icon> {
-    unsafe { shell_image(path, size, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK) }
+    // Twice as big: a wide picture's short side still covers `size` once cropped.
+    unsafe { shell_image(path, size * 2, size, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK) }
 }
 
-unsafe fn shell_image(parsing: &str, size: u32, flags: SIIGBF) -> Option<Icon> {
+/// The shell's image of `parsing`, asked at `ask` pixels, as a `size` square.
+unsafe fn shell_image(parsing: &str, ask: u32, size: u32, flags: SIIGBF) -> Option<Icon> {
     let wide = crate::sys::win32::wide(parsing);
     let f: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
     let hbm = f
         .GetImage(
             SIZE {
-                cx: size as i32,
-                cy: size as i32,
+                cx: ask as i32,
+                cy: ask as i32,
             },
             flags,
         )
@@ -240,7 +242,8 @@ unsafe fn shell_image(parsing: &str, size: u32, flags: SIIGBF) -> Option<Icon> {
     icon
 }
 
-/// Read a 32-bit HBITMAP as top-down BGRA scaled (nearest) to `size` Ã— `size`.
+/// Read a 32-bit HBITMAP as top-down BGRA scaled to `size` × `size` (its middle square when it is
+/// not square).
 unsafe fn bitmap_pixels(hbm: HBITMAP, size: u32) -> Option<Icon> {
     let mut bm = BITMAP::default();
     if GetObjectW(
@@ -298,10 +301,22 @@ unsafe fn bitmap_pixels(hbm: HBITMAP, size: u32) -> Option<Icon> {
             }
         }
     }
+    let (px, side) = middle_square(&px, w, h);
     Some(Icon {
         size,
-        bgra: downscale(&px, w, h, size as usize),
+        bgra: downscale(&px, side, side, size as usize),
     })
+}
+
+/// The middle square of a `w` × `h` BGRA picture, and its side.
+fn middle_square(px: &[u8], w: usize, h: usize) -> (std::borrow::Cow<'_, [u8]>, usize) {
+    if w == h {
+        return (px.into(), w);
+    }
+    let side = w.min(h);
+    let (x0, y0) = ((w - side) / 2, (h - side) / 2);
+    let rows = (y0..y0 + side).flat_map(|y| &px[(y * w + x0) * 4..(y * w + x0 + side) * 4]);
+    (rows.copied().collect::<Vec<u8>>().into(), side)
 }
 
 /// Area-average resample of premultiplied BGRA to `s` × `s` (smooth edges when shrinking).
@@ -342,5 +357,13 @@ mod tests {
         assert_eq!(downscale(&px, 2, 2, 1), vec![128, 128, 128, 128]);
         // Same size: unchanged.
         assert_eq!(downscale(&px, 2, 2, 2), px.to_vec());
+    }
+
+    #[test]
+    fn middle_square_of_a_wide_picture() {
+        // 3 × 1 pixels, B = 0, 1, 2: the middle one.
+        let px: Vec<u8> = (0..3u8).flat_map(|i| [i, 0, 0, 255]).collect();
+        let (sq, side) = super::middle_square(&px, 3, 1);
+        assert_eq!((side, &sq[..]), (1, &[1u8, 0, 0, 255][..]));
     }
 }

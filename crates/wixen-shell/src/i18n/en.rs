@@ -1,7 +1,7 @@
 //! English texts.
 
 use super::Texts;
-use wixen_core::actions::{Action, MonTarget, WsTarget};
+use wixen_core::actions::{Action, MonTarget, WallpaperCmd, WsTarget};
 use wixen_core::geom::Direction;
 
 /// "1 window", "3 windows".
@@ -130,6 +130,20 @@ pub static TEXTS: Texts = Texts {
         }
     },
     monitor_workspace: |m, n| format!("Monitor {m} · Workspace {n}"),
+    wallpaper_item: |c, on| match c {
+        WallpaperCmd::Next => "Next",
+        WallpaperCmd::Previous => "Previous",
+        WallpaperCmd::Favorite if on => "Remove from favorites",
+        WallpaperCmd::Favorite => "Add to favorites",
+        WallpaperCmd::Ban => "Never show again",
+        WallpaperCmd::Info => "Learn more",
+        WallpaperCmd::Pause if on => "Resume the changes",
+        WallpaperCmd::Pause => "Pause the changes",
+        WallpaperCmd::Folder => "Open the folder",
+        WallpaperCmd::Show(_) => "Show",
+    },
+    favorite_wallpaper: "Favorite wallpaper",
+    wallpaper_paused: "Changes paused",
     wikipedia: "Wikipedia",
     wikipedia_search_url: "https://en.wikipedia.org/w/index.php?search=",
     search_on: |q, site| format!("Search “{q}” on {site}"),
@@ -158,11 +172,17 @@ pub static TEXTS: Texts = Texts {
     mode_system: "System",
     mode_windows: "Windows",
     mode_shortcuts: "Shortcuts",
+    mode_wallpapers: "Wallpapers",
     hint_calculator: "calculator",
     hint_command: "command",
     hint_system: "system",
     hint_windows: "windows",
     hint_shortcuts: "shortcuts",
+    hint_wallpapers: "wallpapers",
+    no_favorite_wallpaper: (
+        "No favorite wallpaper yet",
+        "Middle click on the bar's wallpaper module stars the picture shown",
+    ),
     dock_full: "The dock is full (10 applications): unpin one first",
     dock_new_window: "New window",
     dock_close_windows: "Close all windows",
@@ -283,6 +303,7 @@ fn action(a: &Action) -> String {
             None => "Open the launcher".into(),
             Some('@') => "Search the open windows".into(),
             Some('#') => "Show the keyboard shortcuts".into(),
+            Some('*') => "Show the favorite wallpapers".into(),
             Some('=') => "Open the calculator".into(),
             Some('>') => "Run a command".into(),
             Some(':') => "Wixen-Shell commands".into(),
@@ -304,5 +325,15 @@ fn action(a: &Action) -> String {
         Action::SaveSnapshot(n) => format!("Save the workspaces shown as snapshot {n}"),
         Action::Snapshot(n) => format!("Show the workspaces of snapshot {n}"),
         Action::DeleteSnapshot(n) => format!("Forget snapshot {n}"),
+        Action::Wallpaper(c) => match c {
+            WallpaperCmd::Next => "Next wallpaper".into(),
+            WallpaperCmd::Previous => "Previous wallpaper".into(),
+            WallpaperCmd::Favorite => "Add the wallpaper to the favorites, or remove it".into(),
+            WallpaperCmd::Ban => "Never show this wallpaper again".into(),
+            WallpaperCmd::Info => "Learn more about the wallpaper".into(),
+            WallpaperCmd::Pause => "Pause or resume the wallpaper changes".into(),
+            WallpaperCmd::Folder => "Open the wallpapers folder".into(),
+            WallpaperCmd::Show(id) => format!("Show wallpaper {id}"),
+        },
     }
 }

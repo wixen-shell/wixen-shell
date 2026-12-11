@@ -11,6 +11,18 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **Fonds d'écran** : la nouvelle section `wallpaper` affiche les images de Windows à la une
+  comme vous le voulez, la même sur tous les écrans : la suivante à la demande et à intervalle
+  régulier (`interval`), retour dans l'historique, favoris (`source = favorites` n'affiche
+  qu'eux), images à ne plus jamais afficher, et la même image sur l'écran de verrouillage
+  (`lock_screen`). L'image suivante est téléchargée d'avance. Le nouveau module de barre
+  `wallpaper` l'affiche (info-bulle : ce que montre l'image ; clic suivante, clic du milieu
+  favori, clic droit un menu), le nouveau dispatcher `wallpaper` (`next`, `prev`, `favorite`,
+  `ban`, `info`, `pause`, `folder`) fait de même depuis un raccourci, un menu ou `wxm`, et le
+  nouveau préfixe `*` du lanceur liste les favoris en miniatures (Entrée en affiche un). Activé dans la configuration par défaut (le module
+  avant l'horloge) ; une configuration sans la section le laisse désactivé (`enabled = true`
+  pour l'activer). Activé, il remplace Windows à la une de Windows. Les images sont gardées dans
+  `%APPDATA%\Wixen-Shell\wallpapers`.
 - **Pointeurs Breeze** : les pointeurs de la souris sont ceux de Breeze (KDE) pendant que
   Wixen-Shell tourne, les pointeurs d'attente animés ; les pointeurs de Windows reviennent à la
   sortie (`breeze_cursor = false` dans la section `wixen` garde ceux de Windows). `breeze_accent_cursor` (activé par défaut) leur donne un contour à la

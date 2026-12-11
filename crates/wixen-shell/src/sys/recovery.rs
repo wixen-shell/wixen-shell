@@ -366,6 +366,7 @@ pub fn restore_all() {
     crate::sys::effects::restore();
     crate::sys::cursors::restore();
     crate::sys::accent::restore();
+    crate::sys::wallpaper::stop();
     restore_decorations();
     restore_titles();
 }

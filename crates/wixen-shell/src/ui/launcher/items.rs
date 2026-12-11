@@ -1,7 +1,7 @@
 //! What the launcher can find: applications, open windows, Wixen-Shell commands, system actions,
 //! custom entries, plus computed rows (calculator, web, address, path, shell command).
 
-use wixen_core::actions::{self, Action, WsTarget};
+use wixen_core::actions::{self, Action, WallpaperCmd, WsTarget};
 use wixen_core::keys::Bind;
 use wixen_core::launcher::{self as core, History};
 
@@ -28,6 +28,7 @@ pub mod glyph {
     pub const STAR_FILL: char = '\u{E735}';
     pub const DOC: char = '\u{E8A5}';
     pub const KEYBOARD: char = '\u{E765}';
+    pub const PHOTO: char = '\u{E91B}';
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +88,8 @@ pub enum Do {
 pub enum IconSrc {
     /// Shell parsing name: `shell:AppsFolder\...`, a file path...
     Shell(String),
+    /// The thumbnail of a picture file.
+    Thumb(String),
     Glyph(char),
 }
 
@@ -164,7 +167,30 @@ fn commands() -> Vec<Item> {
     };
     let mut quit = a("exit", t.quit, Action::Exit);
     quit.confirm = true;
-    vec![
+    // The wallpaper's commands, while it is turned on.
+    let wallpaper = crate::sys::wallpaper::enabled().then(|| {
+        use WallpaperCmd::*;
+        [
+            (Next, "next"),
+            (Previous, "prev"),
+            (Favorite, "favorite"),
+            (Ban, "ban"),
+            (Info, "info"),
+            (Pause, "pause"),
+            (Folder, "folder"),
+        ]
+        .map(|(c, arg)| {
+            let act = Action::Wallpaper(c);
+            Item::new(
+                format!("cmd:wallpaper {arg}"),
+                (t.action)(&act),
+                format!("Wixen-Shell · wallpaper {arg}"),
+                IconSrc::Glyph(glyph::PHOTO),
+                Do::Action(act),
+            )
+        })
+    });
+    let mut v = vec![
         a("reload", t.reload_config, Action::Reload),
         Item::new(
             "cmd:config",
@@ -194,7 +220,29 @@ fn commands() -> Vec<Item> {
         a("overview", t.workspace_overview, Action::Overview),
         a("toggleclassic", t.classic_windows, Action::ToggleClassic),
         quit,
-    ]
+    ];
+    v.extend(wallpaper.into_iter().flatten());
+    v
+}
+
+/// The favorite wallpapers, as their picture: choosing one shows it.
+fn wallpaper_items() -> Vec<Item> {
+    crate::sys::wallpaper::favorites()
+        .into_iter()
+        .map(|p| {
+            let sub = match p.place.as_str() {
+                "" => tr().favorite_wallpaper.to_string(),
+                place => format!("{} · {place}", tr().favorite_wallpaper),
+            };
+            Item::new(
+                format!("wallpaper:{}", p.id),
+                p.title.clone(),
+                sub,
+                IconSrc::Thumb(p.path().display().to_string()),
+                Do::Action(Action::Wallpaper(WallpaperCmd::Show(p.id))),
+            )
+        })
+        .collect()
 }
 
 fn system() -> Vec<Item> {
@@ -411,6 +459,7 @@ pub fn mode_label(input: &str) -> Option<&'static str> {
         '!' => Some(tr().mode_system),
         '@' => Some(tr().mode_windows),
         '#' => Some(tr().mode_shortcuts),
+        '*' => Some(tr().mode_wallpapers),
         '?' => Some("Web"),
         _ => None,
     }
@@ -517,6 +566,27 @@ pub fn search(input: &str, ctx: &Ctx) -> Vec<Item> {
                 rank(bind_items(ctx.binds), rest, ctx, |_| 0)
             };
             if !rest.is_empty() {
+                sort(&mut v);
+            }
+            v
+        }
+        // The favorite wallpapers, newest first.
+        Some('*') => {
+            let mut v = wallpaper_items();
+            if v.is_empty() {
+                let (title, sub) = t.no_favorite_wallpaper;
+                return vec![Item::new(
+                    "",
+                    title,
+                    sub,
+                    IconSrc::Glyph(glyph::PHOTO),
+                    Do::Complete("*".into()),
+                )];
+            }
+            if rest.is_empty() {
+                v.reverse();
+            } else {
+                v = rank(v, rest, ctx, |_| 0);
                 sort(&mut v);
             }
             v
@@ -642,6 +712,34 @@ mod tests {
         assert_eq!(expand_path("%NOPE_NOT_SET%\\y"), "%NOPE_NOT_SET%\\y");
         assert!(looks_like_path("C:\\Users"));
         assert!(!looks_like_path("code"));
+    }
+
+    #[test]
+    fn favorite_wallpapers_prefix() {
+        let h = History::default();
+        let ctx = Ctx {
+            windows: &[],
+            entries: &[],
+            binds: &[],
+            history: &h,
+            now: 0,
+        };
+        let pic = |id: &str, title: &str| crate::sys::wallpaper::Picture {
+            id: id.into(),
+            title: title.into(),
+            place: "Islande".into(),
+            copyright: String::new(),
+            link: String::new(),
+            favorite: true,
+        };
+        crate::sys::wallpaper::set_test_favorites(vec![pic("1", "Soleil couchant"), pic("2", "Un temple")]);
+        let show = |id: &str| Do::Action(Action::Wallpaper(WallpaperCmd::Show(id.into())));
+        // Newest first; by title (or place) with text; not in the plain search.
+        let all = search("*", &ctx);
+        assert_eq!((all.len(), &all[0].act), (2, &show("2")));
+        assert_eq!(search("* soleil", &ctx)[0].act, show("1"));
+        assert!(search("soleil", &ctx).iter().all(|i| i.act != show("1")));
+        assert!(matches!(all[0].icon, IconSrc::Thumb(_)));
     }
 
     #[test]

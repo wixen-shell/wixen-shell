@@ -1,0 +1,611 @@
+//! Windows Spotlight wallpapers (`wallpaper { ... }`): the pictures Windows shows on its desktop
+//! with "Windows Spotlight", taken from the same service, changed on demand and on a timer, with a
+//! history, favorites and banned pictures, and the same picture on the lock screen. The next
+//! picture is downloaded ahead, so "next" is instant.
+//!
+//! One worker thread does everything (downloads, COM); the bar and the launcher read [`shown`]
+//! and [`favorites`]. The pictures and `wallpapers.json` live in the `wallpapers` folder next to
+//! the configuration: `cache` for every picture, `favorites` for a copy of the starred ones.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::{json, Value};
+use windows::core::{HSTRING, PCWSTR};
+use wixen_core::actions::WallpaperCmd;
+use wixen_core::config::WallpaperConfig;
+
+/// The service behind Windows Spotlight on the desktop (4 pictures per answer).
+const API: &str = "https://fd.api.iris.microsoft.com/v4/api/selection?placement=88000820&bcnt=4&fmt=json";
+
+/// A picture of the history.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    pub id: String,
+    pub title: String,
+    /// Where it was taken.
+    pub place: String,
+    pub copyright: String,
+    /// The page about it.
+    pub link: String,
+    pub favorite: bool,
+}
+
+impl Picture {
+    /// Its file: the favorites' copy for a favorite.
+    pub fn path(&self) -> PathBuf {
+        folder(self.favorite).join(format!("{}.jpg", self.id))
+    }
+
+    /// Title, place and copyright, one per line (the bar's tooltip).
+    pub fn caption(&self) -> String {
+        [&self.title, &self.place, &self.copyright]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn to_json(&self) -> Value {
+        json!({"id": self.id, "title": self.title, "place": self.place, "copyright": self.copyright,
+               "link": self.link, "favorite": self.favorite})
+    }
+
+    fn from_json(v: &Value) -> Option<Picture> {
+        let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+        Some(Picture {
+            id: v["id"].as_str().filter(|id| safe_id(id))?.to_string(),
+            title: s("title"),
+            place: s("place"),
+            copyright: s("copyright"),
+            link: s("link"),
+            favorite: v["favorite"].as_bool().unwrap_or(false),
+        })
+    }
+}
+
+/// An id is used as a file name: digits and letters only.
+fn safe_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// What the worker keeps between runs (`wallpapers.json`).
+#[derive(Default, Debug, PartialEq)]
+struct State {
+    /// Pictures shown, oldest first.
+    history: Vec<Picture>,
+    /// Index in `history` of the one shown.
+    pos: usize,
+    /// Downloaded, not shown yet.
+    ahead: Vec<Picture>,
+    banned: Vec<String>,
+    paused: bool,
+    /// When the picture last changed (Unix seconds).
+    changed: u64,
+}
+
+impl State {
+    fn to_json(&self) -> Value {
+        let list = |v: &[Picture]| v.iter().map(Picture::to_json).collect::<Vec<_>>();
+        json!({"history": list(&self.history), "pos": self.pos, "ahead": list(&self.ahead),
+               "banned": self.banned, "paused": self.paused, "changed": self.changed})
+    }
+
+    fn from_json(v: &Value) -> State {
+        let list = |k: &str| {
+            v[k].as_array()
+                .map(|a| a.iter().filter_map(Picture::from_json).collect())
+                .unwrap_or_default()
+        };
+        let history: Vec<Picture> = list("history");
+        State {
+            pos: (v["pos"].as_u64().unwrap_or(0) as usize).min(history.len().saturating_sub(1)),
+            history,
+            ahead: list("ahead"),
+            banned: v["banned"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|b| b.as_str().map(str::to_string)).collect())
+                .unwrap_or_default(),
+            paused: v["paused"].as_bool().unwrap_or(false),
+            changed: v["changed"].as_u64().unwrap_or(0),
+        }
+    }
+
+    fn load() -> State {
+        std::fs::read_to_string(dir().join("wallpapers.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .map(|v| State::from_json(&v))
+            .unwrap_or_default()
+    }
+
+    fn save(&self) {
+        if let Err(e) = crate::conf::write_atomic(&dir().join("wallpapers.json"), self.to_json().to_string()) {
+            tracing::warn!("wallpaper: cannot save its state: {e}");
+        }
+    }
+
+    fn knows(&self, id: &str) -> bool {
+        self.banned.iter().any(|b| b == id) || self.history.iter().chain(&self.ahead).any(|p| p.id == id)
+    }
+
+    /// Indices of the favorites in the history.
+    fn favorites(&self) -> Vec<usize> {
+        (0..self.history.len()).filter(|&i| self.history[i].favorite).collect()
+    }
+
+    /// The favorite after (`step` 1) or before (-1) the one shown, round.
+    fn next_favorite(&self, step: i32) -> Option<usize> {
+        let favs = self.favorites();
+        let pick = if step > 0 {
+            favs.iter().find(|&&i| i > self.pos).or(favs.first())
+        } else {
+            favs.iter().rev().find(|&&i| i < self.pos).or(favs.last())
+        };
+        pick.copied()
+    }
+
+    /// Forget the oldest pictures past `keep` (not the favorites, nor the one shown).
+    fn prune(&mut self, keep: usize) -> Vec<Picture> {
+        let mut gone = Vec::new();
+        while self.history.iter().filter(|p| !p.favorite).count() > keep {
+            let Some(i) = (0..self.history.len()).find(|&i| !self.history[i].favorite && i != self.pos) else {
+                break;
+            };
+            gone.push(self.history.remove(i));
+            if i < self.pos {
+                self.pos -= 1;
+            }
+        }
+        gone
+    }
+}
+
+enum Msg {
+    /// The configuration (None: turned off, or classic Windows: the timer stops).
+    Configure(Option<WallpaperConfig>),
+    Cmd(WallpaperCmd),
+}
+
+static TX: Mutex<Option<Sender<Msg>>> = Mutex::new(None);
+static ENABLED: AtomicBool = AtomicBool::new(false);
+/// The picture shown and whether the timer is paused.
+static SHOWN: Mutex<Option<(Picture, bool)>> = Mutex::new(None);
+static FAVORITES: Mutex<Vec<Picture>> = Mutex::new(Vec::new());
+
+/// The `wallpapers` folder next to the configuration.
+pub fn dir() -> PathBuf {
+    crate::conf::default_path().with_file_name("wallpapers")
+}
+
+fn folder(favorite: bool) -> PathBuf {
+    dir().join(if favorite { "favorites" } else { "cache" })
+}
+
+/// Turned on: the picture shown (if any) and whether the timer is paused.
+pub fn shown() -> Option<(Picture, bool)> {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return None;
+    }
+    SHOWN.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// The favorites, oldest first (none while turned off).
+pub fn favorites() -> Vec<Picture> {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
+    FAVORITES.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// Turned on in the configuration.
+pub fn enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
+
+fn send(msg: Msg) {
+    let mut tx = TX.lock().unwrap_or_else(PoisonError::into_inner);
+    if tx.is_none() {
+        let (t, rx) = channel();
+        if let Err(e) = std::thread::Builder::new()
+            .name("wallpaper".into())
+            .spawn(move || run(rx))
+        {
+            tracing::warn!("wallpaper: cannot start its thread: {e}");
+            return;
+        }
+        *tx = Some(t);
+    }
+    if let Some(t) = tx.as_ref() {
+        let _ = t.send(msg);
+    }
+}
+
+/// Follow `cfg`: start (or stop) changing the wallpaper.
+pub fn apply(cfg: &WallpaperConfig) {
+    let was = ENABLED.swap(cfg.enabled, Ordering::Relaxed);
+    if cfg.enabled || was {
+        send(Msg::Configure(cfg.enabled.then(|| cfg.clone())));
+    }
+}
+
+/// Stop the timer (classic Windows, exit); the picture shown stays.
+pub fn stop() {
+    if ENABLED.swap(false, Ordering::Relaxed) {
+        send(Msg::Configure(None));
+    }
+}
+
+/// A `wallpaper` dispatcher.
+pub fn command(c: WallpaperCmd) {
+    if !enabled() {
+        tracing::info!("wallpaper: {c:?} ignored (wallpaper:enabled is false)");
+        return;
+    }
+    match c {
+        WallpaperCmd::Info => {
+            if let Some((p, _)) = shown().filter(|(p, _)| p.link.starts_with("https://")) {
+                crate::ui::bar::open_uri(&p.link);
+            }
+        }
+        WallpaperCmd::Folder => {
+            let _ = std::fs::create_dir_all(folder(true));
+            crate::ui::bar::open_uri(&dir().display().to_string());
+        }
+        c => send(Msg::Cmd(c)),
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn run(rx: Receiver<Msg>) {
+    // SAFETY: COM for this thread (the desktop wallpaper, the lock screen, downloads).
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+    }
+    let _ = std::fs::create_dir_all(folder(false));
+    let _ = std::fs::create_dir_all(folder(true));
+    let mut st = State::load();
+    publish(&st);
+    let mut cfg: Option<WallpaperConfig> = None;
+    loop {
+        // Until the next change on the timer.
+        let wait = match &cfg {
+            Some(c) if c.interval > 0 && !st.paused => {
+                Duration::from_secs((st.changed + c.interval as u64 * 60).saturating_sub(now()))
+            }
+            _ => Duration::from_secs(24 * 3600),
+        };
+        let msg = match rx.recv_timeout(wait) {
+            Ok(m) => Some(m),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        match msg {
+            Some(Msg::Configure(new)) => {
+                let starting = cfg.is_none() && new.is_some();
+                cfg = new;
+                // Nothing shown yet: the first picture now.
+                if starting && st.history.is_empty() {
+                    step(&mut st, cfg.as_ref().unwrap(), 1);
+                }
+            }
+            Some(Msg::Cmd(c)) => match &cfg {
+                Some(cf) => act(&mut st, cf, c),
+                None => continue,
+            },
+            None => match &cfg {
+                Some(cf) if cf.interval > 0 && !st.paused => step(&mut st, cf, 1),
+                _ => continue,
+            },
+        }
+        st.save();
+        publish(&st);
+        crate::ui::bar::wake();
+        // The next new picture, downloaded now rather than when asked for (not needed while
+        // "next" still goes forward in the history).
+        let new_next = st.pos + 1 >= st.history.len();
+        if cfg.as_ref().is_some_and(|c| !c.favorites_only) && st.ahead.is_empty() && new_next {
+            fetch_ahead(&mut st);
+            st.save();
+        }
+    }
+}
+
+/// The bar's and launcher's view of `st`.
+fn publish(st: &State) {
+    *SHOWN.lock().unwrap_or_else(PoisonError::into_inner) = st.history.get(st.pos).map(|p| (p.clone(), st.paused));
+    *FAVORITES.lock().unwrap_or_else(PoisonError::into_inner) =
+        st.history.iter().filter(|p| p.favorite).cloned().collect();
+}
+
+fn act(st: &mut State, cfg: &WallpaperConfig, c: WallpaperCmd) {
+    match c {
+        WallpaperCmd::Next => step(st, cfg, 1),
+        WallpaperCmd::Previous => step(st, cfg, -1),
+        WallpaperCmd::Pause => {
+            st.paused = !st.paused;
+            // The timer starts again from now.
+            st.changed = now();
+        }
+        WallpaperCmd::Favorite => {
+            if let Some(p) = st.history.get_mut(st.pos) {
+                set_favorite(p, !p.favorite);
+            }
+        }
+        WallpaperCmd::Ban => {
+            if st.history.is_empty() {
+                return;
+            }
+            let mut p = st.history.remove(st.pos);
+            tracing::info!("wallpaper: '{}' banned", p.title);
+            set_favorite(&mut p, false);
+            let _ = std::fs::remove_file(p.path());
+            st.banned.push(p.id);
+            // The picture that followed it, or a new one.
+            if cfg.favorites_only || st.pos >= st.history.len() {
+                st.pos = st.pos.min(st.history.len().saturating_sub(1));
+                step(st, cfg, 1);
+            } else {
+                show(st, cfg);
+            }
+        }
+        WallpaperCmd::Show(id) => {
+            if let Some(i) = st.history.iter().position(|p| p.id == id) {
+                st.pos = i;
+                show(st, cfg);
+            }
+        }
+        // Done by `command`.
+        WallpaperCmd::Info | WallpaperCmd::Folder => {}
+    }
+}
+
+/// Star `p` (a copy in the favorites folder, kept for good) or unstar it.
+fn set_favorite(p: &mut Picture, on: bool) {
+    if p.favorite == on {
+        return;
+    }
+    let (cache, fav) = (
+        folder(false).join(format!("{}.jpg", p.id)),
+        folder(true).join(format!("{}.jpg", p.id)),
+    );
+    let ok = if on {
+        std::fs::copy(&cache, &fav).is_ok()
+    } else if cache.exists() {
+        std::fs::remove_file(&fav).is_ok() || !fav.exists()
+    } else {
+        std::fs::rename(&fav, &cache).is_ok()
+    };
+    if ok {
+        p.favorite = on;
+    } else {
+        tracing::warn!("wallpaper: cannot {} '{}'", if on { "star" } else { "unstar" }, p.title);
+    }
+}
+
+/// The next (`dir` 1) or previous (-1) picture: in the history, or a new one past its end; only
+/// the favorites with `source = favorites`.
+fn step(st: &mut State, cfg: &WallpaperConfig, dir: i32) {
+    if cfg.favorites_only {
+        match st.next_favorite(dir) {
+            Some(i) => st.pos = i,
+            None => return tracing::info!("wallpaper: no favorite yet"),
+        }
+    } else if dir < 0 {
+        if st.pos == 0 {
+            return;
+        }
+        st.pos -= 1;
+    } else if st.pos + 1 < st.history.len() {
+        st.pos += 1;
+    } else {
+        if st.ahead.is_empty() {
+            fetch_ahead(st);
+        }
+        if st.ahead.is_empty() {
+            return;
+        }
+        st.history.push(st.ahead.remove(0));
+        st.pos = st.history.len() - 1;
+        for p in st.prune(cfg.keep) {
+            let _ = std::fs::remove_file(p.path());
+        }
+    }
+    show(st, cfg);
+}
+
+/// Put the picture at `st.pos` on the desktop (and the lock screen).
+fn show(st: &mut State, cfg: &WallpaperConfig) {
+    let Some(p) = st.history.get(st.pos) else { return };
+    let path = p.path();
+    st.changed = now();
+    match set_desktop(&path) {
+        Ok(()) => tracing::info!("wallpaper: '{}' ({})", p.title, p.id),
+        Err(e) => tracing::warn!("wallpaper: cannot show {}: {e}", path.display()),
+    }
+    if cfg.lock_screen {
+        if let Err(e) = set_lock_screen(&path) {
+            tracing::warn!("wallpaper: cannot put it on the lock screen: {e}");
+        }
+    }
+}
+
+fn set_desktop(path: &Path) -> windows::core::Result<()> {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    use windows::Win32::UI::Shell::{DesktopWallpaper, IDesktopWallpaper, DWPOS_FILL};
+    let file = HSTRING::from(path.as_os_str());
+    // SAFETY: COM calls on an object of our own; `file` outlives them.
+    unsafe {
+        let dw: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
+        dw.SetPosition(DWPOS_FILL)?;
+        // No monitor: every monitor.
+        dw.SetWallpaper(PCWSTR::null(), PCWSTR(file.as_ptr()))
+    }
+}
+
+fn set_lock_screen(path: &Path) -> windows::core::Result<()> {
+    use windows::Storage::StorageFile;
+    use windows::System::UserProfile::LockScreen;
+    let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))?.join()?;
+    LockScreen::SetImageFileAsync(&file)?.join()
+}
+
+/// Download `url` to `to` (through a `.part` file).
+fn download(url: &str, to: &Path) -> bool {
+    use windows::Win32::System::Com::Urlmon::URLDownloadToFileW;
+    let part = to.with_extension("part");
+    let (u, f) = (HSTRING::from(url), HSTRING::from(part.as_os_str()));
+    // SAFETY: plain call; the strings outlive it.
+    let ok = unsafe { URLDownloadToFileW(None, PCWSTR(u.as_ptr()), PCWSTR(f.as_ptr()), 0, None) }.is_ok();
+    let ok = ok && std::fs::rename(&part, to).is_ok();
+    if !ok {
+        let _ = std::fs::remove_file(&part);
+        tracing::warn!("wallpaper: cannot download {url}");
+    }
+    ok
+}
+
+/// Windows' locale ("fr-FR") and its country ("FR").
+fn locale() -> (String, String) {
+    let mut buf = [0u16; 85];
+    // SAFETY: the buffer is ours, its size passed with it.
+    let n = unsafe { windows::Win32::Globalization::GetUserDefaultLocaleName(&mut buf) };
+    let name = String::from_utf16_lossy(&buf[..(n.max(1) as usize - 1)]);
+    let country = name
+        .rsplit('-')
+        .next()
+        .filter(|c| c.len() == 2)
+        .unwrap_or("US")
+        .to_uppercase();
+    (if name.is_empty() { "en-US".into() } else { name }, country)
+}
+
+/// The pictures of one answer of the service.
+fn parse_answer(text: &str) -> Vec<(Picture, String)> {
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let items = v["batchrsp"]["items"].as_array().cloned().unwrap_or_default();
+    items
+        .iter()
+        .filter_map(|it| {
+            // Each item is JSON again, in a string.
+            let item: Value = serde_json::from_str(it["item"].as_str()?).ok()?;
+            let ad = &item["ad"];
+            let s = |k: &str| ad[k].as_str().unwrap_or_default().trim().to_string();
+            let url = ad["landscapeImage"]["asset"].as_str()?.to_string();
+            let hover = s("iconHoverText");
+            let p = Picture {
+                id: s("entityId"),
+                title: s("title"),
+                place: hover.lines().next().unwrap_or_default().trim().to_string(),
+                copyright: s("copyright"),
+                link: s("ctaUri"),
+                favorite: false,
+            };
+            (safe_id(&p.id) && url.starts_with("https://")).then_some((p, url))
+        })
+        .collect()
+}
+
+/// Download one new picture ahead (not seen, not banned), from at most two answers.
+fn fetch_ahead(st: &mut State) {
+    let (locale, country) = locale();
+    let answer = dir().join("answer.json");
+    for _ in 0..2 {
+        if !download(&format!("{API}&country={country}&locale={locale}"), &answer) {
+            return;
+        }
+        let text = std::fs::read_to_string(&answer).unwrap_or_default();
+        let _ = std::fs::remove_file(&answer);
+        for (p, url) in parse_answer(&text) {
+            if !st.knows(&p.id) && download(&url, &p.path()) {
+                st.ahead.push(p);
+                return;
+            }
+        }
+    }
+    tracing::info!("wallpaper: no new picture from Windows Spotlight");
+}
+
+/// Test favorites for the launcher (turned on).
+#[cfg(test)]
+pub fn set_test_favorites(v: Vec<Picture>) {
+    ENABLED.store(true, Ordering::Relaxed);
+    *FAVORITES.lock().unwrap() = v;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pic(id: &str, favorite: bool) -> Picture {
+        Picture {
+            id: id.into(),
+            title: format!("t{id}"),
+            place: String::new(),
+            copyright: "© x".into(),
+            link: String::new(),
+            favorite,
+        }
+    }
+
+    #[test]
+    fn state_survives_the_file() {
+        let st = State {
+            history: vec![pic("1", false), pic("2", true)],
+            pos: 1,
+            ahead: vec![pic("3", false)],
+            banned: vec!["9".into()],
+            paused: true,
+            changed: 42,
+        };
+        assert_eq!(
+            State::from_json(&serde_json::from_str(&st.to_json().to_string()).unwrap()),
+            st
+        );
+        // An id that is not a plain file name is dropped.
+        assert!(Picture::from_json(&json!({"id": "..\\x"})).is_none());
+        assert!(st.knows("9") && st.knows("3") && !st.knows("4"));
+    }
+
+    #[test]
+    fn favorites_go_round_and_pruning_keeps_them() {
+        let mut st = State {
+            history: vec![
+                pic("1", true),
+                pic("2", false),
+                pic("3", true),
+                pic("4", false),
+                pic("5", false),
+            ],
+            pos: 3,
+            ..Default::default()
+        };
+        assert_eq!(st.next_favorite(1), Some(0));
+        assert_eq!(st.next_favorite(-1), Some(2));
+        let gone = st.prune(1);
+        assert_eq!(gone.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["2", "5"]);
+        assert_eq!(st.history[st.pos].id, "4");
+    }
+
+    #[test]
+    fn reads_an_answer() {
+        let item = json!({"ad": {"landscapeImage": {"asset": "https://x/y.jpg"}, "title": "T",
+            "iconHoverText": "Place\r\n© someone", "copyright": "© someone", "ctaUri": "https://b", "entityId": "123"}});
+        let answer = json!({"batchrsp": {"items": [{"item": item.to_string()}, {"item": "nope"}]}});
+        let got = parse_answer(&answer.to_string());
+        assert_eq!(got.len(), 1);
+        assert_eq!(
+            (got[0].0.place.as_str(), got[0].1.as_str()),
+            ("Place", "https://x/y.jpg")
+        );
+    }
+}

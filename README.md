@@ -150,6 +150,7 @@ source = ~/wixen/binds.conf         # include another file (relative to this one
 | `launcher` | Number of results, translucent background, your own entries. |
 | `dock` | Icon size. |
 | `menubar` | The menus of the bar's other face (see [Bar menus](#bar-menus)). |
+| `wallpaper` | Windows Spotlight wallpapers (see [Wallpapers](#wallpapers)). |
 
 The options of the `wixen` section you are most likely to change:
 
@@ -178,9 +179,10 @@ bar {
 ```
 
 Available modules: `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`, `date`,
-`cpu`, `ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`, `space`
-(one more gap; repeat it for more) and `menus` (see [Bar menus](#bar-menus)). `tray`, `network`, `volume`, `notifications`, `media` and
-`user` show on the main monitor only. Colours follow Windows (accent colour, light or dark mode).
+`cpu`, `ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`,
+`wallpaper` (see [Wallpapers](#wallpapers)), `space` (one more gap; repeat it for more) and
+`menus` (see [Bar menus](#bar-menus)). `tray`, `network`, `volume`, `notifications`, `media`,
+`user` and `wallpaper` show on the main monitor only. Colours follow Windows (accent colour, light or dark mode).
 
 ### Bar menus
 
@@ -200,6 +202,32 @@ menubar {
 ```
 
 Without any `menu` or the `menus` module, scrolling on the bar changes workspace, as before.
+
+### Wallpapers
+
+Wixen-Shell can show Windows Spotlight's pictures (the ones Windows shows with "Windows
+Spotlight") on your terms: the next picture when you ask, favorites, pictures you never want to
+see again, and the same picture on the lock screen. Turned on, it replaces Windows' own
+Spotlight; its last picture stays on exit.
+
+```ini
+wallpaper {
+    enabled = true
+    source = spotlight      # or favorites: the favorites only
+    interval = 60           # minutes between two pictures (0: only when asked)
+    lock_screen = true      # the same picture on the lock screen
+    keep = 100              # pictures kept in the history (favorites always are)
+}
+```
+
+The `wallpaper` bar module shows it, in the accent colour when it is a favorite; its tooltip
+says what the picture shows. Click: next picture; middle click: add to or remove from the
+favorites; right click: a menu (previous, never show again, learn more, pause the changes, open
+the folder). The `wallpaper` dispatcher does the same from a key bind, a menu or `wxm`. In the
+launcher, `*` lists the favorites as thumbnails, newest first (type to search their title or
+place); Enter shows the one chosen. The next picture is
+downloaded ahead, so it shows at once. Pictures are kept in `%APPDATA%\Wixen-Shell\wallpapers`,
+the favorites in its `favorites` folder.
 
 ### Key binds
 
@@ -233,6 +261,7 @@ Dispatchers (also usable with `wxm dispatch`):
 | `savesnapshot N`, `snapshot N`, `deletesnapshot N` | Remember, show again, forget what every monitor shows. |
 | `overview`, `appview`, `dock N`, `focusurgent` | Overview, windows of the focused application, N-th dock application, window asking for attention. |
 | `toggletaskbar`, `toggleclassic`, `reload`, `exit` | Windows taskbar for a moment, classic Windows, reload, quit. |
+| `wallpaper next\|prev\|favorite\|ban\|info\|pause\|folder` | Next / previous picture, star it, never show it again, learn more, pause the changes, open the folder (see [Wallpapers](#wallpapers)). |
 
 ### Window rules
 
@@ -257,7 +286,7 @@ launcher {
 ```
 
 Prefixes in the launcher: `=` calculator, `>` command (like `Win+R`), `:` Wixen-Shell dispatcher,
-`!` system actions, `@` open windows, `?` web search, `#` key binds. Web keywords: `g`, `yt`, `w`,
+`!` system actions, `@` open windows, `?` web search, `#` key binds, `*` favorite wallpapers. Web keywords: `g`, `yt`, `w`,
 `gh`, `ddg`, `maps` followed by a space. `Ctrl+Enter` runs as administrator, `Shift+Enter` on a
 new workspace, `Ctrl+D` stars an application for the dock.
 

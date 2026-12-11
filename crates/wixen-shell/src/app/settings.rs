@@ -147,6 +147,7 @@ impl App {
         } else {
             crate::sys::cursors::restore();
         }
+        crate::sys::wallpaper::apply(&cfg.wallpaper);
     }
 
     // ── Classic Windows mode ─────────────────────────────────────────────────────────────────

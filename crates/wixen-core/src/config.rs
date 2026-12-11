@@ -159,7 +159,7 @@ impl WindowRule {
 }
 
 /// Modules the top bar can show.
-pub const BAR_MODULES: [&str; 18] = [
+pub const BAR_MODULES: [&str; 19] = [
     "workspaces",
     "layout",
     "snapshots",
@@ -178,6 +178,7 @@ pub const BAR_MODULES: [&str; 18] = [
     "user",
     "space",
     "menus",
+    "wallpaper",
 ];
 
 /// The top bar (`bar { ... }`). Colours are 0xRRGGBB.
@@ -291,6 +292,32 @@ impl Default for LauncherConfig {
     }
 }
 
+/// The Windows Spotlight wallpapers (`wallpaper { ... }`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WallpaperConfig {
+    pub enabled: bool,
+    /// `source = spotlight | favorites`: new pictures, or the favorites only.
+    pub favorites_only: bool,
+    /// Minutes between two pictures (0: only on demand).
+    pub interval: u32,
+    /// The same picture on the lock screen.
+    pub lock_screen: bool,
+    /// Pictures kept in the history (favorites are always kept).
+    pub keep: usize,
+}
+
+impl Default for WallpaperConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            favorites_only: false,
+            interval: 60,
+            lock_screen: true,
+            keep: 100,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub gaps: Gaps,
@@ -360,6 +387,8 @@ pub struct Config {
     pub bar: BarConfig,
     /// Launcher (`launcher { ... }`).
     pub launcher: LauncherConfig,
+    /// Windows Spotlight wallpapers (`wallpaper { ... }`).
+    pub wallpaper: WallpaperConfig,
     /// `dock:size`: icon size of the dock (pixels at 100 % scaling).
     pub dock_size: u32,
     /// `wixen:drag_size`: size of a tiled window while dragged with the mouse bind.
@@ -419,6 +448,7 @@ impl Default for Config {
             urgent_popup: Some(ScreenCorner::BottomRight),
             bar: BarConfig::default(),
             launcher: LauncherConfig::default(),
+            wallpaper: WallpaperConfig::default(),
             dock_size: 40,
             binds: Vec::new(),
             mouse_binds: Vec::new(),
@@ -712,6 +742,7 @@ impl Parser<'_> {
             Some(("launcher", name)) => self.set_launcher(key, name, v),
             Some(("dock", name)) => self.set_dock(key, name, v),
             Some(("menubar", name)) => self.set_menubar(key, name, v),
+            Some(("wallpaper", name)) => self.set_wallpaper(key, name, v),
             Some(_) => false,
             None => self.set_keyword(key, v),
         };
@@ -899,6 +930,23 @@ impl Parser<'_> {
         true
     }
 
+    /// `wallpaper:...`: the Windows Spotlight wallpapers.
+    fn set_wallpaper(&mut self, key: &str, name: &str, v: &str) -> bool {
+        match name {
+            "enabled" => self.cfg.wallpaper.enabled = boolean!(self, key, v),
+            "source" => match v.trim() {
+                "spotlight" => self.cfg.wallpaper.favorites_only = false,
+                "favorites" => self.cfg.wallpaper.favorites_only = true,
+                other => self.error(format!("{key}: expected spotlight or favorites, got '{other}'")),
+            },
+            "interval" => self.cfg.wallpaper.interval = int!(self, key, v).clamp(0, 7 * 24 * 60) as u32,
+            "lock_screen" => self.cfg.wallpaper.lock_screen = boolean!(self, key, v),
+            "keep" => self.cfg.wallpaper.keep = int!(self, key, v).clamp(5, 10_000) as usize,
+            _ => return false,
+        }
+        true
+    }
+
     /// `menubar:...`: `menu = Title` starts a menu, `item = Label, dispatcher[, args]` (or `---`,
     /// a separator) adds to it.
     fn set_menubar(&mut self, key: &str, name: &str, v: &str) -> bool {
@@ -990,7 +1038,7 @@ impl Parser<'_> {
 
     /// A key no setter took.
     fn unknown(&mut self, key: &str) {
-        const SECTIONS: [&str; 9] = [
+        const SECTIONS: [&str; 10] = [
             "general",
             "decoration",
             "animations",
@@ -1000,6 +1048,7 @@ impl Parser<'_> {
             "launcher",
             "dock",
             "menubar",
+            "wallpaper",
         ];
         match key.split_once(':') {
             Some((section, _)) if SECTIONS.contains(&section) => self.error(format!("unknown option '{key}'")),
@@ -1371,6 +1420,19 @@ mod tests {
         assert_eq!(bar.menus_section(), Some(1));
         bar.menus.clear();
         assert_eq!(bar.menus_section(), None);
+    }
+
+    #[test]
+    fn wallpaper_section() {
+        let r = p("wallpaper {\n enabled = true\n source = favorites\n interval = 0\n keep = 1\n}\n");
+        let w = &r.config.wallpaper;
+        assert!(r.diags.is_empty() && w.enabled && w.favorites_only && w.interval == 0 && w.keep == 5);
+        assert!(w.lock_screen);
+        assert_eq!(p("wallpaper:source = bing\nwallpaper:nope = 1\n").diags.len(), 2);
+        assert_eq!(
+            p("bar:modules_right = wallpaper\n").config.bar.modules_right,
+            ["wallpaper"]
+        );
     }
 
     #[test]

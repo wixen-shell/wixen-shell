@@ -24,5 +24,6 @@ pub mod taskbar;
 pub mod theme;
 pub mod user;
 pub mod veil;
+pub mod wallpaper;
 pub mod win;
 pub mod win32;

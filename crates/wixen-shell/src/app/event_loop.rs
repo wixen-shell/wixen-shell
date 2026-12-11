@@ -479,6 +479,10 @@ impl App {
             debug!("classic Windows mode: {a:?} ignored");
             return;
         }
+        if let Action::Wallpaper(c) = a {
+            crate::sys::wallpaper::command(c);
+            return;
+        }
         if let Action::Launcher(text) = a {
             overview::hide_now();
             self.open_launcher(text);

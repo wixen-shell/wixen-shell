@@ -167,6 +167,13 @@ pub struct Texts {
     pub snapshot_tip: fn(u8) -> String,
     /// (monitor, workspace)
     pub monitor_workspace: fn(usize, usize) -> String,
+    /// An entry of the `wallpaper` module's menu; `on`: the picture is a favorite (`favorite`),
+    /// the changes are paused (`pause`).
+    pub wallpaper_item: fn(&wixen_core::actions::WallpaperCmd, bool) -> &'static str,
+    /// Subtitle of a favorite wallpaper in the launcher.
+    pub favorite_wallpaper: &'static str,
+    /// Last line of the `wallpaper` module's tooltip while its changes are paused.
+    pub wallpaper_paused: &'static str,
     pub wikipedia: &'static str,
     pub wikipedia_search_url: &'static str,
     /// (query, site)
@@ -198,12 +205,16 @@ pub struct Texts {
     pub mode_system: &'static str,
     pub mode_windows: &'static str,
     pub mode_shortcuts: &'static str,
+    pub mode_wallpapers: &'static str,
     /// Footer hints of the prefixes (lower case).
     pub hint_calculator: &'static str,
     pub hint_command: &'static str,
     pub hint_system: &'static str,
     pub hint_windows: &'static str,
     pub hint_shortcuts: &'static str,
+    pub hint_wallpapers: &'static str,
+    /// The `*` prefix without any favorite wallpaper: how to add one.
+    pub no_favorite_wallpaper: (&'static str, &'static str),
     /// Starring one more application while the dock already holds 10.
     pub dock_full: &'static str,
     /// The right-click menu of a dock icon.
