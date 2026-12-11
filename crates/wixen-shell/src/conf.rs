@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use wixen_core::config::{self, Parsed, DEFAULT_CONFIG};
+use wixen_core::config::{self, Parsed};
 
 /// `%APPDATA%\Wixen-Shell\wixen-shell.conf`
 pub fn default_path() -> PathBuf {
@@ -11,6 +11,39 @@ pub fn default_path() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
     base.join("Wixen-Shell").join("wixen-shell.conf")
+}
+
+/// The language chosen in the setup (`HKLM\Software\Wixen-Shell`, `Language`: en or fr), none
+/// for an install without it (install.ps1, a build).
+fn installed_language() -> Option<String> {
+    use windows::core::w;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let mut buf = [0u16; 16];
+    let mut size = std::mem::size_of_val(&buf) as u32;
+    // SAFETY: the pointer and size describe `buf`, which outlives the call.
+    let ok = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!("Software\\Wixen-Shell"),
+            w!("Language"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut size),
+        )
+    }
+    .is_ok();
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    ok.then(|| String::from_utf16_lossy(&buf[..len]))
+}
+
+/// The default configuration, its menus in the language chosen in the setup, which it then keeps
+/// (`wixen:language`); without one, in Windows' display language, which it follows.
+pub fn default_text() -> String {
+    match installed_language() {
+        Some(lang) => config::default_config(lang == "fr", true),
+        None => config::default_config(crate::i18n::windows_is_french(), false),
+    }
 }
 
 /// Write `data` to a temporary file next to `path`, flush it to disk, then rename it over `path`:
@@ -39,7 +72,7 @@ pub fn replace_with_default(path: &Path) -> std::io::Result<PathBuf> {
         return Err(std::io::ErrorKind::AlreadyExists.into());
     }
     std::fs::copy(path, &backup)?;
-    write_atomic(path, DEFAULT_CONFIG)?;
+    write_atomic(path, default_text())?;
     Ok(backup)
 }
 
@@ -57,13 +90,13 @@ fn mtime(p: &Path) -> Option<SystemTime> {
 pub fn load(path: Option<&Path>) -> Loaded {
     let read = |p: &Path| std::fs::read_to_string(p);
     let parsed = match path {
-        None => config::parse(DEFAULT_CONFIG, Path::new("<built-in>"), &read),
+        None => config::parse(&default_text(), Path::new("<built-in>"), &read),
         Some(p) => {
             if !p.exists() {
                 if let Some(dir) = p.parent() {
                     let _ = std::fs::create_dir_all(dir);
                 }
-                match std::fs::write(p, DEFAULT_CONFIG) {
+                match std::fs::write(p, default_text()) {
                     Ok(()) => tracing::info!("created default config {}", p.display()),
                     Err(e) => tracing::warn!("cannot create {}: {e}", p.display()),
                 }
@@ -71,7 +104,7 @@ pub fn load(path: Option<&Path>) -> Loaded {
             match std::fs::read_to_string(p) {
                 Ok(text) => config::parse(&text, p, &read),
                 Err(e) => {
-                    let mut parsed = config::parse(DEFAULT_CONFIG, Path::new("<built-in>"), &read);
+                    let mut parsed = config::parse(&default_text(), Path::new("<built-in>"), &read);
                     parsed.diags.insert(
                         0,
                         config::Diag {
@@ -112,7 +145,7 @@ mod tests {
         std::fs::write(&p, "mine").unwrap();
         let backup = super::replace_with_default(&p).unwrap();
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), "mine");
-        assert_eq!(std::fs::read_to_string(&p).unwrap(), super::DEFAULT_CONFIG);
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), super::default_text());
         // A second replace within the same second keeps the first copy.
         assert!(super::replace_with_default(&p).is_err());
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), "mine");

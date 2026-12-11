@@ -2402,43 +2402,135 @@ fn icon_source(action: &wixen_core::actions::Action) -> Option<String> {
 }
 
 thread_local! {
-    /// Menu items' icons, by action and size (None: none found).
+    /// Menu items' icons, by icon, action, light / dark mode and size (None: none found).
     // shortcut: kept for the process's life (a few dozen); a program installed later needs a restart.
     static ITEM_ICONS: RefCell<HashMap<(String, u32), Option<isize>>> = RefCell::new(HashMap::new());
 }
 
-/// The icon of a menu item's action as a 32-bit bitmap for its menu, `size` pixels square.
-fn item_icon(action: &wixen_core::actions::Action, size: u32) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
-    use windows::Win32::Graphics::Gdi::{
-        CreateDIBSection, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
-    };
-    let key = (format!("{action:?}"), size);
-    if let Some(hit) = ITEM_ICONS.with(|c| c.borrow().get(&key).copied()) {
-        return hit.map(|b| HBITMAP(b as *mut _));
-    }
-    let icon = icon_source(action).and_then(|src| crate::ui::launcher::icon(&src, size));
-    // A top-down 32-bit DIB with premultiplied alpha: the menus blend it.
-    let bmp = icon.and_then(|ic| unsafe {
-        let bi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: ic.size as i32,
-                biHeight: -(ic.size as i32),
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
+/// A `size` square top-down 32-bit DIB, and its pixels (premultiplied BGRA, as menus blend them).
+unsafe fn menu_dib(size: u32) -> Option<(windows::Win32::Graphics::Gdi::HBITMAP, *mut u8)> {
+    use windows::Win32::Graphics::Gdi::{CreateDIBSection, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS};
+    let bi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: size as i32,
+            biHeight: -(size as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
             ..Default::default()
-        };
-        let mut bits = std::ptr::null_mut();
-        // SAFETY: `bits` gets `size` × `size` × 4 bytes, the length of the icon's pixels.
-        let bmp = CreateDIBSection(None, &bi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
-        std::ptr::copy_nonoverlapping(ic.bgra.as_ptr(), bits as *mut u8, ic.bgra.len());
-        Some(bmp)
+        },
+        ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    let bmp = CreateDIBSection(None, &bi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+    Some((bmp, bits as *mut u8))
+}
+
+/// Glyph `c` of the icon font in `rgb`, centred in a `size` square bitmap.
+unsafe fn glyph_bitmap(c: char, size: u32, rgb: u32) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
+    use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT};
+    use windows::Win32::Graphics::Direct2D::D2D1_RENDER_TARGET_PROPERTIES;
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+    use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC, DeleteObject, GdiFlush, SelectObject};
+    let (d2d, dw) = SHARED.with(|s| s.borrow().as_ref().map(|sh| (sh.d2d.clone(), sh.dw.clone())))?;
+    let format = gfx::text_format(&dw, gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, size as f32, false)?;
+    let (bmp, _) = menu_dib(size)?;
+    let dc = CreateCompatibleDC(None);
+    let old = SelectObject(dc, bmp.into());
+    let props = D2D1_RENDER_TARGET_PROPERTIES {
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        },
+        // In pixels, whatever the screen's scale.
+        dpiX: 96.0,
+        dpiY: 96.0,
+        ..Default::default()
+    };
+    let side = size as i32;
+    let drawn = d2d.CreateDCRenderTarget(&props).ok().is_some_and(|rt| {
+        if rt
+            .BindDC(
+                dc,
+                &RECT {
+                    left: 0,
+                    top: 0,
+                    right: side,
+                    bottom: side,
+                },
+            )
+            .is_err()
+        {
+            return false;
+        }
+        rt.BeginDraw();
+        rt.Clear(Some(&color(0, 0.0)));
+        let canvas = Canvas::new(rt.clone().into(), &dw);
+        if let Some((layout, m)) = canvas.layout(&c.to_string(), &format, size as f32 * 2.0) {
+            let at = ((size as f32 - m.width) / 2.0, (size as f32 - m.height) / 2.0);
+            canvas.draw_text(&layout, at, rgb, 1.0);
+        }
+        rt.EndDraw(None, None).is_ok()
     });
+    let _ = GdiFlush();
+    SelectObject(dc, old);
+    let _ = DeleteDC(dc);
+    if !drawn {
+        let _ = DeleteObject(bmp.into());
+    }
+    drawn.then_some(bmp)
+}
+
+/// The icon of a menu item as a 32-bit bitmap for its menu, `size` pixels square: its `icon`
+/// (a glyph in the menus' text colour, or a file's icon), else what its action runs.
+fn item_icon(item: &wixen_core::config::MenuItem, size: u32) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
+    use wixen_core::config::MenuIcon;
+    // The menus follow the apps' light / dark mode (see `dark_menus`).
+    let dark = crate::sys::win32::get_dword(
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+        w!("AppsUseLightTheme"),
+    ) == Some(0);
+    let key = (format!("{:?} {:?} {dark}", item.icon, item.action), size);
+    if let Some(hit) = ITEM_ICONS.with(|c| c.borrow().get(&key).copied()) {
+        return hit.map(|b| windows::Win32::Graphics::Gdi::HBITMAP(b as *mut _));
+    }
+    let picture = |src: String| crate::ui::launcher::icon(&src, size);
+    let bmp = match &item.icon {
+        // SAFETY: a bitmap of our own, kept with the others.
+        Some(MenuIcon::Glyph(c)) => unsafe { glyph_bitmap(*c, size, if dark { 0xFFFFFF } else { 0x000000 }) },
+        Some(MenuIcon::File(f)) => picture(expand_env(f)).and_then(|ic| icon_dib(ic.size, &ic.bgra)),
+        None => icon_source(&item.action)
+            .and_then(picture)
+            .and_then(|ic| icon_dib(ic.size, &ic.bgra)),
+    };
     ITEM_ICONS.with(|c| c.borrow_mut().insert(key, bmp.map(|b| b.0 as isize)));
     bmp
+}
+
+/// A shell icon as a bitmap for a menu.
+fn icon_dib(size: u32, bgra: &[u8]) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
+    // SAFETY: the DIB has `size` × `size` × 4 bytes; no more is copied.
+    unsafe {
+        let (bmp, bits) = menu_dib(size)?;
+        std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits, bgra.len().min((size * size * 4) as usize));
+        Some(bmp)
+    }
+}
+
+/// `s` with its `%VARIABLES%` expanded.
+fn expand_env(s: &str) -> String {
+    let src = wide(s);
+    let mut buf = [0u16; 1024];
+    // SAFETY: plain call filling a local buffer.
+    let n =
+        unsafe { windows::Win32::System::Environment::ExpandEnvironmentStringsW(PCWSTR(src.as_ptr()), Some(&mut buf)) }
+            as usize;
+    match n {
+        // Its length counts the final null.
+        1..=1024 => String::from_utf16_lossy(&buf[..n - 1]),
+        _ => s.to_string(),
+    }
 }
 
 /// The menu whose title of bar `h` is under the mouse.
@@ -2489,7 +2581,7 @@ fn open_menu(h: HWND, monitor: usize, i: usize, span: (i32, i32)) {
                 };
                 let text = wide(&text);
                 let _ = AppendMenuW(popup, MF_STRING, k + 1, PCWSTR(text.as_ptr()));
-                if let Some(bmp) = item_icon(&item.action, icon_size) {
+                if let Some(bmp) = item_icon(item, icon_size) {
                     let info = MENUITEMINFOW {
                         cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
                         fMask: MIIM_BITMAP,

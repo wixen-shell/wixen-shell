@@ -199,17 +199,26 @@ La molette vers le bas sur la barre (ailleurs que sur les pastilles des espaces,
 média) fait basculer la section qui contient le module `menus` (gauche, centre ou droite ; sa
 place dans la section ne compte pas) sur une rangée de menus, les autres sections restant
 affichées ; la molette vers le haut la ramène, de même que quitter la barre quelques secondes.
-Un clic sur un titre ouvre son menu ; un menu ouvert, survoler un autre titre ouvre celui-ci. Chaque entrée fait ce que fait un raccourci et
-affiche la touche liée à la même action, ainsi que l'icône du programme que lance un `exec` :
+Un clic sur un titre ouvre son menu ; un menu ouvert, survoler un autre titre ouvre celui-ci.
+Chaque entrée fait ce que fait un raccourci et affiche la touche liée à la même action, ainsi que
+l'icône du programme que lance un `exec` ; `icon =` sous une entrée lui en donne une autre, un
+glyphe [Segoe Fluent Icons](https://learn.microsoft.com/windows/apps/design/style/segoe-fluent-icons-font)
+par son code ou l'icône d'un fichier :
 
 ```ini
 menubar {
     menu = Window
     item = Float, togglefloating,
+    icon = E7C4                           # un glyphe
     item = ---                            # un séparateur
     item = Close, killactive,
+    icon = %SystemRoot%\System32\shell32.dll   # l'icône d'un fichier
 }
 ```
+
+Installé en français, Wixen-Shell écrit ses menus par défaut en français, et `language = fr` dans
+la section `wixen` (de même `language = en` installé en anglais) ; **Remplacer ma configuration**
+fait de même.
 
 Sans aucun `menu` ni module `menus`, la molette sur la barre change d'espace de travail, comme
 avant.

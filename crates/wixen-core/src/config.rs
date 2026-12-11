@@ -13,6 +13,27 @@ use crate::layout::Gaps;
 
 /// The configuration shipped with Wixen-Shell (written to disk on first run).
 pub const DEFAULT_CONFIG: &str = include_str!("../../../config/wixen-shell.conf");
+/// The `menubar` section of the default configuration in French.
+pub const MENUBAR_FR: &str = include_str!("../../../config/menubar.fr.conf");
+
+/// The default configuration with its menus in French if `french`; `pin_language` also sets
+/// `wixen:language` to that language (chosen at install) instead of following Windows.
+pub fn default_config(french: bool, pin_language: bool) -> String {
+    let mut text = DEFAULT_CONFIG.to_string();
+    if french {
+        let start = text
+            .find("\nmenubar {\n")
+            .expect("the default config has a menubar section")
+            + 1;
+        let end = start + text[start..].find("\n}\n").expect("its menubar section is closed") + 3;
+        text.replace_range(start..end, MENUBAR_FR);
+    }
+    if pin_language {
+        let line = if french { "language = fr" } else { "language = en" };
+        text = text.replacen("language = auto", line, 1);
+    }
+    text
+}
 
 #[derive(Clone, Debug)]
 pub struct Diag {
@@ -235,6 +256,33 @@ pub struct MenuItem {
     pub action: Action,
     /// The key bind doing the same action ("Win+Q"), or empty.
     pub keys: String,
+    /// Its icon (`icon = ...` under it); none: the icon of the program an `exec` runs.
+    pub icon: Option<MenuIcon>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuIcon {
+    /// A Segoe Fluent Icons glyph, by its code (`icon = E713`).
+    Glyph(char),
+    /// The icon of a file (`.ico`, `.exe`, `.msc`... environment variables expanded by the shell).
+    File(String),
+}
+
+impl MenuIcon {
+    /// 4 or 5 hexadecimal digits: a glyph; anything else: a file.
+    fn parse(v: &str) -> Result<Self, String> {
+        let v = v.trim();
+        if v.is_empty() {
+            return Err("expected a glyph code (E713) or a file".into());
+        }
+        let hex = (4..=5).contains(&v.len()) && v.chars().all(|c| c.is_ascii_hexdigit());
+        match u32::from_str_radix(v, 16).ok().filter(|_| hex) {
+            Some(code) => char::from_u32(code)
+                .map(MenuIcon::Glyph)
+                .ok_or_else(|| format!("'{v}' is not a character")),
+            None => Ok(MenuIcon::File(v.to_string())),
+        }
+    }
 }
 
 impl Default for BarConfig {
@@ -998,6 +1046,7 @@ impl Parser<'_> {
                                 label: label.to_string(),
                                 action,
                                 keys: String::new(),
+                                icon: None,
                             })
                         })
                     }
@@ -1006,6 +1055,20 @@ impl Parser<'_> {
                 match (item, self.cfg.bar.menus.last_mut()) {
                     (Ok(item), Some(menu)) => menu.items.push(item),
                     (Ok(_), None) => self.error(format!("{key}: no 'menu = Title' before it")),
+                    (Err(e), _) => self.error(format!("{key}: {e}")),
+                }
+            }
+            "icon" => {
+                let item = self
+                    .cfg
+                    .bar
+                    .menus
+                    .last_mut()
+                    .and_then(|m| m.items.last_mut())
+                    .and_then(Option::as_mut);
+                match (MenuIcon::parse(v), item) {
+                    (Ok(icon), Some(item)) => item.icon = Some(icon),
+                    (Ok(_), None) => self.error(format!("{key}: no 'item = ...' (not ---) right before it")),
                     (Err(e), _) => self.error(format!("{key}: {e}")),
                 }
             }
@@ -1416,6 +1479,54 @@ mod tests {
         parse(text, Path::new("test.conf"), &|_| {
             Err(std::io::Error::other("no files"))
         })
+    }
+
+    #[test]
+    fn menu_item_icons() {
+        let r = p(
+            "menubar {\n menu = M\n icon = E713\n item = A, exit\n icon = E713\n item = B, exit\n \
+                   icon = %SystemRoot%\\x.ico\n item = C, exit\n icon = D800\n item = ---\n icon = E713\n}\n",
+        );
+        let items = &r.config.bar.menus[0].items;
+        assert_eq!(items[0].as_ref().unwrap().icon, Some(MenuIcon::Glyph('\u{E713}')));
+        assert_eq!(
+            items[1].as_ref().unwrap().icon,
+            Some(MenuIcon::File(r"%SystemRoot%\x.ico".into()))
+        );
+        // A surrogate is no character; an icon needs an item right before it.
+        assert_eq!(items[2].as_ref().unwrap().icon, None);
+        assert_eq!(r.diags.len(), 3, "{:?}", r.diags);
+        assert!(r.diags[0].msg.contains("no 'item"));
+        assert!(r.diags[1].msg.contains("not a character"));
+        assert!(r.diags[2].msg.contains("no 'item"));
+    }
+
+    #[test]
+    fn the_default_config_in_french() {
+        let actions = |c: &Config| -> Vec<Option<Action>> {
+            c.bar
+                .menus
+                .iter()
+                .flat_map(|m| &m.items)
+                .map(|i| i.as_ref().map(|i| i.action.clone()))
+                .collect()
+        };
+        let en = p(&default_config(false, true));
+        let fr = p(&default_config(true, true));
+        assert!(
+            en.diags.is_empty() && fr.diags.is_empty(),
+            "{:?} {:?}",
+            en.diags,
+            fr.diags
+        );
+        assert_eq!(
+            (en.config.language, fr.config.language),
+            (Language::English, Language::French)
+        );
+        assert_eq!(p(&default_config(true, false)).config.language, Language::Auto);
+        // The same entries, in the same order, under other words.
+        assert_eq!(actions(&en.config), actions(&fr.config));
+        assert_ne!(en.config.bar.menus[0].title, fr.config.bar.menus[0].title);
     }
 
     #[test]

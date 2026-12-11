@@ -43,8 +43,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   d'administration et les paramètres de Windows. La molette vers le haut la ramène, de même que
   quitter la barre quelques secondes. Un clic sur un titre ouvre son menu ; un menu ouvert,
   survoler un autre titre ouvre celui-ci, comme dans une barre de menus. Chaque entrée lance un
-  dispatcher, comme un raccourci, et affiche sa touche et l'icône du programme qu'elle lance.
-  Les menus sont dans la nouvelle section
+  dispatcher, comme un raccourci, et affiche sa touche et l'icône du programme qu'elle lance, ou
+  celle que donne une ligne `icon =` sous elle (un glyphe Segoe Fluent Icons par son code, ou
+  l'icône d'un fichier). Installé en français, les menus par défaut sont en français. Les menus sont dans la nouvelle section
   `menubar` ; la molette sur les pastilles des espaces change toujours d'espace de travail.
   Copiez la section `menubar` de la configuration par défaut dans la vôtre et ajoutez `menus` à
   l'une de vos lignes `modules_*` pour les avoir.
@@ -61,6 +62,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **Langue** : l'installation garde la langue choisie ; la configuration que Wixen-Shell écrit à
+  son premier démarrage, ou avec **Remplacer ma configuration**, a ses menus dans cette langue et
+  `language` réglé sur elle (`en` ou `fr`) au lieu de `auto`.
 - **Les fenêtres en mosaïque se déplacent et se redimensionnent uniquement avec les raccourcis
   souris** (`Win+glisser gauche`, `Win+glisser droit`) : faire glisser leur barre de titre ou leur
   bord ne fait plus rien. Les fenêtres flottantes se déplacent et se redimensionnent toujours

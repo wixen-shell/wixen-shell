@@ -40,8 +40,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   System, Network, Security and Tools, Windows' administration consoles and settings. Scrolling
   up turns it back, and so does leaving the bar for a few seconds. A click on a title opens its
   menu; with a menu open, hovering another title opens that one, as in a menu bar. Each entry
-  runs a dispatcher, as a key bind does, and shows its key and the icon of the program it runs.
-  The menus are in the new `menubar`
+  runs a dispatcher, as a key bind does, and shows its key and the icon of the program it runs,
+  or the one an `icon =` line under it gives (a Segoe Fluent Icons glyph by its code, or a file's
+  icon). Installed in French, the default menus are in French. The menus are in the new `menubar`
   section; the wheel on the workspace pills still changes workspace. Copy the `menubar` section
   of the default configuration into yours and add `menus` to one of your `modules_*` lines to
   get them.
@@ -57,6 +58,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Changed
 
+- **Language**: the setup keeps the language chosen in it; the configuration Wixen-Shell writes
+  at its first start, or with **Replace my configuration**, has its menus in that language and
+  `language` set to it (`en` or `fr`) instead of `auto`.
 - **Tiled windows move and resize only with the mouse binds** (`Win+left drag`,
   `Win+right drag`): dragging their title bar or their border no longer does anything. Floating
   windows still move and resize as in Windows.

@@ -4,7 +4,8 @@
 ; Like install.ps1: stops a running Wixen-Shell cleanly (wxm dispatch exit puts every window
 ; back), installs in Program Files, adds that folder to the PATH, creates a Start menu shortcut,
 ; creates the administrator logon task (optional) and starts Wixen-Shell.
-; The configuration (%APPDATA%\Wixen-Shell) is never touched, uninstall included.
+; The configuration (%APPDATA%\Wixen-Shell) is never touched, uninstall included: Wixen-Shell
+; writes it at its first start, its menus in the language chosen here, which [Registry] keeps.
 
 #ifndef AppVersion
   #error Pass the version: ISCC /DAppVersion=x.y.z (installer\build.ps1 does)
@@ -71,6 +72,8 @@ Type: files; Name: "{app}\README.md"
 Name: "{autoprograms}\Wixen-Shell"; Filename: "{app}\wixen-shell.exe"; WorkingDir: "{app}"; Comment: "{cm:Comment}"
 
 [Registry]
+; The setup's language: the default configuration's menus and language (also when replaced).
+Root: HKLM; Subkey: "Software\Wixen-Shell"; ValueType: string; ValueName: "Language"; ValueData: "{language}"; Flags: uninsdeletekey
 ; wxm everywhere. Removed from the PATH by [Code] on uninstall (never the whole value).
 Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Check: NeedsAddPath(ExpandConstant('{app}'))
 

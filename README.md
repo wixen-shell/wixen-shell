@@ -190,17 +190,25 @@ Scrolling down on the bar (anywhere but the workspace pills, the volume and the 
 the section holding the `menus` module (left, centre or right; its place in it does not matter)
 to a row of menus, the other sections staying as they are; scrolling up turns it back, and so
 does leaving the bar for a few seconds. Click a title to open its menu; with a menu open,
-hovering another title opens that one. Each entry does what a key bind does and shows the key bound to the same action, and the icon
-of the program an `exec` runs:
+hovering another title opens that one. Each entry does what a key bind does and shows the key
+bound to the same action, and the icon of the program an `exec` runs; `icon =` under an entry
+gives it another one, a [Segoe Fluent Icons](https://learn.microsoft.com/windows/apps/design/style/segoe-fluent-icons-font)
+glyph by its code or a file's icon:
 
 ```ini
 menubar {
     menu = Window
     item = Float, togglefloating,
+    icon = E7C4                           # a glyph
     item = ---                            # a separator
     item = Close, killactive,
+    icon = %SystemRoot%\System32\shell32.dll   # a file's icon
 }
 ```
+
+Installed in French, Wixen-Shell writes its default menus in French, and `language = fr` in the
+`wixen` section (likewise `language = en` installed in English); **Replace my configuration**
+does the same.
 
 Without any `menu` or the `menus` module, scrolling on the bar changes workspace, as before.
 

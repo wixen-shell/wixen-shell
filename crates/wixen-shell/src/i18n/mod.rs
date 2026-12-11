@@ -56,7 +56,7 @@ pub(crate) fn changelog_in(french: bool) -> &'static str {
     }
 }
 
-fn windows_is_french() -> bool {
+pub(crate) fn windows_is_french() -> bool {
     const LANG_FRENCH: u16 = 0x0C;
     // SAFETY: no arguments, returns a language id.
     let lang_id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
