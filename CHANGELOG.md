@@ -13,7 +13,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Wallpapers**: the new `wallpaper` section shows Windows Spotlight's pictures on your terms,
   the same on every monitor: the next one when you ask and on a timer (`interval`), back in the
   history, favorites (`source = favorites` shows only them), pictures never to show again, and
-  the same picture on the lock screen (`lock_screen`). The next picture is downloaded ahead.
+  the same picture on the lock screen (`lock_screen`). The pictures cross-fade, and the next
+  one is downloaded ahead.
   The new `wallpaper` bar module shows it (tooltip: what it shows; click next, middle click
   favorite, right click a menu), the new `wallpaper` dispatcher (`next`, `prev`, `favorite`,
   `ban`, `info`, `pause`, `folder`) does the same from a bind, a menu or `wxm`, and the

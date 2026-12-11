@@ -225,8 +225,8 @@ says what the picture shows. Click: next picture; middle click: add to or remove
 favorites; right click: a menu (previous, never show again, learn more, pause the changes, open
 the folder). The `wallpaper` dispatcher does the same from a key bind, a menu or `wxm`. In the
 launcher, `*` lists the favorites as thumbnails, newest first (type to search their title or
-place); Enter shows the one chosen. The next picture is
-downloaded ahead, so it shows at once. Pictures are kept in `%APPDATA%\Wixen-Shell\wallpapers`,
+place); Enter shows the one chosen. Pictures cross-fade, and the
+next one is downloaded ahead, so it shows at once. Pictures are kept in `%APPDATA%\Wixen-Shell\wallpapers`,
 the favorites in its `favorites` folder.
 
 ### Key binds

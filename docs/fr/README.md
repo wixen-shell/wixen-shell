@@ -236,7 +236,8 @@ info-bulle dit ce que montre l'image. Clic : image suivante ; clic du milieu : a
 favoris ou en retirer ; clic droit : un menu (précédente, ne plus afficher, en savoir plus,
 suspendre le changement, ouvrir le dossier). Le dispatcher `wallpaper` fait de même depuis un
 raccourci, un menu ou `wxm`. Dans le lanceur, `*` liste les favoris en miniatures, les plus
-récents d'abord (tapez pour chercher leur titre ou leur lieu) ; Entrée affiche celui choisi. L'image suivante est téléchargée d'avance : elle s'affiche aussitôt. Les images sont
+récents d'abord (tapez pour chercher leur titre ou leur lieu) ; Entrée affiche celui choisi. Les images s'enchaînent en fondu, et la suivante est téléchargée d'avance : elle s'affiche
+aussitôt. Les images sont
 gardées dans `%APPDATA%\Wixen-Shell\wallpapers`, les favoris dans son dossier `favorites`.
 
 ### Raccourcis

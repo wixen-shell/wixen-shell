@@ -864,6 +864,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "windows",
+ "windows-core",
  "windows-numerics",
  "wixen-core",
 ]

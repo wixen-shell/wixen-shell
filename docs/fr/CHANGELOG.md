@@ -15,7 +15,7 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   comme vous le voulez, la même sur tous les écrans : la suivante à la demande et à intervalle
   régulier (`interval`), retour dans l'historique, favoris (`source = favorites` n'affiche
   qu'eux), images à ne plus jamais afficher, et la même image sur l'écran de verrouillage
-  (`lock_screen`). L'image suivante est téléchargée d'avance. Le nouveau module de barre
+  (`lock_screen`). Les images s'enchaînent en fondu, et la suivante est téléchargée d'avance. Le nouveau module de barre
   `wallpaper` l'affiche (info-bulle : ce que montre l'image ; clic suivante, clic du milieu
   favori, clic droit un menu), le nouveau dispatcher `wallpaper` (`next`, `prev`, `favorite`,
   `ban`, `info`, `pause`, `folder`) fait de même depuis un raccourci, un menu ou `wxm`, et le

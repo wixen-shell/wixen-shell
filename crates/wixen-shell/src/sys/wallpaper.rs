@@ -437,17 +437,97 @@ fn show(st: &mut State, cfg: &WallpaperConfig) {
     }
 }
 
+/// Explorer's old wallpaper interface (not in the `windows` crate): the only one whose change
+/// cross-fades. Only the methods up to `SetWallpaper` are declared (the vtable is in this order).
+#[allow(non_snake_case)]
+mod active_desktop {
+    use windows::core::{IUnknown, IUnknown_Vtbl, HRESULT, PCWSTR, PWSTR};
+
+    #[windows_core::interface("F490EB00-1240-11D1-9888-006097DEACF9")]
+    pub unsafe trait IActiveDesktop: IUnknown {
+        fn ApplyChanges(&self, flags: u32) -> HRESULT;
+        fn GetWallpaper(&self, buf: PWSTR, cch: u32, reserved: u32) -> HRESULT;
+        fn SetWallpaper(&self, path: PCWSTR, reserved: u32) -> HRESULT;
+    }
+
+    /// Set `file` and apply it with `flags` (the macro keeps the methods to this module). Its
+    /// result says nothing (E_FAIL while the picture does change): false only if not even set.
+    pub unsafe fn set(ad: &IActiveDesktop, file: PCWSTR, flags: u32) -> bool {
+        if ad.SetWallpaper(file, 0).is_err() {
+            return false;
+        }
+        let _ = ad.ApplyChanges(flags);
+        true
+    }
+}
+use active_desktop::IActiveDesktop;
+
+/// Put `path` on every monitor, cross-fading from the picture shown (falls back to a plain change).
 fn set_desktop(path: &Path) -> windows::core::Result<()> {
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
     use windows::Win32::UI::Shell::{DesktopWallpaper, IDesktopWallpaper, DWPOS_FILL};
     let file = HSTRING::from(path.as_os_str());
-    // SAFETY: COM calls on an object of our own; `file` outlives them.
+    // SAFETY: COM calls on objects of our own; `file` outlives them.
     unsafe {
         let dw: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
-        dw.SetPosition(DWPOS_FILL)?;
+        // Only when needed: it applies the wallpaper shown again, without a fade.
+        if dw.GetPosition().ok() != Some(DWPOS_FILL) {
+            dw.SetPosition(DWPOS_FILL)?;
+        }
+        // On a thread of its own: IActiveDesktop fades only from a single-threaded apartment
+        // (this thread is multithreaded, for WinRT).
+        let faded = std::thread::scope(|sc| {
+            sc.spawn(|| {
+                let _ = windows::Win32::System::Com::CoInitializeEx(
+                    None,
+                    windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+                );
+                fade_to(&file)
+            })
+            .join()
+            .unwrap_or(false)
+        });
+        if faded {
+            return Ok(());
+        }
         // No monitor: every monitor.
         dw.SetWallpaper(PCWSTR::null(), PCWSTR(file.as_ptr()))
     }
+}
+
+/// Windows' own copy of the wallpaper: rewritten when a new one is applied.
+fn transcoded_stamp() -> Option<SystemTime> {
+    let dir = std::env::var_os("APPDATA")?;
+    let file = Path::new(&dir).join(r"Microsoft\Windows\Themes\TranscodedWallpaper");
+    std::fs::metadata(file).and_then(|m| m.modified()).ok()
+}
+
+/// The cross-fading change: message 0x052C makes Explorer create the layer behind the desktop
+/// icons (WorkerW), then `IActiveDesktop` applies the picture, which fades in. True if applied.
+unsafe fn fade_to(file: &HSTRING) -> bool {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SendMessageTimeoutW, SMTO_NORMAL};
+    const CLSID_ACTIVE_DESKTOP: windows::core::GUID =
+        windows::core::GUID::from_u128(0x75048700_ef1f_11d0_9888_006097deacf9);
+    // AD_APPLY_ALL | AD_APPLY_FORCE | AD_APPLY_BUFFERED_REFRESH.
+    const APPLY: u32 = 0x7 | 0x8 | 0x10;
+    if let Ok(progman) = FindWindowW(windows::core::w!("Progman"), PCWSTR::null()) {
+        SendMessageTimeoutW(progman, 0x052C, WPARAM(0), LPARAM(0), SMTO_NORMAL, 1000, None);
+    }
+    let Ok(ad) = CoCreateInstance::<_, IActiveDesktop>(&CLSID_ACTIVE_DESKTOP, None, CLSCTX_ALL) else {
+        return false;
+    };
+    let before = transcoded_stamp();
+    if !active_desktop::set(&ad, PCWSTR(file.as_ptr()), APPLY) {
+        return false;
+    }
+    // Windows' copy of the wallpaper tells whether it was applied.
+    let applied = transcoded_stamp() != before;
+    if !applied {
+        tracing::info!("wallpaper: no cross-fade (IActiveDesktop did not apply it)");
+    }
+    applied
 }
 
 fn set_lock_screen(path: &Path) -> windows::core::Result<()> {

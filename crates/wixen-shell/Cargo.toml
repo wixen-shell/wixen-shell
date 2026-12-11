@@ -16,6 +16,8 @@ serde_json = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 windows-numerics = "0.3"
+# The `interface` macro (a COM interface the windows crate lacks: IActiveDesktop).
+windows-core = "0.62"
 resvg = { version = "0.50.0", default-features = false }
 
 [dependencies.windows]
