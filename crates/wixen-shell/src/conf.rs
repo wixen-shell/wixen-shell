@@ -63,6 +63,11 @@ pub fn write_atomic(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()> 
 pub fn replace_with_default(path: &Path) -> std::io::Result<PathBuf> {
     // SAFETY: no arguments, returns the local time.
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    replace_with_default_at(path, t)
+}
+
+/// `replace_with_default` at time `t` (the tests give a fixed one).
+fn replace_with_default_at(path: &Path, t: windows::Win32::Foundation::SYSTEMTIME) -> std::io::Result<PathBuf> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let backup = path.with_file_name(format!(
         "{name}.{:04}-{:02}-{:02}-{:02}{:02}{:02}.bak",
@@ -143,11 +148,21 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("wixen-shell.conf");
         std::fs::write(&p, "mine").unwrap();
-        let backup = super::replace_with_default(&p).unwrap();
+        let t = windows::Win32::Foundation::SYSTEMTIME {
+            wYear: 2026,
+            wMonth: 12,
+            wDay: 11,
+            wHour: 15,
+            wMinute: 17,
+            wSecond: 52,
+            ..Default::default()
+        };
+        let backup = super::replace_with_default_at(&p, t).unwrap();
+        assert!(backup.ends_with("wixen-shell.conf.2026-12-11-151752.bak"));
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), "mine");
         assert_eq!(std::fs::read_to_string(&p).unwrap(), super::default_text());
         // A second replace within the same second keeps the first copy.
-        assert!(super::replace_with_default(&p).is_err());
+        assert!(super::replace_with_default_at(&p, t).is_err());
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), "mine");
         let _ = std::fs::remove_dir_all(&dir);
     }
