@@ -6,6 +6,13 @@ What changes from one version of Wixen-Shell to the next. Versions follow
 
 French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
+## [Unreleased]
+
+### Changed
+
+- **Default configuration**: Teams' windows are no longer centred (`windowrule = center,
+  class:^(ms-teams)$` is gone); they stay pinned.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

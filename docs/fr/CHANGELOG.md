@@ -7,6 +7,13 @@ attention.
 
 English: [CHANGELOG.md](../../CHANGELOG.md).
 
+## [Unreleased]
+
+### Modifié
+
+- **Configuration par défaut** : les fenêtres de Teams ne sont plus centrées (la règle
+  `windowrule = center, class:^(ms-teams)$` est retirée) ; elles restent épinglées.
+
 ## [0.2.0] - 2026-12-11
 
 ### Ajouté
