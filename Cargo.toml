@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/wixen-core", "crates/wixen-shell", "crates/wxm"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 # Oldest Rust release that builds the workspace.
 rust-version = "1.88"

@@ -57,12 +57,13 @@ Wixen-Shell remet en place chaque fenêtre et chaque réglage de Windows.
 |---|---|
 | **Mosaïque** | Disposition dwindle, fenêtres flottantes et épinglées, mode focus et plein écran, règles de fenêtres, focus qui suit la souris, déplacement et redimensionnement au clavier ou à la souris. |
 | **Espaces de travail** | Par écran et dynamiques, animés, restaurés après un redémarrage ; un écran débranché puis rebranché retrouve ses espaces. Les instantanés mémorisent ce qu'affiche chaque écran et le ramènent d'une touche. |
-| **Barre** | Espaces de travail, disposition, titre de la fenêtre, heure, date, CPU, RAM, disques, réseau (Ethernet, Wi-Fi, VPN), volume, média (pochette, titre, progression), notifications, icônes de la zone de notification, fenêtres réduites avec leurs pastilles, et votre compte avec verrouiller, veille, déconnexion, redémarrer et arrêter. |
+| **Barre** | Espaces de travail, disposition, titre de la fenêtre, heure, date, CPU, RAM, disques, réseau (Ethernet, Wi-Fi, VPN), volume, média (pochette, titre, progression), notifications, icônes de la zone de notification, fenêtres réduites avec leurs pastilles, le fond d'écran, et votre compte avec verrouiller, veille, déconnexion, redémarrer et arrêter. La molette change une section en rangée de menus. |
+| **Fonds d'écran** | Les images de Windows à la une comme vous le voulez : la suivante à la demande ou chaque jour, historique, favoris, images à ne plus afficher, la même sur l'écran de verrouillage. |
 | **Lanceur** | `Win` seul : applications, fenêtres ouvertes, commandes de Wixen-Shell, actions système, calculatrice, recherches web et vos propres entrées, avec une recherche approximative classée par usage. |
 | **Dock** | Les applications que vous mettez en favori, en bas de l'écran ; les applications ouvertes, des miniatures en direct de leurs fenêtres, `Win+1..0` pour les ouvrir. |
 | **Vue d'ensemble** | `Win+Espace` : tous les espaces de travail d'un écran en miniatures vivantes ; glissez une fenêtre vers un autre espace. |
-| **Intégration à Windows** | La barre des tâches masquée, la couleur d'accent de Windows tirée du fond d'écran et sur les barres de titre ; Windows Snap et les réglages de Windows qui gêneraient les animations sont désactivés pendant qu'il tourne et remis à son arrêt, même après un plantage. Peut aussi gérer les fenêtres administrateur. |
-| **Langues** | Anglais et français, selon la langue de Windows. |
+| **Intégration à Windows** | La barre des tâches masquée, la couleur d'accent de Windows tirée du fond d'écran et sur les barres de titre, les pointeurs de souris Breeze de KDE ; Windows Snap et les réglages de Windows qui gêneraient les animations sont désactivés pendant qu'il tourne et remis à son arrêt, même après un plantage. Peut aussi gérer les fenêtres administrateur. |
+| **Langues** | Anglais et français : la langue choisie dans l'installation, ou celle de Windows. |
 | **Scripts** | `wxm` pilote Wixen-Shell depuis un terminal ou un script. |
 
 ## Installation
@@ -181,7 +182,7 @@ Les options de la section `wixen` que vous changerez le plus probablement :
 bar {
     modules_left = workspaces layout snapshots space media
     modules_center = title menus
-    modules_right = minimized space cpu ram space tray network volume notifications clock user
+    modules_right = minimized space cpu ram space tray network volume notifications wallpaper clock user
 }
 ```
 
@@ -390,6 +391,7 @@ wxm reload                    # recharger la configuration
 wxm windows                   # fenêtres gérées (classe, titre...)
 wxm activewindow
 wxm workspaces
+wxm activeworkspace           # l'espace de l'écran actif
 wxm monitors
 wxm -j windows                # sortie JSON, pour les scripts
 wxm version

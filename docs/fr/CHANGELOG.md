@@ -7,7 +7,7 @@ attention.
 
 English: [CHANGELOG.md](../../CHANGELOG.md).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-11
 
 ### Ajouté
 
@@ -22,7 +22,7 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   `ban`, `info`, `pause`, `folder`) fait de même depuis un raccourci, un menu ou `wxm`, et le
   nouveau préfixe `*` du lanceur liste les favoris en miniatures (Entrée en affiche un). Activé dans la configuration par défaut (le module
   avant l'horloge) ; une configuration sans la section le laisse désactivé (`enabled = true`
-  pour l'activer). Activé, il remplace Windows à la une de Windows. Les images sont gardées dans
+  pour l'activer). Activé, il remplace la fonction Windows à la une de Windows. Les images sont gardées dans
   `%APPDATA%\Wixen-Shell\wallpapers`.
 - **Pointeurs Breeze** : les pointeurs de la souris sont ceux de Breeze (KDE) pendant que
   Wixen-Shell tourne, les pointeurs d'attente animés ; les pointeurs de Windows reviennent à la
@@ -39,7 +39,7 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   changement de fond d'écran.
 - **Menus de la barre** : la molette vers le bas sur la barre fait basculer la section qui
   contient le nouveau module `menus` (le centre par défaut) sur une rangée de menus, les autres
-  sections restant affichées : par défaut System, Network, Security et Tools, les consoles
+  sections restant affichées : par défaut Système, Réseau, Sécurité et Outils, les consoles
   d'administration et les paramètres de Windows. La molette vers le haut la ramène, de même que
   quitter la barre quelques secondes. Un clic sur un titre ouvre son menu ; un menu ouvert,
   survoler un autre titre ouvre celui-ci, comme dans une barre de menus. Chaque entrée lance un

@@ -55,12 +55,13 @@ puts every window and every Windows setting back.
 |---|---|
 | **Tiling** | Dwindle layout, floating and pinned windows, focus mode and fullscreen, window rules, focus follows the mouse, move and resize with the keyboard or the mouse. |
 | **Workspaces** | Per monitor and dynamic, animated, restored after a restart; a monitor unplugged and plugged back finds its workspaces again. Snapshots remember what every monitor shows and bring it back with one key. |
-| **Bar** | Workspaces, layout, window title, clock, date, CPU, RAM, disks, network (Ethernet, Wi-Fi, VPN), volume, media (cover, title, progress), notifications, notification-area icons, minimized windows with their badges, and your account with lock, sleep, sign out, restart and shut down. |
+| **Bar** | Workspaces, layout, window title, clock, date, CPU, RAM, disks, network (Ethernet, Wi-Fi, VPN), volume, media (cover, title, progress), notifications, notification-area icons, minimized windows with their badges, the wallpaper, and your account with lock, sleep, sign out, restart and shut down. Scrolling turns a section to a row of menus. |
+| **Wallpapers** | Windows Spotlight's pictures on your terms: next on demand or daily, history, favorites, pictures never to show again, the same on the lock screen. |
 | **Launcher** | `Win` alone: applications, open windows, Wixen-Shell commands, system actions, calculator, web searches and your own entries, with fuzzy search ranked by use. |
 | **Dock** | The applications you star, at the bottom of the screen; running applications, live thumbnails of their windows, `Win+1..0` to open them. |
 | **Overview** | `Win+Space`: every workspace of a monitor as live miniatures; drag a window to another workspace. |
-| **Windows integration** | The Windows taskbar hidden, Windows' accent colour from the wallpaper and on title bars; Windows Snap and the Windows settings that would fight the animations are turned off while it runs and put back when it stops, even after a crash. Can manage administrator windows too. |
-| **Languages** | English and French, following the language of Windows. |
+| **Windows integration** | The Windows taskbar hidden, Windows' accent colour from the wallpaper and on title bars, KDE's Breeze mouse pointers; Windows Snap and the Windows settings that would fight the animations are turned off while it runs and put back when it stops, even after a crash. Can manage administrator windows too. |
+| **Languages** | English and French: the language chosen in the setup, or Windows' own. |
 | **Scripting** | `wxm` drives Wixen-Shell from a terminal or a script. |
 
 ## Installation
@@ -174,7 +175,7 @@ The options of the `wixen` section you are most likely to change:
 bar {
     modules_left = workspaces layout snapshots space media
     modules_center = title menus
-    modules_right = minimized space cpu ram space tray network volume notifications clock user
+    modules_right = minimized space cpu ram space tray network volume notifications wallpaper clock user
 }
 ```
 
@@ -374,6 +375,7 @@ wxm reload                    # reload the configuration
 wxm windows                   # managed windows (class, title...)
 wxm activewindow
 wxm workspaces
+wxm activeworkspace           # the focused monitor's workspace
 wxm monitors
 wxm -j windows                # JSON output, for scripts
 wxm version
