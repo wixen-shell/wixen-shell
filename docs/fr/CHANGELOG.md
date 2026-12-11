@@ -11,13 +11,19 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
-- **Pointeurs Breeze** : `breeze_cursor = true` dans la section `wixen` remplace les pointeurs de
-  la souris par ceux de Breeze (KDE), les pointeurs d'attente animés ; les pointeurs de Windows
-  reviennent à la sortie. `breeze_accent_cursor` (activé par défaut) leur donne un contour à la
+- **Pointeurs Breeze** : les pointeurs de la souris sont ceux de Breeze (KDE) pendant que
+  Wixen-Shell tourne, les pointeurs d'attente animés ; les pointeurs de Windows reviennent à la
+  sortie (`breeze_cursor = false` dans la section `wixen` garde ceux de Windows). `breeze_accent_cursor` (activé par défaut) leur donne un contour à la
   couleur d'accent de Windows, et `breeze_theme_cursor` choisit les clairs ou les sombres
   (`auto` : clairs quand Windows est en mode clair). Ils suivent la couleur d'accent et le mode
   quand ils changent. Les pointeurs sont ceux de KDE, sous LGPL 3.0 ou ultérieure
   (`assets/cursors/COPYING-ICONS`).
+- **Couleur d'accent** : pendant que Wixen-Shell tourne, la couleur d'accent de Windows est tirée
+  du fond d'écran et affichée sur les barres de titre et les bordures des fenêtres
+  (`auto_accent_color` et `accent_title_bars` dans la section `wixen`, activés par défaut). Les
+  réglages de Windows reviennent à la sortie, y compris une couleur choisie à la main. Activée
+  alors qu'une couleur était choisie à la main, la couleur automatique apparaît au prochain
+  changement de fond d'écran.
 - **Menus de la barre** : la molette vers le bas sur la barre fait basculer la section qui
   contient le nouveau module `menus` (le centre par défaut) sur une rangée de menus, les autres
   sections restant affichées : par défaut System, Network, Security et Tools, les consoles
@@ -41,6 +47,10 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **La barre des tâches de Windows est toujours masquée** pendant que Wixen-Shell tourne :
+  `hide_taskbar`, `taskbar_per_workspace` et `taskbar_where_window_open` disparaissent (laissées
+  dans une configuration, elles sont ignorées : les lignes peuvent être supprimées). `Win+B`
+  l'affiche toujours un instant.
 - **Nouveautés et À propos** : leur texte s'affiche comme du Markdown rendu : le code en police
   à chasse fixe sur fond gris, les liens en couleur d'accent, le titre de chaque version
   souligné d'un trait.

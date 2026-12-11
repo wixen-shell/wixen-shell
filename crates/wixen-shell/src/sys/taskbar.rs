@@ -1,62 +1,20 @@
-//! Windows' taskbar: buttons of windows on hidden workspaces (`wixen:taskbar_per_workspace`,
-//! through the shell's ITaskbarList), its multi-monitor mode, and hiding it altogether
-//! (`wixen:hide_taskbar`).
+//! Windows' taskbar, always hidden while Wixen-Shell runs: a single one, on the main monitor,
+//! auto-hidden and hidden outright; everything put back on exit.
 
-use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::Mutex;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, ShowWindow, ShowWindowAsync, SW_HIDE, SW_SHOW, SW_SHOWNA,
 };
 
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
-use windows::Win32::UI::Shell::{ITaskbarList, SHAppBarMessage, TaskbarList, ABM_GETSTATE, ABM_SETSTATE, APPBARDATA};
-
-use crate::sys::win::Win;
 use crate::sys::win32::{broadcast_tray, get_dword, set_dword};
 
-thread_local! {
-    static TASKBAR: RefCell<Option<ITaskbarList>> = const { RefCell::new(None) };
-}
-
-fn with_taskbar(f: impl FnOnce(&ITaskbarList)) {
-    TASKBAR.with(|t| {
-        let mut t = t.borrow_mut();
-        if t.is_none() {
-            unsafe {
-                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-                if let Ok(tb) = CoCreateInstance::<_, ITaskbarList>(&TaskbarList, None, CLSCTX_INPROC_SERVER) {
-                    if tb.HrInit().is_ok() {
-                        *t = Some(tb);
-                    }
-                }
-            }
-        }
-        if let Some(tb) = t.as_ref() {
-            f(tb);
-        }
-    });
-}
-
-/// Remove the taskbar button of `w`.
-pub fn hide_tab(w: Win) {
-    with_taskbar(|tb| unsafe {
-        let _ = tb.DeleteTab(w.hwnd());
-    });
-}
-
-/// Give `w` its taskbar button back.
-pub fn show_tab(w: Win) {
-    with_taskbar(|tb| unsafe {
-        let _ = tb.AddTab(w.hwnd());
-    });
-}
-
-// ── "Show my taskbar apps on: taskbar where window is open" ─────────────────────────────────
+// ── Taskbars on several monitors ───────────────────────────────────────────────────────────
 // HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced
 //   MMTaskbarEnabled = 1  (taskbar on all displays)
 //   MMTaskbarMode    = 2  (0 all taskbars, 1 main + where open, 2 where open)
@@ -144,7 +102,7 @@ pub fn recover() {
     tracing::info!("taskbar: settings put back after an unclean exit");
 }
 
-// ── Hiding Windows' taskbar (`wixen:hide_taskbar`) ─────────────────────────────────────────
+// ── Hiding Windows' taskbar ─────────────────────────────────────────────────────────────────
 // Auto-hide gives the screen space back (official setting, remembered and restored); the taskbar
 // windows are then hidden outright so they never slide in, and hidden again whenever Explorer
 // shows them (restart, display change...). `toggletaskbar` shows it for a moment (tray icons).
@@ -307,10 +265,10 @@ pub fn where_window_open_status() -> (Option<u32>, Option<u32>) {
     (get_dword(ADVANCED, MM_ENABLED), get_dword(ADVANCED, MM_MODE))
 }
 
-/// Set the multi-monitor taskbar values (None = leave as is), remembering the user's ones.
-fn apply_mm(enabled: u32, mode: Option<u32>) -> bool {
+/// Set MMTaskbarEnabled, remembering the user's multi-monitor values.
+fn apply_mm(enabled: u32) -> bool {
     let (cur_enabled, cur_mode) = where_window_open_status();
-    if cur_enabled == Some(enabled) && (mode.is_none() || cur_mode == mode) {
+    if cur_enabled == Some(enabled) {
         return false;
     }
     let first = {
@@ -326,25 +284,14 @@ fn apply_mm(enabled: u32, mode: Option<u32>) -> bool {
         save_originals();
     }
     set_dword(ADVANCED, MM_ENABLED, Some(enabled));
-    if mode.is_some() {
-        set_dword(ADVANCED, MM_MODE, mode);
-    }
     broadcast_tray();
     true
 }
 
-/// Turn "taskbar where window is open" on, remembering the previous values.
-pub fn enable_where_window_open() {
-    let before = where_window_open_status();
-    if apply_mm(1, Some(2)) {
-        tracing::info!("taskbar: apps shown on the taskbar where the window is open (was {before:?})");
-    }
-}
-
-/// A single taskbar, on the main monitor (hide_taskbar: as little of it as possible).
+/// A single taskbar, on the main monitor (as little of it as possible).
 pub fn single_taskbar() {
     let before = where_window_open_status();
-    if apply_mm(0, None) {
+    if apply_mm(0) {
         tracing::info!("taskbar: main monitor only (was {before:?})");
     }
 }

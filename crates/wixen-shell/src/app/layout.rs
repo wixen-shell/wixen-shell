@@ -277,7 +277,6 @@ impl App {
         let slides = std::mem::take(&mut self.slides);
         let plan = self.plan_placements(&slides);
         self.wrap = None;
-        self.sync_minimized_tabs();
         if plan.moves.is_empty() && plan.parks.is_empty() {
             self.refresh_dims();
             return;
@@ -321,14 +320,6 @@ impl App {
 
     /// A window shown at `frame`: unpark it if needed and add its move (pop-in, slide-in or plain move).
     fn plan_visible(&mut self, w: Win, frame: Rect, slides: &[Slide], plan: &mut Plan) {
-        if recovery::has_hidden_tab(w) && !self.tabs.pending.iter().any(|tab| tab.window == w) {
-            // Not now: the taskbar puts a new button on the monitor where the window is,
-            // and it is still parked off-screen. Once it is back on its monitor.
-            self.tabs.pending.push(event_loop::HiddenTab {
-                window: w,
-                since: Instant::now(),
-            });
-        }
         // Never fight the user's mouse on the window being dragged.
         if self.drag.is_some_and(|drag| {
             drag.win == w && (drag.mode == DragMode::Move || (drag.mode == DragMode::Resize && !drag.by_bind))
@@ -394,10 +385,6 @@ impl App {
             entry.insert(rect);
             recovery::park(w, rect);
             plan.hidden.insert(w);
-            if self.cfg.taskbar_per_workspace {
-                taskbar::hide_tab(w);
-                recovery::tab_hidden(w);
-            }
             plan.parks.push((w, self.park_x, rect.y));
             let shown = self.anim.displayed(w).unwrap_or(rect);
             if let Some(out) = self.slid_rect(w, slides, shown, 1) {
@@ -418,31 +405,6 @@ impl App {
             _ => r,
         };
         Some(r.translate(side * ox, side * oy))
-    }
-
-    /// Minimized windows are not parked, but their taskbar button follows their workspace too.
-    fn sync_minimized_tabs(&self) {
-        if !self.cfg.taskbar_per_workspace {
-            return;
-        }
-        let minimized: Vec<(Win, bool)> = self
-            .wm
-            .windows
-            .iter()
-            .filter(|(_, state)| state.minimized)
-            .map(|(id, state)| (Win::from_id(*id), self.wm.is_ws_visible(state.ws)))
-            .collect();
-        for (w, shown) in minimized {
-            let hidden_tab = recovery::has_hidden_tab(w);
-            if !shown && !hidden_tab {
-                taskbar::hide_tab(w);
-                recovery::tab_hidden(w);
-            } else if shown && hidden_tab {
-                // Minimized: no position to wait for, give it back now.
-                taskbar::show_tab(w);
-                recovery::tab_shown(w);
-            }
-        }
     }
 
     /// Final rects of the moved windows that stay on screen (not parked, not closing, not

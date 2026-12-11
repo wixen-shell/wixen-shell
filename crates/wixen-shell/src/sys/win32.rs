@@ -95,13 +95,18 @@ pub fn set_dword(key: PCWSTR, value: PCWSTR, v: Option<u32>) {
 
 /// Tell Explorer to re-read its taskbar settings (what the Settings app does).
 pub fn broadcast_tray() {
-    // SAFETY: `w!` gives a static, null-terminated string.
+    broadcast_setting(w!("TraySettings"));
+}
+
+/// Tell every window that the settings `area` changed (WM_SETTINGCHANGE), as the Settings app does.
+pub fn broadcast_setting(area: PCWSTR) {
+    // SAFETY: `area` is a static, null-terminated string (`w!`).
     unsafe {
         let _ = SendMessageTimeoutW(
             HWND_BROADCAST,
             WM_SETTINGCHANGE,
             WPARAM(0),
-            LPARAM(w!("TraySettings").as_ptr() as isize),
+            LPARAM(area.as_ptr() as isize),
             SMTO_ABORTIFHUNG,
             1000,
             None,

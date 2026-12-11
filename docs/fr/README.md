@@ -61,7 +61,7 @@ Wixen-Shell remet en place chaque fenêtre et chaque réglage de Windows.
 | **Lanceur** | `Win` seul : applications, fenêtres ouvertes, commandes de Wixen-Shell, actions système, calculatrice, recherches web et vos propres entrées, avec une recherche approximative classée par usage. |
 | **Dock** | Les applications que vous mettez en favori, en bas de l'écran ; les applications ouvertes, des miniatures en direct de leurs fenêtres, `Win+1..0` pour les ouvrir. |
 | **Vue d'ensemble** | `Win+Espace` : tous les espaces de travail d'un écran en miniatures vivantes ; glissez une fenêtre vers un autre espace. |
-| **Intégration à Windows** | Masquage facultatif de la barre des tâches ; Windows Snap et les réglages de Windows qui gêneraient les animations sont désactivés pendant qu'il tourne et remis à son arrêt, même après un plantage. Peut aussi gérer les fenêtres administrateur. |
+| **Intégration à Windows** | La barre des tâches masquée, la couleur d'accent de Windows tirée du fond d'écran et sur les barres de titre ; Windows Snap et les réglages de Windows qui gêneraient les animations sont désactivés pendant qu'il tourne et remis à son arrêt, même après un plantage. Peut aussi gérer les fenêtres administrateur. |
 | **Langues** | Anglais et français, selon la langue de Windows. |
 | **Scripts** | `wxm` pilote Wixen-Shell depuis un terminal ou un script. |
 
@@ -152,7 +152,7 @@ source = ~/wixen/binds.conf         # inclut un autre fichier (relatif à celui-
 | `decoration` | Coins arrondis, assombrissement des fenêtres sans le focus. |
 | `animations` | Animations actives ou non, courbes `bezier`, lignes `animation` (durée, courbe, style) pour les fenêtres, les bordures et les espaces de travail. |
 | `dwindle` | Disposition en mosaïque : garder le sens de découpe, proportion de la découpe. |
-| `wixen` | Wixen-Shell lui-même : langue, recherche de mises à jour, focus et souris, barre des tâches de Windows, Windows Snap, icônes du bureau, fenêtres qui demandent l'attention. |
+| `wixen` | Wixen-Shell lui-même : langue, recherche de mises à jour, focus et souris, couleur d'accent, pointeurs de la souris, Windows Snap, icônes du bureau, fenêtres qui demandent l'attention. |
 | `bar` | Hauteur, marges, police, formats de l'heure et de la date, et les modules à gauche, au centre et à droite. |
 | `launcher` | Nombre de résultats, fond translucide, vos propres entrées. |
 | `dock` | Taille des icônes. |
@@ -165,10 +165,11 @@ Les options de la section `wixen` que vous changerez le plus probablement :
 | `language` | `auto` | `auto` (la langue de Windows), `en` ou `fr`. |
 | `follow_mouse` | `true` | La fenêtre sous la souris prend le focus ; `false` : focus au clic. |
 | `follow_mouse_delay` | `0` | Millisecondes avant que la fenêtre survolée prenne le focus (30-50 évite le scintillement). |
-| `hide_taskbar` | `true` | Masque la barre des tâches de Windows pendant que Wixen-Shell tourne (`Win+B` l'affiche un instant). |
 | `hide_desktop_icons` | `true` | Masque les icônes du bureau pendant que Wixen-Shell tourne. |
 | `update_check` | `true` | Cherche une nouvelle version une fois par jour (voir [Mises à jour](#mises-à-jour)). |
-| `breeze_cursor` | `false` | Les pointeurs de souris Breeze de KDE à la place de ceux de Windows. |
+| `auto_accent_color` | `true` | Couleur d'accent de Windows tirée du fond d'écran. |
+| `accent_title_bars` | `true` | Couleur d'accent de Windows sur les barres de titre et les bordures des fenêtres. |
+| `breeze_cursor` | `true` | Les pointeurs de souris Breeze de KDE à la place de ceux de Windows. |
 | `breeze_accent_cursor` | `true` | Leur contour à la couleur d'accent de Windows. |
 | `breeze_theme_cursor` | `auto` | `light` (clair), `dark` (sombre), ou `auto` (clair quand Windows est en mode clair). |
 | `urgent_popup` | `bottom_right` | Coin où une fenêtre cachée qui demande l'attention montre sa miniature, ou `none`. |

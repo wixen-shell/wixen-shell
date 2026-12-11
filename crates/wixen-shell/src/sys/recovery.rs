@@ -88,29 +88,6 @@ pub fn restore_focus_tracking() {
     restore_spi(SPI_SETACTIVEWINDOWTRACKING, &TRACKING_ORIG);
 }
 
-/// Windows whose taskbar button we removed (given back on exit or crash).
-static HIDDEN_TABS: Mutex<BTreeSet<Win>> = Mutex::new(BTreeSet::new());
-
-pub fn tab_hidden(w: Win) {
-    HIDDEN_TABS.lock().unwrap_or_else(PoisonError::into_inner).insert(w);
-}
-
-pub fn tab_shown(w: Win) {
-    HIDDEN_TABS.lock().unwrap_or_else(PoisonError::into_inner).remove(&w);
-}
-
-/// Give back every taskbar button we removed.
-pub fn restore_tabs() {
-    let set = std::mem::take(&mut *HIDDEN_TABS.lock().unwrap_or_else(PoisonError::into_inner));
-    for w in set.into_iter().filter(|w| w.exists()) {
-        crate::sys::taskbar::show_tab(w);
-    }
-}
-
-pub fn has_hidden_tab(w: Win) -> bool {
-    HIDDEN_TABS.lock().unwrap_or_else(PoisonError::into_inner).contains(&w)
-}
-
 /// Floating windows we made always-on-top (cleared on exit or crash).
 static TOPMOST: Mutex<BTreeSet<Win>> = Mutex::new(BTreeSet::new());
 
@@ -381,7 +358,6 @@ pub fn restore_all() {
     restore_shell_cloaks();
     restore_topmost();
     crate::ui::bar::remove_all_appbars();
-    restore_tabs();
     crate::sys::taskbar::restore_where_window_open();
     crate::sys::taskbar::restore_taskbars();
     restore_snap();
@@ -389,6 +365,7 @@ pub fn restore_all() {
     restore_focus_tracking();
     crate::sys::effects::restore();
     crate::sys::cursors::restore();
+    crate::sys::accent::restore();
     restore_decorations();
     restore_titles();
 }
@@ -426,10 +403,6 @@ pub fn rescue_offscreen(mons: &[Monitor]) {
     if !items.is_empty() {
         tracing::warn!("rescuing {} off-screen window(s)", items.len());
         set_window_rects(&items, true);
-        // Left parked by a crash: their taskbar button may have been removed too.
-        for (w, _) in &items {
-            crate::sys::taskbar::show_tab(*w);
-        }
     }
 }
 

@@ -10,12 +10,18 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
-- **Breeze pointers**: `breeze_cursor = true` in the `wixen` section replaces the mouse pointers
-  with KDE's Breeze pointers, the busy pointers animated; Windows' own pointers come back on exit.
+- **Breeze pointers**: the mouse pointers are KDE's Breeze pointers while Wixen-Shell runs, the
+  busy pointers animated; Windows' own pointers come back on exit (`breeze_cursor = false` in the
+  `wixen` section keeps Windows' ones).
   `breeze_accent_cursor` (on by default) outlines them in Windows' accent colour, and
   `breeze_theme_cursor` picks the light or dark ones (`auto`: light when Windows is in light
   mode). They follow the accent colour and the mode when they change. The pointers are KDE's,
   under the LGPL 3.0 or later (`assets/cursors/COPYING-ICONS`).
+- **Accent colour**: while Wixen-Shell runs, Windows' accent colour is taken from the wallpaper
+  and shown on title bars and window borders (`auto_accent_color` and `accent_title_bars` in the
+  `wixen` section, both on by default). Windows' own settings come back on exit, a colour chosen
+  by hand included. Turned on while a colour was chosen by hand, the automatic colour shows from
+  the next wallpaper change.
 - **Bar menus**: scrolling down on the bar turns the section holding the new `menus` module (the
   centre by default) to a row of menus, the other sections staying as they are: by default
   System, Network, Security and Tools, Windows' administration consoles and settings. Scrolling
@@ -37,6 +43,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Changed
 
+- **The Windows taskbar is always hidden** while Wixen-Shell runs: `hide_taskbar`,
+  `taskbar_per_workspace` and `taskbar_where_window_open` are gone (left in a configuration, they
+  are ignored: the lines can be deleted). `Win+B` still shows it for a moment.
 - **What's new and About**: their text looks like rendered Markdown: code in a monospaced font
   on a grey background, links in the accent colour, each version's heading underlined.
 - **About** (formerly Welcome in the tray menu): rewritten after the README, with the version

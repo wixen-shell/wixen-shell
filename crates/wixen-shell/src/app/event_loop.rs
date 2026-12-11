@@ -18,19 +18,6 @@ pub(super) struct MinSizeCheck {
     confirm_at: Instant,
 }
 
-/// Taskbar buttons to give back once their window is back on its monitor.
-#[derive(Default)]
-pub(super) struct TaskbarTabs {
-    pub(super) pending: Vec<HiddenTab>,
-    pub(super) timer: usize,
-}
-
-/// The hidden taskbar button of `window`, waiting since `since`.
-pub(super) struct HiddenTab {
-    pub(super) window: Win,
-    pub(super) since: Instant,
-}
-
 impl App {
     pub(super) fn shutdown(&mut self) {
         // (In classic Windows mode the session was saved on entering it.)
@@ -241,7 +228,6 @@ impl App {
             self.check_veils();
             self.apply_probed_sizes();
             self.check_candidates();
-            self.check_pending_tabs();
             self.check_raises();
             // Minimized pinned windows go to the focused monitor (its bar, restored there).
             if self.cfg.pin_minimized_follow_monitor && self.wm.pins_follow_monitor(self.wm.focused_monitor) {
@@ -358,40 +344,6 @@ impl App {
         }
         if changed {
             self.apply(true);
-        }
-    }
-
-    /// Give taskbar buttons back once the window sits on a monitor (and the animation is over),
-    /// so the button lands on that monitor's taskbar.
-    pub(super) fn check_pending_tabs(&mut self) {
-        if self.tabs.pending.is_empty() {
-            stop_timer(&mut self.tabs.timer);
-            return;
-        }
-        let monitors: Vec<Rect> = self.mons.iter().map(|m| m.rect).collect();
-        let animating = self.anim.active();
-        self.tabs.pending.retain(|tab| {
-            let window = tab.window;
-            if !window.exists() {
-                recovery::tab_shown(window);
-                return false;
-            }
-            let (cx, cy) = window.window_rect().center();
-            let on_screen = monitors.iter().any(|m| m.contains(cx, cy));
-            let waited = tab.since.elapsed();
-            let settled = on_screen && !animating && waited >= Duration::from_millis(60);
-            if settled || waited >= Duration::from_secs(3) {
-                taskbar::show_tab(window);
-                recovery::tab_shown(window);
-                return false;
-            }
-            true
-        });
-        if self.tabs.pending.is_empty() {
-            stop_timer(&mut self.tabs.timer);
-        } else if self.tabs.timer == 0 {
-            // Keep the loop ticking until they are all back.
-            self.tabs.timer = unsafe { SetTimer(None, 0, 50, None) };
         }
     }
 

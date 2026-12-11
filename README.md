@@ -59,7 +59,7 @@ puts every window and every Windows setting back.
 | **Launcher** | `Win` alone: applications, open windows, Wixen-Shell commands, system actions, calculator, web searches and your own entries, with fuzzy search ranked by use. |
 | **Dock** | The applications you star, at the bottom of the screen; running applications, live thumbnails of their windows, `Win+1..0` to open them. |
 | **Overview** | `Win+Space`: every workspace of a monitor as live miniatures; drag a window to another workspace. |
-| **Windows integration** | Optional hiding of the Windows taskbar; Windows Snap and the Windows settings that would fight the animations are turned off while it runs and put back when it stops, even after a crash. Can manage administrator windows too. |
+| **Windows integration** | The Windows taskbar hidden, Windows' accent colour from the wallpaper and on title bars; Windows Snap and the Windows settings that would fight the animations are turned off while it runs and put back when it stops, even after a crash. Can manage administrator windows too. |
 | **Languages** | English and French, following the language of Windows. |
 | **Scripting** | `wxm` drives Wixen-Shell from a terminal or a script. |
 
@@ -145,7 +145,7 @@ source = ~/wixen/binds.conf         # include another file (relative to this one
 | `decoration` | Rounded corners, dimming of the windows without the focus. |
 | `animations` | Animations on or off, `bezier` curves, `animation` lines (duration, curve, style) for windows, borders and workspaces. |
 | `dwindle` | Tiling layout: keep the split direction, split ratio. |
-| `wixen` | Wixen-Shell itself: language, update check, focus and mouse, Windows taskbar, Windows Snap, desktop icons, windows asking for attention. |
+| `wixen` | Wixen-Shell itself: language, update check, focus and mouse, accent colour, mouse pointers, Windows Snap, desktop icons, windows asking for attention. |
 | `bar` | Height, margins, font, time and date formats, and the modules on its left, centre and right. |
 | `launcher` | Number of results, translucent background, your own entries. |
 | `dock` | Icon size. |
@@ -158,10 +158,11 @@ The options of the `wixen` section you are most likely to change:
 | `language` | `auto` | `auto` (the language of Windows), `en` or `fr`. |
 | `follow_mouse` | `true` | The window under the mouse gets the focus; `false`: click to focus. |
 | `follow_mouse_delay` | `0` | Milliseconds before the hovered window gets the focus (30-50 avoids flicker). |
-| `hide_taskbar` | `true` | Hide the Windows taskbar while Wixen-Shell runs (`Win+B` shows it for a moment). |
 | `hide_desktop_icons` | `true` | Hide the desktop icons while Wixen-Shell runs. |
 | `update_check` | `true` | Look for a new version once a day (see [Updates](#updates)). |
-| `breeze_cursor` | `false` | KDE's Breeze mouse pointers instead of Windows' own. |
+| `auto_accent_color` | `true` | Windows' accent colour taken from the wallpaper. |
+| `accent_title_bars` | `true` | Windows' accent colour on title bars and window borders. |
+| `breeze_cursor` | `true` | KDE's Breeze mouse pointers instead of Windows' own. |
 | `breeze_accent_cursor` | `true` | Their outline in Windows' accent colour. |
 | `breeze_theme_cursor` | `auto` | `light`, `dark`, or `auto` (light when Windows is in light mode). |
 | `urgent_popup` | `bottom_right` | Corner where a hidden window asking for attention shows its thumbnail, or `none`. |

@@ -347,13 +347,12 @@ pub struct Config {
     /// `wixen:focus_on_activate`: follow applications that activate themselves (default false):
     /// otherwise only the taskbar / Alt+Tab can switch to a hidden window.
     pub focus_on_activate: bool,
-    /// `wixen:taskbar_per_workspace`: the taskbar only shows windows of the shown workspaces.
-    pub taskbar_per_workspace: bool,
-    /// `wixen:taskbar_where_window_open`: set Windows' "show taskbar apps on the taskbar where
-    /// the window is open" while Wixen-Shell runs (one taskbar per monitor).
-    pub taskbar_where_window_open: bool,
-    /// `wixen:hide_taskbar`: hide Windows' taskbar while Wixen-Shell runs (`toggletaskbar` shows it).
-    pub hide_taskbar: bool,
+    /// `wixen:auto_accent_color`: Windows' accent colour taken from the wallpaper while
+    /// Wixen-Shell runs.
+    pub auto_accent_color: bool,
+    /// `wixen:accent_title_bars`: Windows' "show accent colour on title bars and window borders"
+    /// while Wixen-Shell runs.
+    pub accent_title_bars: bool,
     /// `wixen:urgent_popup`: where a hidden window asking for attention shows its thumbnail
     /// (None: `none`, nowhere).
     pub urgent_popup: Option<ScreenCorner>,
@@ -409,15 +408,14 @@ impl Default for Config {
             pin_minimized_follow_monitor: true,
             warp_cursor: true,
             update_check: true,
-            breeze_cursor: false,
+            breeze_cursor: true,
             breeze_accent_cursor: true,
             breeze_theme_cursor: CursorTheme::Auto,
             disable_windows_focus_tracking: true,
             drag_size: (Dim::Pct(40.0), Dim::Pct(40.0)),
             focus_on_activate: false,
-            taskbar_per_workspace: true,
-            taskbar_where_window_open: true,
-            hide_taskbar: false,
+            auto_accent_color: true,
+            accent_title_bars: true,
             urgent_popup: Some(ScreenCorner::BottomRight),
             bar: BarConfig::default(),
             launcher: LauncherConfig::default(),
@@ -808,9 +806,10 @@ impl Parser<'_> {
             "follow_mouse_floating" => self.cfg.follow_mouse_floating = boolean!(self, key, v),
             "pin_minimized_follow_monitor" => self.cfg.pin_minimized_follow_monitor = boolean!(self, key, v),
             "disable_windows_focus_tracking" => self.cfg.disable_windows_focus_tracking = boolean!(self, key, v),
-            "taskbar_per_workspace" => self.cfg.taskbar_per_workspace = boolean!(self, key, v),
-            "taskbar_where_window_open" => self.cfg.taskbar_where_window_open = boolean!(self, key, v),
-            "hide_taskbar" => self.cfg.hide_taskbar = boolean!(self, key, v),
+            "auto_accent_color" => self.cfg.auto_accent_color = boolean!(self, key, v),
+            "accent_title_bars" => self.cfg.accent_title_bars = boolean!(self, key, v),
+            // Removed: the taskbar is always hidden (still accepted, so that older configs load).
+            "hide_taskbar" | "taskbar_per_workspace" | "taskbar_where_window_open" => {}
             "urgent_popup" => match v.trim() {
                 "top_left" => self.cfg.urgent_popup = Some(ScreenCorner::TopLeft),
                 "top_right" => self.cfg.urgent_popup = Some(ScreenCorner::TopRight),
@@ -1415,6 +1414,9 @@ mod tests {
         let c = p("wixen {\n breeze_cursor = true\n breeze_theme_cursor = light\n}\n").config;
         assert!(c.breeze_cursor && c.breeze_accent_cursor);
         assert_eq!(c.breeze_theme_cursor, CursorTheme::Light);
+        // The removed taskbar options still load.
+        let old = p("wixen {\n hide_taskbar = false\n auto_accent_color = false\n}\n");
+        assert!(old.diags.is_empty() && !old.config.auto_accent_color && old.config.accent_title_bars);
         assert_eq!(p("wixen:breeze_theme_cursor = grey\n").diags.len(), 1);
         // On the Win key, only a release bind makes sense; elsewhere, no release bind.
         assert_eq!(p("bind = SUPER, SUPER_L, launcher").diags.len(), 1);

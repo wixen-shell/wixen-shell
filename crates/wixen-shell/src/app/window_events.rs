@@ -58,10 +58,10 @@ impl App {
         }
     }
 
-    /// wixen:hide_taskbar: Explorer shows its taskbar again now and then. Returns true when the
+    /// The taskbar is hidden: Explorer shows it again now and then. Returns true when the
     /// event was the taskbar showing itself (fully handled: nothing else to do).
     fn watch_taskbar(&mut self, ev: u32, w: Win, managed: bool) -> bool {
-        if self.cfg.hide_taskbar && !managed && !self.only_test {
+        if !managed && !self.only_test {
             if ev == EVENT_OBJECT_SHOW && taskbar::is_taskbar_class(&w.class()) {
                 taskbar::on_taskbar_shown(w.hwnd());
                 return true;
@@ -190,14 +190,10 @@ impl App {
         }
     }
 
-    /// `w` leaves the WM: end its drag, give its taskbar button back and forget its parking.
+    /// `w` leaves the WM: end its drag and forget its parking.
     /// Returns where it was before being parked, if it was.
     fn release(&mut self, w: Win) -> Option<Rect> {
         self.cancel_drag(w);
-        if recovery::has_hidden_tab(w) {
-            taskbar::show_tab(w);
-            recovery::tab_shown(w);
-        }
         recovery::unpark(w);
         recovery::give_title_back(w);
         self.parked.remove(&w)

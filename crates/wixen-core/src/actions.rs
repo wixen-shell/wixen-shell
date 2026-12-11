@@ -53,7 +53,7 @@ pub enum Action {
     },
     /// Open (or close) the launcher, with this text already typed (`launcher`, `launcher =`...).
     Launcher(String),
-    /// Show Windows' hidden taskbar for a moment (`wixen:hide_taskbar`), or hide it again.
+    /// Show Windows' hidden taskbar for a moment, or hide it again.
     ToggleTaskbar,
     /// Show the focused (floating) window on every workspace of its monitor, or stop.
     Pin,

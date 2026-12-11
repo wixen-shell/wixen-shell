@@ -63,9 +63,6 @@ impl App {
                 cfg.scroll_event_delay,
             );
         }
-        if !cfg.taskbar_per_workspace {
-            recovery::restore_tabs();
-        }
         if first {
             // (Its own file in test runs.)
             recovery::recover_shell_cloaks();
@@ -75,6 +72,7 @@ impl App {
             crate::sys::effects::recover();
             taskbar::recover();
             crate::sys::cursors::recover();
+            crate::sys::accent::recover();
             // Before the windows are managed: without them, they would not be manageable.
             recovery::recover_titles();
         }
@@ -117,23 +115,13 @@ impl App {
         if self.only_test {
             return;
         }
-        if cfg.hide_taskbar {
-            // As little taskbar as possible: one, on the main monitor (taskbar_where_window_open
-            // does not apply), auto-hidden, and hidden outright.
-            taskbar::single_taskbar();
-            taskbar::hide_taskbars();
-            if taskbar::is_on_top() {
-                let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
-                let lines: Vec<String> = tr().taskbar_on_top.iter().map(|l| l.to_string()).collect();
-                notify::show(&lines, notify::Kind::Error, area, 10);
-            }
-        } else {
-            if cfg.taskbar_where_window_open {
-                taskbar::enable_where_window_open();
-            } else {
-                taskbar::restore_where_window_open();
-            }
-            taskbar::restore_taskbars();
+        // As little taskbar as possible: one, on the main monitor, auto-hidden, and hidden outright.
+        taskbar::single_taskbar();
+        taskbar::hide_taskbars();
+        if taskbar::is_on_top() {
+            let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
+            let lines: Vec<String> = tr().taskbar_on_top.iter().map(|l| l.to_string()).collect();
+            notify::show(&lines, notify::Kind::Error, area, 10);
         }
         if cfg.follow_mouse && cfg.disable_windows_focus_tracking {
             recovery::disable_focus_tracking();
@@ -153,6 +141,7 @@ impl App {
         if effects {
             crate::sys::effects::apply();
         }
+        crate::sys::accent::apply(cfg);
         if cfg.breeze_cursor {
             crate::sys::cursors::apply(&self.theme, cfg);
         } else {
@@ -206,7 +195,6 @@ impl App {
         self.extra_moves.clear();
         self.silent_new.clear();
         self.candidates.preplaced.clear();
-        self.tabs.pending.clear();
         self.min_sizes.pending.clear();
         self.stacking.raise_at.clear();
         self.live.sent.clear();
