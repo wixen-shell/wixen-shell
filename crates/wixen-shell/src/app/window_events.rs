@@ -38,12 +38,9 @@ impl App {
             EVENT_SYSTEM_MINIMIZEEND if managed => self.on_minimize_end(w),
             EVENT_SYSTEM_FOREGROUND => self.on_foreground(w, managed),
             EVENT_SYSTEM_MOVESIZESTART if managed && self.drag.is_none() => self.on_move_size_start(w),
-            EVENT_SYSTEM_MOVESIZEEND if managed => self.on_drag_end(w, win::cursor_pos()),
+            EVENT_SYSTEM_MOVESIZEEND if managed => self.on_drag_end(w),
             // Dragged, then no longer managed (hidden meanwhile): the drag still has to end.
             EVENT_SYSTEM_MOVESIZEEND => self.cancel_drag(w),
-            EVENT_OBJECT_LOCATIONCHANGE if self.drag.is_some_and(|drag| drag.win == w && !drag.by_bind) => {
-                self.on_drag_motion(w)
-            }
             EVENT_OBJECT_LOCATIONCHANGE if managed && self.drag.is_none() && w.is_maximized() => self.on_maximized(w),
             // (Not while a workspace is dragged: it moves its windows on purpose.)
             EVENT_OBJECT_LOCATIONCHANGE
@@ -541,14 +538,20 @@ impl App {
         }
     }
 
-    /// The user starts moving or resizing a managed window with the mouse (title bar, borders).
+    /// The user starts moving or resizing a managed window with the mouse (title bar, borders):
+    /// a floating one only; a tiled one moves and resizes with the mouse binds.
     fn on_move_size_start(&mut self, w: Win) {
+        if !self.is_floating(w) {
+            win::cancel_move_size(w);
+            return;
+        }
         let frame = w.frame_rect();
         self.drag = Some(Drag {
             win: w,
             start: frame,
             last: frame,
-            mode: DragMode::Pending,
+            // (For `apply`: a window moved by hand is not moved back meanwhile.)
+            mode: DragMode::Move,
             by_bind: false,
             grab: (0, 0),
             edges: (0, 0),

@@ -54,6 +54,11 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Changed
 
+- **Tiled windows move and resize only with the mouse binds** (`Win+left drag`,
+  `Win+right drag`): dragging their title bar or their border no longer does anything. Floating
+  windows still move and resize as in Windows.
+- **The pointer while dragging with the mouse binds**: the move pointer while a window or a
+  workspace is moved, the resize pointer of the corner held while a window is resized.
 - **The Windows taskbar is always hidden** while Wixen-Shell runs: `hide_taskbar`,
   `taskbar_per_workspace` and `taskbar_where_window_open` are gone (left in a configuration, they
   are ignored: the lines can be deleted). `Win+B` still shows it for a moment.

@@ -167,7 +167,7 @@ pub(super) fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Se
                     let tw = || find_test_window(i as usize);
                     match (head, a.len()) {
                         ("dragstart", _) => send(Cmd::SimDragStart(i as usize)),
-                        ("dragend", 3) => send(Cmd::SimDragEnd(i as usize, a[1], a[2])),
+                        ("dragend", _) => send(Cmd::SimDragEnd(i as usize)),
                         ("movewin", 5) => {
                             if let Some(w) = tw() {
                                 let to = w.window_rect_for(Rect::new(a[1], a[2], a[3], a[4]));

@@ -7,6 +7,7 @@ pub mod dim;
 pub mod dock;
 pub mod fade;
 pub mod gfx;
+pub mod grab;
 pub mod label;
 pub mod launcher;
 pub mod notes;

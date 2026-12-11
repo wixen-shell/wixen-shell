@@ -321,9 +321,10 @@ impl App {
     /// A window shown at `frame`: unpark it if needed and add its move (pop-in, slide-in or plain move).
     fn plan_visible(&mut self, w: Win, frame: Rect, slides: &[Slide], plan: &mut Plan) {
         // Never fight the user's mouse on the window being dragged.
-        if self.drag.is_some_and(|drag| {
-            drag.win == w && (drag.mode == DragMode::Move || (drag.mode == DragMode::Resize && !drag.by_bind))
-        }) {
+        if self
+            .drag
+            .is_some_and(|drag| drag.win == w && drag.mode == DragMode::Move)
+        {
             return;
         }
         let to = w.window_rect_for(frame);

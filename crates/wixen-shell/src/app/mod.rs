@@ -69,8 +69,8 @@ pub enum Cmd {
     SimMonitors(Option<Vec<usize>>),
     /// Test only: like EVENT_SYSTEM_MOVESIZESTART on test window N.
     SimDragStart(usize),
-    /// Test only: like EVENT_SYSTEM_MOVESIZEEND on test window N with the cursor at (x, y).
-    SimDragEnd(usize, i32, i32),
+    /// Test only: like EVENT_SYSTEM_MOVESIZEEND on test window N.
+    SimDragEnd(usize),
     /// The veil thread hid this new window as it showed (`sys::veil`).
     Veiled(Win),
     /// A newer version, or an update that failed (`update`).
@@ -85,8 +85,6 @@ enum NotesAction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DragMode {
-    /// Started, nothing moved yet.
-    Pending,
     /// Moving: the tiled window is lifted out of its layout and follows the cursor.
     Move,
     /// Border drag: dividers follow live.

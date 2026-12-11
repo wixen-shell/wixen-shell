@@ -457,9 +457,9 @@ impl App {
                     self.on_event(EVENT_SYSTEM_MOVESIZESTART, w);
                 }
             }
-            Cmd::SimDragEnd(i, x, y) => {
+            Cmd::SimDragEnd(i) => {
                 if let Some(w) = self.test_window(i) {
-                    self.on_drag_end(w, (x, y));
+                    self.on_drag_end(w);
                 }
             }
         }

@@ -69,48 +69,6 @@ impl App {
         }
     }
 
-    /// The dragged window moved or changed size (window's own title bar / border drag).
-    pub(super) fn on_drag_motion(&mut self, w: Win) {
-        let Some(mut d) = self.drag else { return };
-        let id = w.id();
-        let cur = w.frame_rect();
-        let floating = self.is_floating(w);
-        if d.mode == DragMode::Pending {
-            let resized = (cur.w - d.start.w).abs() > 1 || (cur.h - d.start.h).abs() > 1;
-            let moved = cur.x != d.start.x || cur.y != d.start.y;
-            if resized {
-                d.mode = DragMode::Resize;
-            } else if moved {
-                d.mode = DragMode::Move;
-                if !floating {
-                    // Lift it out: neighbours fill the hole while it follows the cursor.
-                    self.drag = Some(d);
-                    self.anim.live = vec![w];
-                    let fx = self.wm.begin_move(id);
-                    debug!("drag: lift {:?}", w);
-                    self.handle(fx);
-                    self.hold_on_top();
-                    self.update_drop_preview(win::cursor_pos());
-                    return;
-                }
-            }
-        }
-        if d.mode == DragMode::Move && !floating {
-            self.update_drop_preview(win::cursor_pos());
-        }
-        if d.mode == DragMode::Resize && !floating && cur != d.last {
-            // Live: dividers follow the border, neighbours resize immediately (no animation).
-            self.wm.resize_tiled(id, d.last, cur);
-            d.last = cur;
-            self.drag = Some(d);
-            // The window itself follows the OS resize loop: draw it at its real rect.
-            self.anim.live = vec![w];
-            self.live_layout();
-            return;
-        }
-        self.drag = Some(d);
-    }
-
     /// Live resize: the overlay shows the new layout immediately (no waiting for the apps); the
     /// real windows follow asynchronously, at most every 60 ms, and get their final rect on release.
     pub(super) fn live_layout(&mut self) {
@@ -202,34 +160,20 @@ impl App {
         }
     }
 
-    /// End of a move/resize through the window's own title bar / border.
-    pub(super) fn on_drag_end(&mut self, w: Win, (x, y): (i32, i32)) {
-        let id = w.id();
-        let Some(d) = self.drag.filter(|d| d.win == w && !d.by_bind) else {
-            self.drop_preview.hide();
-            self.anim.manual_end();
-            return;
-        };
-        self.end_drag();
+    /// End of a move/resize through the window's own title bar / border: a floating window keeps
+    /// where it was left; a tiled one, whose move was cancelled, goes back to its place.
+    pub(super) fn on_drag_end(&mut self, w: Win) {
+        let native = self.drag.is_some_and(|d| d.win == w && !d.by_bind);
+        if native {
+            self.end_drag();
+        }
         if w.is_maximized() {
             win::restore_window(w);
         }
-        let end = w.frame_rect();
-        debug!(
-            "drag end {:?} mode={:?} start={:?} end={end:?} cursor=({x},{y})",
-            w, d.mode, d.start
-        );
-        let mut fx = if self.is_floating(w) {
-            self.wm.drop_floating(id, end)
+        let mut fx = if native && self.is_floating(w) {
+            self.wm.drop_floating(w.id(), w.frame_rect())
         } else {
-            match d.mode {
-                DragMode::Move => {
-                    let cancelled = (end.x - d.start.x).abs() <= 2 && (end.y - d.start.y).abs() <= 2;
-                    self.wm.end_move(id, x, y, cancelled)
-                }
-                DragMode::Resize => self.wm.resize_tiled(id, d.last, end),
-                DragMode::Pending => Effects::default(),
-            }
+            Effects::default()
         };
         fx.relayout = true;
         self.handle(fx);
@@ -283,6 +227,7 @@ impl App {
                 since: Instant::now(),
                 checked: false,
             });
+            crate::ui::grab::show(IDC_SIZEALL);
             return;
         }
         let Some(w) = self.hover_target(x, y) else { return };
@@ -344,6 +289,12 @@ impl App {
         debug!("bindm {act:?} on {:?} at ({x},{y})", w);
         self.handle(fx);
         self.hold_on_top();
+        crate::ui::grab::show(match d.mode {
+            DragMode::Move => IDC_SIZEALL,
+            // The corner held: top-left / bottom-right, or the other diagonal.
+            DragMode::Resize if d.edges.0 == d.edges.1 => IDC_SIZENWSE,
+            DragMode::Resize => IDC_SIZENESW,
+        });
     }
 
     /// Window rects of a workspace grabbed at `grab` on monitor `from` (`frames`: its windows'
@@ -406,6 +357,9 @@ impl App {
     }
 
     pub(super) fn on_mouse_move(&mut self, (x, y): (i32, i32)) {
+        if self.ws_drag.is_some() || self.drag.is_some_and(|d| d.by_bind) {
+            crate::ui::grab::raise();
+        }
         if let Some(mut d) = self.ws_drag.take() {
             if !d.checked && d.since.elapsed() >= WS_DRAG_CHECK {
                 d.checked = true;
@@ -485,7 +439,6 @@ impl App {
                     return;
                 }
             }
-            DragMode::Pending => {}
         }
         self.drag = Some(d);
     }
@@ -501,6 +454,7 @@ impl App {
     /// No drag any more: its drop preview and live animation end too.
     fn end_drag(&mut self) {
         self.drag = None;
+        crate::ui::grab::hide();
         self.drop_held();
         self.drop_preview.hide();
         self.anim.manual_end();
@@ -510,6 +464,7 @@ impl App {
 
     pub(super) fn on_mouse_up(&mut self, (x, y): (i32, i32)) {
         if let Some(d) = self.ws_drag.take() {
+            crate::ui::grab::hide();
             self.anim.live.clear();
             self.anim.live_from = None;
             self.drop_held();

@@ -59,6 +59,13 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **Les fenêtres en mosaïque se déplacent et se redimensionnent uniquement avec les raccourcis
+  souris** (`Win+glisser gauche`, `Win+glisser droit`) : faire glisser leur barre de titre ou leur
+  bord ne fait plus rien. Les fenêtres flottantes se déplacent et se redimensionnent toujours
+  comme dans Windows.
+- **Le pointeur pendant un glisser avec les raccourcis souris** : le pointeur de déplacement
+  quand une fenêtre ou un espace de travail est déplacé, le pointeur de redimensionnement du coin
+  saisi quand une fenêtre est redimensionnée.
 - **La barre des tâches de Windows est toujours masquée** pendant que Wixen-Shell tourne :
   `hide_taskbar`, `taskbar_per_workspace` et `taskbar_where_window_open` disparaissent (laissées
   dans une configuration, elles sont ignorées : les lignes peuvent être supprimées). `Win+B`

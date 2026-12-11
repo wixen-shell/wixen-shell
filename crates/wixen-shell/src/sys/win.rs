@@ -371,6 +371,7 @@ pub fn is_shell_class(class: &str) -> bool {
             | "XamlExplorerHostIslandWindow"
             | "TopLevelWindowForOverflowXamlIsland"
             | "WixenOverlay"
+            | "WixenGrab"
             | "WixenNotify"
             | "WixenAlert"
             | "WixenDim"
@@ -626,6 +627,14 @@ pub fn focus_desktop() {
 pub fn close_window(w: Win) {
     unsafe {
         let _ = PostMessageW(Some(w.hwnd()), WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+}
+
+/// End the move / resize `w` is in with its title bar or border (posted: a hung app cannot
+/// block us). Its mouse capture goes, and with it Windows' move loop.
+pub fn cancel_move_size(w: Win) {
+    unsafe {
+        let _ = PostMessageW(Some(w.hwnd()), WM_CANCELMODE, WPARAM(0), LPARAM(0));
     }
 }
 
