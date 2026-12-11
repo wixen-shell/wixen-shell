@@ -97,7 +97,7 @@ rights. The tray menu, or `wixen-shell autostart on | admin | off | status`, cha
 | `Win+arrows` | move the focus |
 | `Win+Shift+arrows` | move the window |
 | `Win+Q` | close the window |
-| `Win+S` | float / tile the window |
+| `Win+C` | float / tile the window |
 | `Win+wheel`, `Win+PgUp` / `Win+PgDn` | previous / next workspace |
 | `Win+Space` | overview of the workspaces |
 | `Win+K` | search every key bind |
@@ -311,9 +311,8 @@ new workspace, `Ctrl+D` stars an application for the dock.
 | `Win+A` | the windows of the focused window's application (wheel: next / previous application) |
 | `Win+Q` / `Alt+F4` | close the window (animated) |
 | `Win+arrows` / `Win+Shift+arrows` / `Win+Ctrl+arrows` | focus / move / resize |
-| `Win+S` / `Win+Shift+S` | float / pin (shown on every workspace of its monitor) |
+| `Win+C` / `Win+Shift+C` | float / pin (shown on every workspace of its monitor) |
 | `Win+X` | minimize the pinned windows shown on the monitor; again: bring them back |
-| `Win+C` / `Win+Shift+C` | turn the pile of floating windows like a deck of cards |
 | `Win+J` / `Win+F` / `Win+Shift+F` | toggle split / focus mode / fullscreen |
 | `Win+1..0` | N-th application of the dock (hold `Win` to see the numbers) |
 | `Win+wheel`, `Win+PgUp` / `Win+PgDn` | previous / next workspace of the monitor |
@@ -322,7 +321,8 @@ new workspace, `Ctrl+D` stars an application for the dock.
 | `Win+Shift+F1..F4` / `Win+F1..F4` | remember / show again what every monitor shows (snapshot) |
 | `Win+left drag` / `Win+right drag` | move / resize |
 | `Win+Shift+left drag` | take the shown workspace to another monitor (the two swap) |
-| `Win+left click` / `Win+right click` | pin / minimize the window under the cursor |
+| `Win+left click` / `Win+Shift+left click` | turn the pile of floating windows like a deck of cards |
+| `Win+right click` | minimize the window under the cursor |
 | `Win+B` | show the Windows taskbar for a moment |
 | `Win+Escape` | classic Windows (Wixen-Shell paused) and back |
 | `Win+Shift+R` | reload the configuration |

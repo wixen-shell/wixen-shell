@@ -102,7 +102,7 @@ Votre configuration (`%APPDATA%\Wixen-Shell`) est conservée.
 | `Win+flèches` | déplacer le focus |
 | `Win+Maj+flèches` | déplacer la fenêtre |
 | `Win+Q` | fermer la fenêtre |
-| `Win+S` | fenêtre flottante / en mosaïque |
+| `Win+C` | fenêtre flottante / en mosaïque |
 | `Win+molette`, `Win+PgPréc` / `Win+PgSuiv` | espace de travail précédent / suivant |
 | `Win+Espace` | vue d'ensemble des espaces de travail |
 | `Win+K` | chercher parmi tous les raccourcis |
@@ -323,9 +323,8 @@ favori dans le dock.
 | `Win+A` | les fenêtres de l'application active (molette : application suivante / précédente) |
 | `Win+Q` / `Alt+F4` | fermer la fenêtre (animé) |
 | `Win+flèches` / `Win+Maj+flèches` / `Win+Ctrl+flèches` | focus / déplacer / redimensionner |
-| `Win+S` / `Win+Maj+S` | flottante / épinglée (affichée sur tous les espaces de son écran) |
+| `Win+C` / `Win+Maj+C` | flottante / épinglée (affichée sur tous les espaces de son écran) |
 | `Win+X` | réduire les fenêtres épinglées de l'écran ; à nouveau : les ramener |
-| `Win+C` / `Win+Maj+C` | faire tourner la pile des fenêtres flottantes comme un jeu de cartes |
 | `Win+J` / `Win+F` / `Win+Maj+F` | sens de découpe / mode focus / plein écran |
 | `Win+1..0` | N-ième application du dock (maintenez `Win` pour voir les numéros) |
 | `Win+molette`, `Win+PgPréc` / `Win+PgSuiv` | espace de travail précédent / suivant de l'écran |
@@ -334,7 +333,8 @@ favori dans le dock.
 | `Win+Maj+F1..F4` / `Win+F1..F4` | mémoriser / réafficher ce qu'affiche chaque écran (instantané) |
 | `Win+glisser gauche` / `Win+glisser droit` | déplacer / redimensionner |
 | `Win+Maj+glisser gauche` | emmener l'espace affiché sur un autre écran (les deux s'échangent) |
-| `Win+clic gauche` / `Win+clic droit` | épingler / réduire la fenêtre sous le curseur |
+| `Win+clic gauche` / `Win+Maj+clic gauche` | faire tourner la pile des fenêtres flottantes comme un jeu de cartes |
+| `Win+clic droit` | réduire la fenêtre sous le curseur |
 | `Win+B` | afficher un instant la barre des tâches de Windows |
 | `Win+Échap` | Windows classique (Wixen-Shell en pause) et retour |
 | `Win+Maj+R` | recharger la configuration |

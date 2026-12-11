@@ -75,6 +75,10 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   souligné d'un trait.
 - **À propos** (anciennement Présentation dans le menu de l'icône) : réécrit d'après le README,
   avec la version en bas. Au premier lancement, la fenêtre s'intitule toujours Bienvenue.
+- **Configuration par défaut** : flottant / épinglé sur `Win+C` / `Win+Maj+C` (au lieu de
+  `Win+S` / `Win+Maj+S`) ; faire tourner la pile des fenêtres flottantes passe sur
+  `Win+clic gauche` / `Win+Maj+clic gauche` (au lieu de `Win+C` / `Win+Maj+C`), et
+  `Win+clic gauche` n'épingle plus. Les configurations existantes gardent leurs raccourcis.
 
 ### Corrigé
 

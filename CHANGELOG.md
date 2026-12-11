@@ -67,6 +67,10 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   on a grey background, links in the accent colour, each version's heading underlined.
 - **About** (formerly Welcome in the tray menu): rewritten after the README, with the version
   at the bottom. At the first start it is still titled Welcome.
+- **Default configuration**: float / pin on `Win+C` / `Win+Shift+C` (instead of `Win+S` /
+  `Win+Shift+S`); turning the pile of floating windows is now `Win+left click` /
+  `Win+Shift+left click` (instead of `Win+C` / `Win+Shift+C`), and `Win+left click` no longer
+  pins. Existing configurations keep their binds.
 
 ### Fixed
 
