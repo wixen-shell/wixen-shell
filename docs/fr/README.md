@@ -200,7 +200,7 @@ média) fait basculer la section qui contient le module `menus` (gauche, centre 
 place dans la section ne compte pas) sur une rangée de menus, les autres sections restant
 affichées ; la molette vers le haut la ramène, de même que quitter la barre quelques secondes.
 Un clic sur un titre ouvre son menu ; un menu ouvert, survoler un autre titre ouvre celui-ci. Chaque entrée fait ce que fait un raccourci et
-affiche la touche liée à la même action :
+affiche la touche liée à la même action, ainsi que l'icône du programme que lance un `exec` :
 
 ```ini
 menubar {

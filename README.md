@@ -190,7 +190,8 @@ Scrolling down on the bar (anywhere but the workspace pills, the volume and the 
 the section holding the `menus` module (left, centre or right; its place in it does not matter)
 to a row of menus, the other sections staying as they are; scrolling up turns it back, and so
 does leaving the bar for a few seconds. Click a title to open its menu; with a menu open,
-hovering another title opens that one. Each entry does what a key bind does and shows the key bound to the same action:
+hovering another title opens that one. Each entry does what a key bind does and shows the key bound to the same action, and the icon
+of the program an `exec` runs:
 
 ```ini
 menubar {

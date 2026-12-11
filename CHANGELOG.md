@@ -40,7 +40,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   System, Network, Security and Tools, Windows' administration consoles and settings. Scrolling
   up turns it back, and so does leaving the bar for a few seconds. A click on a title opens its
   menu; with a menu open, hovering another title opens that one, as in a menu bar. Each entry
-  runs a dispatcher, as a key bind does, and shows its key. The menus are in the new `menubar`
+  runs a dispatcher, as a key bind does, and shows its key and the icon of the program it runs.
+  The menus are in the new `menubar`
   section; the wheel on the workspace pills still changes workspace. Copy the `menubar` section
   of the default configuration into yours and add `menus` to one of your `modules_*` lines to
   get them.

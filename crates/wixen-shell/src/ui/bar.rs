@@ -2365,6 +2365,82 @@ unsafe extern "system" fn menu_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
     CallNextHookEx(None, code, wp, lp)
 }
 
+/// The program an `exec` command runs: its first word, unquoted.
+fn program(cmd: &str) -> &str {
+    let cmd = cmd.trim_start();
+    match cmd.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or(rest),
+        None => cmd.split_whitespace().next().unwrap_or(""),
+    }
+}
+
+/// What the shell shows the icon of for a menu item's action: the program an `exec` runs
+/// (found on the PATH), or the app opening its URI.
+fn icon_source(action: &wixen_core::actions::Action) -> Option<String> {
+    let wixen_core::actions::Action::Exec(cmd) = action else {
+        return None;
+    };
+    let prog = program(cmd);
+    // shortcut: only the URIs of the default menus have an app; add others here as they come.
+    let apps = [
+        (
+            "ms-settings:",
+            "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel",
+        ),
+        ("windowsdefender:", "Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI"),
+    ];
+    if let Some((_, app)) = apps.iter().find(|(uri, _)| prog.starts_with(uri)) {
+        return Some(format!("shell:AppsFolder\\{app}"));
+    }
+    let name = wide(prog);
+    let mut buf = [0u16; 1024];
+    // SAFETY: plain call filling a local buffer.
+    let n = unsafe {
+        windows::Win32::Storage::FileSystem::SearchPathW(None, PCWSTR(name.as_ptr()), w!(".exe"), Some(&mut buf), None)
+    } as usize;
+    (n > 0 && n < buf.len()).then(|| String::from_utf16_lossy(&buf[..n]))
+}
+
+thread_local! {
+    /// Menu items' icons, by action and size (None: none found).
+    // shortcut: kept for the process's life (a few dozen); a program installed later needs a restart.
+    static ITEM_ICONS: RefCell<HashMap<(String, u32), Option<isize>>> = RefCell::new(HashMap::new());
+}
+
+/// The icon of a menu item's action as a 32-bit bitmap for its menu, `size` pixels square.
+fn item_icon(action: &wixen_core::actions::Action, size: u32) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
+    use windows::Win32::Graphics::Gdi::{
+        CreateDIBSection, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
+    };
+    let key = (format!("{action:?}"), size);
+    if let Some(hit) = ITEM_ICONS.with(|c| c.borrow().get(&key).copied()) {
+        return hit.map(|b| HBITMAP(b as *mut _));
+    }
+    let icon = icon_source(action).and_then(|src| crate::ui::launcher::icon(&src, size));
+    // A top-down 32-bit DIB with premultiplied alpha: the menus blend it.
+    let bmp = icon.and_then(|ic| unsafe {
+        let bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: ic.size as i32,
+                biHeight: -(ic.size as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        // SAFETY: `bits` gets `size` × `size` × 4 bytes, the length of the icon's pixels.
+        let bmp = CreateDIBSection(None, &bi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        std::ptr::copy_nonoverlapping(ic.bgra.as_ptr(), bits as *mut u8, ic.bgra.len());
+        Some(bmp)
+    });
+    ITEM_ICONS.with(|c| c.borrow_mut().insert(key, bmp.map(|b| b.0 as isize)));
+    bmp
+}
+
 /// The menu whose title of bar `h` is under the mouse.
 fn title_under_cursor(h: HWND) -> Option<usize> {
     let mut pt = windows::Win32::Foundation::POINT::default();
@@ -2398,6 +2474,8 @@ fn open_menu(h: HWND, monitor: usize, i: usize, span: (i32, i32)) {
         // SAFETY: a menu and a hook of our own, both gone before the next round; the bars are
         // not borrowed during the menu's modal loop (which paints them).
         let cmd = unsafe {
+            let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96);
+            let icon_size = windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXSMICON, dpi).max(16) as u32;
             let Ok(popup) = CreatePopupMenu() else { break };
             for (k, item) in menu.items.iter().enumerate() {
                 let Some(item) = item else {
@@ -2411,7 +2489,24 @@ fn open_menu(h: HWND, monitor: usize, i: usize, span: (i32, i32)) {
                 };
                 let text = wide(&text);
                 let _ = AppendMenuW(popup, MF_STRING, k + 1, PCWSTR(text.as_ptr()));
+                if let Some(bmp) = item_icon(&item.action, icon_size) {
+                    let info = MENUITEMINFOW {
+                        cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
+                        fMask: MIIM_BITMAP,
+                        hbmpItem: bmp,
+                        ..Default::default()
+                    };
+                    let _ = SetMenuItemInfoW(popup, (k + 1) as u32, false, &info);
+                }
             }
+            // The icons in the check marks' column, not in one of their own.
+            let style = MENUINFO {
+                cbSize: std::mem::size_of::<MENUINFO>() as u32,
+                fMask: MIM_STYLE,
+                dwStyle: MNS_CHECKORBMP,
+                ..Default::default()
+            };
+            let _ = SetMenuInfo(popup, &style);
             set_open_menu(h, Some(i));
             win32::dark_menus(h);
             let _ = SetForegroundWindow(h);
@@ -2859,6 +2954,14 @@ impl Drop for Bars {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menu_items_program_is_its_commands_first_word() {
+        assert_eq!(program("taskmgr"), "taskmgr");
+        assert_eq!(program("  wt cmd /k ipconfig /all"), "wt");
+        assert_eq!(program(r#""C:\Program Files\x.exe" -a"#), r"C:\Program Files\x.exe");
+        assert_eq!(program(""), "");
+    }
 
     #[test]
     fn a_container_is_lighter_on_a_dark_bar_and_darker_on_a_light_one() {
