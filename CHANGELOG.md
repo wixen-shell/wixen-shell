@@ -10,6 +10,12 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **Breeze pointers**: `breeze_cursor = true` in the `wixen` section replaces the mouse pointers
+  with KDE's Breeze pointers, the busy pointers animated; Windows' own pointers come back on exit.
+  `breeze_accent_cursor` (on by default) outlines them in Windows' accent colour, and
+  `breeze_theme_cursor` picks the light or dark ones (`auto`: light when Windows is in light
+  mode). They follow the accent colour and the mode when they change. The pointers are KDE's,
+  under the LGPL 3.0 or later (`assets/cursors/COPYING-ICONS`).
 - **Bar menus**: scrolling down on the bar turns the section holding the new `menus` module (the
   centre by default) to a row of menus, the other sections staying as they are: by default
   System, Network, Security and Tools, Windows' administration consoles and settings. Scrolling

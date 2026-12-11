@@ -74,6 +74,7 @@ impl App {
             // Taskbar settings left changed by a Wixen-Shell that was killed.
             crate::sys::effects::recover();
             taskbar::recover();
+            crate::sys::cursors::recover();
             // Before the windows are managed: without them, they would not be manageable.
             recovery::recover_titles();
         }
@@ -151,6 +152,11 @@ impl App {
         }
         if effects {
             crate::sys::effects::apply();
+        }
+        if cfg.breeze_cursor {
+            crate::sys::cursors::apply(&self.theme, cfg);
+        } else {
+            crate::sys::cursors::restore();
         }
     }
 
@@ -304,6 +310,9 @@ impl App {
         let ids: Vec<u64> = self.wm.windows.keys().copied().collect();
         for id in ids {
             self.decorate(Win::from_id(id), Some(id) == self.wm.focused);
+        }
+        if self.cfg.breeze_cursor && !self.only_test {
+            crate::sys::cursors::apply(&theme, &self.cfg);
         }
     }
 }

@@ -11,6 +11,13 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **Pointeurs Breeze** : `breeze_cursor = true` dans la section `wixen` remplace les pointeurs de
+  la souris par ceux de Breeze (KDE), les pointeurs d'attente animés ; les pointeurs de Windows
+  reviennent à la sortie. `breeze_accent_cursor` (activé par défaut) leur donne un contour à la
+  couleur d'accent de Windows, et `breeze_theme_cursor` choisit les clairs ou les sombres
+  (`auto` : clairs quand Windows est en mode clair). Ils suivent la couleur d'accent et le mode
+  quand ils changent. Les pointeurs sont ceux de KDE, sous LGPL 3.0 ou ultérieure
+  (`assets/cursors/COPYING-ICONS`).
 - **Menus de la barre** : la molette vers le bas sur la barre fait basculer la section qui
   contient le nouveau module `menus` (le centre par défaut) sur une rangée de menus, les autres
   sections restant affichées : par défaut System, Network, Security et Tools, les consoles

@@ -4,6 +4,7 @@
 pub mod audio;
 pub mod autostart;
 pub mod capture;
+pub mod cursors;
 pub mod effects;
 pub mod events;
 pub mod input;

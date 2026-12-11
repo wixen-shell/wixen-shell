@@ -388,6 +388,7 @@ pub fn restore_all() {
     restore_desktop_icons();
     restore_focus_tracking();
     crate::sys::effects::restore();
+    crate::sys::cursors::restore();
     restore_decorations();
     restore_titles();
 }

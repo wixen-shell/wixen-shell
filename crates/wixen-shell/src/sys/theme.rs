@@ -18,11 +18,11 @@ const DWM: PCWSTR = w!("Software\\Microsoft\\Windows\\DWM");
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Source {
     /// Shell (taskbar, Start) in light mode.
-    light: bool,
+    pub(crate) light: bool,
     /// "Show accent colour on Start and taskbar".
     accent_taskbar: bool,
     /// Accent palette, light to dark: light3, light2, light1, base, dark1, dark2, dark3 (0xRRGGBB).
-    palette: [u32; 7],
+    pub(crate) palette: [u32; 7],
 }
 
 fn palette() -> Option<[u32; 7]> {

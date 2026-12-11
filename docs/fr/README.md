@@ -168,6 +168,9 @@ Les options de la section `wixen` que vous changerez le plus probablement :
 | `hide_taskbar` | `true` | Masque la barre des tâches de Windows pendant que Wixen-Shell tourne (`Win+B` l'affiche un instant). |
 | `hide_desktop_icons` | `true` | Masque les icônes du bureau pendant que Wixen-Shell tourne. |
 | `update_check` | `true` | Cherche une nouvelle version une fois par jour (voir [Mises à jour](#mises-à-jour)). |
+| `breeze_cursor` | `false` | Les pointeurs de souris Breeze de KDE à la place de ceux de Windows. |
+| `breeze_accent_cursor` | `true` | Leur contour à la couleur d'accent de Windows. |
+| `breeze_theme_cursor` | `auto` | `light` (clair), `dark` (sombre), ou `auto` (clair quand Windows est en mode clair). |
 | `urgent_popup` | `bottom_right` | Coin où une fenêtre cachée qui demande l'attention montre sa miniature, ou `none`. |
 
 ### Modules de la barre
