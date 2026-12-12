@@ -1,0 +1,301 @@
+# Configurer Wixen-Shell
+
+<p><a href="../configuration.md">English</a> · <b>Français</b></p>
+
+Tout Wixen-Shell se règle dans un seul fichier, `%APPDATA%\Wixen-Shell\wixen-shell.conf`. Il est
+créé au premier démarrage à partir de la configuration par défaut, et l'icône de la zone de
+notification l'ouvre pour vous. Enregistrez-le et le changement s'applique aussitôt ; une ligne
+qui contient une erreur s'affiche en haut de l'écran, et le reste s'applique quand même.
+
+Ce guide fait le tour de ce que vous pouvez changer. Pour la liste exhaustive, la
+[configuration par défaut](../../config/wixen-shell.conf) commente chaque option (en anglais) :
+c'est la référence. Une copie se trouve à côté de `wixen-shell.exe` sous le nom
+`wixen-shell.default.conf`.
+
+## Sommaire
+
+- [Syntaxe](#syntaxe)
+- [Sections](#sections)
+- [La barre](#la-barre)
+- [Menus de la barre](#menus-de-la-barre)
+- [Fonds d'écran](#fonds-décran)
+- [Raccourcis](#raccourcis)
+- [Règles de fenêtres](#règles-de-fenêtres)
+- [Le lanceur](#le-lanceur)
+- [Raccourcis par défaut](#raccourcis-par-défaut)
+- [Ligne de commande : wxm](#ligne-de-commande--wxm)
+- [Installation et mises à jour](#installation-et-mises-à-jour)
+- [Fichiers](#fichiers)
+
+## Syntaxe
+
+```ini
+# Un commentaire
+$terminal = wt.exe                  # une variable, utilisée plus bas sous la forme $terminal
+
+general {                           # une section
+    gaps_in = 5
+    gaps_out = 10
+}
+decoration:rounding = 8             # équivaut à une ligne dans une section
+
+exec-once = $terminal               # lancé une fois, au démarrage de Wixen-Shell
+exec = mon-script.cmd               # lancé à chaque démarrage et rechargement
+source = ~/wixen/binds.conf         # inclut un autre fichier (relatif à celui-ci)
+```
+
+## Sections
+
+| Section | Ce qu'elle règle |
+|---|---|
+| `general` | Espaces entre les fenêtres et avec les bords de l'écran, bordure des fenêtres. |
+| `decoration` | Coins arrondis, assombrissement des fenêtres sans le focus. |
+| `animations` | Animations actives ou non, courbes `bezier`, lignes `animation` (durée, courbe, style) pour les fenêtres, les bordures et les espaces de travail. |
+| `dwindle` | La disposition en mosaïque : garder le sens de découpe, proportion de la découpe. |
+| `wixen` | Wixen-Shell lui-même : langue, mises à jour, focus et souris, couleurs, pointeurs de la souris, icônes du bureau. |
+| `bar` | Hauteur, marges, police, formats de l'heure et de la date, et les modules affichés. |
+| `launcher` | Nombre de résultats, fond translucide, vos propres entrées. |
+| `dock` | Taille des icônes. |
+| `menubar` | Les menus de la barre. |
+| `wallpaper` | Fonds d'écran Windows à la une. |
+
+Les options de la section `wixen` que vous changerez le plus probablement :
+
+| Option | Défaut | Effet |
+|---|---|---|
+| `language` | `auto` | `auto` (la langue de Windows), `en` ou `fr`. |
+| `follow_mouse` | `true` | La fenêtre sous la souris prend le focus ; `false` : focus au clic. |
+| `follow_mouse_delay` | `0` | Millisecondes avant que la fenêtre survolée prenne le focus (30-50 évite le scintillement). |
+| `hide_desktop_icons` | `true` | Masque les icônes du bureau pendant que Wixen-Shell tourne. |
+| `update_check` | `true` | Cherche une nouvelle version une fois par jour. |
+| `auto_accent_color` | `true` | Couleur d'accent de Windows tirée du fond d'écran. |
+| `accent_title_bars` | `true` | La couleur d'accent sur les barres de titre et les bordures des fenêtres. |
+| `breeze_cursor` | `true` | Les pointeurs de souris Breeze de KDE à la place de ceux de Windows. |
+| `breeze_accent_cursor` | `true` | Leur contour à la couleur d'accent. |
+| `breeze_theme_cursor` | `auto` | `light` (clair), `dark` (sombre), ou `auto` (suit le mode clair ou sombre de Windows). |
+| `urgent_popup` | `bottom_right` | Où une fenêtre cachée qui demande l'attention montre sa miniature, ou `none`. |
+
+## La barre
+
+La barre a trois sections, à gauche, au centre et à droite, et vous choisissez ce qui va dans
+chacune :
+
+```ini
+bar {
+    modules_left = workspaces layout snapshots space media
+    modules_center = title menus
+    modules_right = minimized space cpu ram space tray network volume notifications wallpaper clock user
+}
+```
+
+Les modules : `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`, `date`, `cpu`,
+`ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`, `wallpaper`,
+`menus`, et `space` pour ajouter un espace (répétez-le pour l'élargir). `tray`, `network`,
+`volume`, `notifications`, `media`, `user` et `wallpaper` ne s'affichent que sur l'écran
+principal. Les couleurs suivent Windows : couleur d'accent, mode clair ou sombre.
+
+## Menus de la barre
+
+Placez le module `menus` dans une section de la barre : un coup de molette vers le bas
+transforme cette section en barre de menus, un coup vers le haut la ramène (elle revient aussi
+d'elle-même quelques secondes après que la souris a quitté la barre). Chaque entrée lance un
+dispatcher, comme un raccourci, et affiche la touche liée à la même action.
+
+```ini
+menubar {
+    menu = Window
+    item = Float, togglefloating,
+    icon = E7C4                                # un glyphe Segoe Fluent Icons, par son code
+    item = ---                                 # un séparateur
+    item = Close, killactive,
+    icon = %SystemRoot%\System32\shell32.dll   # ou l'icône d'un fichier
+}
+```
+
+Une entrée qui lance un programme affiche l'icône de ce programme ; `icon =` lui en donne une
+autre. Les codes des glyphes sont listés dans la documentation
+[Segoe Fluent Icons](https://learn.microsoft.com/windows/apps/design/style/segoe-fluent-icons-font)
+de Microsoft.
+
+Les menus par défaut sont écrits dans la langue choisie à l'installation. Sans le module
+`menus`, la molette sur la barre change d'espace de travail.
+
+## Fonds d'écran
+
+Wixen-Shell peut afficher les images de Windows à la une, mais à votre rythme : la suivante
+quand vous le demandez, des favoris, des images à ne plus jamais revoir, et la même image sur
+l'écran de verrouillage. Une fois activé, il remplace Windows à la une ; sa dernière image reste
+quand vous le quittez.
+
+```ini
+wallpaper {
+    enabled = true
+    source = spotlight      # ou favorites : les favoris seulement
+    interval = daily        # daily, weekly, ou une durée comme 2h, 45m (0 : seulement à la demande)
+    lock_screen = true      # la même image sur l'écran de verrouillage
+    keep = 100              # images gardées dans l'historique (les favoris le sont toujours)
+}
+```
+
+Le module de barre `wallpaper` sert de télécommande : un clic pour l'image suivante, un clic du
+milieu pour l'ajouter aux favoris (ou l'en retirer), un clic droit pour le reste (précédente,
+ne plus afficher, en savoir plus, pause, ouvrir le dossier). Son info-bulle vous dit ce que
+montre l'image. Le dispatcher `wallpaper` fait de même depuis un raccourci, un menu ou `wxm`,
+et `*` dans le lanceur liste vos favoris.
+
+Les images sont gardées dans `%APPDATA%\Wixen-Shell\wallpapers`, les favoris dans son dossier
+`favorites`.
+
+## Raccourcis
+
+```ini
+bind  = MODS, TOUCHE, DISPATCHER, ARGS   # une touche
+binde = MODS, TOUCHE, DISPATCHER, ARGS   # se répète tant qu'elle est maintenue
+bindr = , SUPER_L, launcher,             # la touche Win relâchée seule
+bindm = MODS, mouse:left, movewindow     # glisser avec un bouton de la souris (movewindow, resizewindow, moveworkspace)
+bindc = MODS, mouse:right, minimize      # cliquer avec un bouton de la souris
+```
+
+Les modificateurs sont `SUPER` (Win), `SHIFT`, `CTRL` et `ALT`, combinés avec des espaces
+(`SUPER SHIFT`). Les touches sont les lettres, les chiffres, `left`, `pageup`, `F1`, `SPACE`,
+`Escape`…, et `mouse_up` / `mouse_down` pour la molette.
+
+Un dispatcher est une action. Les mêmes servent dans les raccourcis, les menus de la barre, le
+lanceur (`:`) et `wxm dispatch` :
+
+| Dispatcher | Effet |
+|---|---|
+| `exec CMD` | Lance une commande. |
+| `launcher [TEXTE]` | Ouvre le lanceur, avec du texte déjà saisi (`#` raccourcis, `@` fenêtres ouvertes, `=` calculatrice…). |
+| `killactive`, `minimize` | Ferme / réduit la fenêtre active. |
+| `movefocus l\|r\|u\|d`, `movewindow DIR`, `swapwindow DIR` | Focus, déplacement, échange dans une direction. |
+| `resizeactive DX DY` | Redimensionne la fenêtre active. |
+| `togglefloating`, `pin`, `togglepinned` | Flottante, épinglée (sur tous les espaces de son écran), réduire / ramener les fenêtres épinglées. |
+| `focus`, `fullscreen`, `togglesplit` | Mode focus, plein écran, sens de découpe. |
+| `cyclenext [prev]`, `cyclefloating [prev]` | Fenêtre suivante, faire tourner la pile des fenêtres flottantes. |
+| `workspace +1\|-1\|e+1\|e-1` | Espace de travail suivant / précédent (`e` : seulement ceux qui existent). |
+| `movetoworkspace +1\|-1`, `movetoworkspacesilent ...` | Envoie la fenêtre vers un autre espace (et la suit, ou non). |
+| `rotateworkspaces +1\|-1`, `focusmonitor DIR` | Décale les espaces affichés d'un écran, donne le focus à un autre écran. |
+| `savesnapshot N`, `snapshot N`, `deletesnapshot N` | Mémorise, réaffiche, oublie ce qu'affiche chaque écran. |
+| `overview`, `appview`, `dock N`, `focusurgent` | Vue d'ensemble, fenêtres de l'application active, N-ième application du dock, fenêtre qui demande l'attention. |
+| `toggletaskbar`, `toggleclassic`, `reload`, `exit` | Barre des tâches de Windows un instant, Windows classique, rechargement, quitter. |
+| `wallpaper next\|prev\|favorite\|ban\|info\|pause\|folder` | Image suivante / précédente, la mettre en favori, ne plus l'afficher, en savoir plus, suspendre le changement, ouvrir le dossier. |
+
+## Règles de fenêtres
+
+Une règle dit comment s'ouvre une fenêtre. Tous les critères doivent correspondre, et les
+valeurs sont des expressions régulières :
+
+```ini
+# windowrule = EFFET, CRITÈRE[, CRITÈRE...]
+windowrule = float, class:^(CalculatorApp)$
+windowrule = size 60% 70%, class:^(notepad)$
+windowrule = center, class:^(notepad)$
+windowrule = pin, class:^(Taskmgr)$
+```
+
+Critères : `class` (le nom de l'exécutable sans `.exe`), `title`, `wclass` (la classe de
+fenêtre Win32), `floating`. Effets : `float`, `tile`, `size L H`, `move X Y`, `center`,
+`fullscreen`, `focus`, `pin`, `notitle`. Pour connaître la classe et le titre d'une fenêtre,
+lancez `wxm windows`.
+
+## Le lanceur
+
+Vous pouvez y ajouter vos propres entrées :
+
+```ini
+launcher {
+    entry = Mon projet, code C:\Users\moi\mon-projet
+}
+```
+
+Un préfixe restreint la recherche :
+
+| Préfixe | Cherche parmi |
+|---|---|
+| `=` | la calculatrice |
+| `>` | une commande, comme `Win+R` |
+| `:` | les dispatchers de Wixen-Shell |
+| `!` | les actions système |
+| `@` | les fenêtres ouvertes |
+| `?` | le web (ou `g`, `yt`, `w`, `gh`, `ddg`, `maps` suivis d'un espace) |
+| `#` | les raccourcis |
+| `*` | les fonds d'écran favoris |
+
+`Ctrl+Entrée` lance en administrateur, `Maj+Entrée` ouvre sur un nouvel espace de travail, et
+`Ctrl+D` ajoute une application au dock.
+
+## Raccourcis par défaut
+
+| Touches | Action |
+|---|---|
+| `Win+W` / `Win+E` | terminal / Explorateur |
+| `Win` seul | lanceur |
+| `Win+Tab` | lanceur sur les fenêtres ouvertes |
+| `Win+K` | lanceur sur les raccourcis (tapez pour filtrer, Entrée en lance un) |
+| `Win+Espace` | vue d'ensemble des espaces de travail |
+| `Win+U` | aller à la fenêtre qui demande l'attention |
+| `Win+A` | les fenêtres de l'application active (molette : application suivante / précédente) |
+| `Win+Q` / `Alt+F4` | fermer la fenêtre |
+| `Win+flèches` / `Win+Maj+flèches` / `Win+Ctrl+flèches` | focus / déplacer / redimensionner |
+| `Win+C` / `Win+Maj+C` | flottante / épinglée (affichée sur tous les espaces de son écran) |
+| `Win+X` | réduire les fenêtres épinglées de l'écran ; à nouveau : les ramener |
+| `Win+J` / `Win+F` / `Win+Maj+F` | sens de découpe / mode focus / plein écran |
+| `Win+1..0` | N-ième application du dock (maintenez `Win` pour voir les numéros) |
+| `Win+molette`, `Win+PgPréc` / `Win+PgSuiv` | espace de travail précédent / suivant de l'écran |
+| `Win+Maj+PgPréc` / `Win+Maj+PgSuiv` | envoyer la fenêtre vers l'espace précédent / suivant |
+| `Win+Maj+molette` | les espaces affichés passent à l'écran de droite / de gauche |
+| `Win+Maj+F1..F4` / `Win+F1..F4` | mémoriser / réafficher ce qu'affiche chaque écran (instantané) |
+| `Win+glisser gauche` / `Win+glisser droit` | déplacer / redimensionner |
+| `Win+Maj+glisser gauche` | emmener l'espace affiché sur un autre écran (les deux s'échangent) |
+| `Win+clic gauche` / `Win+Maj+clic gauche` | faire tourner la pile des fenêtres flottantes comme un jeu de cartes |
+| `Win+clic droit` | réduire la fenêtre sous le curseur |
+| `Win+B` | afficher un instant la barre des tâches de Windows |
+| `Win+Échap` | Windows classique (Wixen-Shell en pause) et retour |
+| `Win+Maj+R` | recharger la configuration |
+| `Win+M` | quitter Wixen-Shell (chaque fenêtre est remise en place) |
+
+## Ligne de commande : wxm
+
+`wxm` dialogue avec le Wixen-Shell en cours d'exécution. L'installation le met dans le `PATH`.
+
+```powershell
+wxm dispatch workspace +1     # n'importe quel dispatcher
+wxm dispatch exec wt.exe
+wxm dispatch launcher =       # le lanceur avec du texte déjà saisi
+wxm reload                    # recharger la configuration
+wxm windows                   # fenêtres gérées (classe, titre…)
+wxm activewindow
+wxm workspaces
+wxm activeworkspace           # l'espace de l'écran actif
+wxm monitors
+wxm -j windows                # sortie JSON, pour les scripts
+wxm version
+```
+
+## Installation et mises à jour
+
+**Démarrage avec Windows.** L'installation crée une tâche planifiée `Wixen-Shell` qui le lance
+en administrateur à l'ouverture de session, sans invite UAC. Le menu de l'icône permet de
+changer ce choix, de même que `wixen-shell autostart on | admin | off | status`.
+
+**Installation silencieuse :** `Wixen-Shell-Setup-<version>.exe /VERYSILENT`.
+
+**Mises à jour.** Une minute après son démarrage, puis toutes les 24 heures, Wixen-Shell
+consulte la dernière version publiée sur GitHub. Si elle est plus récente, une fenêtre montre
+ses changements : **Installer** télécharge le setup, le lance en silence et démarre la nouvelle
+version ; **Plus tard** la propose à nouveau la fois suivante. Sans réseau, rien ne s'affiche.
+Vous pouvez aussi lancer vous-même un setup plus récent par-dessus la version installée.
+
+**Remplacer ma configuration.** Après une mise à jour, la fenêtre Nouveautés (aussi dans le
+menu de l'icône) montre ce qui a changé. Quand une version modifie la configuration par défaut,
+son bouton **Remplacer ma configuration** met la nouvelle en place et garde la vôtre à côté, en
+copie.
+
+## Fichiers
+
+| Fichier | |
+|---|---|
+| `%APPDATA%\Wixen-Shell\wixen-shell.conf` | Votre configuration. |
+| `%APPDATA%\Wixen-Shell\wixen-shell.log` | Le journal, recréé à chaque démarrage (menu de l'icône > Ouvrir le journal). |
+| `Program Files\Wixen-Shell\wixen-shell.default.conf` | La configuration par défaut de la version installée. |

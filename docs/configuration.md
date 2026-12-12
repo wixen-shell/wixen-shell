@@ -1,0 +1,293 @@
+# Configuring Wixen-Shell
+
+<p><b>English</b> · <a href="fr/configuration.md">Français</a></p>
+
+Everything about Wixen-Shell is set in one file, `%APPDATA%\Wixen-Shell\wixen-shell.conf`. It is
+created at the first start from the default configuration, and the tray icon opens it for you.
+Save it and the change applies at once; a line with a mistake is shown at the top of the screen,
+and the rest still applies.
+
+This guide walks through what you can change. For the exhaustive list, the
+[default configuration](../config/wixen-shell.conf) comments every option: it is the reference.
+A copy of it sits next to `wixen-shell.exe` as `wixen-shell.default.conf`.
+
+## Contents
+
+- [Syntax](#syntax)
+- [Sections](#sections)
+- [The bar](#the-bar)
+- [Bar menus](#bar-menus)
+- [Wallpapers](#wallpapers)
+- [Key binds](#key-binds)
+- [Window rules](#window-rules)
+- [The launcher](#the-launcher)
+- [Default key binds](#default-key-binds)
+- [Command line: wxm](#command-line-wxm)
+- [Installation and updates](#installation-and-updates)
+- [Files](#files)
+
+## Syntax
+
+```ini
+# A comment
+$terminal = wt.exe                  # a variable, used as $terminal below
+
+general {                           # a section
+    gaps_in = 5
+    gaps_out = 10
+}
+decoration:rounding = 8             # the same as one line in a section
+
+exec-once = $terminal               # run once, when Wixen-Shell starts
+exec = my-script.cmd                # run at every start and reload
+source = ~/wixen/binds.conf         # include another file (relative to this one)
+```
+
+## Sections
+
+| Section | What it sets |
+|---|---|
+| `general` | Gaps between windows and to the screen edges, window border. |
+| `decoration` | Rounded corners, dimming of the windows without the focus. |
+| `animations` | Animations on or off, `bezier` curves, `animation` lines (duration, curve, style) for windows, borders and workspaces. |
+| `dwindle` | The tiling layout: keep the split direction, split ratio. |
+| `wixen` | Wixen-Shell itself: language, updates, focus and mouse, colours, mouse pointers, desktop icons. |
+| `bar` | Height, margins, font, time and date formats, and the modules it shows. |
+| `launcher` | Number of results, translucent background, your own entries. |
+| `dock` | Icon size. |
+| `menubar` | The bar's menus. |
+| `wallpaper` | Windows Spotlight wallpapers. |
+
+The options of the `wixen` section you are most likely to touch:
+
+| Option | Default | Effect |
+|---|---|---|
+| `language` | `auto` | `auto` (the language of Windows), `en` or `fr`. |
+| `follow_mouse` | `true` | The window under the mouse gets the focus; `false`: click to focus. |
+| `follow_mouse_delay` | `0` | Milliseconds before the hovered window gets the focus (30-50 avoids flicker). |
+| `hide_desktop_icons` | `true` | Hide the desktop icons while Wixen-Shell runs. |
+| `update_check` | `true` | Look for a new version once a day. |
+| `auto_accent_color` | `true` | Windows' accent colour taken from the wallpaper. |
+| `accent_title_bars` | `true` | The accent colour on title bars and window borders. |
+| `breeze_cursor` | `true` | KDE's Breeze mouse pointers instead of Windows' own. |
+| `breeze_accent_cursor` | `true` | Their outline in the accent colour. |
+| `breeze_theme_cursor` | `auto` | `light`, `dark`, or `auto` (follows Windows' light or dark mode). |
+| `urgent_popup` | `bottom_right` | Where a hidden window asking for attention shows its thumbnail, or `none`. |
+
+## The bar
+
+The bar has three sections, left, centre and right, and you choose what goes in each:
+
+```ini
+bar {
+    modules_left = workspaces layout snapshots space media
+    modules_center = title menus
+    modules_right = minimized space cpu ram space tray network volume notifications wallpaper clock user
+}
+```
+
+The modules: `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`, `date`, `cpu`,
+`ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`, `wallpaper`,
+`menus`, and `space` to add a gap (repeat it for a wider one). `tray`, `network`, `volume`,
+`notifications`, `media`, `user` and `wallpaper` only show on the main monitor. Colours follow
+Windows: the accent colour, light or dark mode.
+
+## Bar menus
+
+Put the `menus` module in a section of the bar: scrolling down turns that section into a menu
+bar, scrolling up brings it back (it also comes back on its own a few seconds after the mouse leaves the bar).
+Each entry runs a dispatcher, like a key bind, and shows the key bound to the same action.
+
+```ini
+menubar {
+    menu = Window
+    item = Float, togglefloating,
+    icon = E7C4                                # a Segoe Fluent Icons glyph, by its code
+    item = ---                                 # a separator
+    item = Close, killactive,
+    icon = %SystemRoot%\System32\shell32.dll   # or a file's icon
+}
+```
+
+An entry that runs a program shows that program's icon; `icon =` gives it another one. The glyph
+codes are listed in Microsoft's
+[Segoe Fluent Icons](https://learn.microsoft.com/windows/apps/design/style/segoe-fluent-icons-font)
+documentation.
+
+The default menus are written in the language chosen in the setup. Without the `menus` module,
+scrolling on the bar changes workspace.
+
+## Wallpapers
+
+Wixen-Shell can show Windows Spotlight's pictures, but at your pace: the next one when you ask,
+favorites, pictures you never want to see again, and the same picture on the lock screen. When
+it is on, it replaces Windows' own Spotlight; its last picture stays when you quit.
+
+```ini
+wallpaper {
+    enabled = true
+    source = spotlight      # or favorites: the favorites only
+    interval = daily        # daily, weekly, or a duration like 2h, 45m (0: only when you ask)
+    lock_screen = true      # the same picture on the lock screen
+    keep = 100              # pictures kept in the history (favorites always are)
+}
+```
+
+The `wallpaper` bar module is the remote control: a click for the next picture, a middle click
+to add it to the favorites (or remove it), a right click for the rest (previous, never show
+again, learn more, pause, open the folder). Its tooltip tells you what the picture shows. The
+`wallpaper` dispatcher does the same from a key bind, a menu or `wxm`, and `*` in the launcher
+lists your favorites.
+
+The pictures are kept in `%APPDATA%\Wixen-Shell\wallpapers`, the favorites in its `favorites`
+folder.
+
+## Key binds
+
+```ini
+bind  = MODS, KEY, DISPATCHER, ARGS      # a key
+binde = MODS, KEY, DISPATCHER, ARGS      # repeats while held
+bindr = , SUPER_L, launcher,             # the Win key released alone
+bindm = MODS, mouse:left, movewindow     # drag with a mouse button (movewindow, resizewindow, moveworkspace)
+bindc = MODS, mouse:right, minimize      # click with a mouse button
+```
+
+Modifiers are `SUPER` (Win), `SHIFT`, `CTRL` and `ALT`, combined with spaces (`SUPER SHIFT`).
+Keys are letters, digits, `left`, `pageup`, `F1`, `SPACE`, `Escape`…, and `mouse_up` /
+`mouse_down` for the wheel.
+
+A dispatcher is an action. The same ones work in key binds, bar menus, the launcher (`:`) and
+`wxm dispatch`:
+
+| Dispatcher | Effect |
+|---|---|
+| `exec CMD` | Run a command. |
+| `launcher [TEXT]` | Open the launcher, with text already typed (`#` key binds, `@` open windows, `=` calculator…). |
+| `killactive`, `minimize` | Close / minimize the focused window. |
+| `movefocus l\|r\|u\|d`, `movewindow DIR`, `swapwindow DIR` | Focus, move, swap in a direction. |
+| `resizeactive DX DY` | Resize the focused window. |
+| `togglefloating`, `pin`, `togglepinned` | Float, pin (on every workspace of its monitor), minimize / bring back the pinned windows. |
+| `focus`, `fullscreen`, `togglesplit` | Focus mode, fullscreen, split direction. |
+| `cyclenext [prev]`, `cyclefloating [prev]` | Next window, turn the pile of floating windows. |
+| `workspace +1\|-1\|e+1\|e-1` | Next / previous workspace (`e`: existing ones only). |
+| `movetoworkspace +1\|-1`, `movetoworkspacesilent ...` | Send the window to another workspace (and follow it, or not). |
+| `rotateworkspaces +1\|-1`, `focusmonitor DIR` | Shift the shown workspaces one monitor over, focus another monitor. |
+| `savesnapshot N`, `snapshot N`, `deletesnapshot N` | Remember, show again, forget what every monitor shows. |
+| `overview`, `appview`, `dock N`, `focusurgent` | Overview, windows of the focused application, N-th dock application, window asking for attention. |
+| `toggletaskbar`, `toggleclassic`, `reload`, `exit` | Windows taskbar for a moment, classic Windows, reload, quit. |
+| `wallpaper next\|prev\|favorite\|ban\|info\|pause\|folder` | Next / previous picture, star it, never show it again, learn more, pause the changes, open the folder. |
+
+## Window rules
+
+A rule says how a window opens. Every matcher must match, and values are regular expressions:
+
+```ini
+# windowrule = EFFECT, MATCHER[, MATCHER...]
+windowrule = float, class:^(CalculatorApp)$
+windowrule = size 60% 70%, class:^(notepad)$
+windowrule = center, class:^(notepad)$
+windowrule = pin, class:^(Taskmgr)$
+```
+
+Matchers: `class` (the executable's name without `.exe`), `title`, `wclass` (the Win32 window
+class), `floating`. Effects: `float`, `tile`, `size W H`, `move X Y`, `center`, `fullscreen`,
+`focus`, `pin`, `notitle`. To find a window's class and title, run `wxm windows`.
+
+## The launcher
+
+You can add your own entries:
+
+```ini
+launcher {
+    entry = My project, code C:\Users\me\my-project
+}
+```
+
+A prefix narrows the search:
+
+| Prefix | Searches |
+|---|---|
+| `=` | calculator |
+| `>` | a command, like `Win+R` |
+| `:` | a Wixen-Shell dispatcher |
+| `!` | system actions |
+| `@` | open windows |
+| `?` | the web (or `g`, `yt`, `w`, `gh`, `ddg`, `maps` followed by a space) |
+| `#` | key binds |
+| `*` | favorite wallpapers |
+
+`Ctrl+Enter` runs as administrator, `Shift+Enter` opens on a new workspace, and `Ctrl+D` adds an
+application to the dock.
+
+## Default key binds
+
+| Keys | Action |
+|---|---|
+| `Win+W` / `Win+E` | terminal / Explorer |
+| `Win` alone | launcher |
+| `Win+Tab` | launcher on the open windows |
+| `Win+K` | launcher on the key binds (type to filter, Enter runs one) |
+| `Win+Space` | overview of the workspaces |
+| `Win+U` | go to the window asking for attention |
+| `Win+A` | the windows of the focused window's application (wheel: next / previous application) |
+| `Win+Q` / `Alt+F4` | close the window |
+| `Win+arrows` / `Win+Shift+arrows` / `Win+Ctrl+arrows` | focus / move / resize |
+| `Win+C` / `Win+Shift+C` | float / pin (shown on every workspace of its monitor) |
+| `Win+X` | minimize the pinned windows of the monitor; again: bring them back |
+| `Win+J` / `Win+F` / `Win+Shift+F` | toggle split / focus mode / fullscreen |
+| `Win+1..0` | N-th application of the dock (hold `Win` to see the numbers) |
+| `Win+wheel`, `Win+PgUp` / `Win+PgDn` | previous / next workspace of the monitor |
+| `Win+Shift+PgUp` / `Win+Shift+PgDn` | move the window to the previous / next workspace |
+| `Win+Shift+wheel` | the shown workspaces move one monitor to the right / left |
+| `Win+Shift+F1..F4` / `Win+F1..F4` | remember / show again what every monitor shows (snapshot) |
+| `Win+left drag` / `Win+right drag` | move / resize |
+| `Win+Shift+left drag` | take the shown workspace to another monitor (the two swap) |
+| `Win+left click` / `Win+Shift+left click` | turn the pile of floating windows like a deck of cards |
+| `Win+right click` | minimize the window under the cursor |
+| `Win+B` | show the Windows taskbar for a moment |
+| `Win+Escape` | classic Windows (Wixen-Shell paused) and back |
+| `Win+Shift+R` | reload the configuration |
+| `Win+M` | quit Wixen-Shell (every window is put back) |
+
+## Command line: wxm
+
+`wxm` talks to the running Wixen-Shell. The setup puts it in the `PATH`.
+
+```powershell
+wxm dispatch workspace +1     # any dispatcher
+wxm dispatch exec wt.exe
+wxm dispatch launcher =       # the launcher with text already typed
+wxm reload                    # reload the configuration
+wxm windows                   # managed windows (class, title…)
+wxm activewindow
+wxm workspaces
+wxm activeworkspace           # the focused monitor's workspace
+wxm monitors
+wxm -j windows                # JSON output, for scripts
+wxm version
+```
+
+## Installation and updates
+
+**Start with Windows.** The setup creates a `Wixen-Shell` scheduled task that starts it as
+administrator at logon, with no UAC prompt. The tray menu changes this, and so does
+`wixen-shell autostart on | admin | off | status`.
+
+**Silent install:** `Wixen-Shell-Setup-<version>.exe /VERYSILENT`.
+
+**Updates.** A minute after it starts, then every 24 hours, Wixen-Shell reads the latest release
+on GitHub. If it is newer, a window shows its changes: **Install** downloads the setup, runs it
+silently and starts the new version; **Later** asks again next time. Without a network, nothing
+shows. You can also run a newer setup over the installed version yourself.
+
+**Replace my configuration.** After an update, the What's new window (also in the tray menu)
+shows what changed. When a version changes the default configuration, its **Replace my
+configuration** button puts the new one in place and keeps yours next to it as a copy.
+
+## Files
+
+| File | |
+|---|---|
+| `%APPDATA%\Wixen-Shell\wixen-shell.conf` | Your configuration. |
+| `%APPDATA%\Wixen-Shell\wixen-shell.log` | The log, recreated at each start (tray menu > Open the log). |
+| `Program Files\Wixen-Shell\wixen-shell.default.conf` | The default configuration of the installed version. |
