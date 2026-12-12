@@ -150,10 +150,8 @@ Voir [docs/fr/development.md](development.md).
 
 ## Licence
 
-Wixen-Shell est un logiciel libre : vous pouvez le redistribuer et/ou le modifier selon les termes
-de la [Licence publique générale GNU](../../LICENSE) publiée par la Free Software Foundation, en
-version 3 ou (à votre choix) toute version ultérieure.
+Wixen-Shell est distribué sous la licence [GPL v3 ou ultérieure](../../LICENSE).
 
-Le nom « Wixen-Shell » et le logo Wixen (`assets/wixen-logo.png`, `assets/wixen.ico`) ne sont pas
-couverts par cette licence : ils ne peuvent pas servir à nommer ou promouvoir un autre produit, y
-compris une version modifiée de celui-ci, sans autorisation.
+Le nom « Wixen-Shell » et le logo Wixen ne sont pas couverts par cette licence : ils ne peuvent
+pas servir à nommer ou promouvoir un autre produit, y compris une version modifiée de celui-ci,
+sans autorisation.
