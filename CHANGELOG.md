@@ -6,6 +6,16 @@ What changes from one version of Wixen-Shell to the next. Versions follow
 
 French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
+## [0.2.2] - 2026-12-13
+
+### Changed
+
+- **Installer**: the publisher shown in Windows Settings > Apps > Installed apps is now
+  Wixen-Shell.
+- **Releases**: each release now gives the setup's SHA-256, and a GitHub attestation lets you
+  check that the setup was built from this repository:
+  `gh attestation verify Wixen-Shell-Setup-<version>.exe -R wixen-shell/wixen-shell`.
+
 ## [0.2.1] - 2026-12-11
 
 ### Changed

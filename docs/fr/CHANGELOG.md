@@ -7,6 +7,16 @@ attention.
 
 English: [CHANGELOG.md](../../CHANGELOG.md).
 
+## [0.2.2] - 2026-12-13
+
+### Modifié
+
+- **Installeur** : l'éditeur affiché dans Paramètres Windows > Applications > Applications
+  installées est désormais Wixen-Shell.
+- **Versions** : chaque version donne maintenant le SHA-256 du setup, et une attestation GitHub
+  permet de vérifier qu'il a été construit à partir de ce dépôt :
+  `gh attestation verify Wixen-Shell-Setup-<version>.exe -R wixen-shell/wixen-shell`.
+
 ## [0.2.1] - 2026-12-11
 
 ### Modifié
