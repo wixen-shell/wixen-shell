@@ -5,7 +5,8 @@
 <h1 align="center">Wixen-Shell</h1>
 
 <p align="center">
-  A desktop shell and dynamic tiling window manager for Windows 11, written in Rust.
+  A desktop shell and dynamic tiling window manager for Windows 11, written in Rust.<br>
+  A real desktop, in the spirit of Linux desktops.
 </p>
 
 <p align="center">
@@ -18,13 +19,13 @@
 
 ---
 
-Wixen-Shell turns Windows 11 into a tiling desktop. Your windows arrange themselves side by
-side as you open and close them: no more dragging, resizing, or hunting for the one hiding
-behind the others. Everything works from the keyboard, and the mouse is still there when you
-want it.
+Wixen-Shell brings to Windows 11 the kind of desktop Linux users put together for themselves.
+It starts with tiling. Your windows arrange themselves side by side as you open and close
+them: no more dragging, resizing, or hunting for the one hiding behind the others. Everything
+works from the keyboard, and the mouse is still there when you want it.
 
-Around that, Wixen-Shell brings a real desktop: a bar on each monitor, a launcher on the `Win`
-key, a dock and an overview of your workspaces.
+Around it comes the rest of the desktop: a bar on each monitor, a launcher on the `Win` key, a
+dock and an overview of your workspaces.
 
 And everything moves smoothly, at your screen's refresh rate.
 
@@ -55,9 +56,24 @@ searches. It learns what you use most.
 **Wallpapers.** Windows Spotlight's pictures, at your own pace: move on to the next one
 whenever you want, keep your favorites, set aside the ones you don't like.
 
-**At home in Windows.** The taskbar steps aside, the accent colour follows your wallpaper, and
-everything Wixen-Shell changes is put back when it stops, even after a crash. In English and
-French.
+**At home in Windows.** The taskbar steps aside and the accent colour follows your wallpaper.
+In English and French.
+
+## Safe to try
+
+**Free and open.** Wixen-Shell is released under the [GPL v3 or later](LICENSE): all of its
+source code is in this repository, for anyone to read, change and share.
+
+**Built in the open.** Each release is built by GitHub from this repository, and
+[docs/development.md](docs/development.md) shows how to build it yourself.
+
+**Windows as you left it.** When Wixen-Shell stops, even after a crash, it puts back everything
+it changed: where your windows were, the taskbar, Snap, the desktop icons, the accent colour,
+the cursors and the wallpaper. If it is killed outright, its next start finishes the job.
+
+**A clean uninstall.** The uninstaller first stops Wixen-Shell, which puts your windows back,
+then removes its start with Windows and its place in the `PATH`. Only your configuration, in
+`%APPDATA%\Wixen-Shell`, stays, ready for a reinstall.
 
 ## Installation
 
@@ -77,7 +93,7 @@ your mind later from the tray icon.
 
 Once installed, a Welcome window shows you the essential shortcuts.
 
-To uninstall: Windows Settings > Apps > Installed apps. Your configuration is kept.
+To uninstall: Windows Settings > Apps > Installed apps.
 
 ## Getting started
 

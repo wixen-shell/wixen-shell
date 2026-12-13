@@ -5,7 +5,8 @@
 <h1 align="center">Wixen-Shell</h1>
 
 <p align="center">
-  Un shell de bureau et un gestionnaire de fenêtres en mosaïque dynamique pour Windows 11, écrit en Rust.
+  Un shell de bureau et un gestionnaire de fenêtres en mosaïque dynamique pour Windows 11, écrit en Rust.<br>
+  Un vrai bureau, dans l'esprit des bureaux Linux.
 </p>
 
 <p align="center">
@@ -18,13 +19,14 @@
 
 ---
 
-Wixen-Shell transforme Windows 11 en bureau en mosaïque. Vos fenêtres se rangent d'elles-mêmes,
-côte à côte, à mesure que vous les ouvrez et les fermez : plus besoin de les déplacer, de les
-redimensionner ou de chercher celle qui s'est cachée derrière les autres. Tout se pilote au
-clavier, et la souris reste là quand vous en avez envie.
+Wixen-Shell apporte à Windows 11 le genre de bureau que les utilisateurs de Linux se composent
+eux-mêmes. Tout part de la mosaïque : vos fenêtres se rangent d'elles-mêmes, côte à côte, à
+mesure que vous les ouvrez et les fermez ; plus besoin de les déplacer, de les redimensionner
+ou de chercher celle qui s'est cachée derrière les autres. Tout se pilote au clavier, et la
+souris reste là quand vous en avez envie.
 
-Autour de ça, Wixen-Shell apporte un vrai bureau : une barre sur chaque écran, un lanceur sur
-la touche `Win`, un dock et une vue d'ensemble de vos espaces de travail.
+Autour, tout le reste du bureau : une barre sur chaque écran, un lanceur sur la touche `Win`,
+un dock et une vue d'ensemble de vos espaces de travail.
 
 Et tout bouge avec fluidité, à la fréquence de votre écran.
 
@@ -57,9 +59,26 @@ pour voir tous vos espaces d'un coup d'œil et y glisser des fenêtres.
 **Les fonds d'écran.** Les images de Windows à la une, mais à votre rythme : passez à la
 suivante quand vous voulez, gardez vos préférées, écartez les autres.
 
-**Bien intégré à Windows.** La barre des tâches s'efface, la couleur d'accent suit votre fond
-d'écran, et tout ce que Wixen-Shell modifie est remis en place quand il s'arrête, même après un
-plantage. En français et en anglais.
+**Bien intégré à Windows.** La barre des tâches s'efface et la couleur d'accent suit votre fond
+d'écran. En français et en anglais.
+
+## Essayer sans risque
+
+**Libre et ouvert.** Wixen-Shell est distribué sous la licence
+[GPL v3 ou ultérieure](../../LICENSE) : tout son code source est dans ce dépôt, chacun peut le
+lire, le modifier et le partager.
+
+**Construit au grand jour.** Chaque version est construite par GitHub à partir de ce dépôt, et
+[docs/fr/development.md](development.md) explique comment la compiler vous-même.
+
+**Windows tel que vous l'avez laissé.** Quand Wixen-Shell s'arrête, même après un plantage, il
+remet en place tout ce qu'il a modifié : la position de vos fenêtres, la barre des tâches, Snap,
+les icônes du bureau, la couleur d'accent, les curseurs et le fond d'écran. S'il est tué net,
+son prochain démarrage termine le travail.
+
+**Une désinstallation propre.** Le désinstalleur arrête d'abord Wixen-Shell, qui remet vos
+fenêtres en place, puis retire son démarrage avec Windows et son entrée dans le `PATH`. Seule
+votre configuration, dans `%APPDATA%\Wixen-Shell`, reste, prête pour une réinstallation.
 
 ## Installation
 
@@ -79,8 +98,7 @@ et vous pourrez changer d'avis plus tard depuis l'icône de la zone de notificat
 
 Une fois installé, une fenêtre de bienvenue vous montre les raccourcis essentiels.
 
-Pour désinstaller : Paramètres Windows > Applications > Applications installées. Votre
-configuration est conservée.
+Pour désinstaller : Paramètres Windows > Applications > Applications installées.
 
 ## Prise en main
 
