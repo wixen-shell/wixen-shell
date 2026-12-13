@@ -82,9 +82,28 @@ You need Windows 11, 64-bit.
 Download `Wixen-Shell-Setup-<version>.exe` from the
 [latest release](https://github.com/wixen-shell/wixen-shell/releases/latest) and run it. The
 setup is not signed, so Windows SmartScreen may complain: click **More info**, then **Run
-anyway**. Each release gives the setup's SHA-256, and
-`gh attestation verify Wixen-Shell-Setup-<version>.exe -R wixen-shell/wixen-shell` checks that
-it was built from this repository by GitHub.
+anyway**. Each release gives the setup's SHA-256 and a GitHub attestation, which proves that
+the setup was built from this repository.
+
+<details>
+<summary>Checking the setup</summary>
+
+**The SHA-256**, with nothing to install: in PowerShell, in the folder of the setup,
+
+```powershell
+Get-FileHash Wixen-Shell-Setup-<version>.exe
+```
+
+must show the SHA-256 given in the release notes (upper or lower case makes no difference).
+
+**The attestation** goes further: it proves that GitHub built the setup from this repository.
+With the [GitHub CLI](https://cli.github.com), signed in to GitHub:
+
+```powershell
+gh attestation verify Wixen-Shell-Setup-<version>.exe -R wixen-shell/wixen-shell
+```
+
+</details>
 
 Keep **Start with Windows, as administrator** ticked. Windows does not let a normal program
 touch the windows of a program running as administrator; with this option, Wixen-Shell can
