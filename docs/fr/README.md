@@ -17,6 +17,12 @@
 
 <p align="center"><a href="../../README.md">English</a> · <b>Français</b></p>
 
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=OUFmvsHUBUs"><img src="https://img.youtube.com/vi/OUFmvsHUBUs/maxresdefault.jpg" alt="Vidéo de démonstration de Wixen-Shell" width="720"></a>
+  <br>
+  <a href="https://www.youtube.com/watch?v=OUFmvsHUBUs">Voir la démo sur YouTube</a>
+</p>
+
 ---
 
 Wixen-Shell apporte à Windows 11 le genre de bureau que les utilisateurs de Linux se composent
