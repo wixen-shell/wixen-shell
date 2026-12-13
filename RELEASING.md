@@ -59,7 +59,8 @@ git push origin :refs/tags/v0.2.0
 
 ## Good to know
 
-- The installer is not signed: Windows SmartScreen warns before running it.
+- The installer is not signed: Windows SmartScreen warns before running it. The workflow
+  attests it instead (`gh attestation verify`) and adds its SHA-256 to the release notes.
 - Run by hand (Actions, **Release**, Run workflow), the workflow only builds the installer, as an
   artifact of the run.
 - The release notes are made by `installer\release-notes.ps1`, which can be run locally:

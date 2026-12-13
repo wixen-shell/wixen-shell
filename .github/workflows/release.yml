@@ -3,6 +3,7 @@ name: Release
 # A tag vX.Y.Z (same version as Cargo.toml) builds the installer and makes a draft GitHub
 # release with it, its notes taken from CHANGELOG.md: check it, then publish it on GitHub.
 # Run by hand (workflow_dispatch), it only builds the installer (an artifact of the run).
+# Either way the installer gets a GitHub build attestation (gh attestation verify).
 on:
   push:
     tags: ["v*"]
@@ -10,6 +11,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write # the attestation's signing identity
+  attestations: write
 
 jobs:
   installer:
@@ -30,6 +33,11 @@ jobs:
       - name: Build
         run: ./installer/build.ps1
 
+      - name: Attest the installer
+        uses: actions/attest@v4
+        with:
+          subject-path: target/installer/*.exe
+
       - name: Upload the installer
         uses: actions/upload-artifact@v6
         with:
@@ -44,5 +52,13 @@ jobs:
           $version = $env:GITHUB_REF_NAME.Substring(1)
           $setup = "target/installer/Wixen-Shell-Setup-$version.exe"
           if (-not (Test-Path $setup)) { throw "$setup not built: the tag does not match the version in Cargo.toml" }
-          ./installer/release-notes.ps1 $version | Set-Content -Encoding utf8 notes.md
+          $sha = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          $notes = @(./installer/release-notes.ps1 $version) + @(
+            ''
+            "SHA-256 of ``Wixen-Shell-Setup-$version.exe``: ``$sha``"
+            ''
+            'To check that it was built from this repository by its Release workflow:'
+            "``gh attestation verify Wixen-Shell-Setup-$version.exe -R $env:GITHUB_REPOSITORY``"
+          )
+          $notes | Set-Content -Encoding utf8 notes.md
           gh release create $env:GITHUB_REF_NAME $setup --draft --title "Wixen-Shell $version" --notes-file notes.md

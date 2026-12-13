@@ -68,7 +68,9 @@ Il vous faut Windows 11, 64 bits.
 Téléchargez `Wixen-Shell-Setup-<version>.exe` depuis la
 [dernière version](https://github.com/wixen-shell/wixen-shell/releases/latest) et lancez-le. Le
 setup n'est pas signé : si Windows SmartScreen proteste, cliquez sur **Informations
-complémentaires**, puis **Exécuter quand même**.
+complémentaires**, puis **Exécuter quand même**. Chaque version donne le SHA-256 du setup, et
+`gh attestation verify Wixen-Shell-Setup-<version>.exe -R wixen-shell/wixen-shell` vérifie
+qu'il a été construit par GitHub à partir de ce dépôt.
 
 Laissez cochée l'option **Démarrer avec Windows, en administrateur**. Windows empêche un
 programme ordinaire de toucher aux fenêtres d'un programme lancé en administrateur ; avec cette
