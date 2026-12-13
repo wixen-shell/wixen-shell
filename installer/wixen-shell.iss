@@ -18,7 +18,7 @@ AppId={{00B42900-3580-42BF-BDD0-4A2C06DE8D89}
 AppName=Wixen-Shell
 AppVersion={#AppVersion}
 AppVerName=Wixen-Shell {#AppVersion}
-AppPublisher=Noha PONCELET
+AppPublisher=Wixen-Shell
 DefaultDirName={autopf}\Wixen-Shell
 ; The administrator logon task only starts a program a normal process cannot replace:
 ; the folder stays in Program Files.
