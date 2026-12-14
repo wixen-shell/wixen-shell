@@ -163,7 +163,11 @@ impl App {
             let plain = s.floating
                 && !s.minimized
                 && self.wm.is_ws_visible(s.ws)
-                && self.wm.workspaces.get(&s.ws).is_some_and(|ws| ws.fullscreen != Some(w.id()));
+                && self
+                    .wm
+                    .workspaces
+                    .get(&s.ws)
+                    .is_some_and(|ws| ws.fullscreen != Some(w.id()));
             let float_rect = s.float_rect;
             if !plain || self.parked.contains_key(&w) || w.is_minimized() || w.is_maximized() {
                 continue;
@@ -172,7 +176,11 @@ impl App {
             if real.is_empty() || self.float_asked.get(&w) == Some(&real) || frame == float_rect {
                 continue;
             }
-            debug!("{:?} '{}' moved or resized itself to {real:?}: its floating frame follows", w, w.title());
+            debug!(
+                "{:?} '{}' moved or resized itself to {real:?}: its floating frame follows",
+                w,
+                w.title()
+            );
             self.float_asked.insert(w, real);
             relayout |= self.follow_floating(w) != frame;
         }

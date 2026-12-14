@@ -270,6 +270,43 @@ impl App {
         }
         let confirm = Instant::now() + Duration::from_millis(300);
         let fullscreen: HashSet<u64> = self.wm.workspaces.values().filter_map(|ws| ws.fullscreen).collect();
+        // A tiled window with a maximum size that kept another size than asked (mstsc refusing
+        // one) refused the position with it, left where it was dropped: centered on its slot at
+        // the size it kept.
+        let refused: Vec<(Win, i32, i32)> = self
+            .max_sizes
+            .keys()
+            .copied()
+            .filter(|w| {
+                w.exists()
+                    && !fullscreen.contains(&w.id())
+                    && !self.parked.contains_key(w)
+                    && self.drag.is_none_or(|d| d.win != *w)
+                    && self
+                        .wm
+                        .windows
+                        .get(&w.id())
+                        .is_some_and(|s| !s.floating && !s.minimized)
+            })
+            .filter_map(|w| {
+                let slot = w.window_rect_for(self.wm.last_rect(w.id())?);
+                let (asked, real) = (self.within_max(w, slot), w.window_rect());
+                let at = real.centered_in(slot);
+                ((real.w, real.h) != (asked.w, asked.h) && (real.x, real.y) != (at.x, at.y)).then(|| {
+                    debug!(
+                        "{:?} '{}' kept {}x{} (asked {}x{}): centered on its slot",
+                        w,
+                        w.title(),
+                        real.w,
+                        real.h,
+                        asked.w,
+                        asked.h
+                    );
+                    (w, at.x, at.y)
+                })
+            })
+            .collect();
+        win::move_windows(&refused);
         let ids: Vec<u64> = self
             .wm
             .windows

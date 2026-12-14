@@ -365,7 +365,11 @@ impl App {
                 && self.float_asked.get(&w) == Some(&to)
                 && !unsafe { IsHungAppWindow(w.hwnd()) }.as_bool();
             if refused {
-                debug!("{:?} '{}' placed itself at {real:?}: its floating frame follows", w, w.title());
+                debug!(
+                    "{:?} '{}' placed itself at {real:?}: its floating frame follows",
+                    w,
+                    w.title()
+                );
                 // (`center`: at its size, centered again; refused there too, left where it is.)
                 let next = w.window_rect_for(self.follow_floating(w));
                 if next == to || next == real {
@@ -412,7 +416,7 @@ impl App {
     /// Window rect `to` for `w`, at most its maximum size if it has one (mstsc: its session size).
     pub(super) fn within_max(&self, w: Win, to: Rect) -> Rect {
         match self.max_sizes.get(&w) {
-            Some(&max) => at_most_scrolled(to, max, win::scrollbar_size(w)),
+            Some(&max) => at_most_scrolled(to, max, win::hscroll_height(w)),
             None => to,
         }
     }
@@ -590,13 +594,11 @@ fn next_max(known: (i32, i32), read: (i32, i32), size: (i32, i32)) -> (i32, i32)
     }
 }
 
-/// `to` at most `max` (its maximum without scrollbars), plus a scrollbar's thickness `sb` across
-/// one that shows: narrower than its maximum, mstsc shows a horizontal scrollbar, which takes its
-/// height from the picture (a vertical one would follow), and the other way round.
-fn at_most_scrolled(to: Rect, (mw, mh): (i32, i32), (sv, sh): (i32, i32)) -> Rect {
-    let w = mw + if to.h < mh { sv } else { 0 };
-    let h = mh + if to.w < mw { sh } else { 0 };
-    to.at_most(w, h)
+/// `to` at most `max` (its maximum without scrollbars), as much higher as a horizontal scrollbar
+/// (`sb`) when narrower: mstsc shows one then, which takes its height from the picture. (Not the
+/// other way round: lower, it refuses a width beyond its maximum, and the position with it.)
+fn at_most_scrolled(to: Rect, (mw, mh): (i32, i32), sb: i32) -> Rect {
+    to.at_most(mw, mh + if to.w < mw { sb } else { 0 })
 }
 
 #[cfg(test)]
@@ -605,14 +607,23 @@ mod tests {
     use wixen_core::geom::Rect;
 
     #[test]
-    fn maximum_leaves_room_for_a_scrollbar_that_shows() {
-        let (max, sb) = ((1456, 939), (17, 17));
+    fn maximum_leaves_room_for_a_horizontal_scrollbar() {
+        let (max, sb) = ((1456, 939), 17);
         // Narrow tile: a horizontal scrollbar, as much higher.
-        assert_eq!(at_most_scrolled(Rect::new(0, 0, 900, 1042), max, sb), Rect::new(0, 43, 900, 956));
-        // Low tile: a vertical scrollbar, as much wider.
-        assert_eq!(at_most_scrolled(Rect::new(0, 0, 1900, 500), max, sb), Rect::new(213, 0, 1473, 500));
+        assert_eq!(
+            at_most_scrolled(Rect::new(0, 0, 900, 1042), max, sb),
+            Rect::new(0, 43, 900, 956)
+        );
+        // Low tile: no wider (refused).
+        assert_eq!(
+            at_most_scrolled(Rect::new(0, 0, 1900, 500), max, sb),
+            Rect::new(222, 0, 1456, 500)
+        );
         // Large tile: neither.
-        assert_eq!(at_most_scrolled(Rect::new(0, 0, 1900, 1042), max, sb), Rect::new(222, 51, 1456, 939));
+        assert_eq!(
+            at_most_scrolled(Rect::new(0, 0, 1900, 1042), max, sb),
+            Rect::new(222, 51, 1456, 939)
+        );
     }
 
     #[test]

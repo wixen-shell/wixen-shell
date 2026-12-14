@@ -37,8 +37,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   tuile plus grande, elle retourne désormais à sa place : affiché plus petit que sa session, le
   Bureau à distance compte ses barres de défilement dans sa taille maximale, refusait cette
   taille et restait là où il avait été lâché. Dans une tuile plus étroite que sa session, il est
-  désormais plus haut de l'épaisseur de sa barre de défilement horizontale (et plus large dans
-  une tuile moins haute), pour qu'une seconde barre n'apparaisse pas.
+  désormais plus haut de l'épaisseur de sa barre de défilement horizontale, pour qu'une barre
+  verticale n'apparaisse pas. S'il garde une autre taille que celle demandée, il est désormais
+  centré sur sa place à cette taille, au lieu de rester là où il a été lâché.
 - **`cyclefloating` sur un Win + clic** : il tourne désormais la pile comme au clavier, quelle que
   soit la carte cliquée. Un clic sur une fenêtre flottante qui n'avait pas le focus la mettait
   dessus pour aussitôt la renvoyer dessous, et elle revenait dessus une fois l'animation finie.

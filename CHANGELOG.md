@@ -34,7 +34,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   dragged), or given a larger tile, it now goes back to its slot: shown smaller than its session,
   Remote Desktop counts its scrollbars in its maximum, refused that size and stayed where it was
   dropped. In a tile narrower than its session, it is now as much higher as its horizontal
-  scrollbar (and wider in a lower one), so that no second scrollbar shows.
+  scrollbar, so that no vertical one shows. One that keeps another size than asked is now
+  centered on its slot at that size, instead of staying where it was dropped.
 - **`cyclefloating` on a Win + click**: it now turns the pile as from the keyboard, whichever
   card is clicked. A click on a floating window that did not have the focus put it on top only to
   send it under, and it came back on top once the animation was over.

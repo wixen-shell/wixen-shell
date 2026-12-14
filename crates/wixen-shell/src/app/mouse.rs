@@ -296,7 +296,10 @@ impl App {
             }
             MouseAction::MoveWorkspace => unreachable!("handled above"),
         }
-        debug!("bindm {act:?} on {:?} at ({x},{y}): frame {f:?}, dragged as {:?}", w, d.start);
+        debug!(
+            "bindm {act:?} on {:?} at ({x},{y}): frame {f:?}, dragged as {:?}",
+            w, d.start
+        );
         self.handle(fx);
         self.hold_on_top();
         crate::ui::grab::show(match d.mode {
