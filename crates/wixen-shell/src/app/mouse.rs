@@ -702,7 +702,15 @@ impl App {
             // Caption buttons live in the top-right corner: only ask the window there.
             let f = w.frame_rect();
             if y < f.y + 80 && x > f.right() - 320 {
-                match win::hit_test(w, x, y) {
+                let hit = match win::hit_test(w, x, y) {
+                    // The button drawn there, if the window says another one or its title bar
+                    // (mstsc: its buttons narrower than drawn).
+                    h @ (win::HTCAPTION | win::HTCLOSE | win::HTMINBUTTON | win::HTMAXBUTTON) => {
+                        win::drawn_caption_button(w, x, y).unwrap_or(h)
+                    }
+                    h => h,
+                };
+                match hit {
                     win::HIT_NO_ANSWER => self.hover.slow = Some((w, Instant::now())),
                     win::HTCLOSE => hot = Some((w, input::TitleButton::Close)),
                     win::HTMINBUTTON => hot = Some((w, input::TitleButton::Minimize)),

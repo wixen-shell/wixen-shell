@@ -555,6 +555,7 @@ pub fn is_close_button(w: Win, x: i32, y: i32) -> bool {
     hit_test(w, x, y) == HTCLOSE
 }
 
+pub const HTCAPTION: i64 = 2;
 pub const HTCLOSE: i64 = 20;
 pub const HTMINBUTTON: i64 = 8;
 pub const HTMAXBUTTON: i64 = 9;
@@ -579,6 +580,55 @@ pub fn hit_test(w: Win, x: i32, y: i32) -> i64 {
         HIT_NO_ANSWER
     } else {
         res as isize as i64
+    }
+}
+
+/// The caption button Windows draws at (x, y) (HTMINBUTTON, HTMAXBUTTON, HTCLOSE), for a window
+/// with the standard title bar: some answer WM_NCHITTEST with narrower buttons than are drawn
+/// (mstsc: the left half of its maximize button said minimize). None for a title bar drawn by
+/// the application (its client area reaching the top: a browser), or off the buttons.
+pub fn drawn_caption_button(w: Win, x: i32, y: i32) -> Option<i64> {
+    let wr = w.window_rect();
+    let mut client = RECT::default();
+    let mut origin = windows::Win32::Foundation::POINT::default();
+    unsafe {
+        GetClientRect(w.hwnd(), &mut client).ok()?;
+        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(w.hwnd(), &mut origin);
+    }
+    // (A standard title bar is above the client area.)
+    if origin.y - wr.y < 16 {
+        return None;
+    }
+    let mut b = RECT::default();
+    unsafe {
+        DwmGetWindowAttribute(
+            w.hwnd(),
+            windows::Win32::Graphics::Dwm::DWMWA_CAPTION_BUTTON_BOUNDS,
+            &mut b as *mut _ as *mut c_void,
+            std::mem::size_of::<RECT>() as u32,
+        )
+        .ok()?;
+    }
+    // (Relative to the window rect.)
+    let b = Rect::new(wr.x + b.left, wr.y + b.top, b.right - b.left, b.bottom - b.top);
+    if !b.contains(x, y) {
+        return None;
+    }
+    let st = w.style();
+    let min_max = st.contains(WS_MINIMIZEBOX) || st.contains(WS_MAXIMIZEBOX);
+    Some(caption_button_in(b.x, b.right(), x, min_max))
+}
+
+/// Which of the caption buttons drawn from `left` to `right` is at `x`: minimize, maximize and
+/// close in thirds, or close alone.
+fn caption_button_in(left: i32, right: i32, x: i32, min_max: bool) -> i64 {
+    if !min_max {
+        return HTCLOSE;
+    }
+    match (x - left) * 3 / (right - left).max(1) {
+        0 => HTMINBUTTON,
+        1 => HTMAXBUTTON,
+        _ => HTCLOSE,
     }
 }
 
@@ -811,5 +861,19 @@ pub fn pid_app_id(pid: u32) -> Option<String> {
         let _ = CloseHandle(h);
         // (`len` counts the terminating null.)
         (r == ERROR_SUCCESS && len > 1).then(|| String::from_utf16_lossy(&buf[..len as usize - 1]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caption_buttons_in_thirds() {
+        // mstsc: buttons drawn from 1761 to 1907 of its window.
+        assert_eq!(caption_button_in(1761, 1907, 1790, true), HTMINBUTTON);
+        assert_eq!(caption_button_in(1761, 1907, 1815, true), HTMAXBUTTON);
+        assert_eq!(caption_button_in(1761, 1907, 1900, true), HTCLOSE);
+        assert_eq!(caption_button_in(1761, 1907, 1790, false), HTCLOSE);
     }
 }

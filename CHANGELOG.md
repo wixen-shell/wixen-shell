@@ -36,6 +36,10 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **Title-bar buttons as drawn**: a click on a window's minimize, maximize or close button is
+  taken from the buttons Windows draws, for windows with the standard title bar. Remote Desktop
+  answers with narrower buttons than drawn: a click on the left half of its maximize button
+  minimized it.
 - **Owned windows follow a dragged workspace or fullscreen window**: windows that a dragged
   workspace's windows, or a dragged fullscreen window, own and Wixen-Shell does not manage
   (Remote Desktop's connection bar in full screen) are put away during the drag, then back by

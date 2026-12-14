@@ -38,6 +38,10 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Boutons de la barre de titre tels qu'ils sont dessinés** : un clic sur le bouton réduire,
+  agrandir ou fermer d'une fenêtre est pris d'après les boutons que Windows dessine, pour les
+  fenêtres à la barre de titre standard. Le Bureau à distance annonce des boutons plus étroits
+  que dessinés : un clic sur la moitié gauche de son bouton agrandir le réduisait.
 - **Les fenêtres possédées suivent un bureau ou une fenêtre plein écran déplacés** : les
   fenêtres que possèdent les fenêtres d'un bureau déplacé, ou une fenêtre plein écran déplacée,
   et que Wixen-Shell ne gère pas (la barre de connexion du Bureau à distance en plein écran) sont
