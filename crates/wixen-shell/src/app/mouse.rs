@@ -498,7 +498,11 @@ impl App {
     /// runs. One acting on a window does nothing when there is none under the cursor.
     pub(super) fn on_click(&mut self, a: Action, x: i32, y: i32) {
         // (Classic Windows mode: the hook leaves the mouse to Windows, no click comes here.)
-        let target = self.hover_target(x, y);
+        // cyclefloating turns the pile as it is, as from the keyboard: focusing the clicked card
+        // first would put it on top only to send it under.
+        let target = self
+            .hover_target(x, y)
+            .filter(|_| !matches!(a, Action::CycleFloating { .. }));
         debug!("bindc {a:?} at ({x},{y}) on {target:?}");
         match target {
             Some(w) if self.wm.focused != Some(w.id()) => {

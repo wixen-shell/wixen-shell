@@ -20,6 +20,12 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   configuration** once, the next update merges. With no change to the default configuration, no
   button.
 
+### Fixed
+
+- **`cyclefloating` on a Win + click**: it now turns the pile as from the keyboard, whichever
+  card is clicked. A click on a floating window that did not have the focus put it on top only to
+  send it under, and it came back on top once the animation was over.
+
 ## [0.2.2] - 2026-12-13
 
 ### Changed

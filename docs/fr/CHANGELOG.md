@@ -21,6 +21,12 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   de base : son bouton reste **Remplacer ma configuration** une fois, la mise à jour suivante
   fusionne. Sans changement de la configuration par défaut, pas de bouton.
 
+### Corrigé
+
+- **`cyclefloating` sur un Win + clic** : il tourne désormais la pile comme au clavier, quelle que
+  soit la carte cliquée. Un clic sur une fenêtre flottante qui n'avait pas le focus la mettait
+  dessus pour aussitôt la renvoyer dessous, et elle revenait dessus une fois l'animation finie.
+
 ## [0.2.2] - 2026-12-13
 
 ### Modifié
