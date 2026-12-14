@@ -80,6 +80,7 @@ pub enum Cmd {
 /// What the action button of the notes window does (`ui::notes`).
 enum NotesAction {
     ReplaceConfig,
+    UpdateConfig,
     Install(crate::update::Update),
 }
 

@@ -68,6 +68,14 @@ pub fn replace_with_default(path: &Path) -> std::io::Result<PathBuf> {
 
 /// `replace_with_default` at time `t` (the tests give a fixed one).
 fn replace_with_default_at(path: &Path, t: windows::Win32::Foundation::SYSTEMTIME) -> std::io::Result<PathBuf> {
+    let backup = back_up(path, t)?;
+    write_default(path)?;
+    Ok(backup)
+}
+
+/// Copy `path` next to it as `<name>.<date>-<time>.bak` (time `t`); returns that copy. Never
+/// overwrites a copy.
+fn back_up(path: &Path, t: windows::Win32::Foundation::SYSTEMTIME) -> std::io::Result<PathBuf> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let backup = path.with_file_name(format!(
         "{name}.{:04}-{:02}-{:02}-{:02}{:02}{:02}.bak",
@@ -77,8 +85,160 @@ fn replace_with_default_at(path: &Path, t: windows::Win32::Foundation::SYSTEMTIM
         return Err(std::io::ErrorKind::AlreadyExists.into());
     }
     std::fs::copy(path, &backup)?;
-    write_atomic(path, default_text())?;
     Ok(backup)
+}
+
+/// `wixen-shell.conf.base`: the default configuration `path` was written from, the common
+/// ancestor of a merge.
+fn base_path(path: &Path) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!("{name}.base"))
+}
+
+/// Write the default configuration to `path`, and keep it as its base.
+fn write_default(path: &Path) -> std::io::Result<()> {
+    let text = default_text();
+    write_atomic(path, &text)?;
+    write_atomic(&base_path(path), &text)
+}
+
+/// What an update can do to configuration `path`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refresh {
+    /// The default configuration did not change since `path` was written from it.
+    Nothing,
+    /// Merge the default configuration's changes into it (`update_with_default`).
+    Update,
+    /// Its base is unknown (written by an earlier version): only a replace.
+    Replace,
+}
+
+/// After an update: what to offer for configuration `path`. With no base, the current default
+/// becomes it, so that the next update can merge (what the default changed before stays out).
+pub fn refresh(path: &Path) -> Refresh {
+    let new = default_text();
+    match std::fs::read_to_string(base_path(path)) {
+        Ok(base) if lf(&base) == lf(&new) => Refresh::Nothing,
+        Ok(_) => Refresh::Update,
+        Err(_) => {
+            if let Err(e) = write_atomic(&base_path(path), &new) {
+                tracing::warn!("cannot write the base of {}: {e}", path.display());
+            }
+            Refresh::Replace
+        }
+    }
+}
+
+/// Merge into configuration `path` what the default configuration changed since its base, after
+/// copying it as `replace_with_default` does; returns that copy and the number of conflicts (the
+/// user's lines kept, the default's commented out under them).
+pub fn update_with_default(path: &Path) -> std::io::Result<(PathBuf, usize)> {
+    // SAFETY: no arguments, returns the local time.
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    update_with_default_at(path, t)
+}
+
+fn update_with_default_at(path: &Path, t: windows::Win32::Foundation::SYSTEMTIME) -> std::io::Result<(PathBuf, usize)> {
+    let base = std::fs::read_to_string(base_path(path))?;
+    let mine = std::fs::read_to_string(path)?;
+    let new = default_text();
+    let (merged, conflicts) = merge(&base, &mine, &new, crate::release::VERSION);
+    let backup = back_up(path, t)?;
+    // The user's line endings are kept.
+    let merged = if mine.contains("\r\n") {
+        merged.replace('\n', "\r\n")
+    } else {
+        merged
+    };
+    write_atomic(path, merged)?;
+    write_atomic(&base_path(path), new)?;
+    Ok((backup, conflicts))
+}
+
+/// `s` with LF line endings and a last one: CRLF against LF would make every line differ.
+fn lf(s: &str) -> String {
+    let mut s = s.replace("\r\n", "\n");
+    if !s.ends_with('\n') {
+        s.push('\n');
+    }
+    s
+}
+
+/// Three-way merge of `mine` and `new` from `base` (LF out). Changes to neighbouring lines
+/// merge line by line; a line changed on both sides keeps `mine`'s, `new`'s following as
+/// comments under one naming `version`. Returns the number of such conflicts.
+fn merge(base: &str, mine: &str, new: &str, version: &str) -> (String, usize) {
+    // Markers no configuration line starts with.
+    const LEN: usize = 15;
+    let (base, mine, new) = (lf(base), lf(mine), lf(new));
+    let text = match diffy::MergeOptions::new()
+        .set_conflict_marker_length(LEN)
+        .set_conflict_style(diffy::ConflictStyle::Diff3)
+        .merge(&base, &mine, &new)
+    {
+        Ok(text) => return (text, 0),
+        Err(text) => text,
+    };
+    let markers = ["<", "|", "=", ">"].map(|c| c.repeat(LEN));
+    let (mut out, mut conflicts) = (String::new(), 0);
+    // Outside a conflict (None), or in its side 0 (mine), 1 (base) or 2 (new).
+    let mut side: Option<usize> = None;
+    let mut sides: [Vec<&str>; 3] = Default::default();
+    for line in text.lines() {
+        let next = match side {
+            None => 0,
+            Some(s) => s + 1,
+        };
+        if next < 4 && line.starts_with(&markers[next]) {
+            side = (next < 3).then_some(next);
+            if next == 3 {
+                let [m, b, t] = std::mem::take(&mut sides);
+                conflicts += resolve(&m, &b, &t, version, &mut out);
+            }
+        } else if let Some(s) = side {
+            sides[s].push(line);
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    (out, conflicts)
+}
+
+/// One conflict of `merge`: line by line when no side added or removed lines, else as a whole.
+fn resolve(mine: &[&str], base: &[&str], new: &[&str], version: &str, out: &mut String) -> usize {
+    if mine.len() != base.len() || new.len() != base.len() {
+        out.extend(mine.iter().map(|l| format!("{l}\n")));
+        commented(new, version, out);
+        return 1;
+    }
+    let mut n = 0;
+    for ((m, b), t) in mine.iter().zip(base).zip(new) {
+        out.push_str(if m == b { t } else { m });
+        out.push('\n');
+        if m != b && t != b && t != m {
+            commented(&[t], version, out);
+            n += 1;
+        }
+    }
+    n
+}
+
+/// `lines` (the default's) commented out under a line naming `version`.
+fn commented(lines: &[&str], version: &str, out: &mut String) {
+    let lines: Vec<&str> = lines.iter().copied().filter(|l| !l.trim().is_empty()).collect();
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let pad = lines.first().map_or("", |l| &l[..indent(l)]);
+    let t = crate::i18n::tr();
+    let head = if lines.is_empty() {
+        t.conflict_removed
+    } else {
+        t.conflict_default
+    };
+    out.push_str(&format!("{pad}# {}\n", head(version)));
+    for l in lines {
+        out.push_str(&format!("{}# {}\n", &l[..indent(l)], &l[indent(l)..]));
+    }
 }
 
 pub struct Loaded {
@@ -101,7 +261,7 @@ pub fn load(path: Option<&Path>) -> Loaded {
                 if let Some(dir) = p.parent() {
                     let _ = std::fs::create_dir_all(dir);
                 }
-                match std::fs::write(p, default_text()) {
+                match write_default(p) {
                     Ok(()) => tracing::info!("created default config {}", p.display()),
                     Err(e) => tracing::warn!("cannot create {}: {e}", p.display()),
                 }
@@ -165,6 +325,34 @@ mod tests {
         assert!(super::replace_with_default_at(&p, t).is_err());
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), "mine");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn merge_keeps_the_users_changes() {
+        let base =
+            "bar {\n    height = 32\n    modules_right = cpu clock\n}\nwindowrule = center, class:^(ms-teams)$\n";
+        let new = "bar {\n    height = 32\n    modules_right = cpu battery clock\n}\n";
+        // Untouched: the default's changes come in.
+        assert_eq!(super::merge(base, base, new, "9.9.9"), (new.to_string(), 0));
+        // A change elsewhere is kept, CRLF or not.
+        let mine = base.replace("height = 32", "height = 40").replace('\n', "\r\n");
+        let (out, n) = super::merge(base, &mine, new, "9.9.9");
+        assert_eq!((out, n), (new.replace("height = 32", "height = 40"), 0));
+        // The same line changed on both sides: mine stays, the default's follows commented out.
+        let mine = base.replace("cpu clock", "clock");
+        let (out, n) = super::merge(base, &mine, new, "9.9.9");
+        assert_eq!(n, 1);
+        let at = out.find("    modules_right = clock\n    # ").unwrap();
+        assert!(out[at..].contains("9.9.9"));
+        assert!(out[at..].contains("    # modules_right = cpu battery clock\n}\n"));
+        assert!(!out.contains("<<<") && !out.contains("teams"));
+        // A line added next to one of mine: mine stays, the default's block follows commented out.
+        let new = base.replace("height = 32\n", "height = 32\n    font = X\n");
+        let mine = base.replace("height = 32", "height = 40");
+        let (out, n) = super::merge(base, &mine, &new, "9.9.9");
+        assert_eq!(n, 1);
+        assert!(out.contains("    height = 40\n    # ") && out.contains("    # font = X\n"));
+        assert!(!out.contains("|||") && !out.contains("==="));
     }
 
     #[test]

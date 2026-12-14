@@ -49,6 +49,7 @@ pub static TEXTS: Texts = Texts {
     whats_new_title: |v| format!("Nouveautés de Wixen-Shell {v}"),
     close: "Fermer",
     replace_config: "Remplacer ma configuration",
+    update_config: "Mettre à jour ma configuration",
 
     update_title: |v| format!("Wixen-Shell {v} est disponible"),
     install: "Installer",
@@ -57,6 +58,16 @@ pub static TEXTS: Texts = Texts {
     update_failed: |e| format!("Wixen-Shell : la mise à jour a échoué ({e})"),
     config_replaced: |copy| format!("Wixen-Shell : configuration par défaut en place, la vôtre est gardée dans {copy}"),
     config_not_replaced: |e| format!("Wixen-Shell : la configuration n'a pas été remplacée ({e})"),
+    config_updated: |copy, n| {
+        match n {
+        0 => format!("Wixen-Shell : configuration mise à jour, l'ancienne est gardée dans {copy}"),
+        1 => format!("Wixen-Shell : configuration mise à jour, une de vos modifications est gardée face à celle par défaut (cherchez « Wixen-Shell » dedans) ; l'ancienne est gardée dans {copy}"),
+        n => format!("Wixen-Shell : configuration mise à jour, {n} de vos modifications sont gardées face à celles par défaut (cherchez « Wixen-Shell » dedans) ; l'ancienne est gardée dans {copy}"),
+    }
+    },
+    config_not_updated: |e| format!("Wixen-Shell : la configuration n'a pas été mise à jour ({e})"),
+    conflict_default: |v| format!("Wixen-Shell {v} : la configuration par défaut a à la place"),
+    conflict_removed: |v| format!("Wixen-Shell {v} : la configuration par défaut retire les lignes ci-dessus"),
 
     about: "À propos",
     about_title: "À propos de Wixen-Shell",

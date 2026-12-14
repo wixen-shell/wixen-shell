@@ -96,6 +96,7 @@ pub struct Texts {
     pub whats_new_title: fn(&str) -> String,
     pub close: &'static str,
     pub replace_config: &'static str,
+    pub update_config: &'static str,
 
     // ── Updates ──
     /// (version)
@@ -110,6 +111,14 @@ pub struct Texts {
     pub config_replaced: fn(&str) -> String,
     /// (error)
     pub config_not_replaced: fn(&str) -> String,
+    /// (the copy of the former configuration, the conflicts)
+    pub config_updated: fn(&str, usize) -> String,
+    /// (error)
+    pub config_not_updated: fn(&str) -> String,
+    /// Comment above the default's lines in a merge conflict, which follow commented out (version).
+    pub conflict_default: fn(&str) -> String,
+    /// Comment in a merge conflict where the default removed the lines above (version).
+    pub conflict_removed: fn(&str) -> String,
 
     // ── Welcome window ──
     /// The tray menu item, also the window's title when opened from it.

@@ -47,6 +47,7 @@ pub static TEXTS: Texts = Texts {
     whats_new_title: |v| format!("What's new in Wixen-Shell {v}"),
     close: "Close",
     replace_config: "Replace my configuration",
+    update_config: "Update my configuration",
 
     update_title: |v| format!("Wixen-Shell {v} is available"),
     install: "Install",
@@ -55,6 +56,16 @@ pub static TEXTS: Texts = Texts {
     update_failed: |e| format!("Wixen-Shell: the update failed ({e})"),
     config_replaced: |copy| format!("Wixen-Shell: default configuration in place, yours is kept as {copy}"),
     config_not_replaced: |e| format!("Wixen-Shell: the configuration was not replaced ({e})"),
+    config_updated: |copy, n| {
+        match n {
+        0 => format!("Wixen-Shell: configuration updated, the former one is kept as {copy}"),
+        1 => format!("Wixen-Shell: configuration updated, one change of yours kept against the default's (look for \"Wixen-Shell\" in it); the former one is kept as {copy}"),
+        n => format!("Wixen-Shell: configuration updated, {n} changes of yours kept against the default's (look for \"Wixen-Shell\" in it); the former one is kept as {copy}"),
+    }
+    },
+    config_not_updated: |e| format!("Wixen-Shell: the configuration was not updated ({e})"),
+    conflict_default: |v| format!("Wixen-Shell {v}: the default configuration has instead"),
+    conflict_removed: |v| format!("Wixen-Shell {v}: the default configuration removes the lines above"),
 
     about: "About",
     about_title: "About Wixen-Shell",

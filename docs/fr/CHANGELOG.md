@@ -7,6 +7,20 @@ attention.
 
 English: [CHANGELOG.md](../../CHANGELOG.md).
 
+## [Unreleased]
+
+### Modifié
+
+- **Mettre à jour ma configuration** : après une mise à jour qui modifie la configuration par
+  défaut, le bouton de la fenêtre Nouveautés fusionne ces changements dans la vôtre au lieu de la
+  remplacer, en gardant ce que vous avez modifié. Wixen-Shell garde désormais la configuration
+  par défaut dont la vôtre est partie (`wixen-shell.conf.base`) et compare les trois ; là où vous
+  et la nouvelle configuration par défaut avez modifié la même ligne, la vôtre reste et celle par
+  défaut la suit en commentaire (`# Wixen-Shell <version> : ...`). Votre ancienne configuration
+  est toujours gardée en copie `.bak`. Une configuration d'une version précédente n'a pas encore
+  de base : son bouton reste **Remplacer ma configuration** une fois, la mise à jour suivante
+  fusionne. Sans changement de la configuration par défaut, pas de bouton.
+
 ## [0.2.2] - 2026-12-13
 
 ### Modifié

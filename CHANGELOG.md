@@ -6,6 +6,20 @@ What changes from one version of Wixen-Shell to the next. Versions follow
 
 French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
+## [Unreleased]
+
+### Changed
+
+- **Update my configuration**: after an update that changes the default configuration, the
+  What's new window's button merges those changes into yours instead of replacing it, keeping
+  what you changed. Wixen-Shell now keeps the default configuration yours started from
+  (`wixen-shell.conf.base`) and compares the three; where you and the new default changed the
+  same line, yours stays and the default's follows it as a comment
+  (`# Wixen-Shell <version>: ...`). Your former configuration is still kept as a `.bak` copy. A
+  configuration from an earlier version has no base yet: its button stays **Replace my
+  configuration** once, the next update merges. With no change to the default configuration, no
+  button.
+
 ## [0.2.2] - 2026-12-13
 
 ### Changed

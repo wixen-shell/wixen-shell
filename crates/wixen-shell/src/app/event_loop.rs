@@ -68,7 +68,8 @@ impl App {
             }
             if crate::ui::notes::take_action() {
                 match self.notes_action.take() {
-                    Some(NotesAction::ReplaceConfig) => self.replace_config(),
+                    Some(NotesAction::ReplaceConfig) => self.refresh_config(false),
+                    Some(NotesAction::UpdateConfig) => self.refresh_config(true),
                     Some(NotesAction::Install(u)) => self.install_update(&u),
                     None => {}
                 }

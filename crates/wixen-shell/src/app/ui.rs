@@ -665,14 +665,21 @@ impl App {
     }
 
     /// The changelog since version `from` (all of it for None), on the focused monitor.
-    /// `update`: after an update, with a button that replaces the configuration.
+    /// `update`: after an update, with a button that updates the configuration (or replaces it,
+    /// without its base) if the default one changed.
     pub(super) fn show_whats_new(&mut self, from: Option<&str>, update: bool) {
+        use super::NotesAction;
         let version = crate::release::VERSION;
         let notes = crate::release::notes(crate::i18n::changelog(), from, version);
         let title = (tr().whats_new_title)(version);
-        let action = update.then_some(tr().replace_config);
-        self.show_notes(&title, &notes, tr().close, action);
-        self.notes_action = update.then_some(super::NotesAction::ReplaceConfig);
+        let path = self.config_path.clone().unwrap_or_else(conf::default_path);
+        let (label, action) = match update.then(|| conf::refresh(&path)) {
+            Some(conf::Refresh::Update) => (Some(tr().update_config), Some(NotesAction::UpdateConfig)),
+            Some(conf::Refresh::Replace) => (Some(tr().replace_config), Some(NotesAction::ReplaceConfig)),
+            _ => (None, None),
+        };
+        self.show_notes(&title, &notes, tr().close, label);
+        self.notes_action = action;
     }
 
     /// A newer version found (offered with its changes), or an update that failed.
@@ -700,24 +707,40 @@ impl App {
         self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work
     }
 
-    /// The configuration replaced by the default one (its copy kept), then loaded.
-    pub(super) fn replace_config(&mut self) {
+    /// The configuration replaced by the default one, or with the default's changes merged in
+    /// (`merge`), its copy kept, then loaded.
+    pub(super) fn refresh_config(&mut self, merge: bool) {
         let path = self.config_path.clone().unwrap_or_else(conf::default_path);
-        let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
-        match conf::replace_with_default(&path) {
-            Ok(copy) => {
+        let area = self.banner_area();
+        let done = if merge {
+            conf::update_with_default(&path)
+        } else {
+            conf::replace_with_default(&path).map(|copy| (copy, 0))
+        };
+        match done {
+            Ok((copy, conflicts)) => {
+                let what = if merge { "updated from" } else { "replaced by" };
                 info!(
-                    "configuration replaced by the default one, former one in {}",
+                    "configuration {what} the default one ({conflicts} conflicts), former one in {}",
                     copy.display()
                 );
                 self.load_config(false);
-                let msg = (tr().config_replaced)(&copy.display().to_string());
-                notify::show(&[msg], notify::Kind::Info, area, 8);
+                let copy = copy.display().to_string();
+                let msg = if merge {
+                    (tr().config_updated)(&copy, conflicts)
+                } else {
+                    (tr().config_replaced)(&copy)
+                };
+                notify::show(&[msg], notify::Kind::Info, area, if conflicts > 0 { 15 } else { 8 });
             }
             Err(e) => {
-                warn!("cannot replace the configuration: {e}");
-                let msg = (tr().config_not_replaced)(&e.to_string());
-                notify::show(&[msg], notify::Kind::Error, area, 8);
+                warn!("cannot refresh the configuration: {e}");
+                let msg = if merge {
+                    tr().config_not_updated
+                } else {
+                    tr().config_not_replaced
+                };
+                notify::show(&[msg(&e.to_string())], notify::Kind::Error, area, 8);
             }
         }
     }

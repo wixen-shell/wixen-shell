@@ -287,15 +287,23 @@ ses changements : **Installer** télécharge le setup, le lance en silence et d�
 version ; **Plus tard** la propose à nouveau la fois suivante. Sans réseau, rien ne s'affiche.
 Vous pouvez aussi lancer vous-même un setup plus récent par-dessus la version installée.
 
-**Remplacer ma configuration.** Après une mise à jour, la fenêtre Nouveautés (aussi dans le
+**Mettre à jour ma configuration.** Après une mise à jour, la fenêtre Nouveautés (aussi dans le
 menu de l'icône) montre ce qui a changé. Quand une version modifie la configuration par défaut,
-son bouton **Remplacer ma configuration** met la nouvelle en place et garde la vôtre à côté, en
-copie.
+son bouton **Mettre à jour ma configuration** reporte ces changements dans la vôtre en gardant ce
+que vous avez modifié, comme le ferait `git merge` : Wixen-Shell garde la configuration par
+défaut dont la vôtre est partie, et compare les trois. Là où vous et la nouvelle configuration
+par défaut avez modifié la même ligne, la vôtre reste et celle par défaut la suit, en commentaire
+sous une ligne `# Wixen-Shell <version> : ...` ; le bandeau en donne le nombre. Votre ancienne
+configuration est gardée à côté, en copie. Une configuration écrite par une version précédente n'a pas
+encore cette base : le bouton est alors **Remplacer ma configuration**, qui met la nouvelle
+configuration par défaut en place (la vôtre gardée en copie), et la mise à jour suivante pourra
+fusionner.
 
 ## Fichiers
 
 | Fichier | |
 |---|---|
 | `%APPDATA%\Wixen-Shell\wixen-shell.conf` | Votre configuration. |
+| `%APPDATA%\Wixen-Shell\wixen-shell.conf.base` | La configuration par défaut dont la vôtre est partie, pour **Mettre à jour ma configuration**. |
 | `%APPDATA%\Wixen-Shell\wixen-shell.log` | Le journal, recréé à chaque démarrage (menu de l'icône > Ouvrir le journal). |
 | `Program Files\Wixen-Shell\wixen-shell.default.conf` | La configuration par défaut de la version installée. |
