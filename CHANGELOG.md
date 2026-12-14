@@ -20,6 +20,12 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   configuration** once, the next update merges. With no change to the default configuration, no
   button.
 
+### Removed
+
+- **The `notitle` window rule**: Wixen-Shell no longer takes a window's title bar and resize
+  frame away. Remote Desktop keeps its title bar again; it still floats, centred. A `notitle`
+  rule left in your configuration is reported as an error and ignored.
+
 ### Fixed
 
 - **`cyclefloating` on a Win + click**: it now turns the pile as from the keyboard, whichever

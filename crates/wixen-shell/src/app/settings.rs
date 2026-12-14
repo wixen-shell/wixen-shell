@@ -73,8 +73,6 @@ impl App {
             taskbar::recover();
             crate::sys::cursors::recover();
             crate::sys::accent::recover();
-            // Before the windows are managed: without them, they would not be manageable.
-            recovery::recover_titles();
         }
         // (Classic Windows mode: Windows keeps its own settings until Wixen-Shell takes over again.)
         if !self.classic {

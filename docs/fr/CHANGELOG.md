@@ -21,6 +21,13 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   de base : son bouton reste **Remplacer ma configuration** une fois, la mise à jour suivante
   fusionne. Sans changement de la configuration par défaut, pas de bouton.
 
+### Supprimé
+
+- **La règle de fenêtre `notitle`** : Wixen-Shell ne retire plus la barre de titre et le cadre
+  de redimensionnement d'une fenêtre. Le Bureau à distance retrouve sa barre de titre ; il reste
+  flottant et centré. Une règle `notitle` restée dans votre configuration est signalée comme une
+  erreur et ignorée.
+
 ### Corrigé
 
 - **`cyclefloating` sur un Win + clic** : il tourne désormais la pile comme au clavier, quelle que

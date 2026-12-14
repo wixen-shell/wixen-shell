@@ -150,10 +150,6 @@ impl Win {
     pub fn style(self) -> WINDOW_STYLE {
         WINDOW_STYLE(unsafe { GetWindowLongPtrW(self.hwnd(), GWL_STYLE) } as u32)
     }
-    /// Its style as the application made it: with what a `notitle` rule took away.
-    pub fn app_style(self) -> WINDOW_STYLE {
-        self.style() | crate::sys::recovery::removed_style(self)
-    }
     pub fn ex_style(self) -> WINDOW_EX_STYLE {
         WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE) } as u32)
     }
@@ -287,7 +283,7 @@ impl Win {
         if ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) {
             return false;
         }
-        let st = self.app_style();
+        let st = self.style();
         if st.contains(WS_CHILD) || !st.contains(WS_CAPTION) || self.title().is_empty() {
             return false;
         }
@@ -318,7 +314,7 @@ impl Win {
     /// or an owned popup without a title bar (menus, drop-downs).
     pub fn never_app_window(self) -> bool {
         let ex = self.ex_style();
-        let st = self.app_style();
+        let st = self.style();
         (self.pid() == unsafe { GetCurrentProcessId() } && !self.class().starts_with("WixenTest"))
             || ex.contains(WS_EX_TOOLWINDOW)
             || ex.contains(WS_EX_NOACTIVATE)
@@ -340,7 +336,7 @@ impl Win {
         if ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) {
             return Some("tool window");
         }
-        let st = self.app_style();
+        let st = self.style();
         if st.contains(WS_CHILD) {
             return Some("child window");
         }
@@ -580,31 +576,6 @@ fn min_max_info(w: Win) -> Option<MINMAXINFO> {
     (ok.0 != 0).then_some(mmi)
 }
 
-/// Add or remove the style `bits` of `w` (`notitle`: title bar and resize frame). Windows that
-/// draw their own title bar (Chrome, Electron, XAML apps) keep it.
-pub fn set_style(w: Win, bits: WINDOW_STYLE, on: bool) {
-    let style = w.style();
-    let new = if on { style | bits } else { style & !bits };
-    // A style change waits for the app (WM_STYLECHANGING / WM_STYLECHANGED, no timeout).
-    // shortcut: an app hung for less than ~5 s is not yet "hung" and still blocks us; skipped
-    // ones keep their style. Move to a worker thread if that shows up in practice.
-    if new == style || unsafe { IsHungAppWindow(w.hwnd()).as_bool() } {
-        return;
-    }
-    unsafe {
-        SetWindowLongPtrW(w.hwnd(), GWL_STYLE, new.0 as isize);
-        // Frame recomputed, posted.
-        let _ = SetWindowPos(
-            w.hwnd(),
-            None,
-            0,
-            0,
-            0,
-            0,
-            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
-        );
-    }
-}
 
 /// Make `w` always-on-top (or not), without activating it. `async_pos`: posted to the window's
 /// thread (a busy app cannot block us); otherwise done now unless the app is hung.

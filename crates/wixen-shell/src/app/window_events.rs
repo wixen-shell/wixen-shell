@@ -256,7 +256,6 @@ impl App {
     fn release(&mut self, w: Win) -> Option<Rect> {
         self.cancel_drag(w);
         recovery::unpark(w);
-        recovery::give_title_back(w);
         self.parked.remove(&w)
     }
 

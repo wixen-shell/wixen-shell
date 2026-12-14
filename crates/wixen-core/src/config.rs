@@ -127,8 +127,6 @@ pub enum RuleEffect {
     Focus,
     /// Floating, shown on every workspace of its monitor.
     Pin,
-    /// Without its title bar (Wixen-Shell's own: only windows whose title bar Windows draws).
-    NoTitle,
 }
 
 #[derive(Clone, Debug)]
@@ -1351,7 +1349,6 @@ impl Parser<'_> {
             Some("fullscreen") => RuleEffect::Fullscreen,
             Some("focus") => RuleEffect::Focus,
             Some("pin") => RuleEffect::Pin,
-            Some("notitle") => RuleEffect::NoTitle,
             Some(k @ ("size" | "move")) => match (
                 w.get(1).and_then(|s| Dim::parse(s)),
                 w.get(2).and_then(|s| Dim::parse(s)),
@@ -1363,7 +1360,7 @@ impl Parser<'_> {
             Some(_) => return bad(self),
             None => return bad(self),
         };
-        // Words left over (`float notitle`: one effect per rule) would be dropped unseen.
+        // Words left over (`float pin`: one effect per rule) would be dropped unseen.
         let used = match effect {
             RuleEffect::Size(..) | RuleEffect::Move(..) => 3,
             _ => 1,
@@ -1799,24 +1796,31 @@ mod tests {
     }
 
     #[test]
-    fn notitle_rule() {
+    fn rule_after_byte_order_mark() {
         // (Saved with a byte order mark, as some editors do.)
-        let r = p("\u{feff}windowrule = notitle, class:^notepad$\n");
+        let r = p("\u{feff}windowrule = pin, class:^notepad$\n");
         assert!(r.diags.is_empty());
-        assert_eq!(r.config.rules[0].effect, RuleEffect::NoTitle);
+        assert_eq!(r.config.rules[0].effect, RuleEffect::Pin);
+    }
+
+    #[test]
+    fn removed_notitle_rule_is_an_error() {
+        let r = p("windowrule = notitle, class:^mstsc$\n");
+        assert_eq!(r.diags.len(), 1);
+        assert!(r.config.rules.is_empty());
     }
 
     #[test]
     fn window_rule_without_matcher_is_an_error() {
         // A forgotten matcher must not make the rule apply to every window.
-        let r = p("windowrule = float,\nwindowrule = notitle, class:\nwindowrule = pin, title:  \n");
+        let r = p("windowrule = float,\nwindowrule = center, class:\nwindowrule = pin, title:  \n");
         assert_eq!(r.diags.len(), 3);
         assert!(r.config.rules.is_empty());
     }
 
     #[test]
     fn window_rule_with_two_effects_is_an_error() {
-        let r = p("windowrule = float notitle, class:^a$
+        let r = p("windowrule = float pin, class:^a$
 windowrule = size 50% 600 10, class:^a$
 windowrule = size 50% 600, class:^a$
 ");

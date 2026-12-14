@@ -402,7 +402,7 @@ impl App {
             win::restore_window(w);
         }
         // Fixed-size windows (dialogs, some utilities) cannot be tiled sensibly.
-        let mut floating = !w.app_style().contains(WS_THICKFRAME);
+        let mut floating = !w.style().contains(WS_THICKFRAME);
         let subject = RuleSubject::of(w);
         let effects = self.cfg.rules_for(&subject.info(floating));
         let RuleSubject { class, title, wclass } = subject;
@@ -485,11 +485,6 @@ impl App {
         }
         if floating && !wk.intersects(&rect) {
             rect = rect.centered_in(wk);
-        }
-        // shortcut: a removed `notitle` rule gives the title back only to windows managed again
-        // (restart, classic mode); re-check open windows on reload if that matters.
-        if effects.contains(&RuleEffect::NoTitle) {
-            recovery::remove_title(w);
         }
         // Opened by a keyboard shortcut: it splits the tile under the mouse, on the mouse's side.
         // Not from a click on the dock or the launcher: the mouse is on them.
