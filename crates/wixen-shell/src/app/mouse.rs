@@ -181,6 +181,7 @@ impl App {
         };
         fx.relayout = true;
         self.handle(fx);
+        self.drop_owned();
     }
 
     /// Win + left/right button pressed (bindm movewindow / resizewindow / moveworkspace).
@@ -207,11 +208,13 @@ impl App {
                 self.candidates.settling.remove(w);
             }
             let frames: Vec<(Win, Rect)> = grabbed.iter().map(|w| (*w, w.frame_rect())).collect();
+            self.lift_owned(&grabbed);
             let wins = self.ws_drag_rects(from, (x, y), &frames);
             let moves: Vec<Move> = wins.iter().map(|(w, r)| Move::new(*w, w.window_rect(), *r)).collect();
             self.anim.spec = self.cfg.move_anim;
             self.anim.live = grabbed;
             self.anim.live_from = Some((moves.iter().map(|m| (m.win, m.from)).collect(), Instant::now()));
+            self.anim.live_asked = wins.iter().copied().collect();
             let small = wins.clone();
             if let Err(e) = self
                 .anim
@@ -222,6 +225,11 @@ impl App {
             // (An overlay already shown stays where it was: back above the windows just held.)
             if self.anim.active() {
                 self.anim.raise();
+            }
+            // A fullscreen window keeps its monitor (a browser): its image follows the cursor.
+            if self.anim.live.iter().any(|w| w.has_fullscreen_style()) {
+                self.anim.keep();
+                crate::ui::bar::set_held(true);
             }
             self.ws_drag = Some(mouse::WsDrag {
                 from,
@@ -243,6 +251,11 @@ impl App {
         }
         let id = w.id();
         let f = w.frame_rect();
+        let fullscreen = self.is_fullscreen(w);
+        if fullscreen {
+            self.lift_owned(&[w]);
+            crate::ui::bar::set_held(true);
+        }
         win::focus_window(w);
         let mut fx = self.wm.on_focus(id);
         let (cx, cy) = f.center();
@@ -276,12 +289,17 @@ impl App {
                     self.anim.spec = self.cfg.move_anim;
                     self.anim.live = vec![w];
                     self.anim.live_from = Some((HashMap::from([(w, from)]), Instant::now()));
+                    self.anim.live_asked = HashMap::from([(w, to)]);
                     let shrink = vec![Move::new(w, from, to)];
                     if let Err(e) = self
                         .anim
                         .start(shrink, &HashSet::new(), || win::set_window_rects(&[(w, to)], true))
                     {
                         warn!("animation failed: {e:#}");
+                    }
+                    // A fullscreen window keeps its monitor (a browser): its image follows the cursor.
+                    if fullscreen {
+                        self.anim.keep();
                     }
                     self.drag = Some(d);
                     fx.merge(self.wm.begin_move(id));
@@ -308,6 +326,55 @@ impl App {
             DragMode::Resize if d.edges.0 == d.edges.1 => IDC_SIZENWSE,
             DragMode::Resize => IDC_SIZENESW,
         });
+    }
+
+    /// The unmanaged windows `owners` own (mstsc's connection bar), parked while their workspace
+    /// is dragged: shrunk around the cursor, their owners would leave them out of place.
+    pub(super) fn lift_owned(&mut self, owners: &[Win]) {
+        let mut owned = Vec::new();
+        for o in win::enum_windows() {
+            let Some(owner) = o.owner().filter(|w| owners.contains(w)) else {
+                continue;
+            };
+            let r = o.window_rect();
+            if o.is_visible() && !r.is_empty() && !self.wm.is_managed(o.id()) {
+                // (Its frame as laid out, as at the drop: two different measures would drift.)
+                let f = self.wm.last_rect(owner.id()).unwrap_or_else(|| owner.frame_rect());
+                recovery::park(o, r);
+                debug!("{:?} at {r:?}, owned by {:?} at {f:?}: lifted", o, owner);
+                owned.push((o, owner, (r.x - f.x, r.y - f.y), r));
+            }
+        }
+        let parks: Vec<(Win, i32, i32)> = owned.iter().map(|(o, .., r)| (*o, self.park_x, r.y)).collect();
+        win::move_windows_unvetoed(&parks);
+        self.lifted.extend(owned);
+    }
+
+    /// Windows lifted by `lift_owned`, by their owner again at its new place (or parked with it).
+    pub(super) fn drop_owned(&mut self) {
+        let mut back = Vec::new();
+        for (o, owner, (dx, dy), r) in std::mem::take(&mut self.lifted)
+            .into_iter()
+            .filter(|(o, ..)| o.exists())
+        {
+            match self.wm.last_rect(owner.id()) {
+                Some(f) => {
+                    recovery::unpark(o);
+                    debug!("{:?} dropped by {:?} at {f:?}, offset ({dx},{dy})", o, owner);
+                    back.push((o, f.x + dx, f.y + dy));
+                }
+                // Its owner on a hidden workspace: it comes back with it.
+                None if self.wm.is_managed(owner.id()) => {
+                    self.parked_owned.insert(o, (owner, r));
+                }
+                // Its owner no longer managed: back where it was.
+                None => {
+                    recovery::unpark(o);
+                    back.push((o, r.x, r.y));
+                }
+            }
+        }
+        win::move_windows_unvetoed(&back);
     }
 
     /// Window rects of a workspace grabbed at `grab` on monitor `from` (`frames`: its windows'
@@ -384,6 +451,9 @@ impl App {
             let (dx, dy) = (x - d.grab.0, y - d.grab.1);
             let moved: Vec<(Win, i32, i32)> = d.wins.iter().map(|(w, r)| (*w, r.x + dx, r.y + dy)).collect();
             win::move_windows(&moved);
+            for (w, r) in &d.wins {
+                self.anim.live_asked.insert(*w, r.translate(dx, dy));
+            }
             self.ws_drag = Some(d);
             return;
         }
@@ -398,6 +468,9 @@ impl App {
                 let nf = d.start.translate(dx, dy);
                 let wr = w.window_rect_for(nf);
                 win::move_windows(&[(w, wr.x, wr.y)]);
+                if let Some(a) = self.anim.live_asked.get_mut(&w) {
+                    *a = wr;
+                }
                 if floating {
                     self.wm.set_float_rect(id, nf);
                 }
@@ -461,6 +534,7 @@ impl App {
     pub(super) fn cancel_drag(&mut self, w: Win) {
         if self.drag.is_some_and(|d| d.win == w) {
             self.end_drag();
+            self.drop_owned();
         }
     }
 
@@ -472,11 +546,13 @@ impl App {
             self.float_asked.remove(&d.win);
         }
         crate::ui::grab::hide();
+        crate::ui::bar::set_held(false);
         self.drop_held();
         self.drop_preview.hide();
         self.anim.manual_end();
         self.anim.live.clear();
         self.anim.live_from = None;
+        self.anim.live_asked.clear();
     }
 
     pub(super) fn on_mouse_up(&mut self, (x, y): (i32, i32)) {
@@ -485,14 +561,18 @@ impl App {
                 self.float_asked.remove(w);
             }
             crate::ui::grab::hide();
+            self.anim.manual_end();
+            crate::ui::bar::set_held(false);
             self.anim.live.clear();
             self.anim.live_from = None;
+            self.anim.live_asked.clear();
             self.drop_held();
             // Dropped on another monitor: the two shown workspaces swap. Either way the windows
             // glide from where the cursor left them to their slot (back home on the same monitor).
             let mut fx = self.wm.swap_shown_ws(d.from, self.wm.monitor_at(Rect::new(x, y, 1, 1)));
             fx.relayout = true;
             self.handle(fx);
+            self.drop_owned();
             return;
         }
         let Some(d) = self.drag.filter(|d| d.by_bind) else {
@@ -505,7 +585,12 @@ impl App {
             self.wm.drop_floating(id, d.last)
         } else if d.mode == DragMode::Move {
             let cancelled = (x - d.grab.0).abs() <= 3 && (y - d.grab.1).abs() <= 3;
-            self.wm.end_move(id, x, y, cancelled)
+            let mut fx = self.wm.end_move(id, x, y, cancelled);
+            // Lifted, it left its fullscreen; one fullscreen by itself still is, where it lands.
+            if self.app_fullscreen.contains(&w) {
+                fx.merge(self.wm.set_fullscreen(id, true));
+            }
+            fx
         } else {
             Effects::default()
         };
@@ -518,6 +603,7 @@ impl App {
         );
         fx.relayout = true;
         self.handle(fx);
+        self.drop_owned();
     }
 
     /// `bindc` click at (x, y): the window under the cursor gets the focus, then the dispatcher

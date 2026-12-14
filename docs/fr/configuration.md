@@ -196,7 +196,8 @@ windowrule = pin, class:^(Taskmgr)$
 
 Critères : `class` (le nom de l'exécutable sans `.exe`), `title`, `wclass` (la classe de
 fenêtre Win32), `floating`. Effets : `float`, `tile`, `size L H`, `move X Y`, `center`
-(fenêtres flottantes et épinglées seulement), `fullscreen`, `focus`, `pin`. Pour connaître la classe et le titre d'une fenêtre,
+(fenêtres flottantes et épinglées seulement), `fullscreen`, `focus`, `pin`, `maximize` (son
+bouton agrandir est celui de l'application, pas le mode focus). Pour connaître la classe et le titre d'une fenêtre,
 lancez `wxm windows`.
 
 ## Le lanceur

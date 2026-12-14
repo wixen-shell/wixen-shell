@@ -9,6 +9,14 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ## [Unreleased]
 
+### Ajouté
+
+- **Règle de fenêtre `maximize`** : le bouton agrandir des fenêtres qu'elle désigne est celui de
+  leur application, au lieu du mode `focus`. La configuration par défaut la donne au Bureau à
+  distance, dont le bouton agrandir est son plein écran (comme Ctrl+Alt+Pause) : le mode focus de
+  Wixen-Shell et le plein écran du Bureau à distance y répondaient tous les deux, et la fenêtre
+  se réduisait ou passait en plein écran selon lequel arrivait le premier.
+
 ### Modifié
 
 - **Mettre à jour ma configuration** : après une mise à jour qui modifie la configuration par
@@ -30,6 +38,36 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Les fenêtres possédées suivent un bureau ou une fenêtre plein écran déplacés** : les
+  fenêtres que possèdent les fenêtres d'un bureau déplacé, ou une fenêtre plein écran déplacée,
+  et que Wixen-Shell ne gère pas (la barre de connexion du Bureau à distance en plein écran) sont
+  rangées pendant le glisser, puis remises près de leur propriétaire à sa nouvelle place. Une
+  fenêtre passée d'elle-même en plein écran le reste là où elle est déposée (Bureau à distance :
+  sa barre de connexion descendait de la hauteur de la barre à chaque déplacement).
+- **Glisser une fenêtre qui refuse sa taille** : son image suit le curseur à la taille demandée,
+  au lieu de rester là où est la fenêtre (un navigateur en plein écran, qui garde son écran
+  jusqu'au relâché, ne bougeait pas et sautait à la fin). L'image d'une fenêtre en plein écran
+  reste affichée jusqu'au relâché, au lieu de disparaître après l'animation de réduction, sur
+  tous les écrans (emmenée sur un autre écran, elle était coupée au bord du sien). La barre
+  s'affiche pendant ce temps, même par-dessus la fenêtre en plein écran.
+- **Sortie de son propre plein écran sur un autre écran** : une fenêtre passée d'elle-même en
+  plein écran et déplacée sur un autre écran rejoint sa place depuis l'écran qu'elle couvrait,
+  au lieu de partir de son ancienne place sur le premier.
+- **Les fenêtres passées d'elles-mêmes en plein écran partent avec leur bureau** : elles sont
+  rangées hors écran sans leur demander leur avis (un navigateur en plein écran le refusait et
+  restait sur tous les bureaux de son écran). Une fenêtre rangée qui revient d'elle-même sur un
+  écran est rangée de nouveau (un navigateur en plein écran, perdant le focus hors écran, passait
+  en plein écran sur l'écran principal). Une fenêtre en plein écran qui part avec son bureau
+  perd d'abord le focus, encore sur son écran.
+- **Fenêtres qui passent elles-mêmes en plein écran** (Bureau à distance, le F11 d'un
+  navigateur, un jeu sans bordure) : une fenêtre qui retire sa barre de titre et son cadre pour
+  passer en plein écran est désormais en plein écran sur son bureau pour Wixen-Shell aussi, sur
+  tout son écran par-dessus la barre, et part avec son bureau ; quand elle retrouve sa barre de
+  titre, elle reprend sa place. Une fenêtre ouverte en plein écran (le mode plein écran du Bureau
+  à distance) est désormais gérée : elle était laissée de côté, visible sur tous les bureaux de
+  son écran et sous la barre et le dock. Les fenêtres qu'elle possède et que Wixen-Shell ne gère
+  pas (la barre de connexion du Bureau à distance) partent désormais avec son bureau et
+  reviennent avec lui, même affichées ou remises à l'écran entre-temps.
 - **Fenêtres tuilées qui ont une taille maximale** (Bureau à distance : la taille de sa
   session) : pendant un redimensionnement des fenêtres tuilées à la souris, une telle fenêtre
   reste désormais dans sa taille maximale. Elle occupait toute sa tuile jusqu'au relâché du

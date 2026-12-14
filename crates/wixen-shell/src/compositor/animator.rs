@@ -120,6 +120,12 @@ pub struct Animator {
     /// Where the live windows were drawn when grabbed: they morph from there to their real rect
     /// over one animation (shrink on grab), while following the cursor.
     pub live_from: Option<(HashMap<Win, Rect>, Instant)>,
+    /// Window rects last asked of the live windows: drawn there instead of where a window is
+    /// when it refuses that size (a browser in fullscreen stays on its monitor until dropped).
+    pub live_asked: HashMap<Win, Rect>,
+    /// `keep`: the live windows are in every overlay until `manual_end`, a new session included
+    /// (the neighbours of a dragged window filling its place).
+    keep_live: bool,
     /// Windows to send WM_CLOSE to when the current animation ends (close animation).
     pub close_at_end: Vec<Win>,
     hold: Vec<Win>,
@@ -194,6 +200,8 @@ impl Animator {
             spec,
             live: Vec::new(),
             live_from: None,
+            live_asked: HashMap::new(),
+            keep_live: false,
             close_at_end: Vec::new(),
             hold: Vec::new(),
             hold_until: None,
@@ -272,8 +280,42 @@ impl Animator {
         }
     }
 
+    /// Keep the running animation's overlay up until `manual_end` (a dragged window that does
+    /// not follow the cursor: its image does).
+    /// Every monitor's overlay shows the live windows: their images cross from one to another.
+    pub fn keep(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.manual = true;
+        self.manual_release = None;
+        self.keep_live = true;
+        let now = Instant::now();
+        for i in 0..self.overlays.len() {
+            let mut scene = self.scenes[i].clone();
+            let missing: Vec<Win> = self
+                .live
+                .iter()
+                .filter(|w| !scene.iter().any(|(s, _)| s == *w))
+                .copied()
+                .collect();
+            if missing.is_empty() && self.overlays[i].is_visible() {
+                continue;
+            }
+            scene.extend(missing.into_iter().map(|w| (w, w.window_rect())));
+            if let Err(e) = self.show_scene(i, &scene, now) {
+                tracing::warn!("overlay for the dragged windows: {e:#}");
+                continue;
+            }
+            self.scenes[i] = scene;
+        }
+        crate::ui::dock::raise();
+        crate::ui::bar::raise();
+    }
+
     /// Leave manual mode; the overlay stays a moment (apps repaint at their final size).
     pub fn manual_end(&mut self) {
+        self.keep_live = false;
         if self.manual {
             self.manual = false;
             self.manual_release = Some(Instant::now());
@@ -476,6 +518,11 @@ impl Animator {
             .iter()
             .filter(|w| !hidden.contains(w) || self.items.contains_key(w))
             .filter_map(|w| match self.items.get(w) {
+                // Dragged with `keep`: drawn on every monitor, where the cursor takes it.
+                _ if self.keep_live && self.live.contains(w) => {
+                    moving = true;
+                    Some((*w, w.window_rect()))
+                }
                 // Drawn where it is now (a window still on its way is not sent back to its start).
                 Some(it) => (it.from.intersects(&area) || it.to.intersects(&area)).then(|| {
                     moving = true;
@@ -556,7 +603,10 @@ impl Animator {
             for j in 0..self.scenes[i].len() {
                 let (w, r) = self.scenes[i][j];
                 let (rect, alpha) = if self.live.contains(&w) {
-                    let real = w.window_rect();
+                    let real = match self.live_asked.get(&w) {
+                        Some(a) if (w.window_rect().w, w.window_rect().h) != (a.w, a.h) => *a,
+                        _ => w.window_rect(),
+                    };
                     let from = self.live_from.as_ref().and_then(|(m, t0)| Some((*m.get(&w)?, *t0)));
                     let rect = match from {
                         Some((from, t0)) => {

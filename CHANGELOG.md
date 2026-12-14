@@ -8,6 +8,14 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ## [Unreleased]
 
+### Added
+
+- **`maximize` window rule**: the maximize button of the windows it matches is their
+  application's, instead of the `focus` mode. The default configuration gives it to Remote
+  Desktop, whose maximize button is its full screen (as Ctrl+Alt+Pause): Wixen-Shell's focus
+  mode and Remote Desktop's full screen both answered it, and the window shrank or went full
+  screen depending on which came first.
+
 ### Changed
 
 - **Update my configuration**: after an update that changes the default configuration, the
@@ -28,6 +36,33 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **Owned windows follow a dragged workspace or fullscreen window**: windows that a dragged
+  workspace's windows, or a dragged fullscreen window, own and Wixen-Shell does not manage
+  (Remote Desktop's connection bar in full screen) are put away during the drag, then back by
+  their owner at its new place. A window fullscreen by itself stays fullscreen where it is
+  dropped (Remote Desktop: its connection bar went down by the height of the bar at each move).
+- **Dragging a window that refuses its size**: its image follows the cursor at the size asked,
+  instead of staying where the window is (a browser in fullscreen, which keeps its monitor
+  until dropped, showed no movement and jumped at the end). A fullscreen window's image stays
+  up until it is dropped, instead of going away after the shrink animation, on every monitor
+  (taken to another monitor, it was cut at the edge of its own). The bar shows meanwhile, even
+  over the fullscreen window.
+- **Leaving its own fullscreen on another monitor**: a window that went fullscreen by itself and
+  was moved to another monitor goes to its place from the monitor it covered, instead of from
+  its former place on the first one.
+- **Windows fullscreen by themselves leave with their workspace**: they are put away off-screen
+  without being asked (a browser in fullscreen refused it and stayed on every workspace of its
+  monitor). A parked window that comes back on a monitor by itself is parked again (a browser in
+  fullscreen, losing the focus off every monitor, went fullscreen on the main one). A
+  fullscreen window leaving with its workspace loses the focus first, while still on its monitor.
+- **Windows going fullscreen by themselves** (Remote Desktop, a browser's F11, a borderless
+  game): a window that drops its title bar and border to go fullscreen is now fullscreen on its
+  workspace for Wixen-Shell too, covering its monitor over the bar and gone with its workspace;
+  back with its title bar, it takes its place again. One opened fullscreen (Remote Desktop's
+  full-screen mode) is now managed: it was left alone, shown on every workspace of its monitor
+  and under the bar and the dock. The windows such a window owns that Wixen-Shell does not manage
+  (Remote Desktop's connection bar) now leave with its workspace and come back with it, also when
+  shown or put back on screen meanwhile.
 - **Tiled windows with a maximum size** (Remote Desktop: its session size): while tiled windows
   are resized with the mouse, such a window now stays within its maximum. It used to fill its
   whole tile until the button was released, then shrink back. Moved with the mouse (shrunk while

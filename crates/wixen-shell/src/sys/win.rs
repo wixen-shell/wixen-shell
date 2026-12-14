@@ -135,6 +135,32 @@ impl Win {
     pub fn is_minimized(self) -> bool {
         unsafe { IsIconic(self.hwnd()).as_bool() }
     }
+    /// Fullscreen of its own (Remote Desktop, a browser's F11, a borderless game), as far as its
+    /// style says: no title bar nor border, a system menu, not topmost (an overlay).
+    pub fn has_fullscreen_style(self) -> bool {
+        let st = self.style();
+        !st.contains(WS_CAPTION)
+            && !st.contains(WS_THICKFRAME)
+            && st.contains(WS_SYSMENU)
+            && !self.ex_style().contains(WS_EX_TOPMOST)
+    }
+    /// `has_fullscreen_style`, and covering its whole monitor.
+    pub fn covers_monitor_fullscreen(self) -> bool {
+        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL};
+        if !self.has_fullscreen_style() {
+            return false;
+        }
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mon = unsafe { MonitorFromWindow(self.hwnd(), MONITOR_DEFAULTTONULL) };
+        if mon.is_invalid() || !unsafe { GetMonitorInfoW(mon, &mut mi) }.as_bool() {
+            return false;
+        }
+        let m = rect_from(mi.rcMonitor);
+        self.window_rect().intersection(&m) == m
+    }
     /// On no monitor at all (parked).
     pub fn off_screen(self) -> bool {
         use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONULL};
@@ -340,7 +366,7 @@ impl Win {
         if st.contains(WS_CHILD) {
             return Some("child window");
         }
-        if !(st.contains(WS_CAPTION) || st.contains(WS_THICKFRAME)) {
+        if !(st.contains(WS_CAPTION) || st.contains(WS_THICKFRAME)) && !self.covers_monitor_fullscreen() {
             return Some("no title bar or border");
         }
         if self.title().is_empty() {
@@ -419,6 +445,24 @@ pub fn refresh_frame(w: Win) {
 
 /// Move without resizing: the app does not relayout or repaint (used for parking).
 pub fn move_windows(items: &[(Win, i32, i32)]) {
+    move_windows_with(items, SET_WINDOW_POS_FLAGS(0));
+}
+
+/// `move_windows` for windows that keep themselves in place (mstsc's connection bar, in its
+/// WM_WINDOWPOSCHANGING): not asked.
+pub fn move_windows_unvetoed(items: &[(Win, i32, i32)]) {
+    move_windows_with(items, SWP_NOSENDCHANGING);
+}
+
+/// `move_windows` to park windows off-screen: a window fullscreen by itself keeps its monitor
+/// (a browser in fullscreen), so it is not asked.
+pub fn park_windows(items: &[(Win, i32, i32)]) {
+    let (forced, asked): (Vec<_>, Vec<_>) = items.iter().partition(|(w, ..)| w.has_fullscreen_style());
+    move_windows(&asked);
+    move_windows_unvetoed(&forced);
+}
+
+fn move_windows_with(items: &[(Win, i32, i32)], extra: SET_WINDOW_POS_FLAGS) {
     for (w, x, y) in items {
         unsafe {
             let _ = SetWindowPos(
@@ -428,7 +472,7 @@ pub fn move_windows(items: &[(Win, i32, i32)]) {
                 *y,
                 0,
                 0,
-                SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
+                SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS | extra,
             );
         }
     }

@@ -191,7 +191,8 @@ windowrule = pin, class:^(Taskmgr)$
 
 Matchers: `class` (the executable's name without `.exe`), `title`, `wclass` (the Win32 window
 class), `floating`. Effects: `float`, `tile`, `size W H`, `move X Y`, `center` (floating and
-pinned windows only), `fullscreen`, `focus`, `pin`. To find a window's class and title, run `wxm windows`.
+pinned windows only), `fullscreen`, `focus`, `pin`, `maximize` (its maximize button is the
+application's, not the focus mode). To find a window's class and title, run `wxm windows`.
 
 ## The launcher
 

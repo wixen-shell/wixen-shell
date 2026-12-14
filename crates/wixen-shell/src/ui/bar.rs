@@ -95,6 +95,10 @@ pub enum BarEvent {
 }
 
 const WM_APPBAR: u32 = WM_APP + 60;
+/// `set_held` changed: show or hide the bar again.
+const WM_HELD: u32 = WM_APP + 61;
+/// A fullscreen window is being dragged: the bars show, even over a fullscreen window.
+static HELD: AtomicBool = AtomicBool::new(false);
 const TIMER_TICK: usize = 1;
 const ABN_POSCHANGED: u32 = 1;
 const ABN_FULLSCREENAPP: u32 = 2;
@@ -1954,6 +1958,19 @@ fn bar_monitor(h: HWND) -> Option<usize> {
 }
 
 /// Put the bars back above the overlays and the overview (which cover a floating bar's gap).
+/// A fullscreen window is dragged (`on`) or dropped: the bars show meanwhile.
+pub fn set_held(on: bool) {
+    if HELD.swap(on, Ordering::Relaxed) == on {
+        return;
+    }
+    for h in APPBARS.lock().unwrap().iter() {
+        // SAFETY: posted to our own window; its thread updates it.
+        unsafe {
+            let _ = PostMessageW(Some(HWND(*h as *mut _)), WM_HELD, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
 pub fn raise() {
     for h in APPBARS.lock().unwrap().iter() {
         // SAFETY: plain window call on our own window; a hidden bar stays hidden.
@@ -2086,6 +2103,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_APPBAR => {
             on_appbar(h, wp, lp);
+            LRESULT(0)
+        }
+        WM_HELD => {
+            update_hidden(h);
             LRESULT(0)
         }
         _ => DefWindowProcW(h, msg, wp, lp),
@@ -2721,7 +2742,7 @@ unsafe fn register_appbar(h: HWND) -> bool {
 fn update_hidden(h: HWND) {
     let changed = BARS.with(|b| {
         b.borrow_mut().get_mut(&(h.0 as isize)).and_then(|x| {
-            let hidden = x.state.fullscreen || x.app_fullscreen;
+            let hidden = (x.state.fullscreen || x.app_fullscreen) && !HELD.load(Ordering::Relaxed);
             let c = x.hidden != hidden;
             x.hidden = hidden;
             c.then_some(hidden)

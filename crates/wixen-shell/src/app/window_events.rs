@@ -29,6 +29,8 @@ impl App {
         }
         match ev {
             events::EVENT_FLASH => self.on_flash(w, managed),
+            // (mstsc shows or puts back its connection bar while its own window is parked.)
+            EVENT_OBJECT_SHOW | EVENT_OBJECT_LOCATIONCHANGE if !managed && self.park_owned_late(w) => {}
             EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED => self.on_shown(w, managed),
             EVENT_OBJECT_DESTROY => self.on_destroyed(w, managed),
             // A veiled window waiting for its title (Firefox's first one) is managed at once.
@@ -41,6 +43,9 @@ impl App {
             EVENT_SYSTEM_MOVESIZEEND if managed => self.on_drag_end(w),
             // Dragged, then no longer managed (hidden meanwhile): the drag still has to end.
             EVENT_SYSTEM_MOVESIZEEND => self.cancel_drag(w),
+            // Fullscreen by itself, or no longer (its style changes, then it moves).
+            EVENT_OBJECT_LOCATIONCHANGE if managed && self.repark_if_back(w) => {}
+            EVENT_OBJECT_LOCATIONCHANGE if managed && self.check_app_fullscreen(w) => {}
             EVENT_OBJECT_LOCATIONCHANGE if managed && self.drag.is_none() && w.is_maximized() => self.on_maximized(w),
             // (Not while a workspace is dragged: it moves its windows on purpose.)
             EVENT_OBJECT_LOCATIONCHANGE if managed && self.drag.is_none() && self.ws_drag.is_none() => {
@@ -259,11 +264,55 @@ impl App {
         }
     }
 
+    /// A managed window that went fullscreen by itself (mstsc, a browser's F11, a borderless
+    /// game: no title bar nor border any more) is fullscreen on its workspace for Wixen-Shell too:
+    /// the whole monitor, over the bar, gone with its workspace. Back with its title bar, it is no
+    /// longer. Returns whether that changed.
+    /// `w`, parked with its hidden workspace, came back on a monitor by itself (a browser in
+    /// fullscreen, losing the focus off every monitor, goes back to the main one): parked again,
+    /// not asked. Returns whether it was.
+    fn repark_if_back(&mut self, w: Win) -> bool {
+        if !self.parked.contains_key(&w) {
+            return false;
+        }
+        let r = w.window_rect();
+        if !self.mons.iter().any(|m| m.rect.intersects(&r)) {
+            return false;
+        }
+        debug!("{:?} '{}' parked, came back at {r:?}: parked again", w, w.title());
+        win::move_windows_unvetoed(&[(w, self.park_x, r.y)]);
+        true
+    }
+
+    pub(super) fn check_app_fullscreen(&mut self, w: Win) -> bool {
+        let on = w.has_fullscreen_style();
+        // Shrunk under the cursor, it leaves its fullscreen (mstsc): it gets it back where dropped.
+        if on == self.app_fullscreen.contains(&w) || self.drag.is_some_and(|d| d.win == w) {
+            return false;
+        }
+        if on {
+            self.app_fullscreen.insert(w);
+        } else {
+            self.app_fullscreen.remove(&w);
+            // It went back to its former place: it leaves the monitor it covered from there.
+            if let Some(f) = self.wm.last_rect(w.id()) {
+                self.shown_at.insert(w, w.window_rect_for(f));
+            }
+        }
+        debug!("{:?} '{}' fullscreen by itself: {on}", w, w.title());
+        let fx = self.wm.set_fullscreen(w.id(), on);
+        self.handle(fx);
+        true
+    }
+
     /// `w` leaves the WM: end its drag and forget its parking.
     /// Returns where it was before being parked, if it was.
     fn release(&mut self, w: Win) -> Option<Rect> {
         self.cancel_drag(w);
         recovery::unpark(w);
+        self.app_fullscreen.remove(&w);
+        self.shown_at.remove(&w);
+        self.unpark_owned(w);
         self.parked.remove(&w)
     }
 
@@ -616,6 +665,9 @@ impl App {
             win::cancel_move_size(w);
             return;
         }
+        if self.is_fullscreen(w) {
+            self.lift_owned(&[w]);
+        }
         let frame = w.frame_rect();
         self.drag = Some(Drag {
             win: w,
@@ -631,6 +683,9 @@ impl App {
 
     /// A managed window got maximized.
     fn on_maximized(&mut self, w: Win) {
+        if self.keeps_maximize(w) {
+            return;
+        }
         // No "maximize" in a tiler: turn it into the `focus` mode.
         win::restore_window(w);
         let id = w.id();
@@ -650,10 +705,15 @@ impl App {
     }
 
     /// The title-bar maximize button of `w` (or Windows maximizing it): the `focus` mode, a toggle,
-    /// so that the same button brings the other windows back.
+    /// so that the same button brings the other windows back. With a `maximize` rule, the
+    /// application's own button.
     pub(super) fn toggle_maximized(&mut self, w: Win) {
         let id = w.id();
-        if !self.wm.is_managed(id) {
+        if self.wm.is_managed(id) && self.keeps_maximize(w) && w.is_maximized() {
+            win::restore_window(w);
+            return;
+        }
+        if !self.wm.is_managed(id) || self.keeps_maximize(w) {
             win::maximize_window(w);
             return;
         }

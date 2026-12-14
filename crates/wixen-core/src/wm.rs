@@ -1559,6 +1559,22 @@ impl Wm {
         }
     }
 
+    /// `w` went fullscreen by itself (`on`: it covers its workspace's monitor), or left it.
+    pub fn set_fullscreen(&mut self, w: WinId, on: bool) -> Effects {
+        let Some(ws) = self.windows.get(&w).and_then(|s| self.workspaces.get_mut(&s.ws)) else {
+            return Effects::default();
+        };
+        match (on, ws.fullscreen == Some(w)) {
+            (true, false) => ws.fullscreen = Some(w),
+            (false, true) => ws.fullscreen = None,
+            _ => return Effects::default(),
+        }
+        Effects {
+            relayout: true,
+            ..Default::default()
+        }
+    }
+
     pub fn is_lifted(&self, w: WinId) -> bool {
         self.lift.as_ref().is_some_and(|(l, _, _)| *l == w)
     }
@@ -2593,6 +2609,21 @@ mod tests {
         assert_eq!(vis(&p, 2), Some(Rect::new(0, 0, 1920, 1080)));
         let fx = wm.remove_window(2);
         assert_eq!(fx.focus, Some(1));
+        assert_eq!(wm.workspaces[&1].fullscreen, None);
+    }
+
+    #[test]
+    fn set_fullscreen_by_the_app() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(2, false, Rect::default(), AddPlace::Focused);
+        assert!(wm.set_fullscreen(2, true).relayout);
+        assert_eq!(vis(&wm.placements(), 2), Some(Rect::new(0, 0, 1920, 1080)));
+        // Again: nothing changes.
+        assert!(!wm.set_fullscreen(2, true).relayout);
+        // Leaving it does not end another window's fullscreen.
+        assert!(!wm.set_fullscreen(1, false).relayout);
+        assert!(wm.set_fullscreen(2, false).relayout);
         assert_eq!(wm.workspaces[&1].fullscreen, None);
     }
 

@@ -84,6 +84,24 @@ impl App {
             self.update_bars();
             // Before the animation too: its live pictures show the corners as they will be.
             self.update_fullscreen_corners();
+            // A fullscreen window about to be parked loses the focus first, still on its monitor:
+            // losing it off every monitor, a browser goes fullscreen on the main one.
+            let leaving = win::foreground().filter(|f| {
+                f.has_fullscreen_style()
+                    && !self.parked.contains_key(f)
+                    && self
+                        .wm
+                        .windows
+                        .get(&f.id())
+                        .is_some_and(|s| !self.wm.is_ws_visible(s.ws))
+            });
+            if let Some(f) = leaving {
+                debug!(
+                    "{:?} fullscreen, leaving with its workspace: focus to the desktop first",
+                    f
+                );
+                win::focus_desktop();
+            }
             self.apply(true);
         }
         // Restored windows not placed after all (the animation failed, a workspace not shown):
@@ -329,7 +347,9 @@ impl App {
             return;
         }
         // Read again each time: it changes (mstsc: maximized at first, then its session size).
-        if let Some(max) = self.max_sizes.get_mut(&w) {
+        // (Not in fullscreen: no maximum then.)
+        let fullscreen = self.is_fullscreen(w);
+        if let Some(max) = self.max_sizes.get_mut(&w).filter(|_| !fullscreen) {
             if let Some(read) = win::max_window_size(w) {
                 let real = w.window_rect();
                 *max = next_max(*max, read, (real.w, real.h));
@@ -340,9 +360,11 @@ impl App {
         if was_parked {
             recovery::unpark(w);
             plan.unparked.push(w);
+            self.unpark_owned(w);
         }
         let real = w.window_rect();
-        let shown = self.anim.displayed(w).unwrap_or(real);
+        let shown_at = self.shown_at.remove(&w);
+        let shown = self.anim.displayed(w).or(shown_at).unwrap_or(real);
         // (A new window that opened right at its slot still pops in, now and not on a later layout.)
         let opening = self.opening.remove(&w);
         if !was_parked && !opening && real == to && shown == to {
@@ -413,9 +435,19 @@ impl App {
         });
     }
 
-    /// Window rect `to` for `w`, at most its maximum size if it has one (mstsc: its session size).
+    /// `w` covers its workspace's monitor (`fullscreen`).
+    pub(super) fn is_fullscreen(&self, w: Win) -> bool {
+        self.wm
+            .windows
+            .get(&w.id())
+            .and_then(|s| self.wm.workspaces.get(&s.ws))
+            .is_some_and(|ws| ws.fullscreen == Some(w.id()))
+    }
+
+    /// Window rect `to` for `w`, at most its maximum size if it has one (mstsc: its session size;
+    /// none in fullscreen).
     pub(super) fn within_max(&self, w: Win, to: Rect) -> Rect {
-        match self.max_sizes.get(&w) {
+        match self.max_sizes.get(&w).filter(|_| !self.is_fullscreen(w)) {
             Some(&max) => at_most_scrolled(to, max, win::hscroll_height(w)),
             None => to,
         }
@@ -448,7 +480,59 @@ impl App {
             if let Some(out) = self.slid_rect(w, slides, shown, 1) {
                 plan.moves.push(Move::new(w, shown, out));
             }
+            // The windows it owns that Wixen-Shell does not manage (mstsc's connection bar) go
+            // with it: they would stay on screen, over the next workspace.
+            // (Now, without asking them: mstsc's keeps itself in place otherwise.)
+            let mut owned = Vec::new();
+            for o in win::enum_windows() {
+                let r = o.window_rect();
+                if o.owner() == Some(w) && o.is_visible() && !r.is_empty() && !self.wm.is_managed(o.id()) {
+                    debug!("{:?} [{}] at {r:?}, owned by {:?}: parked with it", o, o.class(), w);
+                    recovery::park(o, r);
+                    self.parked_owned.insert(o, (w, r));
+                    owned.push((o, self.park_x, r.y));
+                }
+            }
+            win::move_windows_unvetoed(&owned);
         }
+    }
+
+    /// Unmanaged window `w`, owned by a parked window, shown or moved back on screen by its
+    /// application (mstsc's connection bar): parked with its owner, to come back where it was
+    /// last on screen. Returns whether its owner is parked.
+    pub(super) fn park_owned_late(&mut self, w: Win) -> bool {
+        if self.parked.is_empty() || !w.is_visible() {
+            return false;
+        }
+        let Some(owner) = w.owner().filter(|o| self.parked.contains_key(o)) else {
+            return false;
+        };
+        let r = w.window_rect();
+        if r.x < self.park_x {
+            debug!("{:?} [{}] owned by parked {:?}: parked too", w, w.class(), owner);
+            recovery::park(w, r);
+            self.parked_owned.insert(w, (owner, r));
+            win::move_windows_unvetoed(&[(w, self.park_x, r.y)]);
+        }
+        true
+    }
+
+    /// The windows `w` owns, parked with it, back where they were.
+    pub(super) fn unpark_owned(&mut self, w: Win) {
+        let back: Vec<Win> = self
+            .parked_owned
+            .iter()
+            .filter(|(_, (owner, _))| *owner == w)
+            .map(|(o, _)| *o)
+            .collect();
+        let mut moves = Vec::new();
+        for o in back {
+            recovery::unpark(o);
+            if let Some((_, r)) = self.parked_owned.remove(&o).filter(|_| o.exists()) {
+                moves.push((o, r.x, r.y));
+            }
+        }
+        win::move_windows_unvetoed(&moves);
     }
 
     /// Rect `r` of `w` with its workspace slid out of the screen in this change (`side` 1: the
@@ -528,7 +612,7 @@ impl App {
             for w in &unparked {
                 win::refresh_frame(*w);
             }
-            win::move_windows(&parks);
+            win::park_windows(&parks);
         };
         if animate && self.anim.spec.enabled {
             if let Err(e) = self.anim.start(moves, &hidden, commit) {

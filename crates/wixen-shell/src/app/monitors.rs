@@ -113,7 +113,14 @@ impl App {
             .filter(|(w, _)| w.exists())
             .map(|(w, r)| (*w, self.park_x, r.y))
             .collect();
-        win::move_windows(&reparks);
+        win::park_windows(&reparks);
+        let owned: Vec<(Win, i32, i32)> = self
+            .parked_owned
+            .iter()
+            .filter(|(o, _)| o.exists())
+            .map(|(o, (_, r))| (*o, self.park_x, r.y))
+            .collect();
+        win::move_windows_unvetoed(&owned);
         if added + removed > 0 {
             let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
             let msg = (tr().monitors_changed)(self.mons.len(), added, removed);

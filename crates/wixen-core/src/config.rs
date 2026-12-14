@@ -127,6 +127,9 @@ pub enum RuleEffect {
     Focus,
     /// Floating, shown on every workspace of its monitor.
     Pin,
+    /// Its maximize button is its application's (Remote Desktop: its full screen), not the
+    /// `focus` mode.
+    Maximize,
 }
 
 #[derive(Clone, Debug)]
@@ -1349,6 +1352,7 @@ impl Parser<'_> {
             Some("fullscreen") => RuleEffect::Fullscreen,
             Some("focus") => RuleEffect::Focus,
             Some("pin") => RuleEffect::Pin,
+            Some("maximize") => RuleEffect::Maximize,
             Some(k @ ("size" | "move")) => match (
                 w.get(1).and_then(|s| Dim::parse(s)),
                 w.get(2).and_then(|s| Dim::parse(s)),
@@ -1801,6 +1805,13 @@ mod tests {
         let r = p("\u{feff}windowrule = pin, class:^notepad$\n");
         assert!(r.diags.is_empty());
         assert_eq!(r.config.rules[0].effect, RuleEffect::Pin);
+    }
+
+    #[test]
+    fn maximize_rule() {
+        let r = p("windowrule = maximize, class:^(mstsc)$\n");
+        assert!(r.diags.is_empty());
+        assert_eq!(r.config.rules[0].effect, RuleEffect::Maximize);
     }
 
     #[test]

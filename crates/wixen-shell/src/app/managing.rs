@@ -349,6 +349,14 @@ impl App {
         }
     }
 
+    /// `w` has a `maximize` rule: its maximize button is its application's.
+    pub(super) fn keeps_maximize(&self, w: Win) -> bool {
+        let floating = self.wm.windows.get(&w.id()).is_some_and(|s| s.floating);
+        self.cfg
+            .rules_for(&RuleSubject::of(w).info(floating))
+            .contains(&RuleEffect::Maximize)
+    }
+
     pub(super) fn should_manage(&self, w: Win) -> bool {
         !self.overlays.contains(&w)
             && !self.closing.contains(&w)
@@ -401,8 +409,10 @@ impl App {
         if w.is_maximized() {
             win::restore_window(w);
         }
-        // Fixed-size windows (dialogs, some utilities) cannot be tiled sensibly.
-        let mut floating = !w.style().contains(WS_THICKFRAME);
+        // Fixed-size windows (dialogs, some utilities) cannot be tiled sensibly. (One opened
+        // fullscreen by itself has no border either: tiled once it leaves it.)
+        let app_fullscreen = w.has_fullscreen_style();
+        let mut floating = !w.style().contains(WS_THICKFRAME) && !app_fullscreen;
         let subject = RuleSubject::of(w);
         let effects = self.cfg.rules_for(&subject.info(floating));
         let RuleSubject { class, title, wclass } = subject;
@@ -531,6 +541,11 @@ impl App {
             }
             if effects.contains(&RuleEffect::Pin) {
                 self.wm.toggle_pin(w.id());
+            }
+            if app_fullscreen {
+                self.app_fullscreen.insert(w);
+                self.wm.set_fullscreen(w.id(), true);
+                debug!("{:?} '{}' opened fullscreen by itself", w, title);
             }
         }
         added

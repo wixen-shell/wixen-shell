@@ -123,6 +123,18 @@ struct App {
     overlays: HashSet<Win>,
     /// Parked (hidden workspace) windows and their pre-park window rect.
     parked: HashMap<Win, Rect>,
+    /// Windows a parked window owns (mstsc's connection bar), parked with it: their owner and
+    /// their pre-park window rect.
+    parked_owned: HashMap<Win, (Win, Rect)>,
+    /// Unmanaged windows owned by windows being dragged (mstsc's connection bar), parked
+    /// meanwhile: their owner, their place from its top-left corner, their rect when lifted.
+    lifted: Vec<(Win, Win, (i32, i32), Rect)>,
+    /// Windows that went fullscreen by themselves (`check_app_fullscreen`).
+    app_fullscreen: HashSet<Win>,
+    /// Where windows were last shown, for their next move to start there instead of where they
+    /// are (out of its fullscreen, a browser goes back to its former place, maybe on another
+    /// monitor).
+    shown_at: HashMap<Win, Rect>,
     /// Screen x beyond every monitor where hidden windows are parked.
     park_x: i32,
     /// Largest window rect each window accepts, when smaller than a monitor (mstsc: its session
@@ -483,6 +495,10 @@ impl App {
             overlays: anim.overlay_wins().into_iter().collect(),
             anim,
             parked: HashMap::new(),
+            parked_owned: HashMap::new(),
+            lifted: Vec::new(),
+            app_fullscreen: HashSet::new(),
+            shown_at: HashMap::new(),
             park_x,
             max_sizes: HashMap::new(),
             float_asked: HashMap::new(),
