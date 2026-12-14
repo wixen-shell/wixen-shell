@@ -25,6 +25,14 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **`cyclefloating` on a Win + click**: it now turns the pile as from the keyboard, whichever
   card is clicked. A click on a floating window that did not have the focus put it on top only to
   send it under, and it came back on top once the animation was over.
+- **Floating windows that place or size themselves**: a floating window that moves or resizes
+  itself after opening (Windows Security's credential dialog, fitting its content), or keeps its
+  size whatever Wixen-Shell asks, is now left where it is. It used to play an animation towards
+  its former frame, undone at its end, each time any window moved, a workspace changed or the
+  focus went to another monitor.
+- **`resizewindow` on a fixed-size window**: Win + right drag no longer resizes a floating window
+  that has no sizing border (a dialog), which Windows does not let you resize either. Its image
+  changed size during the drag, and the window came back to its own size at the end.
 
 ## [0.2.2] - 2026-12-13
 

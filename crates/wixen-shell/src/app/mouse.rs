@@ -231,6 +231,12 @@ impl App {
             return;
         }
         let Some(w) = self.hover_target(x, y) else { return };
+        // A floating window with no sizing border (a dialog) is not resizable by hand in Windows
+        // either: it would refuse the size and spring back at the end.
+        if act == MouseAction::Resize && self.is_floating(w) && !w.app_style().contains(WS_THICKFRAME) {
+            debug!("bindm resize on {:?}: no sizing border, ignored", w);
+            return;
+        }
         let id = w.id();
         let f = w.frame_rect();
         win::focus_window(w);

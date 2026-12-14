@@ -349,6 +349,30 @@ impl App {
         if !was_parked && !opening && real == to && shown == to {
             return;
         }
+        // A floating window shown at its own frame, elsewhere than where it was last asked to go
+        // with the same target, placed or sized itself (a dialog fitting its content) or refused
+        // (one that keeps its size, or a process Windows protects from Wixen-Shell): its frame
+        // follows it, instead of an animation towards the old one on every placement, undone at
+        // its end. (Not while it animates or hangs: its position may not be applied yet.)
+        let plain_floating = self
+            .wm
+            .windows
+            .get(&w.id())
+            .is_some_and(|s| s.floating && s.float_rect == frame);
+        if plain_floating {
+            let refused = !was_parked
+                && !opening
+                && !self.anim.animates(w)
+                && self.float_asked.get(&w) == Some(&to)
+                && !unsafe { IsHungAppWindow(w.hwnd()) }.as_bool();
+            if refused {
+                debug!("{:?} '{}' placed itself at {real:?}: its floating frame follows", w, w.title());
+                self.wm.set_float_rect(w.id(), w.frame_rect());
+                self.float_asked.insert(w, real);
+                return;
+            }
+            self.float_asked.insert(w, to);
+        }
         if opening {
             // New window: pop in at its slot (or appear there directly).
             plan.has_open = true;

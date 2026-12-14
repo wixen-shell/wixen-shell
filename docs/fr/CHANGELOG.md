@@ -26,6 +26,16 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **`cyclefloating` sur un Win + clic** : il tourne désormais la pile comme au clavier, quelle que
   soit la carte cliquée. Un clic sur une fenêtre flottante qui n'avait pas le focus la mettait
   dessus pour aussitôt la renvoyer dessous, et elle revenait dessus une fois l'animation finie.
+- **Fenêtres flottantes qui se placent ou se dimensionnent elles-mêmes** : une fenêtre flottante
+  qui se déplace ou se redimensionne d'elle-même après son ouverture (la boîte d'identification de
+  Sécurité Windows, qui s'ajuste à son contenu), ou qui garde sa taille quoi que Wixen-Shell
+  demande, est désormais laissée où elle est. Elle jouait une animation vers son ancien cadre,
+  défaite à la fin, chaque fois qu'une fenêtre bougeait, qu'un workspace changeait ou que le focus
+  passait à un autre moniteur.
+- **`resizewindow` sur une fenêtre de taille fixe** : Win + glisser avec le bouton droit ne
+  redimensionne plus une fenêtre flottante sans bordure de redimensionnement (une boîte de
+  dialogue), que Windows ne laisse pas redimensionner non plus. Son image changeait de taille
+  pendant le glisser, et la fenêtre revenait à sa propre taille à la fin.
 
 ## [0.2.2] - 2026-12-13
 

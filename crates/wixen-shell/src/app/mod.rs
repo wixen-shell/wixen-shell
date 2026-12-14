@@ -128,6 +128,9 @@ struct App {
     /// Largest window rect each window accepts, when smaller than a monitor (mstsc: its session
     /// size): a larger one is refused whole, position included.
     max_sizes: HashMap<Win, (i32, i32)>,
+    /// Window rect each floating window was last asked to take: found elsewhere with the same
+    /// target, it placed or sized itself (or refused), and its floating frame follows it.
+    float_asked: HashMap<Win, Rect>,
     /// A window asked to close with its still image held over it (see `check_closing`), and since when.
     close_hold: Option<(Win, Instant)>,
     /// Minimized windows `restore_animated` restores at their slot in the next placement.
@@ -479,6 +482,7 @@ impl App {
             parked: HashMap::new(),
             park_x,
             max_sizes: HashMap::new(),
+            float_asked: HashMap::new(),
             close_hold: None,
             restoring: HashSet::new(),
             minimizing: Vec::new(),

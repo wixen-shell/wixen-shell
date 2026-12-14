@@ -132,6 +132,7 @@ impl App {
         self.silent_new.remove(&w);
         self.borders.colors.remove(&w);
         self.max_sizes.remove(&w);
+        self.float_asked.remove(&w);
         recovery::destroyed(w);
         self.release(w);
         if managed {
