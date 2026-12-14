@@ -459,7 +459,11 @@ impl App {
 
     /// No drag any more: its drop preview and live animation end too.
     fn end_drag(&mut self) {
-        self.drag = None;
+        // Moved by hand: where it was last asked to go says nothing any more (a `center` window
+        // found away from its center would count as refusing it).
+        if let Some(d) = self.drag.take() {
+            self.float_asked.remove(&d.win);
+        }
         crate::ui::grab::hide();
         self.drop_held();
         self.drop_preview.hide();
@@ -470,6 +474,9 @@ impl App {
 
     pub(super) fn on_mouse_up(&mut self, (x, y): (i32, i32)) {
         if let Some(d) = self.ws_drag.take() {
+            for (w, _) in &d.wins {
+                self.float_asked.remove(w);
+            }
             crate::ui::grab::hide();
             self.anim.live.clear();
             self.anim.live_from = None;

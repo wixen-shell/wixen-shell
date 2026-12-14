@@ -29,7 +29,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   itself after opening (Windows Security's credential dialog, fitting its content), or keeps its
   size whatever Wixen-Shell asks, is now left where it is. It used to play an animation towards
   its former frame, undone at its end, each time any window moved, a workspace changed or the
-  focus went to another monitor.
+  focus went to another monitor. Wixen-Shell now follows it as soon as it changes: with the
+  `center` rule it is centered again at its new size (Remote Desktop showing its options), and
+  it keeps that size when its workspace is shown again, instead of coming back at its former one.
 - **`resizewindow` on a fixed-size window**: Win + right drag no longer resizes a floating window
   that has no sizing border (a dialog), which Windows does not let you resize either. Its image
   changed size during the drag, and the window came back to its own size at the end.

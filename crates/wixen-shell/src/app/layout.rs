@@ -328,9 +328,9 @@ impl App {
         {
             return;
         }
-        let to = w.window_rect_for(frame);
+        let mut to = w.window_rect_for(frame);
         // Read again each time: it changes (mstsc: maximized at first, then its session size).
-        let to = match self.max_sizes.get_mut(&w) {
+        to = match self.max_sizes.get_mut(&w) {
             Some(max) => {
                 *max = win::max_window_size(w).unwrap_or(*max);
                 to.at_most(max.0, max.1)
@@ -367,9 +367,14 @@ impl App {
                 && !unsafe { IsHungAppWindow(w.hwnd()) }.as_bool();
             if refused {
                 debug!("{:?} '{}' placed itself at {real:?}: its floating frame follows", w, w.title());
-                self.wm.set_float_rect(w.id(), w.frame_rect());
-                self.float_asked.insert(w, real);
-                return;
+                // (`center`: at its size, centered again; refused there too, left where it is.)
+                let next = w.window_rect_for(self.follow_floating(w));
+                if next == to || next == real {
+                    self.wm.set_float_rect(w.id(), w.frame_rect());
+                    self.float_asked.insert(w, real);
+                    return;
+                }
+                to = next;
             }
             self.float_asked.insert(w, to);
         }
@@ -403,6 +408,21 @@ impl App {
             wrap,
             ..Move::new(w, from, to)
         });
+    }
+
+    /// Floating window `w` placed or sized itself: its floating frame becomes where it is, or
+    /// that size centered on its monitor with the `center` rule. Returns the new frame.
+    pub(super) fn follow_floating(&mut self, w: Win) -> Rect {
+        let frame = w.frame_rect();
+        let centered = self.wm.windows.get(&w.id()).is_some_and(|s| s.centered);
+        let work = self
+            .win_monitor(w)
+            .and_then(|m| self.wm.monitors.get(m))
+            .map(|m| m.work)
+            .filter(|_| centered);
+        let target = work.map_or(frame, |work| frame.centered_in(work));
+        self.wm.set_float_rect(w.id(), target);
+        target
     }
 
     /// A window on a hidden workspace: park it off-screen (once) and slide it out with its workspace.

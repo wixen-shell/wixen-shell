@@ -31,7 +31,10 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   Sécurité Windows, qui s'ajuste à son contenu), ou qui garde sa taille quoi que Wixen-Shell
   demande, est désormais laissée où elle est. Elle jouait une animation vers son ancien cadre,
   défaite à la fin, chaque fois qu'une fenêtre bougeait, qu'un workspace changeait ou que le focus
-  passait à un autre moniteur.
+  passait à un autre moniteur. Wixen-Shell la suit désormais dès qu'elle change : avec la règle
+  `center`, elle est recentrée à sa nouvelle taille (Bureau à distance qui affiche ses options), et
+  elle garde cette taille quand son workspace est de nouveau affiché, au lieu de revenir à
+  l'ancienne.
 - **`resizewindow` sur une fenêtre de taille fixe** : Win + glisser avec le bouton droit ne
   redimensionne plus une fenêtre flottante sans bordure de redimensionnement (une boîte de
   dialogue), que Windows ne laisse pas redimensionner non plus. Son image changeait de taille

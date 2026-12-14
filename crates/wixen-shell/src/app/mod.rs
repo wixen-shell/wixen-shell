@@ -131,6 +131,9 @@ struct App {
     /// Window rect each floating window was last asked to take: found elsewhere with the same
     /// target, it placed or sized itself (or refused), and its floating frame follows it.
     float_asked: HashMap<Win, Rect>,
+    /// Floating windows that moved or resized themselves, and when last (`check_float_moves`).
+    float_moved: HashMap<Win, Instant>,
+    float_timer: usize,
     /// A window asked to close with its still image held over it (see `check_closing`), and since when.
     close_hold: Option<(Win, Instant)>,
     /// Minimized windows `restore_animated` restores at their slot in the next placement.
@@ -483,6 +486,8 @@ impl App {
             park_x,
             max_sizes: HashMap::new(),
             float_asked: HashMap::new(),
+            float_moved: HashMap::new(),
+            float_timer: 0,
             close_hold: None,
             restoring: HashSet::new(),
             minimizing: Vec::new(),

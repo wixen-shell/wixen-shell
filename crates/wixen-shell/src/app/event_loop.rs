@@ -225,6 +225,7 @@ impl App {
                 compositor::wait_vblank();
             }
             self.check_min_sizes();
+            self.check_float_moves();
             self.check_closing();
             self.check_veils();
             self.apply_probed_sizes();

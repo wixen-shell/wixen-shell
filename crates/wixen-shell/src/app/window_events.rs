@@ -43,13 +43,11 @@ impl App {
             EVENT_SYSTEM_MOVESIZEEND => self.cancel_drag(w),
             EVENT_OBJECT_LOCATIONCHANGE if managed && self.drag.is_none() && w.is_maximized() => self.on_maximized(w),
             // (Not while a workspace is dragged: it moves its windows on purpose.)
-            EVENT_OBJECT_LOCATIONCHANGE
-                if managed
-                    && self.drag.is_none()
-                    && self.ws_drag.is_none()
-                    && self.candidates.settling.contains_key(&w) =>
-            {
-                self.on_settling_moved(w)
+            EVENT_OBJECT_LOCATIONCHANGE if managed && self.drag.is_none() && self.ws_drag.is_none() => {
+                if self.candidates.settling.contains_key(&w) {
+                    self.on_settling_moved(w);
+                }
+                self.on_floating_moved(w);
             }
             _ => {}
         }
@@ -122,6 +120,70 @@ impl App {
         }
     }
 
+    /// A floating window moved or resized itself (mstsc showing its options): its floating
+    /// frame follows it once it has settled (`check_float_moves`).
+    fn on_floating_moved(&mut self, w: Win) {
+        if self.wm.windows.get(&w.id()).is_some_and(|s| s.floating) {
+            self.float_moved.insert(w, Instant::now());
+            if self.float_timer == 0 {
+                self.float_timer = unsafe { SetTimer(None, 0, 50, None) };
+            }
+        }
+    }
+
+    /// Floating windows that moved or resized themselves, settled for `FLOAT_SETTLE`: their
+    /// floating frame becomes where they are, centered again with the `center` rule. Noticed
+    /// only at the next placement, one would not be centered, and parked meanwhile it would
+    /// come back at its former size. Settled first: an application resizing in steps (mstsc:
+    /// 245, 470 then 486 px high) would otherwise be held at a step's size by the move that
+    /// centers it. (Not a move of Wixen-Shell's: where it was last asked to go.)
+    pub(super) fn check_float_moves(&mut self) {
+        if self.float_moved.is_empty() {
+            stop_timer(&mut self.float_timer);
+            return;
+        }
+        // Not while anything moves: checked once it is over.
+        if self.anim.active() || self.drag.is_some() || self.ws_drag.is_some() {
+            return;
+        }
+        let now = Instant::now();
+        let settled: Vec<Win> = self
+            .float_moved
+            .iter()
+            .filter(|(_, at)| now.duration_since(**at) >= FLOAT_SETTLE)
+            .map(|(w, _)| *w)
+            .collect();
+        let mut relayout = false;
+        for w in settled {
+            self.float_moved.remove(&w);
+            let Some(s) = self.wm.windows.get(&w.id()) else {
+                continue;
+            };
+            // Shown at its floating frame (not fullscreen, not on a hidden workspace).
+            let plain = s.floating
+                && !s.minimized
+                && self.wm.is_ws_visible(s.ws)
+                && self.wm.workspaces.get(&s.ws).is_some_and(|ws| ws.fullscreen != Some(w.id()));
+            let float_rect = s.float_rect;
+            if !plain || self.parked.contains_key(&w) || w.is_minimized() || w.is_maximized() {
+                continue;
+            }
+            let (real, frame) = (w.window_rect(), w.frame_rect());
+            if real.is_empty() || self.float_asked.get(&w) == Some(&real) || frame == float_rect {
+                continue;
+            }
+            debug!("{:?} '{}' moved or resized itself to {real:?}: its floating frame follows", w, w.title());
+            self.float_asked.insert(w, real);
+            relayout |= self.follow_floating(w) != frame;
+        }
+        if relayout {
+            self.handle(Effects {
+                relayout: true,
+                ..Default::default()
+            });
+        }
+    }
+
     /// A window was destroyed: forget it everywhere (candidates, drag, parking, the WM), managed
     /// or not any more (its handle may be given to another window later).
     fn on_destroyed(&mut self, w: Win, managed: bool) {
@@ -133,6 +195,7 @@ impl App {
         self.borders.colors.remove(&w);
         self.max_sizes.remove(&w);
         self.float_asked.remove(&w);
+        self.float_moved.remove(&w);
         recovery::destroyed(w);
         self.release(w);
         if managed {
@@ -592,3 +655,7 @@ impl App {
         self.handle(fx);
     }
 }
+
+/// How long a floating window that moved or resized itself must stay still before its floating
+/// frame follows it.
+const FLOAT_SETTLE: Duration = Duration::from_millis(150);
