@@ -652,6 +652,14 @@ impl Animator {
                 if unsettled { " (gave up)" } else { "" }
             );
         }
+        if unsettled {
+            for (w, it) in &self.items {
+                let real = w.window_rect();
+                if it.settle && !self.live.contains(w) && w.exists() && !near(real, it.to) {
+                    tracing::debug!("anim: {:?} '{}' asked {:?}, is at {real:?}", w, w.title(), it.to);
+                }
+            }
+        }
         // Given up: the veiled windows come back where they are, before the images go.
         if !veiled.is_empty() {
             for (w, _) in &veiled {

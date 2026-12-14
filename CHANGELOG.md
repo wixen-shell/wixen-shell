@@ -28,6 +28,13 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **Tiled windows with a maximum size** (Remote Desktop: its session size): while tiled windows
+  are resized with the mouse, such a window now stays within its maximum. It used to fill its
+  whole tile until the button was released, then shrink back. Moved with the mouse (shrunk while
+  dragged), or given a larger tile, it now goes back to its slot: shown smaller than its session,
+  Remote Desktop counts its scrollbars in its maximum, refused that size and stayed where it was
+  dropped. In a tile narrower than its session, it is now as much higher as its horizontal
+  scrollbar (and wider in a lower one), so that no second scrollbar shows.
 - **`cyclefloating` on a Win + click**: it now turns the pile as from the keyboard, whichever
   card is clicked. A click on a floating window that did not have the focus put it on top only to
   send it under, and it came back on top once the animation was over.

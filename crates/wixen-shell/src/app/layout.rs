@@ -328,15 +328,14 @@ impl App {
         {
             return;
         }
-        let mut to = w.window_rect_for(frame);
         // Read again each time: it changes (mstsc: maximized at first, then its session size).
-        to = match self.max_sizes.get_mut(&w) {
-            Some(max) => {
-                *max = win::max_window_size(w).unwrap_or(*max);
-                to.at_most(max.0, max.1)
+        if let Some(max) = self.max_sizes.get_mut(&w) {
+            if let Some(read) = win::max_window_size(w) {
+                let real = w.window_rect();
+                *max = next_max(*max, read, (real.w, real.h));
             }
-            None => to,
-        };
+        }
+        let mut to = self.within_max(w, w.window_rect_for(frame));
         let was_parked = self.parked.remove(&w).is_some();
         if was_parked {
             recovery::unpark(w);
@@ -408,6 +407,14 @@ impl App {
             wrap,
             ..Move::new(w, from, to)
         });
+    }
+
+    /// Window rect `to` for `w`, at most its maximum size if it has one (mstsc: its session size).
+    pub(super) fn within_max(&self, w: Win, to: Rect) -> Rect {
+        match self.max_sizes.get(&w) {
+            Some(&max) => at_most_scrolled(to, max, win::scrollbar_size(w)),
+            None => to,
+        }
     }
 
     /// Floating window `w` placed or sized itself: its floating frame becomes where it is, or
@@ -570,4 +577,52 @@ fn slide_direction(slides: &[Slide], monitor: usize) -> Option<i32> {
 pub(super) fn popin_scale(spec: &AnimSpec) -> f64 {
     let AnimStyle::Popin(p) = spec.style;
     p.clamp(0.05, 1.0)
+}
+
+/// A window's maximum size (window rect) from the one known, the one it gives now and its size
+/// now. A larger one is believed only from a window at its known maximum: smaller, mstsc counts
+/// its scrollbars in it (17 px more), then refuses that size, and the position with it.
+fn next_max(known: (i32, i32), read: (i32, i32), size: (i32, i32)) -> (i32, i32) {
+    if size.0 >= known.0 && size.1 >= known.1 {
+        read
+    } else {
+        (read.0.min(known.0), read.1.min(known.1))
+    }
+}
+
+/// `to` at most `max` (its maximum without scrollbars), plus a scrollbar's thickness `sb` across
+/// one that shows: narrower than its maximum, mstsc shows a horizontal scrollbar, which takes its
+/// height from the picture (a vertical one would follow), and the other way round.
+fn at_most_scrolled(to: Rect, (mw, mh): (i32, i32), (sv, sh): (i32, i32)) -> Rect {
+    let w = mw + if to.h < mh { sv } else { 0 };
+    let h = mh + if to.w < mw { sh } else { 0 };
+    to.at_most(w, h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{at_most_scrolled, next_max};
+    use wixen_core::geom::Rect;
+
+    #[test]
+    fn maximum_leaves_room_for_a_scrollbar_that_shows() {
+        let (max, sb) = ((1456, 939), (17, 17));
+        // Narrow tile: a horizontal scrollbar, as much higher.
+        assert_eq!(at_most_scrolled(Rect::new(0, 0, 900, 1042), max, sb), Rect::new(0, 43, 900, 956));
+        // Low tile: a vertical scrollbar, as much wider.
+        assert_eq!(at_most_scrolled(Rect::new(0, 0, 1900, 500), max, sb), Rect::new(213, 0, 1473, 500));
+        // Large tile: neither.
+        assert_eq!(at_most_scrolled(Rect::new(0, 0, 1900, 1042), max, sb), Rect::new(222, 51, 1456, 939));
+    }
+
+    #[test]
+    fn larger_maximum_believed_only_at_the_known_one() {
+        let known = (1456, 939);
+        // Shrunk for a drag: scrollbars counted, ignored.
+        assert_eq!(next_max(known, (1473, 956), (1152, 625)), known);
+        // At its maximum: a larger session is believed.
+        assert_eq!(next_max(known, (1936, 1119), known), (1936, 1119));
+        // Smaller is always believed (maximized at first, then its session size).
+        assert_eq!(next_max((3840, 2160), known, (1152, 625)), known);
+    }
 }

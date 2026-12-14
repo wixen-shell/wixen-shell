@@ -93,7 +93,11 @@ impl App {
             .filter(|(w, _)| w.exists())
             .collect();
         let frames: HashMap<Win, Rect> = targets.iter().copied().collect();
-        let targets: Vec<(Win, Rect)> = targets.into_iter().map(|(w, f)| (w, w.window_rect_for(f))).collect();
+        // At most its own maximum (mstsc: its session size), as `plan_visible` does on release.
+        let targets: Vec<(Win, Rect)> = targets
+            .into_iter()
+            .map(|(w, f)| (w, self.within_max(w, w.window_rect_for(f))))
+            .collect();
         if new_session {
             // Only the monitor being resized gets the overlay.
             let mon = drag_win.and_then(|w| self.win_monitor(w));
@@ -292,7 +296,7 @@ impl App {
             }
             MouseAction::MoveWorkspace => unreachable!("handled above"),
         }
-        debug!("bindm {act:?} on {:?} at ({x},{y})", w);
+        debug!("bindm {act:?} on {:?} at ({x},{y}): frame {f:?}, dragged as {:?}", w, d.start);
         self.handle(fx);
         self.hold_on_top();
         crate::ui::grab::show(match d.mode {
@@ -502,7 +506,13 @@ impl App {
         } else {
             Effects::default()
         };
-        debug!("bindm end {:?} mode={:?} at ({x},{y})", w, d.mode);
+        debug!(
+            "bindm end {:?} mode={:?} at ({x},{y}): asked {:?}, frame {:?}",
+            w,
+            d.mode,
+            d.last,
+            w.frame_rect()
+        );
         fx.relayout = true;
         self.handle(fx);
     }

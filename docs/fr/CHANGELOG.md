@@ -30,6 +30,15 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Fenêtres tuilées qui ont une taille maximale** (Bureau à distance : la taille de sa
+  session) : pendant un redimensionnement des fenêtres tuilées à la souris, une telle fenêtre
+  reste désormais dans sa taille maximale. Elle occupait toute sa tuile jusqu'au relâché du
+  bouton, puis se réduisait. Déplacée à la souris (réduite pendant le glisser), ou mise dans une
+  tuile plus grande, elle retourne désormais à sa place : affiché plus petit que sa session, le
+  Bureau à distance compte ses barres de défilement dans sa taille maximale, refusait cette
+  taille et restait là où il avait été lâché. Dans une tuile plus étroite que sa session, il est
+  désormais plus haut de l'épaisseur de sa barre de défilement horizontale (et plus large dans
+  une tuile moins haute), pour qu'une seconde barre n'apparaisse pas.
 - **`cyclefloating` sur un Win + clic** : il tourne désormais la pile comme au clavier, quelle que
   soit la carte cliquée. Un clic sur une fenêtre flottante qui n'avait pas le focus la mettait
   dessus pour aussitôt la renvoyer dessous, et elle revenait dessus une fois l'animation finie.

@@ -559,6 +559,17 @@ pub fn max_window_size(w: Win) -> Option<(i32, i32)> {
     (x > 0 && y > 0).then_some((x, y))
 }
 
+/// Thickness of `w`'s scrollbars at its DPI: (vertical bar's width, horizontal bar's height).
+pub fn scrollbar_size(w: Win) -> (i32, i32) {
+    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(w.hwnd()) }.max(96);
+    unsafe {
+        (
+            windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXVSCROLL, dpi),
+            windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CYHSCROLL, dpi),
+        )
+    }
+}
+
 fn min_max_info(w: Win) -> Option<MINMAXINFO> {
     let mut mmi = MINMAXINFO::default();
     let mut res = 0usize;
