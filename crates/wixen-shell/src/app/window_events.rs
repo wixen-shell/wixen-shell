@@ -611,15 +611,36 @@ impl App {
                     || w.app_id()
                         .is_some_and(|a| dock::pin_ids(id).iter().any(|i| i.eq_ignore_ascii_case(&a))))
         });
-        // It brought back a window it had: single instance.
-        if let Some((id, _, _, before)) = &from_dock {
-            if before.contains(&w.id()) {
-                dock::set_single(id, true);
-            }
-        }
         // A window sent to another workspace by a `silent` rule activates itself on open.
         let was_silent = self.silent_new.remove(&w);
+        // It brought back a window it had: single instance, or about to open a new window (Brave).
+        // Not followed yet: only if no new window comes (`check_dock_follow`).
+        if let Some((id, _, _, before)) = &from_dock {
+            if before.contains(&w.id()) {
+                self.dock_follow = Some((w, id.clone(), Instant::now()));
+                if self.dock_follow_timer == 0 {
+                    self.dock_follow_timer = unsafe { SetTimer(None, 0, 50, None) };
+                }
+                return false;
+            }
+        }
         !was_silent && (from_shell || from_dock.is_some() || self.cfg.focus_on_activate)
+    }
+
+    /// The existing window the application opened from the dock activated, with no new window of
+    /// it since: a single instance, followed to its workspace (and the dock learns it: no "+" in
+    /// its view).
+    pub(super) fn check_dock_follow(&mut self) {
+        let Some((w, id, at)) = self.dock_follow.clone() else {
+            return stop_timer(&mut self.dock_follow_timer);
+        };
+        if at.elapsed() < Duration::from_millis(600) {
+            return;
+        }
+        self.dock_follow = None;
+        stop_timer(&mut self.dock_follow_timer);
+        dock::set_single(&id, true);
+        self.focus_urgent(Some(w));
     }
 
     /// The last window of a monitor just closed: Windows activates one on another monitor. With

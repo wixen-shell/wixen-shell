@@ -59,6 +59,15 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Les fenêtres flottantes réduites gardent leur place d'un redémarrage à l'autre** : une
+  fenêtre flottante réduite (une fenêtre épinglée) ne suivait pas l'aire de travail de son
+  écran, comme quand la barre réserve sa place au démarrage : restaurée, elle revenait plus
+  haut de la hauteur de la barre à chaque redémarrage.
+- **Nouvelle fenêtre depuis le dock sur le bureau courant** : une application qui ramène sa
+  dernière fenêtre au premier plan avant d'ouvrir la nouvelle (Brave), lancée avec « + » dans
+  sa vue ou « Nouvelle fenêtre », n'emmène plus sur le bureau de cette fenêtre, où la nouvelle
+  s'ouvrait aussi, et n'est plus prise pour une application à instance unique. Une application
+  qui ne fait que ramener sa fenêtre y est toujours suivie, un instant plus tard.
 - **Fenêtre réduite affichée depuis son alerte ou l'aperçu du dock** : un clic sur la miniature
   d'une fenêtre réduite (alerte, aperçu au-dessus d'une icône du dock) la restaure comme son
   icône dans la barre, avec son animation, là où est son icône. Une fenêtre épinglée réduite sur

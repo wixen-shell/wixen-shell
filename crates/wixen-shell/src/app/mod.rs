@@ -225,6 +225,11 @@ struct App {
     /// windows then: a single-instance application activating its existing window instead is
     /// followed to its workspace (and the dock learns it: no "+" in its view).
     dock_launch: Option<(String, Option<String>, Instant, Vec<u64>)>,
+    /// The existing window that application activated (its dock id, when): followed only if no
+    /// new window of it comes meanwhile (`check_dock_follow`), as Brave activates its last
+    /// window before opening the new one.
+    dock_follow: Option<(Win, String, Instant)>,
+    dock_follow_timer: usize,
     /// When a keyboard shortcut (`exec`, `dock N`; or wxm's `exec`) last launched something:
     /// the next new tiled window splits the tile under the mouse (see `manage`). Not for a
     /// click on the dock or the launcher: the mouse is on them.
@@ -544,6 +549,8 @@ impl App {
             dock_empty: None,
             dock_timer: 0,
             dock_launch: None,
+            dock_follow: None,
+            dock_follow_timer: 0,
             key_launch: None,
             refocus_cursor: false,
             dock_running: None,

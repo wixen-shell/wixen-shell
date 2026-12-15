@@ -417,6 +417,14 @@ impl App {
         let effects = self.cfg.rules_for(&subject.info(floating));
         let RuleSubject { class, title, wclass } = subject;
         let new_window = place == AddPlace::Focused;
+        // The application opened from the dock opens a new window after activating an existing
+        // one: not a single instance, nothing to follow.
+        if let Some((_, id, _)) = self
+            .dock_follow
+            .take_if(|(f, ..)| new_window && f.exe_stem().eq_ignore_ascii_case(&w.exe_stem()))
+        {
+            dock::set_single(&id, false);
+        }
         let mut place = place;
         let mut rect = w.frame_rect();
         // Minimized: its frame is off-screen and tiny; where it will be restored instead (a window

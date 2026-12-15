@@ -54,6 +54,14 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **Minimized floating windows keep their place across restarts**: a minimized floating
+  window (a pinned one) was not moved with its monitor's work area, as when the bar reserves
+  its space at startup: restored, it came back a bar's height higher at each restart.
+- **New window from the dock on the current workspace**: an application that brings its last
+  window to the front before opening the new one (Brave), launched with "+" in its view or
+  "New window", no longer takes you to that window's workspace, where the new one opened too,
+  and is no longer taken for a single-instance application. An application that only brings
+  its window back is still followed to it, a moment later.
 - **Minimized window shown from its alert or dock preview**: clicking the thumbnail of a
   minimized window (alert popup, preview above a dock icon) restores it as its bar icon does,
   with its animation, where its icon is. A pinned window minimized on another monitor came back

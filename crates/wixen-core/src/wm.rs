@@ -258,11 +258,10 @@ impl Wm {
     fn retarget_ws(&mut self, ws: WsId, to: usize, from_area: Rect, to_area: Rect) {
         let Some(w) = self.workspaces.get_mut(&ws) else { return };
         w.monitor = to;
-        for f in w.floating.clone() {
-            if let Some(s) = self.windows.get_mut(&f) {
-                let r = s.float_rect.translate(to_area.x - from_area.x, to_area.y - from_area.y);
-                s.float_rect = fit_in(r, to_area);
-            }
+        // Minimized floating windows too (not in `floating`): restored, they come back in place.
+        for s in self.windows.values_mut().filter(|s| s.ws == ws && s.floating) {
+            let r = s.float_rect.translate(to_area.x - from_area.x, to_area.y - from_area.y);
+            s.float_rect = fit_in(r, to_area);
         }
     }
 
@@ -2365,6 +2364,18 @@ mod tests {
         wm.set_monitors(&three, 0);
         assert_eq!(wm.monitors[2].channel.len(), 1);
         assert!(wm.is_ws_empty(wm.monitors[2].active_ws));
+    }
+
+    #[test]
+    fn minimized_floating_window_follows_its_work_area() {
+        // The bar reserving its space after the session was restored (startup).
+        let full = Rect::new(0, 0, 1920, 1080);
+        let mut wm = Wm::new(&[MonitorArea::new("A", full, full)], Gaps { inner: 0, outer: 0 });
+        wm.add_window(1, true, Rect::new(100, 100, 400, 300), AddPlace::ByRect);
+        wm.set_minimized(1, true);
+        let work = Rect::new(0, 38, 1920, 1042);
+        wm.set_monitors(&[MonitorArea::new("A", work, full)], 0);
+        assert_eq!(wm.windows[&1].float_rect, Rect::new(100, 138, 400, 300));
     }
 
     #[test]
