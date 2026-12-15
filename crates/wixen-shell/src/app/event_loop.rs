@@ -30,6 +30,7 @@ impl App {
         overview::release_graphics();
         launcher::release_graphics();
         dock::release_graphics();
+        crate::ui::shelf::release_graphics();
         crate::ui::notes::close();
         veil::stop();
         recovery::restore_all();
@@ -93,8 +94,8 @@ impl App {
             for w in crate::ui::alert::drain() {
                 self.focus_urgent(Some(w));
             }
-            // A window picked (or closed) above its dock icon.
-            for c in crate::ui::peek::drain() {
+            // A window picked (or closed) above its dock icon or on an empty workspace's shelf.
+            for c in crate::ui::peek::drain().into_iter().chain(crate::ui::shelf::drain()) {
                 match c {
                     crate::ui::peek::PeekCmd::Go(w) => self.focus_urgent(Some(Win::from_id(w))),
                     crate::ui::peek::PeekCmd::Close(w) => win::close_window(Win::from_id(w)),

@@ -16,4 +16,5 @@ pub mod overview;
 pub mod panel;
 pub mod peek;
 pub mod preview;
+pub mod shelf;
 pub mod tray;

@@ -11,6 +11,11 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **Fenêtres réduites sur un espace vide** : un espace affiché sans fenêtre à l'écran, gardé
+  seulement par des fenêtres réduites, montre de petites images de celles-ci (sauf les fenêtres
+  épinglées) au milieu de son bureau, pour rappel. Un clic restaure la fenêtre ; son bouton de
+  fermeture (sur l'image survolée) ou un clic du milieu la ferme. Les images sont juste
+  au-dessus du fond d'écran, sous toutes les fenêtres.
 - **Règle de fenêtre `maximize`** : le bouton agrandir des fenêtres qu'elle désigne est celui de
   leur application, au lieu du mode `focus`. La configuration par défaut la donne au Bureau à
   distance, dont le bouton agrandir est son plein écran (comme Ctrl+Alt+Pause) : le mode focus de
@@ -59,6 +64,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Une fenêtre réduite restaurée à une autre taille** (la seule restante de son espace, par
+  exemple) revient à sa taille d'avant la réduction puis est redimensionnée à sa place : Arke
+  dessinait son contenu à son ancienne taille dans le coin de la fenêtre restaurée.
 - **Les fenêtres flottantes réduites gardent leur place d'un redémarrage à l'autre** : une
   fenêtre flottante réduite (une fenêtre épinglée) ne suivait pas l'aire de travail de son
   écran, comme quand la barre réserve sa place au démarrage : restaurée, elle revenait plus

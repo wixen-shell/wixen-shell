@@ -10,6 +10,11 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **Minimized windows on an empty workspace**: a shown workspace with no window on screen,
+  kept only by minimized windows, shows small pictures of them (pinned windows left out) in the
+  middle of its desktop, as a reminder. A click restores the window; its close button (on the
+  hovered picture) or a middle click closes it. The pictures sit right above the wallpaper,
+  below every window.
 - **`maximize` window rule**: the maximize button of the windows it matches is their
   application's, instead of the `focus` mode. The default configuration gives it to Remote
   Desktop, whose maximize button is its full screen (as Ctrl+Alt+Pause): Wixen-Shell's focus
@@ -54,6 +59,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **A minimized window restored at another size** (the only one left on its workspace, say)
+  comes back at its size as minimized and is then resized to its place: Arke drew its content
+  at its old size in the corner of the restored window.
 - **Minimized floating windows keep their place across restarts**: a minimized floating
   window (a pinned one) was not moved with its monitor's work area, as when the bar reserves
   its space at startup: restored, it came back a bar's height higher at each restart.

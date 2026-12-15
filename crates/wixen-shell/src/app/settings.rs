@@ -175,6 +175,7 @@ impl App {
         self.drop_preview.hide();
         launcher::hide(false);
         overview::hide_now();
+        crate::ui::shelf::hide_all();
         self.bars.remove();
         recovery::restore_all();
         self.classic = true;

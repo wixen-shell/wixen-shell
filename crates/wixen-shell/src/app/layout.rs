@@ -270,6 +270,32 @@ impl App {
             self.bars.update(&self.bar_states());
             self.last_bar_refresh = Instant::now();
         }
+        self.update_shelf();
+    }
+
+    /// The minimized windows shown in the middle of each monitor whose shown workspace has no
+    /// window on screen (`shelf`); not the pinned ones, which go with every workspace.
+    fn update_shelf(&self) {
+        let want: Vec<_> = self
+            .wm
+            .monitors
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let on_ws = || self.wm.windows.iter().filter(|(_, s)| s.ws == m.active_ws);
+                if !self.bars_allowed || self.classic || on_ws().any(|(_, s)| !s.minimized) {
+                    return None;
+                }
+                let mut min: Vec<u64> = on_ws()
+                    .filter(|(id, s)| !s.pinned && Win::from_id(**id).exists())
+                    .map(|(id, _)| *id)
+                    .collect();
+                min.sort();
+                let mon = self.mons.get(i)?;
+                (!min.is_empty()).then_some((min, mon.work, mon.dpi))
+            })
+            .collect();
+        crate::ui::shelf::update(&want, &self.cfg.bar);
     }
 
     pub(super) fn win_monitor(&self, w: Win) -> Option<usize> {
@@ -591,7 +617,8 @@ impl App {
             ..
         } = plan;
         // Minimized windows brought back by `restore_animated`: restored at their slot once the
-        // overlay covers it (workspace coordinates: from the main monitor's work area).
+        // overlay covers it (workspace coordinates: from the main monitor's work area), at their
+        // size as minimized, then sized to it with the others (`set_window_rects`).
         let origin = self.mons.iter().find(|m| m.primary).map_or(Rect::default(), |m| m.work);
         let restores: Vec<(Win, Rect)> = final_rects
             .iter()

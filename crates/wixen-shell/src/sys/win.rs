@@ -763,9 +763,11 @@ pub fn restore_window(w: Win) {
     }
 }
 
-/// Restore minimized `w` without activating it, straight at window rect `r` (in workspace
-/// coordinates, see `normal_rect`), unless the app is hung (the call would wait for it).
-/// (Not off-screen: Windows brings such a window back onto the main monitor.)
+/// Restore minimized `w` without activating it, at the place of window rect `r` (in workspace
+/// coordinates, see `normal_rect`) but its size as minimized, unless the app is hung (the call
+/// would wait for it). (Not off-screen: Windows brings such a window back onto the main monitor.)
+/// The caller resizes it to `r` right after: some applications (Arke) do not resize their content
+/// when restored at another size, as they do when resized shown.
 pub fn restore_to(w: Win, r: Rect) {
     unsafe {
         if IsHungAppWindow(w.hwnd()).as_bool() {
@@ -778,7 +780,8 @@ pub fn restore_to(w: Win, r: Rect) {
         if GetWindowPlacement(w.hwnd(), &mut p).is_err() {
             return;
         }
-        p.rcNormalPosition = to_rect(r);
+        let size = rect_from(p.rcNormalPosition);
+        p.rcNormalPosition = to_rect(Rect::new(r.x, r.y, size.w, size.h));
         p.showCmd = SW_SHOWNOACTIVATE.0 as u32;
         // Back to its normal rect, never maximized.
         p.flags = WINDOWPLACEMENT_FLAGS(0);

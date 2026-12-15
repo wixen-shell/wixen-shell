@@ -72,8 +72,8 @@ const VIEW_SCALE: f32 = 0.6;
 const VIEW_FILL: (f32, f32) = (0.92, 0.86);
 const V_GAP: f32 = 32.0;
 /// The title strip above each picture, and its close button.
-const V_TITLE: f32 = 24.0;
-const V_CLOSE: f32 = 20.0;
+pub(crate) const V_TITLE: f32 = 24.0;
+pub(crate) const V_CLOSE: f32 = 20.0;
 /// The "+" square.
 const V_PLUS: f32 = 64.0;
 /// Each picture flies to its place in `GROW_MS`, `STAGGER_MS` after the one before.
@@ -329,7 +329,7 @@ fn close_at(i: usize) -> (f32, f32) {
 }
 
 /// The close button of the view's picture `p` (client pixels, `s` per DIP), in its title strip.
-fn view_close(p: D2D_RECT_F, s: f32) -> D2D_RECT_F {
+pub(crate) fn view_close(p: D2D_RECT_F, s: f32) -> D2D_RECT_F {
     let (c, top) = (V_CLOSE * s, p.top - (V_TITLE * s + V_CLOSE * s) / 2.0);
     gfx::rect(p.right - c, top, p.right, top + c)
 }
@@ -388,11 +388,18 @@ fn card_pic(i: usize, src: (i32, i32), s: f32) -> D2D_RECT_F {
 
 /// The view of windows whose thumbnails are `srcs` pixels ((0, 0): none), with "+" or not, at
 /// `s` pixels per DIP, over a `w` × `h` work area: each picture and the "+" square. As in
-/// GNOME's activities: the windows keep their relative sizes (at most `VIEW_SCALE` of theirs;
+/// GNOME's activities: the windows keep their relative sizes (at most `max` of theirs;
 /// one without picture as big as the first with one), in order on the number of rows that shows
 /// them biggest (rows balanced by width), each row centred, its pictures centred on its line,
 /// "+" at the end of the last.
-fn view_layout(srcs: &[(i32, i32)], plus: bool, s: f32, w: f32, h: f32) -> (Vec<D2D_RECT_F>, Option<D2D_RECT_F>) {
+pub(crate) fn view_layout(
+    srcs: &[(i32, i32)],
+    plus: bool,
+    max: f32,
+    s: f32,
+    w: f32,
+    h: f32,
+) -> (Vec<D2D_RECT_F>, Option<D2D_RECT_F>) {
     let sized = |&(sw, sh): &(i32, i32)| (sw > 0 && sh > 0).then_some((sw as f32, sh as f32));
     let fallback = srcs.iter().find_map(sized).unwrap_or((w, w * 0.625));
     let sizes: Vec<(f32, f32)> = srcs.iter().map(|src| sized(src).unwrap_or(fallback)).collect();
@@ -410,7 +417,7 @@ fn view_layout(srcs: &[(i32, i32)], plus: bool, s: f32, w: f32, h: f32) -> (Vec<
         }
         rows.retain(|row| !row.is_empty());
         let last = rows.len().saturating_sub(1);
-        let mut f = VIEW_SCALE;
+        let mut f = max;
         for (k, row) in rows.iter().enumerate() {
             let fixed = gap * (row.len() - 1) as f32 + if plus && k == last { gap + side } else { 0.0 };
             let width: f32 = row.iter().map(|&i| sizes[i].0).sum();
@@ -492,7 +499,7 @@ fn update_thumbs(st: &State, a: f32) {
 }
 
 /// The view's window: transparent (the client's alpha shows the screen), square, borderless.
-fn style_view(h: HWND) {
+pub(crate) fn style_view(h: HWND) {
     const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
     // 1 = square corners; 1 = no backdrop.
     win32::dwm_set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &1u32);
@@ -758,7 +765,7 @@ fn open(
             // Centred between the top and the dock, which shows over the bottom of the area.
             // shortcut: the dock's band is kept even where it does not show (classic taskbar).
             let h = (area.h - crate::ui::dock::band()).max(area.h / 2);
-            let (pics, plus_at) = view_layout(&st.srcs, plus, ds, area.w as f32, h as f32);
+            let (pics, plus_at) = view_layout(&st.srcs, plus, VIEW_SCALE, ds, area.w as f32, h as f32);
             let (ox, oy) = ((area.x - screen.x) as f32, (area.y - screen.y) as f32);
             let pics: Vec<D2D_RECT_F> = pics.into_iter().map(|r| shift(r, ox, oy)).collect();
             let plus_at = plus_at.map(|r| shift(r, ox, oy));
@@ -1000,7 +1007,7 @@ fn tick(h: HWND) {
 
 /// A window without picture (minimized): its application's icon in `place`, and why.
 #[allow(clippy::too_many_arguments)]
-unsafe fn no_picture(
+pub(crate) unsafe fn no_picture(
     p: &Canvas,
     rt: &ID2D1RenderTarget,
     bitmaps: &mut HashMap<String, Option<ID2D1Bitmap>>,
@@ -1040,7 +1047,7 @@ unsafe fn no_picture(
 }
 
 /// A close button at `r`: red under the mouse, as in Windows.
-fn close_button(p: &Canvas, r: D2D_RECT_F, on: bool, fmt: &IDWriteTextFormat, s: f32, c: &BarConfig) {
+pub(crate) fn close_button(p: &Canvas, r: D2D_RECT_F, on: bool, fmt: &IDWriteTextFormat, s: f32, c: &BarConfig) {
     if on {
         p.fill(r, 4.0 * s, c.warning, 1.0);
     }
@@ -1328,7 +1335,7 @@ mod tests {
     fn view() {
         let (w, h) = (2560.0, 1400.0);
         // One window: `VIEW_SCALE` of its size, in the middle; "+" square, after it.
-        let (pics, plus) = view_layout(&[(1600, 1000)], true, 1.0, w, h);
+        let (pics, plus) = view_layout(&[(1600, 1000)], true, VIEW_SCALE, 1.0, w, h);
         assert!((pics[0].right - pics[0].left - 1600.0 * VIEW_SCALE).abs() < 0.01);
         let plus = plus.unwrap();
         assert_eq!(plus.right - plus.left, plus.bottom - plus.top);
@@ -1342,7 +1349,7 @@ mod tests {
             (1920, 1080),
             (1000, 1300),
         ];
-        let (pics, plus) = view_layout(&srcs, true, 1.0, w, h);
+        let (pics, plus) = view_layout(&srcs, true, VIEW_SCALE, 1.0, w, h);
         let tops: Vec<i32> = pics.iter().map(|p| p.top as i32).collect();
         assert!(tops.iter().any(|t| *t != tops[0]), "one row: {tops:?}");
         let all: Vec<D2D_RECT_F> = pics
