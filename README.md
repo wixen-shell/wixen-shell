@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/wixen-header.svg" alt="Wixen-Shell logo" width="160">
+  <img src="assets/wixen-header.svg" alt="Wixen-Shell logo" width="320">
 </p>
 
 <h1 align="center">Wixen-Shell</h1>
