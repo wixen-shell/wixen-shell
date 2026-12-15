@@ -19,6 +19,10 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **La barre glisse** : elle descend du haut de l'écran au démarrage de Wixen-Shell et en
+  quittant le mode classique, et remonte pour laisser la place à une fenêtre en plein écran puis
+  redescend après elle, comme le dock depuis le bas. Elle ne disparaît et ne réapparaît plus d'un
+  coup.
 - **Bureau à distance tuilé par défaut** : la configuration par défaut ne le fait plus flotter
   ni le centre, maintenant que son plein écran et sa taille maximale sont gérés ; il garde sa
   règle `maximize`.

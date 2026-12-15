@@ -463,8 +463,10 @@ impl Animator {
                 !excluded.contains(w) && (w.is_drawable() || popping(w)) && {
                     let class = w.class();
                     // A floating bar is under the overlay: drawn in it, it never blinks when the
-                    // overlay passes above it for a frame.
-                    (!is_shell_class(&class) || class == "WixenBar") && !crate::ui::preview::is_preview(&class)
+                    // overlay passes above it for a frame. Not while it slides: its picture would
+                    // stay where it was (or blank, just uncloaked) while the bar moves.
+                    let bar = class == "WixenBar" && crate::ui::bar::steady(w.hwnd());
+                    (!is_shell_class(&class) || bar) && !crate::ui::preview::is_preview(&class)
                 }
             })
             .collect();

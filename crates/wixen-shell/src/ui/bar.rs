@@ -95,8 +95,6 @@ pub enum BarEvent {
 }
 
 const WM_APPBAR: u32 = WM_APP + 60;
-/// `set_held` changed: show or hide the bar again.
-const WM_HELD: u32 = WM_APP + 61;
 /// A fullscreen window is being dragged: the bars show, even over a fullscreen window.
 static HELD: AtomicBool = AtomicBool::new(false);
 const TIMER_TICK: usize = 1;
@@ -152,6 +150,8 @@ struct Bar {
     face: Tween,
     /// The menu whose popup is open (its title is highlighted).
     open_menu: Option<usize>,
+    /// How far the bar has slid down into its place (0: whole above the monitor's top).
+    shown: Tween,
 }
 
 /// Length of the bar's animations.
@@ -1638,6 +1638,8 @@ const TIMER_MEDIA: usize = 5;
 static MEDIA_PENDING: AtomicBool = AtomicBool::new(false);
 /// Turns the bar back to its modules, a few seconds after the mouse left its menus face.
 const TIMER_FACE: usize = 6;
+/// Moves the bar while it slides in or out (see `slide`).
+const TIMER_SLIDE: usize = 7;
 
 thread_local! {
     /// The tray icon whose name is shown, or the statistics tooltip shown.
@@ -1963,12 +1965,22 @@ pub fn set_held(on: bool) {
     if HELD.swap(on, Ordering::Relaxed) == on {
         return;
     }
-    for h in APPBARS.lock().unwrap().iter() {
-        // SAFETY: posted to our own window; its thread updates it.
-        unsafe {
-            let _ = PostMessageW(Some(HWND(*h as *mut _)), WM_HELD, WPARAM(0), LPARAM(0));
-        }
+    // At once, not posted: the drop's animation, which follows, must not draw a bar about to
+    // slide out (see `steady`). The bars live on this thread.
+    let bars: Vec<isize> = APPBARS.lock().unwrap().clone();
+    for h in bars {
+        update_hidden(HWND(h as *mut _));
     }
+}
+
+/// Bar `h` stands at its place: neither sliding nor hidden (true for a window that is not a
+/// bar of this thread).
+pub fn steady(h: HWND) -> bool {
+    BARS.with(|b| {
+        b.borrow()
+            .get(&(h.0 as isize))
+            .is_none_or(|x| !x.hidden && x.shown.to == 1.0 && x.shown.done(ANIM_MS))
+    })
 }
 
 pub fn raise() {
@@ -2105,10 +2117,6 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             on_appbar(h, wp, lp);
             LRESULT(0)
         }
-        WM_HELD => {
-            update_hidden(h);
-            LRESULT(0)
-        }
         _ => DefWindowProcW(h, msg, wp, lp),
     }
 }
@@ -2128,6 +2136,10 @@ unsafe fn on_paint(h: HWND) {
 
 /// `WM_TIMER`: an animation frame, or a tick (sample the stats and the volume, then redraw).
 unsafe fn on_timer(h: HWND, timer: usize) {
+    if timer == TIMER_SLIDE {
+        slide(h, true);
+        return;
+    }
     if timer == TIMER_ANIM {
         // Animation frame: just redraw (paint stops the timer when done).
         let _ = InvalidateRect(Some(h), None, false);
@@ -2738,20 +2750,58 @@ unsafe fn register_appbar(h: HWND) -> bool {
 }
 
 /// Hide bar `h` while a window is fullscreen on its monitor: one of ours (its state) or an app
-/// the shell reports (game, video). Either alone must not show it back.
+/// the shell reports (game, video). Either alone must not show it back. It slides up out of
+/// the screen and back down, as the dock does from the bottom.
 fn update_hidden(h: HWND) {
     let changed = BARS.with(|b| {
         b.borrow_mut().get_mut(&(h.0 as isize)).and_then(|x| {
             let hidden = (x.state.fullscreen || x.app_fullscreen) && !HELD.load(Ordering::Relaxed);
             let c = x.hidden != hidden;
             x.hidden = hidden;
+            if c {
+                x.shown.set(if hidden { 0.0 } else { 1.0 }, ANIM_MS);
+            }
             c.then_some(hidden)
         })
     });
     if let Some(hidden) = changed {
-        // Cloaked, not hidden: it keeps its picture (shown again at once, never an empty outline
-        // waiting for a paint), and the animations leave a cloaked window out.
-        win32::dwm_set(h, windows::Win32::Graphics::Dwm::DWMWA_CLOAK, &(hidden as u32));
+        // SAFETY: plain window calls on our own window.
+        unsafe {
+            if !hidden {
+                // Above the screen first, then uncloaked: it comes down from there.
+                slide(h, false);
+                win32::dwm_set(h, windows::Win32::Graphics::Dwm::DWMWA_CLOAK, &0u32);
+            }
+            SetTimer(Some(h), TIMER_SLIDE, 10, None);
+        }
+    }
+}
+
+/// Move bar `h` to where its slide is now, `shown` 0 putting it whole above the monitor's top
+/// (its margin too). Once done, the timer stops and a bar slid out is cloaked: not hidden, it
+/// keeps its picture (shown again at once, never an empty outline waiting for a paint), and
+/// the animations leave a cloaked window out.
+/// shortcut: with a monitor right above, the slide shows on it; clip it if that setup matters.
+unsafe fn slide(h: HWND, start: bool) {
+    let Some((r, v, done, hidden)) = BARS.with(|b| {
+        b.borrow_mut().get_mut(&(h.0 as isize)).map(|x| {
+            // A new bar's slide starts at its first frame: the thread is busy until then
+            // (painting the other bars, taking the windows), which would eat the slide.
+            if start && !x.hidden && x.shown.to == 0.0 {
+                x.shown.set(1.0, ANIM_MS);
+            }
+            (x.rect, x.shown.value(ANIM_MS), x.shown.done(ANIM_MS), x.hidden)
+        })
+    }) else {
+        return;
+    };
+    let dy = ((1.0 - v) * (r.h + margin().0) as f32).round() as i32;
+    let _ = SetWindowPos(h, None, r.x, r.y - dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    if done {
+        let _ = KillTimer(Some(h), TIMER_SLIDE);
+        if hidden {
+            win32::dwm_set(h, windows::Win32::Graphics::Dwm::DWMWA_CLOAK, &1u32);
+        }
     }
 }
 
@@ -2984,6 +3034,7 @@ impl Bars {
                             menus_on: false,
                             face: Tween::fixed(0.0),
                             open_menu: None,
+                            shown: Tween::fixed(0.0),
                         },
                     )
                 });
@@ -2993,10 +3044,14 @@ impl Bars {
                         x.rect = Rect::new(got.x, got.y, got.w.max(1), got.h.max(1));
                     }
                 });
+                // Made above the screen (startup, back from classic mode, monitors): it slides
+                // in from its first frame.
+                slide(h, false);
                 let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
                 // First paint now (Direct2D device, fonts, icons: 100-200 ms), at startup, rather
                 // than during the first animation.
                 let _ = windows::Win32::Graphics::Gdi::UpdateWindow(h);
+                SetTimer(Some(h), TIMER_SLIDE, 10, None);
                 SetTimer(Some(h), TIMER_TICK, 1000, None);
                 self.bars.push((m.key.clone(), m.rect, h.0 as isize));
             }

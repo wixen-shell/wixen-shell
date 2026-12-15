@@ -18,6 +18,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Changed
 
+- **The bar slides**: it comes down from the top of the screen when Wixen-Shell starts or
+  leaves classic mode, and slides up out of the way of a fullscreen window then back down after
+  it, as the dock does from the bottom. It no longer vanishes and reappears at once.
 - **Remote Desktop tiled by default**: the default configuration no longer floats and centres
   it, now that its full screen and maximum size are handled; it keeps its `maximize` rule.
 - **Update my configuration**: after an update that changes the default configuration, the
