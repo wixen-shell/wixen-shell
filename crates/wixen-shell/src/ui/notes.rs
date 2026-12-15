@@ -18,7 +18,6 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_HIT_TEST_METRICS, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
@@ -336,26 +335,21 @@ pub fn open(
     crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(h));
 }
 
-/// The application icon (resource 1, see `wixen-shell.rc`) as premultiplied BGRA `size` × `size`.
+/// The header logo (`assets/wixen-header.svg`) as premultiplied BGRA `size` × `size`.
 fn logo(size: i32) -> Option<Vec<u8>> {
-    const APP_ICON: u16 = 1;
-    // SAFETY: loads an icon of this executable, read then destroyed here.
-    unsafe {
-        let hinst = GetModuleHandleW(None).ok()?;
-        let icon = LoadImageW(
-            Some(hinst.into()),
-            PCWSTR(APP_ICON as usize as *const u16),
-            IMAGE_ICON,
-            size,
-            size,
-            LR_DEFAULTCOLOR,
-        )
-        .ok()?;
-        let icon = HICON(icon.0);
-        let px = crate::sys::systray::icon_pixels(icon, size as u32);
-        let _ = DestroyIcon(icon);
-        px
-    }
+    use resvg::tiny_skia::{Pixmap, Transform};
+    let tree =
+        resvg::usvg::Tree::from_str(include_str!("../../../../assets/wixen-header.svg"), &Default::default()).ok()?;
+    let size = size as u32;
+    let scale = size as f32 / tree.size().width().max(tree.size().height());
+    let mut pix = Pixmap::new(size, size)?;
+    resvg::render(&tree, Transform::from_scale(scale, scale), &mut pix.as_mut());
+    Some(
+        pix.data()
+            .chunks_exact(4)
+            .flat_map(|p| [p[2], p[1], p[0], p[3]])
+            .collect(),
+    )
 }
 
 /// Close the window (also before exit: its Direct2D objects go with it).

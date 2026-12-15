@@ -1,15 +1,16 @@
 <#
 .SYNOPSIS
-  Rebuild assets\wixen.ico from assets\wixen-logo.png (run it again when the logo changes).
+  Rebuild assets\wixen.ico from assets\wixen-ico.svg (run it again when the icon changes).
 
 .DESCRIPTION
   The icon holds the logo at the sizes Windows asks for (tray, taskbar, Explorer, at every
   scaling): 32-bit bitmaps with alpha up to 128 px, PNG for 256 px, the usual .ico layout.
+  The SVG is rasterized at 512 px by Microsoft Edge (headless), then scaled down.
 #>
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
-$source = Join-Path $PSScriptRoot 'wixen-logo.png'
+$source = Join-Path $PSScriptRoot 'wixen-ico.svg'
 $target = Join-Path $PSScriptRoot 'wixen.ico'
 $sizes = 16, 20, 24, 32, 40, 48, 64, 96, 128, 256
 
@@ -48,7 +49,15 @@ function ConvertTo-IconDib([System.Drawing.Bitmap]$Bitmap) {
     return , $ms.ToArray()
 }
 
-$logo = [System.Drawing.Image]::FromFile($source)
+$edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+$raster = Join-Path ([IO.Path]::GetTempPath()) 'wixen-ico.png'
+Remove-Item $raster -ErrorAction SilentlyContinue
+$edgeProfile = Join-Path ([IO.Path]::GetTempPath()) 'wixen-ico-edge'
+& $edge --headless --disable-gpu --hide-scrollbars --force-device-scale-factor=1 `
+    --default-background-color=00000000 --window-size=512,512 "--user-data-dir=$edgeProfile" `
+    "--screenshot=$raster" ([Uri]$source).AbsoluteUri | Out-Null
+if (-not (Test-Path $raster)) { throw "Edge did not render $source" }
+$logo = [System.Drawing.Image]::FromFile($raster)
 $images = foreach ($size in $sizes) {
     $bitmap = Resize-Logo $logo $size
     if ($size -ge 256) {
@@ -61,6 +70,7 @@ $images = foreach ($size in $sizes) {
     $bitmap.Dispose()
 }
 $logo.Dispose()
+Remove-Item $raster
 
 # ICONDIR, then one ICONDIRENTRY per image, then the image data.
 $out = New-Object System.IO.MemoryStream

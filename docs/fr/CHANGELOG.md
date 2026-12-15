@@ -19,6 +19,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **Nouveau logo et nouvelle icône** : les fenêtres de bienvenue, Nouveautés et À propos et le
+  README montrent le nouveau logo (`assets/wixen-header.svg`) ; l'icône de l'application est
+  tirée de `assets/wixen-ico.svg`, dessinée pour les petites tailles.
 - **La barre glisse** : elle descend du haut de l'écran au démarrage de Wixen-Shell et en
   quittant le mode classique, et remonte pour laisser la place à une fenêtre en plein écran puis
   redescend après elle, comme le dock depuis le bas. Elle ne disparaît et ne réapparaît plus d'un

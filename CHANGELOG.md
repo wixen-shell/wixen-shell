@@ -18,6 +18,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Changed
 
+- **New logo and icon**: the welcome, What's new and About windows and the README show the
+  new logo (`assets/wixen-header.svg`); the application icon is drawn from
+  `assets/wixen-ico.svg`, made for small sizes.
 - **The bar slides**: it comes down from the top of the screen when Wixen-Shell starts or
   leaves classic mode, and slides up out of the way of a fullscreen window then back down after
   it, as the dock does from the bottom. It no longer vanishes and reappears at once.
