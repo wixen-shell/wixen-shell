@@ -295,21 +295,21 @@ on GitHub. If it is newer, a window shows its changes: **Install** downloads the
 silently and starts the new version; **Later** asks again next time. Without a network, nothing
 shows. You can also run a newer setup over the installed version yourself.
 
-**Update my configuration.** After an update, the What's new window (also in the tray menu)
-shows what changed. When a version changes the default configuration, its **Update my
-configuration** button brings those changes into yours and keeps what you changed, as
-`git merge` would: Wixen-Shell keeps the default configuration yours started from, and compares
-the three. Where you and the new default changed the same line, yours stays and the default's
+**Update or replace my config.** After an update, the What's new window (also in the tray menu)
+shows what changed. When a version changes the default configuration, it offers two buttons.
+**Replace my config** puts the new default in place. **Update my config** brings its changes
+into yours and keeps what you changed, as `git merge` would: Wixen-Shell keeps the default
+configuration yours started from, and compares the three. Where you and the new default changed the same line, yours stays and the default's
 follows it, commented out under a `# Wixen-Shell <version>: ...` line; the banner says how many.
-Your former configuration is kept next to it as a copy. A configuration written by an earlier version has
-no such base yet: the button is then **Replace my configuration**, which puts the new default in
-place (yours kept as a copy), and the next update can merge.
+Either way, your former configuration is kept next to it as a copy. A configuration written by
+an earlier version has no such base yet: only **Replace my config** is offered then, and the
+next update can merge.
 
 ## Files
 
 | File | |
 |---|---|
 | `%APPDATA%\Wixen-Shell\wixen-shell.conf` | Your configuration. |
-| `%APPDATA%\Wixen-Shell\wixen-shell.conf.base` | The default configuration yours started from, for **Update my configuration**. |
+| `%APPDATA%\Wixen-Shell\wixen-shell.conf.base` | The default configuration yours started from, for **Update my config**. |
 | `%APPDATA%\Wixen-Shell\wixen-shell.log` | The log, recreated at each start (tray menu > Open the log). |
 | `Program Files\Wixen-Shell\wixen-shell.default.conf` | The default configuration of the installed version. |

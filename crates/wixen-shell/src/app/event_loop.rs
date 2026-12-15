@@ -67,8 +67,8 @@ impl App {
             for t in tray::drain() {
                 self.on_tray(t);
             }
-            if crate::ui::notes::take_action() {
-                match self.notes_action.take() {
+            if let Some(i) = crate::ui::notes::take_action() {
+                match std::mem::take(&mut self.notes_action).into_iter().nth(i) {
                     Some(NotesAction::ReplaceConfig) => self.refresh_config(false),
                     Some(NotesAction::UpdateConfig) => self.refresh_config(true),
                     Some(NotesAction::Install(u)) => self.install_update(&u),

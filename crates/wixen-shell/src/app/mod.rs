@@ -246,7 +246,8 @@ struct App {
     /// Windows asking for attention (flashing), oldest first, until they get the focus.
     urgent: Vec<Win>,
     /// The action button of the notes window shown, if it has one.
-    notes_action: Option<NotesAction>,
+    /// What the notes window's action buttons do, in order.
+    notes_action: Vec<NotesAction>,
 
     // ── Monitors and session ──
     monitor_watch: monitors::MonitorWatch,
@@ -557,7 +558,7 @@ impl App {
             unmanaged_min: Vec::new(),
             unmanaged_min_at: None,
             urgent: Vec::new(),
-            notes_action: None,
+            notes_action: Vec::new(),
             monitor_watch: monitors::MonitorWatch::new(mons.clone()),
             mons,
             last_session_save: Instant::now(),

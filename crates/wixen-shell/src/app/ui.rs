@@ -669,21 +669,28 @@ impl App {
     }
 
     /// The changelog since version `from` (all of it for None), on the focused monitor.
-    /// `update`: after an update, with a button that updates the configuration (or replaces it,
-    /// without its base) if the default one changed.
+    /// `update`: after an update, if the default configuration changed, with buttons that update
+    /// the configuration or replace it (only replace, without its base).
     pub(super) fn show_whats_new(&mut self, from: Option<&str>, update: bool) {
         use super::NotesAction;
+        use crate::release::Note;
         let version = crate::release::VERSION;
-        let notes = crate::release::notes(crate::i18n::changelog(), from, version);
+        let mut notes = crate::release::notes(crate::i18n::changelog(), from, version);
         let title = (tr().whats_new_title)(version);
         let path = self.config_path.clone().unwrap_or_else(conf::default_path);
-        let (label, action) = match update.then(|| conf::refresh(&path)) {
-            Some(conf::Refresh::Update) => (Some(tr().update_config), Some(NotesAction::UpdateConfig)),
-            Some(conf::Refresh::Replace) => (Some(tr().replace_config), Some(NotesAction::ReplaceConfig)),
-            _ => (None, None),
+        let (labels, actions) = match update.then(|| conf::refresh(&path)) {
+            Some(conf::Refresh::Update) => {
+                notes.extend([Note::Rule, Note::Text(tr().config_choice.into())]);
+                (
+                    vec![tr().update_config, tr().replace_config],
+                    vec![NotesAction::UpdateConfig, NotesAction::ReplaceConfig],
+                )
+            }
+            Some(conf::Refresh::Replace) => (vec![tr().replace_config], vec![NotesAction::ReplaceConfig]),
+            _ => (vec![], vec![]),
         };
-        self.show_notes(&title, &notes, tr().close, label);
-        self.notes_action = action;
+        self.show_notes(&title, &notes, tr().close, &labels);
+        self.notes_action = actions;
     }
 
     /// A newer version found (offered with its changes), or an update that failed.
@@ -691,8 +698,8 @@ impl App {
         match e {
             crate::update::Event::Found(u) => {
                 let title = (tr().update_title)(&u.version);
-                self.show_notes(&title, &u.notes, tr().later, Some(tr().install));
-                self.notes_action = Some(super::NotesAction::Install(u));
+                self.show_notes(&title, &u.notes, tr().later, &[tr().install]);
+                self.notes_action = vec![super::NotesAction::Install(u)];
             }
             crate::update::Event::Failed(e) => {
                 let msg = (tr().update_failed)(&e);
@@ -759,14 +766,14 @@ impl App {
         } else {
             (tr().about_title, tr().close)
         };
-        self.show_notes(title, &notes, close, None);
-        self.notes_action = None;
+        self.show_notes(title, &notes, close, &[]);
+        self.notes_action = Vec::new();
     }
 
-    fn show_notes(&self, title: &str, notes: &[crate::release::Note], close: &str, action: Option<&str>) {
+    fn show_notes(&self, title: &str, notes: &[crate::release::Note], close: &str, actions: &[&str]) {
         let m = self.wm.focused_monitor.min(self.mons.len().saturating_sub(1));
         if let Some(mon) = self.mons.get(m) {
-            crate::ui::notes::open(title, notes, close, action, mon.work, mon.dpi, &self.cfg.bar);
+            crate::ui::notes::open(title, notes, close, actions, mon.work, mon.dpi, &self.cfg.bar);
         }
     }
 

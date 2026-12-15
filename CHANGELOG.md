@@ -41,15 +41,14 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   it, as the dock does from the bottom. It no longer vanishes and reappears at once.
 - **Remote Desktop tiled by default**: the default configuration no longer floats and centres
   it, now that its full screen and maximum size are handled; it keeps its `maximize` rule.
-- **Update my configuration**: after an update that changes the default configuration, the
-  What's new window's button merges those changes into yours instead of replacing it, keeping
-  what you changed. Wixen-Shell now keeps the default configuration yours started from
-  (`wixen-shell.conf.base`) and compares the three; where you and the new default changed the
-  same line, yours stays and the default's follows it as a comment
-  (`# Wixen-Shell <version>: ...`). Your former configuration is still kept as a `.bak` copy. A
-  configuration from an earlier version has no base yet: its button stays **Replace my
-  configuration** once, the next update merges. With no change to the default configuration, no
-  button.
+- **Update my config**: after an update that changes the default configuration, the What's new
+  window offers, next to **Replace my config**, a button that merges those changes into yours,
+  keeping what you changed; a line under the notes says what each does. Wixen-Shell now keeps
+  the default configuration yours started from (`wixen-shell.conf.base`) and compares the three;
+  where you and the new default changed the same line, yours stays and the default's follows it
+  as a comment (`# Wixen-Shell <version>: ...`). Your former configuration is still kept as a `.bak` copy. A
+  configuration from an earlier version has no base yet: only **Replace my config** is offered
+  once, the next update merges. With no change to the default configuration, neither button.
 
 ### Removed
 

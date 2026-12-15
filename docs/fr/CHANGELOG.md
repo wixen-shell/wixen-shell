@@ -45,15 +45,16 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Bureau à distance tuilé par défaut** : la configuration par défaut ne le fait plus flotter
   ni le centre, maintenant que son plein écran et sa taille maximale sont gérés ; il garde sa
   règle `maximize`.
-- **Mettre à jour ma configuration** : après une mise à jour qui modifie la configuration par
-  défaut, le bouton de la fenêtre Nouveautés fusionne ces changements dans la vôtre au lieu de la
-  remplacer, en gardant ce que vous avez modifié. Wixen-Shell garde désormais la configuration
-  par défaut dont la vôtre est partie (`wixen-shell.conf.base`) et compare les trois ; là où vous
-  et la nouvelle configuration par défaut avez modifié la même ligne, la vôtre reste et celle par
-  défaut la suit en commentaire (`# Wixen-Shell <version> : ...`). Votre ancienne configuration
+- **Mettre à jour ma config** : après une mise à jour qui modifie la configuration par défaut, la
+  fenêtre Nouveautés propose, à côté de **Remplacer ma config**, un bouton qui fusionne ces
+  changements dans la vôtre en gardant ce que vous avez modifié ; une ligne sous les notes dit ce
+  que fait chacun. Wixen-Shell garde désormais la configuration par défaut dont la vôtre est
+  partie (`wixen-shell.conf.base`) et compare les trois ; là où vous et la nouvelle configuration
+  par défaut avez modifié la même ligne, la vôtre reste et celle par défaut la suit en commentaire
+  (`# Wixen-Shell <version> : ...`). Votre ancienne configuration
   est toujours gardée en copie `.bak`. Une configuration d'une version précédente n'a pas encore
-  de base : son bouton reste **Remplacer ma configuration** une fois, la mise à jour suivante
-  fusionne. Sans changement de la configuration par défaut, pas de bouton.
+  de base : seul **Remplacer ma config** est proposé une fois, la mise à jour suivante fusionne.
+  Sans changement de la configuration par défaut, aucun des deux.
 
 ### Supprimé
 

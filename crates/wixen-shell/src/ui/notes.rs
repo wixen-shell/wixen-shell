@@ -1,5 +1,5 @@
 //! A window of notes: the logo and a title, then text blocks ([`Note`]), a button that closes it
-//! and maybe a second one for an action, which the main loop picks up with [`take_action`]. It shows
+//! and maybe others for actions, which the main loop picks up with [`take_action`]. It shows
 //! the welcome (first start) and what's new (first start of a new version, or the changelog from
 //! the tray menu), in the bar's font and colours, on acrylic, styled like rendered Markdown. Centred on a monitor, always on
 //! top; it scrolls (wheel, arrows, Page Up / Down) and closes with its button, Escape or Enter,
@@ -79,20 +79,20 @@ struct State {
     content: f32,
     view: f32,
     scroll: f32,
-    /// The button that closes the window first, then the action's, if any.
+    /// The button that closes the window first, then the actions', right to left.
     buttons: Vec<(D2D_RECT_F, String)>,
     hover: Option<usize>,
 }
 
 thread_local! {
     static ST: RefCell<Option<State>> = const { RefCell::new(None) };
-    /// The action's button was clicked.
-    static ACTION: Cell<bool> = const { Cell::new(false) };
+    /// The action whose button was clicked.
+    static ACTION: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
-/// Whether the action's button was clicked since the last call.
-pub fn take_action() -> bool {
-    ACTION.with(|a| a.replace(false))
+/// The action (its index in `open`'s `actions`) whose button was clicked since the last call.
+pub fn take_action() -> Option<usize> {
+    ACTION.with(|a| a.take())
 }
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
@@ -255,17 +255,9 @@ fn lay_out(notes: &[Note], g: &Surface<Fonts>, bar: &BarConfig, width: f32) -> (
     (items, rules, y)
 }
 
-/// Show `title`, `notes`, a button `close_label` and, with `action`, a button for it (see
+/// Show `title`, `notes`, a button `close_label` and, to its left, one for each of `actions` (see
 /// [`take_action`]), centred on work area `work` (monitor at `dpi`), in place of any shown.
-pub fn open(
-    title: &str,
-    notes: &[Note],
-    close_label: &str,
-    action: Option<&str>,
-    work: Rect,
-    dpi: u32,
-    bar: &BarConfig,
-) {
+pub fn open(title: &str, notes: &[Note], close_label: &str, actions: &[&str], work: Rect, dpi: u32, bar: &BarConfig) {
     close();
     if notes.is_empty() {
         return;
@@ -286,10 +278,14 @@ pub fn open(
         let title_at = (PAD * s + logo + gap, (PAD * s + (logo - title_h) / 2.0).round());
         let top = PAD * s + logo.max(title_h) + 18.0 * s;
         let (items, rules, content) = lay_out(notes, g, bar, width);
-        // The action's button fits its label.
-        let action_w = action
-            .and_then(|a| gfx::layout(&g.dw, a, &g.button, width))
-            .map(|l| (gfx::metrics(&l).width + 32.0 * s).max(BUTTON.0 * s));
+        // An action's button fits its label.
+        let action_w: Vec<f32> = actions
+            .iter()
+            .map(|a| {
+                gfx::layout(&g.dw, a, &g.button, width)
+                    .map_or(BUTTON.0 * s, |l| (gfx::metrics(&l).width + 32.0 * s).max(BUTTON.0 * s))
+            })
+            .collect();
         Some((title, title_at, top, items, rules, content, action_w))
     });
     let Some((title, title_at, top, items, rules, content, action_w)) = built else {
@@ -305,9 +301,11 @@ pub fn open(
     let (top_y, bottom_y) = (hf - (footer + bh) / 2.0, hf - (footer - bh) / 2.0);
     let right = wf - PAD * s;
     let mut buttons = vec![(gfx::rect(right - bw, top_y, right, bottom_y), close_label.to_string())];
-    if let (Some(a), Some(aw)) = (action, action_w) {
-        let r = right - bw - 8.0 * s;
+    let mut r = right - bw;
+    for (a, aw) in actions.iter().zip(action_w) {
+        r -= 8.0 * s;
         buttons.push((gfx::rect(r - aw, top_y, r, bottom_y), a.to_string()));
+        r -= aw;
     }
     ST.with(|st| {
         *st.borrow_mut() = Some(State {
@@ -400,8 +398,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_LBUTTONUP => {
             if let Some(i) = button_at(xy()) {
-                if i == 1 {
-                    ACTION.with(|a| a.set(true));
+                if i > 0 {
+                    ACTION.with(|a| a.set(Some(i - 1)));
                 }
                 close();
             }
@@ -494,7 +492,7 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Surface<Fonts>) -> bool {
     if st.scroll < st.content - st.view - 0.5 {
         p.fill(gfx::rect(pad, bottom, w - pad, bottom + 1.0), 0.0, c.text, 0.1);
     }
-    // The close button in the accent colour, the action's discreet.
+    // The close button in the accent colour, the actions' discreet.
     for (i, (b, text)) in st.buttons.iter().enumerate() {
         let hovered = st.hover == Some(i);
         let (fill, alpha, ink) = match (i, hovered) {

@@ -97,6 +97,8 @@ pub struct Texts {
     pub close: &'static str,
     pub replace_config: &'static str,
     pub update_config: &'static str,
+    /// Under the notes when both are offered: what each does.
+    pub config_choice: &'static str,
 
     // ── Updates ──
     /// (version)
