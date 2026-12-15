@@ -58,6 +58,10 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **The `title` module follows its section's alignment**: while one window's title fades into
+  the next one's, both are aligned left in `modules_left`, right in `modules_right` and centred
+  in `modules_center`; they were always centred, and a shorter title jumped to its edge once
+  the other had faded out.
 - **A minimized window restored at another size** (the only one left on its workspace, say)
   comes back at its size as minimized and is then resized to its place: Arke drew its content
   at its old size in the corner of the restored window.

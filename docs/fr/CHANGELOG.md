@@ -65,6 +65,10 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Le module `title` suit l'alignement de sa section** : pendant que le titre d'une fenêtre
+  laisse place en fondu à celui de la suivante, les deux sont alignés à gauche dans
+  `modules_left`, à droite dans `modules_right` et centrés dans `modules_center` ; ils étaient
+  toujours centrés, et un titre plus court sautait contre son bord une fois l'autre disparu.
 - **Une fenêtre réduite restaurée à une autre taille** (la seule restante de son espace, par
   exemple) revient à sa taille d'avant la réduction puis est redimensionnée à sa place : Arke
   dessinait son contenu à son ancienne taille dans le coin de la fenêtre restaurée.

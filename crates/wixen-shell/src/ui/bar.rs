@@ -429,8 +429,8 @@ enum Item {
     /// Items at this opacity (0..1), in this fraction of their width (centred in it).
     Fade(f32, Vec<Item>),
     /// Layers drawn on top of each other at their opacity (a cross-fade), as wide as the widest,
-    /// each centred in it.
-    Layers(Vec<(f32, Vec<Item>)>),
+    /// each placed in it at this fraction of the room left (0 left, 0.5 centred, 1 right).
+    Layers(f32, Vec<(f32, Vec<Item>)>),
     /// Items on a rounded container (`container_color`), shown by this fraction (0..1).
     Group(f32, Vec<Item>),
     /// The playing track's cover: (stamp, premultiplied BGRA `media::ART` square).
@@ -482,7 +482,8 @@ impl Item {
 }
 
 /// The items of the bar module `name` (none for an unknown or empty module).
-fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item> {
+/// `align`: where the section holding it lays out (0 left, 0.5 centre, 1 right).
+fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim, align: f32) -> Vec<Item> {
     let c = &sh.cfg;
     match name {
         "workspaces" => workspace_items(st, anim),
@@ -499,7 +500,7 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
             if st.focus.is_some() { glyph::FOCUS } else { glyph::TILES },
             c.accent,
         )],
-        "title" => title_items(c, anim),
+        "title" => title_items(c, anim, align),
         "clock" => vec![Item::Text(format_now(true, &c.time_format), true, c.text)],
         "date" => vec![Item::Text(format_now(false, &c.date_format), false, c.dim)],
         "cpu" => stat_items(c, "CPU".into(), sh.stats.cpu),
@@ -586,7 +587,7 @@ fn workspace_items(st: &BarState, anim: &Anim) -> Vec<Item> {
 
 /// `title` module: the focused window's application icon and title, cut at 70 characters,
 /// cross-fading with the previous window's.
-fn title_items(c: &BarConfig, anim: &Anim) -> Vec<Item> {
+fn title_items(c: &BarConfig, anim: &Anim, align: f32) -> Vec<Item> {
     if anim.titles.is_empty() {
         return vec![];
     }
@@ -604,6 +605,7 @@ fn title_items(c: &BarConfig, anim: &Anim) -> Vec<Item> {
         items
     };
     vec![Item::Layers(
+        align,
         anim.titles
             .iter()
             .map(|(title, exe, focused, f)| (*f, row(title, exe, *focused)))
@@ -745,10 +747,10 @@ fn media_items(c: &BarConfig, shown: f32) -> Vec<Item> {
     let mut row = Vec::new();
     match &m.art {
         // Paused: the cover at half opacity (a layer keeps its width, unlike a fade).
-        Some((stamp, px)) => row.push(Item::Layers(vec![(
-            if m.playing { 1.0 } else { 0.5 },
-            vec![Item::Art(*stamp, px.clone())],
-        )])),
+        Some((stamp, px)) => row.push(Item::Layers(
+            0.5,
+            vec![(if m.playing { 1.0 } else { 0.5 }, vec![Item::Art(*stamp, px.clone())])],
+        )),
         None => row.push(Item::icon(glyph::MUSIC, sub)),
     }
     row.push(Item::Space(8.0));
@@ -824,7 +826,7 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
                     .sum::<f32>()
             }
             Item::Reveal(f, inner) | Item::Fade(f, inner) => items_width(sh, inner) * f,
-            Item::Layers(layers) => layers
+            Item::Layers(_, layers) => layers
                 .iter()
                 .map(|(_, inner)| items_width(sh, inner))
                 .fold(0.0, f32::max),
@@ -909,8 +911,8 @@ fn hash_items(hs: &mut std::collections::hash_map::DefaultHasher, items: &[Item]
                 hash_items(hs, inner);
                 4u8.hash(hs);
             }
-            Item::Layers(layers) => {
-                13u8.hash(hs);
+            Item::Layers(align, layers) => {
+                (13u8, align.to_bits()).hash(hs);
                 for (f, inner) in layers {
                     f.to_bits().hash(hs);
                     hash_items(hs, inner);
@@ -1049,11 +1051,12 @@ impl Painter<'_> {
                 self.faded(*frac, inner, x + (slot - full) / 2.0, hits);
                 x + slot
             }
-            Item::Layers(layers) => {
+            Item::Layers(align, layers) => {
                 let full = items_width(self.sh, std::slice::from_ref(it));
-                // Each centred in the widest: no jump once a wider one has faded out.
+                // Each aligned in the widest as its section is: no jump once a wider one has
+                // faded out.
                 for (alpha, inner) in layers {
-                    let left = x + ((full - items_width(self.sh, inner)) / 2.0).round();
+                    let left = x + ((full - items_width(self.sh, inner)) * align).round();
                     self.faded(*alpha, inner, left, hits);
                 }
                 x + full
@@ -1475,10 +1478,10 @@ unsafe fn paint(h: HWND) {
             } else {
                 let _ = KillTimer(Some(h), TIMER_ANIM);
             }
-            let build = |mods: &[String]| -> Vec<Item> {
+            let build = |mods: &[String], align: f32| -> Vec<Item> {
                 let mut v = Vec::new();
                 for (i, m) in mods.iter().enumerate() {
-                    let items = module_items(m, &bar.state, sh, &anim);
+                    let items = module_items(m, &bar.state, sh, &anim, align);
                     if items.is_empty() {
                         continue;
                     }
@@ -1492,7 +1495,8 @@ unsafe fn paint(h: HWND) {
                 }
                 v
             };
-            let [left, center, right] = sh.cfg.modules(bar.state.primary).map(build);
+            let [l, c, r] = sh.cfg.modules(bar.state.primary);
+            let [left, center, right] = [build(l, 0.0), build(c, 0.5), build(r, 1.0)];
             // Same content as on screen (most ticks: the clock shows minutes, the stats change
             // every other second): nothing to draw, the window keeps its picture.
             let sig = {
