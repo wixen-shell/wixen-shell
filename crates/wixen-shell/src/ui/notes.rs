@@ -344,7 +344,9 @@ fn logo(size: i32) -> Option<Vec<u8>> {
     resvg::render(&tree, Transform::from_scale(scale, scale), &mut pix.as_mut());
     Some(
         pix.data()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|p| [p[2], p[1], p[0], p[3]])
             .collect(),
     )
