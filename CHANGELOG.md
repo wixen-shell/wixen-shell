@@ -54,6 +54,10 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **Minimized window shown from its alert or dock preview**: clicking the thumbnail of a
+  minimized window (alert popup, preview above a dock icon) restores it as its bar icon does,
+  with its animation, where its icon is. A pinned window minimized on another monitor came back
+  on the focused one, but the cursor went to the other monitor, where it was last shown.
 - **Title-bar buttons as drawn**: a click on a window's minimize, maximize or close button is
   taken from the buttons Windows draws, for windows with the standard title bar. Remote Desktop
   answers with narrower buttons than drawn: a click on the left half of its maximize button

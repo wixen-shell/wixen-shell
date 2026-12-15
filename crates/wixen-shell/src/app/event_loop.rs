@@ -146,12 +146,7 @@ impl App {
                     }
                     bar::BarEvent::Menu { monitor, action } => (monitor, action),
                     bar::BarEvent::Show(id) => {
-                        let w = Win::from_id(id);
-                        if self.restore_animated(w) {
-                            self.warp_cursor_to(id);
-                        } else {
-                            self.focus_urgent(Some(w));
-                        }
+                        self.focus_urgent(Some(Win::from_id(id)));
                         continue;
                     }
                 };

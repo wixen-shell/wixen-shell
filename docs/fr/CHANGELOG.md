@@ -59,6 +59,11 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Fenêtre réduite affichée depuis son alerte ou l'aperçu du dock** : un clic sur la miniature
+  d'une fenêtre réduite (alerte, aperçu au-dessus d'une icône du dock) la restaure comme son
+  icône dans la barre, avec son animation, là où est son icône. Une fenêtre épinglée réduite sur
+  un autre écran revenait sur l'écran actif, mais le curseur partait sur l'autre écran, là où
+  elle était affichée en dernier.
 - **Boutons de la barre de titre tels qu'ils sont dessinés** : un clic sur le bouton réduire,
   agrandir ou fermer d'une fenêtre est pris d'après les boutons que Windows dessine, pour les
   fenêtres à la barre de titre standard. Le Bureau à distance annonce des boutons plus étroits

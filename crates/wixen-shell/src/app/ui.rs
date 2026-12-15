@@ -526,7 +526,11 @@ impl App {
             return;
         };
         let id = w.id();
-        if self.wm.is_managed(id) {
+        // Minimized: restored as from its bar icon, on the monitor its workspace follows (a pinned
+        // one is on the focused monitor's bar), so the cursor warp below goes to where it comes back.
+        if self.restore_animated(w) {
+            self.warp_cursor_to(id);
+        } else if self.wm.is_managed(id) {
             let fx = self.wm.on_focus(id);
             self.handle(Effects { focus: Some(id), ..fx });
             self.warp_cursor_to(id);
