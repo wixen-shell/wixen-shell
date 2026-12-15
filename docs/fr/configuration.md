@@ -90,9 +90,23 @@ bar {
 
 Les modules : `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`, `date`, `cpu`,
 `ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`, `wallpaper`,
-`menus`, et `space` pour ajouter un espace (répétez-le pour l'élargir). `tray`, `network`,
-`volume`, `notifications`, `media`, `user` et `wallpaper` ne s'affichent que sur l'écran
-principal. Les couleurs suivent Windows : couleur d'accent, mode clair ou sombre.
+`menus`, et `space` pour ajouter un espace (répétez-le pour l'élargir). Les couleurs suivent
+Windows : couleur d'accent, mode clair ou sombre.
+
+Un bloc `primary` donne ses propres listes à la barre de l'écran principal, un bloc `secondary` à
+celles des autres écrans ; une liste qu'ils ne donnent pas est celle de `bar` :
+
+```ini
+bar {
+    modules_right = minimized space cpu ram space tray network volume notifications clock user
+    secondary {
+        modules_right = minimized space cpu ram space clock
+    }
+}
+```
+
+Quand la barre de l'écran principal et celles des autres écrans ont toutes `media`, il ne
+s'affiche que sur la barre de l'écran actif, et passe de barre en barre avec lui.
 
 ## Menus de la barre
 

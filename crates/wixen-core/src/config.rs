@@ -224,6 +224,10 @@ pub struct BarConfig {
     pub modules_left: Vec<String>,
     pub modules_center: Vec<String>,
     pub modules_right: Vec<String>,
+    /// The lists (left, centre, right) of `primary { }` and `secondary { }`: in place of the ones
+    /// above on the main monitor and on the others; None: not given there.
+    pub primary: [Option<Vec<String>>; 3],
+    pub secondary: [Option<Vec<String>>; 3],
     /// Animate the workspace pills and the tray accordion (`bar:animate`, off with `animations:enabled = no`).
     pub animate: bool,
     /// The menus (`menubar { ... }`) the section with the `menus` module turns to with the wheel.
@@ -231,13 +235,35 @@ pub struct BarConfig {
 }
 
 impl BarConfig {
-    /// The section (0 left, 1 centre, 2 right) that turns to the menus: the first with the
-    /// `menus` module, if there are menus.
-    pub fn menus_section(&self) -> Option<usize> {
+    /// The modules (left, centre, right) of the bar on the main monitor (`primary`) or another.
+    pub fn modules(&self, primary: bool) -> [&[String]; 3] {
+        let own = if primary { &self.primary } else { &self.secondary };
+        let base = [&self.modules_left, &self.modules_center, &self.modules_right];
+        std::array::from_fn(|i| own[i].as_ref().unwrap_or(base[i]).as_slice())
+    }
+
+    /// One of the bars shows module `name`.
+    pub fn uses(&self, name: &str) -> bool {
+        [true, false]
+            .into_iter()
+            .any(|p| self.modules(p).iter().any(|s| s.iter().any(|m| m == name)))
+    }
+
+    /// The `media` module is on the main monitor's bar and the others': it shows on the focused
+    /// monitor's only, and goes from bar to bar with the focus.
+    pub fn media_follows_focus(&self) -> bool {
+        [true, false]
+            .into_iter()
+            .all(|p| self.modules(p).iter().any(|s| s.iter().any(|m| m == "media")))
+    }
+
+    /// The section (0 left, 1 centre, 2 right) that turns to the menus on the main monitor or
+    /// another: the first with the `menus` module, if there are menus.
+    pub fn menus_section(&self, primary: bool) -> Option<usize> {
         if self.menus.is_empty() {
             return None;
         }
-        [&self.modules_left, &self.modules_center, &self.modules_right]
+        self.modules(primary)
             .iter()
             .position(|s| s.iter().any(|m| m == "menus"))
     }
@@ -314,6 +340,8 @@ impl Default for BarConfig {
                 "volume",
                 "notifications",
             ]),
+            primary: Default::default(),
+            secondary: Default::default(),
             animate: true,
             menus: Vec::new(),
         }
@@ -940,6 +968,24 @@ impl Parser<'_> {
 
     /// `bar:...`: the top bar.
     fn set_bar(&mut self, key: &str, name: &str, v: &str) -> bool {
+        // `primary { }` / `secondary { }`: their own module lists.
+        if let Some((screen @ ("primary" | "secondary"), list)) = name.split_once(':') {
+            let Some(i) = ["modules_left", "modules_center", "modules_right"]
+                .iter()
+                .position(|l| *l == list)
+            else {
+                return false;
+            };
+            if let Some(modules) = self.bar_modules(key, v) {
+                let lists = if screen == "primary" {
+                    &mut self.cfg.bar.primary
+                } else {
+                    &mut self.cfg.bar.secondary
+                };
+                lists[i] = Some(modules);
+            }
+            return true;
+        }
         match name {
             "enabled" => self.cfg.bar.enabled = boolean!(self, key, v),
             "animate" => self.cfg.bar.animate = boolean!(self, key, v),
@@ -960,14 +1006,9 @@ impl Parser<'_> {
             "time_format" => self.cfg.bar.time_format = v.trim().to_string(),
             "date_format" => self.cfg.bar.date_format = v.trim().to_string(),
             "modules_left" | "modules_center" | "modules_right" => {
-                let modules: Vec<String> = words(v).map(str::to_string).collect();
-                if let Some(bad) = modules.iter().find(|m| !BAR_MODULES.contains(&m.as_str())) {
-                    self.error(format!(
-                        "{key}: unknown module '{bad}' (available: {})",
-                        BAR_MODULES.join(", ")
-                    ));
+                let Some(modules) = self.bar_modules(key, v) else {
                     return true;
-                }
+                };
                 match name {
                     "modules_left" => self.cfg.bar.modules_left = modules,
                     "modules_center" => self.cfg.bar.modules_center = modules,
@@ -977,6 +1018,19 @@ impl Parser<'_> {
             _ => return false,
         }
         true
+    }
+
+    /// A list of bar modules, or None (reported) with an unknown one.
+    fn bar_modules(&mut self, key: &str, v: &str) -> Option<Vec<String>> {
+        let modules: Vec<String> = words(v).map(str::to_string).collect();
+        if let Some(bad) = modules.iter().find(|m| !BAR_MODULES.contains(&m.as_str())) {
+            self.error(format!(
+                "{key}: unknown module '{bad}' (available: {})",
+                BAR_MODULES.join(", ")
+            ));
+            return None;
+        }
+        Some(modules)
     }
 
     /// `dock:...`.
@@ -1556,14 +1610,43 @@ mod tests {
         assert_eq!(r.diags.len(), 2, "{:?}", r.diags);
         assert!(r.diags[0].msg.contains("no 'menu"));
         // Shown by the first section with the `menus` module, none without it.
-        assert_eq!(r.config.bar.menus_section(), None);
+        assert_eq!(r.config.bar.menus_section(true), None);
         let mut bar = r.config.bar.clone();
         bar.modules_right.push("menus".into());
-        assert_eq!(bar.menus_section(), Some(2));
+        assert_eq!(bar.menus_section(true), Some(2));
         bar.modules_center.push("menus".into());
-        assert_eq!(bar.menus_section(), Some(1));
+        assert_eq!(bar.menus_section(true), Some(1));
+        bar.secondary[0] = Some(vec!["menus".into()]);
+        assert_eq!(bar.menus_section(false), Some(0));
         bar.menus.clear();
-        assert_eq!(bar.menus_section(), None);
+        assert_eq!(bar.menus_section(true), None);
+    }
+
+    #[test]
+    fn bar_modules_per_monitor() {
+        // Without blocks, every bar has the same modules.
+        let bar = p("bar:modules_left = workspaces tray\n").config.bar;
+        assert_eq!(bar.modules(true), bar.modules(false));
+        // Their lists replace the ones of `bar`; the rest is kept.
+        let r = p("bar {\n modules_right = cpu\n primary {\n modules_left = title\n }\n secondary {\n modules_right = volume\n modules_center = nope\n }\n}\n");
+        let bar = &r.config.bar;
+        assert_eq!(r.diags.len(), 1, "{:?}", r.diags);
+        assert_eq!(bar.modules(true), [vec!["title"], vec!["clock", "date"], vec!["cpu"]]);
+        assert_eq!(bar.modules(false)[2], ["volume"]);
+        assert!(bar.uses("volume") && bar.uses("title") && !bar.uses("ram"));
+        // `media` follows the focus when both the main monitor and the others have it.
+        assert!(!bar.media_follows_focus());
+        let media = |v: &str| {
+            p(&format!(
+                "bar {{\n modules_left = media\n modules_right = cpu\n {v}\n}}\n"
+            ))
+            .config
+            .bar
+        };
+        assert!(media("").media_follows_focus());
+        assert!(!media("secondary {\n modules_left = clock\n }").media_follows_focus());
+        assert!(!media("primary {\n modules_left = clock\n }").media_follows_focus());
+        assert_eq!(p("bar:secondary:modules_top = clock\n").diags.len(), 1);
     }
 
     #[test]

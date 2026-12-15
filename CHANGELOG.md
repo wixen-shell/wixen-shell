@@ -15,9 +15,19 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   Desktop, whose maximize button is its full screen (as Ctrl+Alt+Pause): Wixen-Shell's focus
   mode and Remote Desktop's full screen both answered it, and the window shrank or went full
   screen depending on which came first.
+- **Bar modules per monitor**: `primary { }` and `secondary { }` blocks in `bar` give the main
+  monitor's bar and the other monitors' their own `modules_left`, `modules_center` and
+  `modules_right`; a list they do not give is the one of `bar`. The bars of the other monitors
+  no longer leave out `tray`, `network`, `volume`, `notifications`, `media`, `user` and
+  `wallpaper`: without these blocks, every bar has the same modules. When both the main
+  monitor's bar and the others' have `media`, it shows on the focused monitor's bar only, and
+  goes from bar to bar with the focus.
 
 ### Changed
 
+- **Default bar**: the window title on the left, the clock, date, media and menus in the centre;
+  the other monitors' bars leave out the system modules (`secondary` block), and the media
+  follows the focused monitor.
 - **New logo and icon**: the welcome, What's new and About windows and the README show the
   new logo (`assets/wixen-header.svg`); the application icon is drawn from
   `assets/wixen-ico.svg`, made for small sizes.

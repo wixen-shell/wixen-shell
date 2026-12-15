@@ -59,7 +59,7 @@ pub struct BarState {
     /// The shown workspace is in `focus` mode, with this many windows kept minimized by it
     /// (None: tiled as usual).
     pub focus: Option<usize>,
-    /// The main monitor (the only one with the network / volume / notifications modules).
+    /// The main monitor (its bar has the `primary` modules).
     pub primary: bool,
     /// Minimized windows of the shown workspace: (window id, executable path for the icon).
     pub minimized: Vec<(u64, String)>,
@@ -504,8 +504,6 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim) -> Vec<Item
         "date" => vec![Item::Text(format_now(false, &c.date_format), false, c.dim)],
         "cpu" => stat_items(c, "CPU".into(), sh.stats.cpu),
         "ram" => stat_items(c, "RAM".into(), sh.stats.ram),
-        // System modules: on the main monitor only.
-        "volume" | "network" | "notifications" | "tray" | "media" | "user" | "wallpaper" if !st.primary => vec![],
         "tray" => tray_items(c, anim),
         "minimized" => minimized_items(st, anim),
         "volume" => volume_items(c, sh.volume),
@@ -1445,8 +1443,9 @@ unsafe fn paint(h: HWND) {
                 .set(if TRAY_OPEN.load(Ordering::Relaxed) { 1.0 } else { 0.0 }, ms);
             sync_fades(&mut bar.mins, &mut bar.titles, &bar.state, ms);
             let playing = crate::sys::media::state().is_some_and(|m| m.active);
-            bar.media.set(if playing { 1.0 } else { 0.0 }, ms);
-            let section = sh.cfg.menus_section();
+            let here = bar.state.focused || !sh.cfg.media_follows_focus();
+            bar.media.set(if playing && here { 1.0 } else { 0.0 }, ms);
+            let section = sh.cfg.menus_section(bar.state.primary);
             let menus = bar.menus_on && section.is_some();
             bar.face.set(if menus { 1.0 } else { 0.0 }, ms);
             let face = bar.face.value(ms);
@@ -1493,9 +1492,7 @@ unsafe fn paint(h: HWND) {
                 }
                 v
             };
-            let left = build(&sh.cfg.modules_left);
-            let center = build(&sh.cfg.modules_center);
-            let right = build(&sh.cfg.modules_right);
+            let [left, center, right] = sh.cfg.modules(bar.state.primary).map(build);
             // Same content as on screen (most ticks: the clock shows minutes, the stats change
             // every other second): nothing to draw, the window keeps its picture.
             let sig = {
@@ -1759,13 +1756,7 @@ fn toggle_panel_under(h: HWND, kind: crate::ui::panel::Kind, span: (i32, i32)) {
 }
 
 fn uses_module(name: &str) -> bool {
-    SHARED.with(|s| {
-        s.borrow().as_ref().is_some_and(|sh| {
-            [&sh.cfg.modules_left, &sh.cfg.modules_center, &sh.cfg.modules_right]
-                .iter()
-                .any(|v| v.iter().any(|m| m == name))
-        })
-    })
+    SHARED.with(|s| s.borrow().as_ref().is_some_and(|sh| sh.cfg.uses(name)))
 }
 
 /// Open a Windows settings / shell page (never elevated).
@@ -2316,7 +2307,7 @@ unsafe fn on_wheel(h: HWND, wp: WPARAM, lp: LPARAM) {
         Some((_, Hit::Module("media"))) if delta > 0 => crate::sys::media::previous(),
         Some((_, Hit::Module("media"))) => crate::sys::media::next(),
         _ if crate::sys::input::wheel_burst(GetMessageTime() as u32) => {}
-        hit if matches!(hit, Some((_, Hit::Workspace(_)))) || !has_menus() => {
+        hit if matches!(hit, Some((_, Hit::Workspace(_)))) || !has_menus(h) => {
             if let Some(monitor) = bar_monitor(h) {
                 push(BarEvent::Scroll {
                     monitor,
@@ -2328,9 +2319,14 @@ unsafe fn on_wheel(h: HWND, wp: WPARAM, lp: LPARAM) {
     }
 }
 
-/// The config has menus, and a section with the `menus` module to show them.
-fn has_menus() -> bool {
-    SHARED.with(|s| s.borrow().as_ref().is_some_and(|sh| sh.cfg.menus_section().is_some()))
+/// The config has menus, and bar `h` a section with the `menus` module to show them.
+fn has_menus(h: HWND) -> bool {
+    let primary = BARS.with(|b| b.borrow().get(&(h.0 as isize)).is_some_and(|x| x.state.primary));
+    SHARED.with(|s| {
+        s.borrow()
+            .as_ref()
+            .is_some_and(|sh| sh.cfg.menus_section(primary).is_some())
+    })
 }
 
 /// Bar `h` shows its menus face.
@@ -2871,11 +2867,10 @@ fn make_shared(cfg: &BarConfig) -> Option<Shared> {
         stats.sample();
         // Icons a bit larger than the text, like the Windows taskbar.
         let glyph = gfx::text_format(&dw, gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, size * 0.95, false);
-        let mods = [&cfg.modules_left, &cfg.modules_center, &cfg.modules_right];
-        if mods.iter().any(|v| v.iter().any(|m| m == "network")) {
+        if cfg.uses("network") {
             crate::sys::net::start();
         }
-        let volume = if mods.iter().any(|v| v.iter().any(|m| m == "volume")) {
+        let volume = if cfg.uses("volume") {
             crate::sys::audio::state()
         } else {
             None
@@ -2921,19 +2916,18 @@ impl Bars {
                 .as_ref()
                 .is_none_or(|sh| sh.cfg.font != cfg.font || sh.cfg.font_size != cfg.font_size)
         });
-        let mods = [&cfg.modules_left, &cfg.modules_center, &cfg.modules_right];
-        if mods.iter().any(|v| v.iter().any(|m| m == "network")) {
+        if cfg.uses("network") {
             crate::sys::net::start();
         }
-        if cfg.enabled && mods.iter().any(|v| v.iter().any(|m| m == "media")) {
+        if cfg.enabled && cfg.uses("media") {
             crate::sys::media::start();
         }
         // Capture the notification-area icons only while the module is shown.
         // (also for the badges of the minimized windows' icons, which come the same way)
-        if cfg.enabled && mods.iter().any(|v| v.iter().any(|m| m == "notifications")) {
+        if cfg.enabled && cfg.uses("notifications") {
             crate::sys::notifications::start();
         }
-        if cfg.enabled && mods.iter().any(|v| v.iter().any(|m| m == "tray" || m == "minimized")) {
+        if cfg.enabled && (cfg.uses("tray") || cfg.uses("minimized")) {
             crate::sys::systray::start();
         } else {
             crate::sys::systray::stop();

@@ -88,9 +88,23 @@ bar {
 
 The modules: `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`, `date`, `cpu`,
 `ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`, `wallpaper`,
-`menus`, and `space` to add a gap (repeat it for a wider one). `tray`, `network`, `volume`,
-`notifications`, `media`, `user` and `wallpaper` only show on the main monitor. Colours follow
-Windows: the accent colour, light or dark mode.
+`menus`, and `space` to add a gap (repeat it for a wider one). Colours follow Windows: the
+accent colour, light or dark mode.
+
+A `primary` block gives the main monitor's bar its own lists, a `secondary` block the other
+monitors' bars; a list they do not give is the one of `bar`:
+
+```ini
+bar {
+    modules_right = minimized space cpu ram space tray network volume notifications clock user
+    secondary {
+        modules_right = minimized space cpu ram space clock
+    }
+}
+```
+
+When both the main monitor's bar and the others' have `media`, it shows on the focused
+monitor's bar only, and goes from bar to bar with the focus.
 
 ## Bar menus
 

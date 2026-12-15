@@ -16,9 +16,20 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   distance, dont le bouton agrandir est son plein écran (comme Ctrl+Alt+Pause) : le mode focus de
   Wixen-Shell et le plein écran du Bureau à distance y répondaient tous les deux, et la fenêtre
   se réduisait ou passait en plein écran selon lequel arrivait le premier.
+- **Modules de la barre par écran** : des blocs `primary { }` et `secondary { }` dans `bar`
+  donnent à la barre de l'écran principal et à celles des autres écrans leurs propres
+  `modules_left`, `modules_center` et `modules_right` ; une liste qu'ils ne donnent pas est celle
+  de `bar`. Les barres des autres écrans ne laissent plus de côté `tray`, `network`, `volume`,
+  `notifications`, `media`, `user` et `wallpaper` : sans ces blocs, toutes les barres ont les
+  mêmes modules. Quand la barre de l'écran principal et celles des autres écrans ont toutes
+  `media`, il ne s'affiche que sur la barre de l'écran actif, et passe de barre en barre avec
+  lui.
 
 ### Modifié
 
+- **Barre par défaut** : le titre de la fenêtre à gauche, l'heure, la date, le média et les menus
+  au centre ; les barres des autres écrans laissent de côté les modules système (bloc
+  `secondary`), et le média suit l'écran actif.
 - **Nouveau logo et nouvelle icône** : les fenêtres de bienvenue, Nouveautés et À propos et le
   README montrent le nouveau logo (`assets/wixen-header.svg`) ; l'icône de l'application est
   tirée de `assets/wixen-ico.svg`, dessinée pour les petites tailles.
