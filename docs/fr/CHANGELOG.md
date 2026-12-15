@@ -19,6 +19,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **Bureau à distance tuilé par défaut** : la configuration par défaut ne le fait plus flotter
+  ni le centre, maintenant que son plein écran et sa taille maximale sont gérés ; il garde sa
+  règle `maximize`.
 - **Mettre à jour ma configuration** : après une mise à jour qui modifie la configuration par
   défaut, le bouton de la fenêtre Nouveautés fusionne ces changements dans la vôtre au lieu de la
   remplacer, en gardant ce que vous avez modifié. Wixen-Shell garde désormais la configuration
