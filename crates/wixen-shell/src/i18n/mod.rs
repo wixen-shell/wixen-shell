@@ -90,6 +90,7 @@ pub struct Texts {
     pub start_with_windows_admin: &'static str,
     pub quit: &'static str,
     pub whats_new: &'static str,
+    pub check_updates: &'static str,
 
     // ── What's new window ──
     /// Its title, for a version.
@@ -109,6 +110,10 @@ pub struct Texts {
     pub update_downloading: fn(&str) -> String,
     /// (error)
     pub update_failed: fn(&str) -> String,
+    /// (version) A check asked from the tray menu found nothing newer.
+    pub up_to_date: fn(&str) -> String,
+    /// (error) A check asked from the tray menu could not be made.
+    pub check_failed: fn(&str) -> String,
     /// (the copy of the former configuration)
     pub config_replaced: fn(&str) -> String,
     /// (error)

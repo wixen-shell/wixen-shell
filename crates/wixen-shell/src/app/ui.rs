@@ -705,6 +705,14 @@ impl App {
                 let msg = (tr().update_failed)(&e);
                 notify::show(&[msg], notify::Kind::Error, self.banner_area(), 8);
             }
+            crate::update::Event::UpToDate => {
+                let msg = (tr().up_to_date)(crate::release::VERSION);
+                notify::show(&[msg], notify::Kind::Info, self.banner_area(), 3);
+            }
+            crate::update::Event::CheckFailed(e) => {
+                let msg = (tr().check_failed)(&e);
+                notify::show(&[msg], notify::Kind::Error, self.banner_area(), 8);
+            }
         }
     }
 
@@ -798,6 +806,7 @@ impl App {
             }
             tray::TrayCmd::ToggleClassic => self.toggle_classic(),
             tray::TrayCmd::WhatsNew => self.show_whats_new(None, false),
+            tray::TrayCmd::CheckUpdates => crate::update::check_now(),
             tray::TrayCmd::Welcome => self.show_welcome(false),
             tray::TrayCmd::Quit => self.exit = true,
         }

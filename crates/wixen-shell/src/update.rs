@@ -34,6 +34,10 @@ pub enum Event {
     Found(Update),
     /// Downloading or starting the setup failed.
     Failed(String),
+    /// A check asked by the user (`check_now`) found nothing newer.
+    UpToDate,
+    /// A check asked by the user could not be made (no network, private repository...).
+    CheckFailed(String),
 }
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
@@ -61,6 +65,21 @@ pub fn start(send: impl Fn(Event) + Send + Sync + 'static) {
             }
             std::thread::sleep(EVERY);
         }
+    });
+}
+
+/// Check now, asked by the user (tray menu), even with `wixen:update_check` off; the answer is
+/// always sent, nothing newer or no check included.
+pub fn check_now() {
+    std::thread::spawn(|| {
+        emit(match check() {
+            Ok(Some(u)) => Event::Found(u),
+            Ok(None) => Event::UpToDate,
+            Err(e) => {
+                tracing::info!("update: no check ({e:#})");
+                Event::CheckFailed(format!("{e:#}"))
+            }
+        })
     });
 }
 

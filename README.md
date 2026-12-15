@@ -167,7 +167,7 @@ Everything is explained in the [configuration guide](docs/configuration.md), and
 
 Once a day, Wixen-Shell checks whether a new version is out. If there is one, it shows you
 what changed, and one click installs it. `update_check = false` in the `wixen` section turns
-this off.
+this off; **Check for updates** in the tray menu looks right away.
 
 Every change is listed in the [changelog](CHANGELOG.md). While the version starts with `0.`, a
 new minor version (`0.x`) may ask you to adjust your configuration: the changelog tells you

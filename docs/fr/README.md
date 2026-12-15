@@ -173,7 +173,8 @@ Tout est expliqué dans le [guide de configuration](configuration.md), et la
 
 Une fois par jour, Wixen-Shell regarde si une nouvelle version est sortie. Si c'est le cas, il
 vous montre ce qui a changé, et un clic suffit pour l'installer. `update_check = false` dans la
-section `wixen` désactive cette vérification.
+section `wixen` désactive cette vérification ; **Vérifier les mises à jour** dans le menu de
+l'icône de la zone de notification regarde tout de suite.
 
 Chaque changement est noté dans le [journal des modifications](CHANGELOG.md). Tant que la
 version commence par `0.`, une nouvelle version mineure (`0.x`) peut vous demander d'adapter

@@ -6,10 +6,13 @@ What changes from one version of Wixen-Shell to the next. Versions follow
 
 French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-15
 
 ### Added
 
+- **Check for updates** in the tray menu: looks for a new version right away, even with
+  `update_check = false`, and says so when Wixen-Shell is up to date or the check could not be
+  made.
 - **Minimized windows on an empty workspace**: a shown workspace with no window on screen,
   kept only by minimized windows, shows small pictures of them (pinned windows left out) in the
   middle of its desktop, as a reminder. A click restores the window; its close button (on the
@@ -53,11 +56,14 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 ### Removed
 
 - **The `notitle` window rule**: Wixen-Shell no longer takes a window's title bar and resize
-  frame away. Remote Desktop keeps its title bar again; it still floats, centred. A `notitle`
-  rule left in your configuration is reported as an error and ignored.
+  frame away. Remote Desktop keeps its title bar again. A `notitle` rule left in your
+  configuration is reported as an error and ignored.
 
 ### Fixed
 
+- **Minimized windows on an empty workspace stay with a pinned window**: restoring a pinned
+  window no longer makes the pictures of the minimized ones go, with a white flash; a pinned
+  window goes with every workspace and does not fill it.
 - **The `title` module follows its section's alignment**: while one window's title fades into
   the next one's, both are aligned left in `modules_left`, right in `modules_right` and centred
   in `modules_center`; they were always centred, and a shorter title jumped to its edge once

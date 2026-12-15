@@ -45,6 +45,7 @@ pub static TEXTS: Texts = Texts {
     start_with_windows_admin: "Démarrer avec Windows (administrateur)",
     quit: "Quitter Wixen-Shell",
     whats_new: "Nouveautés",
+    check_updates: "Vérifier les mises à jour",
 
     whats_new_title: |v| format!("Nouveautés de Wixen-Shell {v}"),
     close: "Fermer",
@@ -57,6 +58,8 @@ pub static TEXTS: Texts = Texts {
     later: "Plus tard",
     update_downloading: |v| format!("Wixen-Shell : téléchargement de la {v}, l'installation suit"),
     update_failed: |e| format!("Wixen-Shell : la mise à jour a échoué ({e})"),
+    up_to_date: |v| format!("Wixen-Shell {v} est à jour"),
+    check_failed: |e| format!("Wixen-Shell : impossible de vérifier les mises à jour ({e})"),
     config_replaced: |copy| format!("Wixen-Shell : configuration par défaut en place, la vôtre est gardée dans {copy}"),
     config_not_replaced: |e| format!("Wixen-Shell : la configuration n'a pas été remplacée ({e})"),
     config_updated: |copy, n| {

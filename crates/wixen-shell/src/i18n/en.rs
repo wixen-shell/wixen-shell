@@ -43,6 +43,7 @@ pub static TEXTS: Texts = Texts {
     start_with_windows_admin: "Start with Windows (administrator)",
     quit: "Quit Wixen-Shell",
     whats_new: "What's new",
+    check_updates: "Check for updates",
 
     whats_new_title: |v| format!("What's new in Wixen-Shell {v}"),
     close: "Close",
@@ -55,6 +56,8 @@ pub static TEXTS: Texts = Texts {
     later: "Later",
     update_downloading: |v| format!("Wixen-Shell: downloading {v}, the installation follows"),
     update_failed: |e| format!("Wixen-Shell: the update failed ({e})"),
+    up_to_date: |v| format!("Wixen-Shell {v} is up to date"),
+    check_failed: |e| format!("Wixen-Shell: could not check for updates ({e})"),
     config_replaced: |copy| format!("Wixen-Shell: default configuration in place, yours is kept as {copy}"),
     config_not_replaced: |e| format!("Wixen-Shell: the configuration was not replaced ({e})"),
     config_updated: |copy, n| {

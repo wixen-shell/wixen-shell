@@ -274,7 +274,8 @@ impl App {
     }
 
     /// The minimized windows shown in the middle of each monitor whose shown workspace has no
-    /// window on screen (`shelf`); not the pinned ones, which go with every workspace.
+    /// window on screen (`shelf`); not the pinned ones, which go with every workspace (one
+    /// shown does not empty it either).
     fn update_shelf(&self) {
         let want: Vec<_> = self
             .wm
@@ -283,7 +284,7 @@ impl App {
             .enumerate()
             .map(|(i, m)| {
                 let on_ws = || self.wm.windows.iter().filter(|(_, s)| s.ws == m.active_ws);
-                if !self.bars_allowed || self.classic || on_ws().any(|(_, s)| !s.minimized) {
+                if !self.bars_allowed || self.classic || on_ws().any(|(_, s)| !s.minimized && !s.pinned) {
                     return None;
                 }
                 let mut min: Vec<u64> = on_ws()

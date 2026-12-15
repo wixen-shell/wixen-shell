@@ -7,10 +7,13 @@ attention.
 
 English: [CHANGELOG.md](../../CHANGELOG.md).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-15
 
 ### Ajouté
 
+- **Vérifier les mises à jour** dans le menu de l'icône de la zone de notification : cherche
+  une nouvelle version tout de suite, même avec `update_check = false`, et le dit quand
+  Wixen-Shell est à jour ou que la vérification n'a pas pu se faire.
 - **Fenêtres réduites sur un espace vide** : un espace affiché sans fenêtre à l'écran, gardé
   seulement par des fenêtres réduites, montre de petites images de celles-ci (sauf les fenêtres
   épinglées) au milieu de son bureau, pour rappel. Un clic restaure la fenêtre ; son bouton de
@@ -59,12 +62,14 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 ### Supprimé
 
 - **La règle de fenêtre `notitle`** : Wixen-Shell ne retire plus la barre de titre et le cadre
-  de redimensionnement d'une fenêtre. Le Bureau à distance retrouve sa barre de titre ; il reste
-  flottant et centré. Une règle `notitle` restée dans votre configuration est signalée comme une
-  erreur et ignorée.
+  de redimensionnement d'une fenêtre. Le Bureau à distance retrouve sa barre de titre. Une
+  règle `notitle` restée dans votre configuration est signalée comme une erreur et ignorée.
 
 ### Corrigé
 
+- **Les fenêtres réduites d'un espace vide restent avec une fenêtre épinglée** : restaurer une
+  fenêtre épinglée ne fait plus disparaître les images des fenêtres réduites, avec un flash
+  blanc ; une fenêtre épinglée suit tous les espaces et ne remplit pas celui-ci.
 - **Le module `title` suit l'alignement de sa section** : pendant que le titre d'une fenêtre
   laisse place en fondu à celui de la suivante, les deux sont alignés à gauche dans
   `modules_left`, à droite dans `modules_right` et centrés dans `modules_center` ; ils étaient
