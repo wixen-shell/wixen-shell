@@ -11,6 +11,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **`minimized_previews`** (section `wixen`) : où s'affichent les images des fenêtres réduites
+  d'un espace vide, `top` (par défaut), `center` ou `bottom` (au-dessus du dock). Elles étaient
+  au milieu.
 - **Menus de dossier** : `folder = chemin` dans un menu de la barre ajoute les fichiers d'un
   dossier, qui s'ouvrent comme depuis l'Explorateur (un script PowerShell s'exécute, dans une
   fenêtre PowerShell laissée ouverte), et ses sous-dossiers en sous-menus, lus à l'ouverture du

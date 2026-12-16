@@ -22,7 +22,7 @@ use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, Update
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use wixen_core::config::BarConfig;
+use wixen_core::config::{BarConfig, VAlign};
 use wixen_core::geom::Rect;
 
 use crate::sys::win::Win;
@@ -36,6 +36,8 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const FADE_MS: f32 = 180.0;
 /// The pictures, to the windows' size at most: small, a reminder.
 const SCALE: f32 = 0.2;
+/// Distance from the top of the work area (`top`) or the dock (`bottom`), in DIPs.
+const EDGE: f32 = 32.0;
 /// Margin of each card around its title and picture (DIPs).
 const MARGIN: f32 = 10.0;
 
@@ -55,6 +57,7 @@ struct Shelf {
     area: Rect,
     dpi: u32,
     bar: BarConfig,
+    align: VAlign,
     /// The windows shown, their titles, executables (the icon of one without picture), DWM
     /// thumbnails (0: none) and pictures (client pixels).
     windows: Vec<u64>,
@@ -178,6 +181,7 @@ fn create() -> Option<Shelf> {
         area: Rect::new(0, 0, 0, 0),
         dpi: 96,
         bar: BarConfig::default(),
+        align: VAlign::Top,
         windows: Vec::new(),
         titles: Vec::new(),
         exes: Vec::new(),
@@ -218,8 +222,8 @@ fn above_desktop(me: HWND) -> Option<HWND> {
 }
 
 /// Per monitor (index of the window manager's), the minimized windows to show over its work
-/// area at that DPI, or None: no shelf there.
-pub fn update(want: &[Option<(Vec<u64>, Rect, u32)>], bar: &BarConfig) {
+/// area at that DPI, or None: no shelf there; vertically placed as `align` says.
+pub fn update(want: &[Option<(Vec<u64>, Rect, u32)>], bar: &BarConfig, align: VAlign) {
     SHELVES.with(|s| {
         let Ok(mut v) = s.try_borrow_mut() else { return };
         while v.len() < want.len() {
@@ -232,7 +236,7 @@ pub fn update(want: &[Option<(Vec<u64>, Rect, u32)>], bar: &BarConfig) {
     let n = SHELVES.with(|s| s.borrow().len());
     for i in 0..n {
         match want.get(i).cloned().flatten() {
-            Some((windows, area, dpi)) => show(i, &windows, area, dpi, bar),
+            Some((windows, area, dpi)) => show(i, &windows, area, dpi, bar, align),
             None => hide(i),
         }
     }
@@ -257,9 +261,10 @@ fn hide(i: usize) {
     });
 }
 
-fn show(i: usize, windows: &[u64], area: Rect, dpi: u32, bar: &BarConfig) {
+fn show(i: usize, windows: &[u64], area: Rect, dpi: u32, bar: &BarConfig, align: VAlign) {
     let placed = nth(i, |sh| {
-        if sh.shown && sh.windows == windows && sh.area == area && sh.dpi == dpi && sh.bar == *bar {
+        if sh.shown && sh.windows == windows && sh.area == area && sh.dpi == dpi && sh.bar == *bar && sh.align == align
+        {
             // Titles change without events.
             let titles: Vec<String> = windows.iter().map(|&w| Win::from_id(w).title()).collect();
             if titles != sh.titles {
@@ -307,7 +312,7 @@ fn show(i: usize, windows: &[u64], area: Rect, dpi: u32, bar: &BarConfig) {
             sh.thumbs.push(t);
             srcs.push(src);
         }
-        // Centred between the top and the dock, as the dock's view.
+        // Between the top and the dock, as the dock's view (centred there), at `align`.
         let h = (area.h - crate::ui::dock::band()).max(area.h / 2);
         let (pics, _) = peek::view_layout(&srcs, false, SCALE, s, area.w as f32, h as f32);
         let bound = pics
@@ -322,13 +327,19 @@ fn show(i: usize, windows: &[u64], area: Rect, dpi: u32, bar: &BarConfig) {
                 )
             });
         let (bx, by) = (bound.left.floor(), bound.top.floor());
+        let height = bound.bottom - by;
+        let y = match align {
+            VAlign::Top => (EDGE * s).round(),
+            VAlign::Center => by,
+            VAlign::Bottom => (h as f32 - height - EDGE * s).round().max(0.0),
+        };
         sh.pics = pics
             .into_iter()
             .map(|p| gfx::rect(p.left - bx, p.top - by, p.right - bx, p.bottom - by))
             .collect();
-        sh.pos = (area.x + bx as i32, area.y + by as i32);
-        sh.size = ((bound.right - bx).ceil() as i32, (bound.bottom - by).ceil() as i32);
-        (sh.area, sh.dpi, sh.bar) = (area, dpi, bar.clone());
+        sh.pos = (area.x + bx as i32, area.y + y as i32);
+        sh.size = ((bound.right - bx).ceil() as i32, height.ceil() as i32);
+        (sh.area, sh.dpi, sh.bar, sh.align) = (area, dpi, bar.clone(), align);
         if !sh.shown {
             sh.shown = true;
             fade(sh, 1.0);

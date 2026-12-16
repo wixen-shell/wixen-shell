@@ -296,7 +296,7 @@ impl App {
                 (!min.is_empty()).then_some((min, mon.work, mon.dpi))
             })
             .collect();
-        crate::ui::shelf::update(&want, &self.cfg.bar);
+        crate::ui::shelf::update(&want, &self.cfg.bar, self.cfg.minimized_previews);
     }
 
     pub(super) fn win_monitor(&self, w: Win) -> Option<usize> {

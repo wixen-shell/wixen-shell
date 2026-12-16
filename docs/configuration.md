@@ -73,6 +73,7 @@ The options of the `wixen` section you are most likely to touch:
 | `breeze_accent_cursor` | `true` | Their outline in the accent colour. |
 | `breeze_theme_cursor` | `auto` | `light`, `dark`, or `auto` (follows Windows' light or dark mode). |
 | `urgent_popup` | `bottom_right` | Where a hidden window asking for attention shows its thumbnail, or `none`. |
+| `minimized_previews` | `top` | Where an empty workspace shows the pictures of its minimized windows: `top`, `center` or `bottom`. |
 
 ## The bar
 

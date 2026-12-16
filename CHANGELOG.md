@@ -10,6 +10,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **`minimized_previews`** (`wixen` section): where the pictures of an empty workspace's
+  minimized windows show, `top` (the default), `center` or `bottom` (above the dock). They were
+  in the middle.
 - **Folder menus**: `folder = path` in a bar menu adds the files of a folder, which open as from
   the Explorer (a PowerShell script runs, in a PowerShell window left open), and its subfolders
   as submenus, read when the menu opens; under it, `extensions = yes` shows the files'

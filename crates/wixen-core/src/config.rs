@@ -84,6 +84,15 @@ pub enum ScreenCorner {
     BottomRight,
 }
 
+/// `wixen:minimized_previews`: where, vertically, an empty workspace shows the pictures of its
+/// minimized windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VAlign {
+    Top,
+    Center,
+    Bottom,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Corners {
     Square,
@@ -527,6 +536,9 @@ pub struct Config {
     /// `wixen:urgent_popup`: where a hidden window asking for attention shows its thumbnail
     /// (None: `none`, nowhere).
     pub urgent_popup: Option<ScreenCorner>,
+    /// `wixen:minimized_previews`: where the pictures of an empty workspace's minimized windows
+    /// show.
+    pub minimized_previews: VAlign,
     /// Top bar (`bar { ... }`).
     pub bar: BarConfig,
     /// Launcher (`launcher { ... }`).
@@ -590,6 +602,7 @@ impl Default for Config {
             auto_accent_color: true,
             accent_title_bars: true,
             urgent_popup: Some(ScreenCorner::BottomRight),
+            minimized_previews: VAlign::Top,
             bar: BarConfig::default(),
             launcher: LauncherConfig::default(),
             wallpaper: WallpaperConfig::default(),
@@ -994,6 +1007,12 @@ impl Parser<'_> {
                 other => self.error(format!(
                     "{key}: expected top_left, top_right, bottom_left, bottom_right or none, got '{other}'"
                 )),
+            },
+            "minimized_previews" => match v.trim() {
+                "top" => self.cfg.minimized_previews = VAlign::Top,
+                "center" => self.cfg.minimized_previews = VAlign::Center,
+                "bottom" => self.cfg.minimized_previews = VAlign::Bottom,
+                other => self.error(format!("{key}: expected top, center or bottom, got '{other}'")),
             },
             "drag_size" => {
                 let mut sizes = words(v).map(Dim::parse);
@@ -1817,6 +1836,12 @@ mod tests {
         );
         assert_eq!(p("wixen {\n urgent_popup = none\n}").config.urgent_popup, None);
         assert_eq!(p("wixen {\n urgent_popup = middle\n}").diags.len(), 1);
+        assert_eq!(r.config.minimized_previews, VAlign::Top);
+        assert_eq!(
+            p("wixen {\n minimized_previews = bottom\n}").config.minimized_previews,
+            VAlign::Bottom
+        );
+        assert_eq!(p("wixen {\n minimized_previews = left\n}").diags.len(), 1);
         assert!(r.config.warp_cursor);
         assert!(r.config.border);
         assert!(!p("general:border = false").config.border);

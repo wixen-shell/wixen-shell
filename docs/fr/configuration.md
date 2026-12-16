@@ -74,6 +74,7 @@ Les options de la section `wixen` que vous changerez le plus probablement :
 | `breeze_accent_cursor` | `true` | Leur contour à la couleur d'accent. |
 | `breeze_theme_cursor` | `auto` | `light` (clair), `dark` (sombre), ou `auto` (suit le mode clair ou sombre de Windows). |
 | `urgent_popup` | `bottom_right` | Où une fenêtre cachée qui demande l'attention montre sa miniature, ou `none`. |
+| `minimized_previews` | `top` | Où un espace vide montre les images de ses fenêtres réduites : `top`, `center` ou `bottom`. |
 
 ## La barre
 
