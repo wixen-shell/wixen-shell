@@ -209,9 +209,11 @@ impl App {
         self.max_sizes.remove(&w);
         self.float_asked.remove(&w);
         self.float_moved.remove(&w);
+        self.close_sent.remove(&w);
         recovery::destroyed(w);
         self.release(w);
         if managed {
+            debug!("destroyed {:?}", w);
             let ghost = self.ghost_out(w);
             let fx = self.remove_managed(w.id());
             self.handle(Effects {
@@ -243,12 +245,35 @@ impl App {
         true
     }
 
+    /// Ask `w` to close (overview, dock, bar): a minimized window that hides itself then (Teams,
+    /// Arke: closed to the tray) is no longer managed, see `on_hidden`.
+    pub(super) fn close_asked(&mut self, w: Win) {
+        // (A close declined, by a "save?" dialog cancelled: its mark expires.)
+        self.close_sent.retain(|_, t| t.elapsed() < CLOSE_HIDE_DELAY);
+        debug!("close {:?} '{}'", w, w.title());
+        self.close_sent.insert(w, Instant::now());
+        win::close_window(w);
+    }
+
+    /// `id` was just asked to close (`close_asked`): the dock and the overview leave it out, an
+    /// application may paint it white or activate it meanwhile (Teams).
+    pub(super) fn closing(&self, id: u64) -> bool {
+        self.close_sent
+            .get(&Win::from_id(id))
+            .is_some_and(|t| t.elapsed() < CLOSE_HIDE_DELAY)
+    }
+
     /// A window was hidden or cloaked: stop managing it, unless it is only minimized.
     fn on_hidden(&mut self, w: Win, managed: bool) {
         let id = w.id();
+        // Hidden just after we asked it to close: closed (to the tray), even minimized.
+        let closed = self
+            .close_sent
+            .remove(&w)
+            .is_some_and(|t| t.elapsed() < CLOSE_HIDE_DELAY);
         // Windows hides / cloaks some apps when they are minimized (UWP / XAML: Settings,
         // Terminal, Explorer...): they still exist and stay on their workspace.
-        let minimized = w.is_minimized() || self.wm.windows.get(&id).is_some_and(|state| state.minimized);
+        let minimized = !closed && (w.is_minimized() || self.wm.windows.get(&id).is_some_and(|state| state.minimized));
         // (A parked window is only moved off-screen: hidden, it hid itself, e.g. closed to the tray.)
         if managed && !minimized && (!w.is_visible() || w.is_cloaked()) {
             if let Some(rect) = self.release(w) {
@@ -747,3 +772,5 @@ impl App {
 /// How long a floating window that moved or resized itself must stay still before its floating
 /// frame follows it.
 const FLOAT_SETTLE: Duration = Duration::from_millis(150);
+/// How long after `close_asked` a window that hides itself counts as closed.
+const CLOSE_HIDE_DELAY: Duration = Duration::from_secs(2);

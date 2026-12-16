@@ -28,6 +28,17 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   to the menus and back, instead of the wheel; the wheel changes workspace anywhere on the bar
   again. Modules with a right click of their own keep it.
 
+### Fixed
+
+- **Closing a minimized window** from the overview, the dock or the bar: when its application
+  hides it instead (Teams, Arke: closed to the tray), its empty frame no longer stays in the
+  overview or above the dock icon.
+- **Dock view**: closing the last window of an application that is not pinned (Arke...) no
+  longer leaves its empty card in the view.
+- **Closing from the dock or the overview**: the window's card goes at once, instead of
+  showing the window while its application closes it (Teams flashed white, or its icon). The
+  dock's view stays open when the application then activates another of its windows (Arke).
+
 ## [0.3.0] - 2026-12-15
 
 ### Added

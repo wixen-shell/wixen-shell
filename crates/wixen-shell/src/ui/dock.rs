@@ -968,17 +968,20 @@ pub fn set_running(running: HashMap<String, Running>, others: Vec<(String, Strin
             let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
         }
     }
+    // The windows shown above an icon follow (the mouse may be on them, not on the icon); also
+    // when the icon goes (the last window of an application not pinned closed).
+    if changed {
+        if let Some(app) = crate::ui::peek::app() {
+            let windows = with(|st| st.running.get(&app).map(|r| r.windows.clone())).flatten();
+            crate::ui::peek::update(&app, windows.as_deref());
+        }
+    }
     if resized {
         relayout();
     } else if changed {
         // SAFETY: repaints our own window.
         unsafe {
             let _ = InvalidateRect(Some(h), None, false);
-        }
-        // The windows shown above an icon follow (the mouse may be on them, not on the icon).
-        if let Some(app) = crate::ui::peek::app() {
-            let windows = with(|st| st.running.get(&app).map(|r| r.windows.clone())).flatten();
-            crate::ui::peek::update(&app, windows.as_deref());
         }
         // What the hovered icon shows may have changed.
         if with(|st| st.hover.is_some()) == Some(true) {

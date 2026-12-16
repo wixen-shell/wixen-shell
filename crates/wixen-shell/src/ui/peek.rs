@@ -48,6 +48,8 @@ const WM_PEEK_INACTIVE: u32 = WM_APP + 72;
 /// Time to go from the icon to the cards (or back) before they hide.
 const HIDE_MS: u32 = 300;
 const FADE_MS: f32 = 120.0;
+/// How long a window closed from the view counts as just closed (`State::closed`).
+const CLOSE_FOCUS: Duration = Duration::from_secs(1);
 /// "ChromeClose" in Segoe Fluent Icons.
 const CLOSE_GLYPH: &str = "\u{E8BB}";
 /// "Add" in Segoe Fluent Icons.
@@ -175,6 +177,9 @@ struct State {
     from: f32,
     to: f32,
     since: Instant,
+    /// The window last closed from here, and when: it or a window of its application may take
+    /// the focus as it goes (Teams, Arke), which does not close the view.
+    closed: Option<(u64, Instant)>,
 }
 
 thread_local! {
@@ -478,6 +483,11 @@ pub(crate) fn view_layout(
 }
 
 /// The thumbnails at the content's opacity, where their cards or pictures are now.
+/// `w` was closed from here a moment ago (`State::closed`).
+fn just_closed(st: &State, w: u64) -> bool {
+    st.closed.is_some_and(|(c, t)| c == w && t.elapsed() < CLOSE_FOCUS)
+}
+
 fn update_thumbs(st: &State, a: f32) {
     let s = scale(st);
     for (i, (&t, &src)) in st
@@ -491,6 +501,9 @@ fn update_thumbs(st: &State, a: f32) {
             true => (pic(st, i), a * pic_alpha(st, i)),
             false => (card_pic(i, src, s), a),
         };
+        // The window just closed: its application may paint it (Teams: white, its logo) while
+        // its card goes.
+        let a = if just_closed(st, st.windows[i]) { 0.0 } else { a };
         // SAFETY: a thumbnail we registered.
         unsafe {
             let _ = DwmUpdateThumbnailProperties(t, &crate::ui::alert::thumb_props(to_rect(r), a * 255.0));
@@ -698,6 +711,7 @@ fn open(
                 from: 0.0,
                 to: 0.0,
                 since: now,
+                closed: None,
             })
         });
         crate::ui::launcher::style_window(h, bar, blur);
@@ -1258,8 +1272,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             };
             match hit {
                 Some((Some(w), on_close)) if on_close || msg == WM_MBUTTONUP => {
-                    // (The cards follow once it is gone: see `update`.)
+                    // (The cards follow at once: the dock leaves out a window asked to close.)
                     OUT.with(|o| o.borrow_mut().push(PeekCmd::Close(w)));
+                    with(|st| {
+                        st.closed = Some((w, Instant::now()));
+                        update_thumbs(st, alpha(st).0);
+                    });
                 }
                 Some((Some(w), _)) if msg == WM_LBUTTONUP => {
                     OUT.with(|o| o.borrow_mut().push(PeekCmd::Go(w)));
@@ -1300,9 +1318,20 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             DefWindowProcW(h, msg, wp, lp)
         }
         WM_PEEK_INACTIVE => {
-            // The focus went elsewhere: the view goes.
-            if GetForegroundWindow() != h && with(|st| st.expanded) == Some(true) {
-                dismiss(false);
+            // The focus went elsewhere: the view goes. Not to the window just closed or another
+            // of the view's (its application's next): the view takes it back.
+            let fg = GetForegroundWindow();
+            if fg != h && with(|st| st.expanded) == Some(true) {
+                let id = Win::from_hwnd(fg).id();
+                let ours = with(|st| {
+                    st.closed
+                        .is_some_and(|(w, t)| t.elapsed() < CLOSE_FOCUS && (w == id || st.windows.contains(&id)))
+                });
+                if ours == Some(true) {
+                    crate::sys::win::focus_window(Win::from_hwnd(h));
+                } else {
+                    dismiss(false);
+                }
             }
             LRESULT(0)
         }

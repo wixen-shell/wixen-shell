@@ -83,7 +83,7 @@ impl App {
                     dock::DockCmd::Open(id) => self.launch_pinned(&id, false),
                     dock::DockCmd::Close(id) => {
                         for w in self.pinned_windows(&id) {
-                            win::close_window(Win::from_id(w));
+                            self.close_asked(Win::from_id(w));
                         }
                     }
                 }
@@ -98,7 +98,7 @@ impl App {
             for c in crate::ui::peek::drain().into_iter().chain(crate::ui::shelf::drain()) {
                 match c {
                     crate::ui::peek::PeekCmd::Go(w) => self.focus_urgent(Some(Win::from_id(w))),
-                    crate::ui::peek::PeekCmd::Close(w) => win::close_window(Win::from_id(w)),
+                    crate::ui::peek::PeekCmd::Close(w) => self.close_asked(Win::from_id(w)),
                     crate::ui::peek::PeekCmd::New(id) => self.launch_pinned(&id, false),
                 }
             }
@@ -123,7 +123,7 @@ impl App {
                         continue;
                     }
                     bar::BarEvent::Close(id) => {
-                        win::close_window(Win::from_id(id));
+                        self.close_asked(Win::from_id(id));
                         continue;
                     }
                     bar::BarEvent::Snapshot {

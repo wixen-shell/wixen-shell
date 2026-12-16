@@ -31,6 +31,18 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   change de nouveau d'espace de travail partout sur la barre. Les modules qui ont leur propre
   clic droit le gardent.
 
+### Corrigé
+
+- **Fermer une fenêtre réduite** depuis l'aperçu, le dock ou la barre : quand son application
+  la masque à la place (Teams, Arke : fermée dans la zone de notification), son cadre vide ne
+  reste plus dans l'aperçu ni au-dessus de l'icône du dock.
+- **Vue du dock** : fermer la dernière fenêtre d'une application non épinglée (Arke...) ne
+  laisse plus sa carte vide dans la vue.
+- **Fermer depuis le dock ou l'aperçu** : la carte de la fenêtre part tout de suite, au lieu de
+  montrer la fenêtre pendant que son application la ferme (Teams clignotait en blanc, ou avec
+  son icône). La vue du dock reste ouverte quand l'application active ensuite une autre de ses
+  fenêtres (Arke).
+
 ## [0.3.0] - 2026-12-15
 
 ### Ajouté

@@ -154,6 +154,8 @@ struct App {
     minimizing: Vec<Win>,
     /// Windows asked to minimize under the current animation: checked at its end (`on_anim_end`).
     minimize_sent: Vec<Win>,
+    /// Windows asked to close from the overview, the dock or the bar, and when (`close_asked`).
+    close_sent: HashMap<Win, Instant>,
     /// `togglepinned`: the pinned windows it minimized last, per monitor (brought back next time;
     /// one list under `usize::MAX` while minimized pinned windows follow the focused monitor).
     pinned_hidden: HashMap<usize, Vec<Win>>,
@@ -514,6 +516,7 @@ impl App {
             restoring: HashSet::new(),
             minimizing: Vec::new(),
             minimize_sent: Vec::new(),
+            close_sent: HashMap::new(),
             pinned_hidden: HashMap::new(),
             slides: Vec::new(),
             wrap: None,

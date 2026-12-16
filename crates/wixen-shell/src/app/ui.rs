@@ -323,7 +323,13 @@ impl App {
     /// applications with windows after them: again when the windows, the focus or the pins
     /// change, and every few seconds (the application index loads late).
     fn update_dock_running(&mut self) {
-        let mut ids: Vec<_> = self.wm.windows.keys().copied().collect();
+        let mut ids: Vec<_> = self
+            .wm
+            .windows
+            .keys()
+            .copied()
+            .filter(|&id| !self.closing(id))
+            .collect();
         ids.sort_unstable();
         let pins: Vec<Vec<String>> = dock::pins().iter().map(|p| dock::pin_ids(p)).collect();
         let key = (ids, self.wm.focused, pins, self.urgent.clone());
@@ -405,7 +411,13 @@ impl App {
 
     /// The managed windows, in a stable order (to cycle through), with their application.
     fn window_apps(&self) -> Vec<WinApp> {
-        let mut ids: Vec<u64> = self.wm.windows.keys().copied().collect();
+        let mut ids: Vec<u64> = self
+            .wm
+            .windows
+            .keys()
+            .copied()
+            .filter(|&id| !self.closing(id))
+            .collect();
         ids.sort_unstable();
         ids.into_iter()
             .map(|id| {
@@ -557,7 +569,7 @@ impl App {
                     .wm
                     .ws_layout(*ws)
                     .into_iter()
-                    .filter(|(w, _)| Win::from_id(*w).exists())
+                    .filter(|(w, _)| Win::from_id(*w).exists() && !self.closing(*w))
                     .map(|(w, r)| {
                         let inside = r.intersection(&area);
                         (w, if inside.is_empty() { r } else { inside })
@@ -660,7 +672,7 @@ impl App {
                     });
                 }
             }
-            overview::Event::Close(id) => win::close_window(Win::from_id(id)),
+            overview::Event::Close(id) => self.close_asked(Win::from_id(id)),
             overview::Event::Dismissed => self.overview_focus_after(),
         }
         overview::raise();
