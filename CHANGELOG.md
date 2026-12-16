@@ -6,6 +6,14 @@ What changes from one version of Wixen-Shell to the next. Versions follow
 
 French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
+## [Unreleased]
+
+### Changed
+
+- **Bar menus**: a right click on the bar, where it does nothing else, turns the `menus` section
+  to the menus and back, instead of the wheel; the wheel changes workspace anywhere on the bar
+  again. Modules with a right click of their own keep it.
+
 ## [0.3.0] - 2026-12-15
 
 ### Added

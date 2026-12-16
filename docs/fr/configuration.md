@@ -110,9 +110,11 @@ s'affiche que sur la barre de l'écran actif, et passe de barre en barre avec lu
 
 ## Menus de la barre
 
-Placez le module `menus` dans une section de la barre : un coup de molette vers le bas
-transforme cette section en barre de menus, un coup vers le haut la ramène (elle revient aussi
-d'elle-même quelques secondes après que la souris a quitté la barre). Chaque entrée lance un
+Placez le module `menus` dans une section de la barre : un clic droit sur la barre, là où il ne
+fait rien d'autre, transforme cette section en barre de menus, un autre la ramène (elle revient
+aussi d'elle-même quelques secondes après que la souris a quitté la barre). Les modules qui ont
+leur propre clic droit (volume, réseau, notifications, média, user, wallpaper, snapshots, icônes
+de la zone de notification) le gardent. Chaque entrée lance un
 dispatcher, comme un raccourci, et affiche la touche liée à la même action.
 
 ```ini
@@ -131,8 +133,7 @@ autre. Les codes des glyphes sont listés dans la documentation
 [Segoe Fluent Icons](https://learn.microsoft.com/windows/apps/design/style/segoe-fluent-icons-font)
 de Microsoft.
 
-Les menus par défaut sont écrits dans la langue choisie à l'installation. Sans le module
-`menus`, la molette sur la barre change d'espace de travail.
+Les menus par défaut sont écrits dans la langue choisie à l'installation.
 
 ## Fonds d'écran
 

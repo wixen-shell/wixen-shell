@@ -230,7 +230,7 @@ pub struct BarConfig {
     pub secondary: [Option<Vec<String>>; 3],
     /// Animate the workspace pills and the tray accordion (`bar:animate`, off with `animations:enabled = no`).
     pub animate: bool,
-    /// The menus (`menubar { ... }`) the section with the `menus` module turns to with the wheel.
+    /// The menus (`menubar { ... }`) the section with the `menus` module turns to with a right click.
     pub menus: Vec<BarMenu>,
 }
 

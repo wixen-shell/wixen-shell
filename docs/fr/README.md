@@ -53,8 +53,8 @@ rebranchez. Les instantanés mémorisent ce qu'affichent tous vos écrans et le 
 touche.
 
 **La barre.** Vos espaces de travail, l'heure, le réseau, le volume, la musique en cours, vos
-notifications… et un menu pour verrouiller ou éteindre. Un coup de molette la transforme en
-barre de menus, que vous remplissez à votre goût.
+notifications… et un menu pour verrouiller ou éteindre. Un clic droit la transforme en barre
+de menus, que vous remplissez à votre goût.
 
 **Le lanceur.** Appuyez sur `Win` et tapez : applications, fenêtres ouvertes, calculs,
 recherches web. Il retient ce que vous utilisez le plus.

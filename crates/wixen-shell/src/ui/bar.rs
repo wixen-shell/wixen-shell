@@ -144,7 +144,7 @@ struct Bar {
     drawn: Option<u64>,
     /// Explorer's taskbar the bar is registered with: a new one (Explorer restarted) forgot it.
     taskbar: isize,
-    /// The wheel turned the bar to its menus face: the section with the `menus` module shows them.
+    /// A right click turned the bar to its menus face: the section with the `menus` module shows them.
     menus_on: bool,
     /// How far the bar has turned to its menus face (0: modules, 1: menus).
     face: Tween,
@@ -535,7 +535,7 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim, align: f32)
         }
         // Zero wide: the module gaps around it make one more gap.
         "space" => vec![Item::Space(0.0)],
-        // Nothing: it marks the section the wheel turns to the menus.
+        // Nothing: it marks the section a right click turns to the menus.
         _ => vec![],
     }
 }
@@ -2220,6 +2220,19 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
     if (msg != WM_LBUTTONUP || panel.is_none()) && !media {
         crate::ui::panel::hide();
     }
+    // A right click where it does nothing else turns the `menus` section to the menus, or back.
+    let own_right = matches!(
+        &hit,
+        Some((_, Hit::Tray(_) | Hit::Snapshot(_), _))
+            | Some((
+                _,
+                Hit::Module("volume" | "network" | "notifications" | "tray" | "media" | "user" | "wallpaper"),
+                _
+            ))
+    );
+    if msg == WM_RBUTTONUP && !own_right && has_menus(h) {
+        return show_menus(h, !menus_on(h));
+    }
     match hit {
         Some((monitor, Hit::Workspace(index), _)) if msg == WM_LBUTTONUP => {
             push(BarEvent::Workspace { monitor, index })
@@ -2291,8 +2304,7 @@ fn tray_popup_open() -> bool {
 }
 
 /// `WM_MOUSEWHEEL`: the volume over the volume module, the track over the media one, the
-/// workspaces over their pills; anywhere else, down turns the section with the `menus` module to
-/// the menus and up back to its modules (without menus or that module: the workspaces).
+/// workspaces anywhere else.
 unsafe fn on_wheel(h: HWND, wp: WPARAM, lp: LPARAM) {
     let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16;
     // Wheel coordinates are on the screen.
@@ -2311,7 +2323,7 @@ unsafe fn on_wheel(h: HWND, wp: WPARAM, lp: LPARAM) {
         Some((_, Hit::Module("media"))) if delta > 0 => crate::sys::media::previous(),
         Some((_, Hit::Module("media"))) => crate::sys::media::next(),
         _ if crate::sys::input::wheel_burst(GetMessageTime() as u32) => {}
-        hit if matches!(hit, Some((_, Hit::Workspace(_)))) || !has_menus(h) => {
+        _ => {
             if let Some(monitor) = bar_monitor(h) {
                 push(BarEvent::Scroll {
                     monitor,
@@ -2319,7 +2331,6 @@ unsafe fn on_wheel(h: HWND, wp: WPARAM, lp: LPARAM) {
                 });
             }
         }
-        _ => show_menus(h, delta < 0),
     }
 }
 

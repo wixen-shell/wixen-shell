@@ -50,8 +50,8 @@ restart, and a monitor you unplug finds them again when you plug it back. Snapsh
 what all your monitors show and bring it back with one key.
 
 **The bar.** Your workspaces, the clock, the network, the volume, what is playing, your
-notifications… and a menu to lock or shut down. Scroll on it and it turns into a menu bar you
-fill as you like.
+notifications… and a menu to lock or shut down. Right-click it and it turns into a menu bar
+you fill as you like.
 
 **The launcher.** Press `Win` and type: applications, open windows, calculations, web
 searches. It learns what you use most.

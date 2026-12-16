@@ -108,8 +108,10 @@ monitor's bar only, and goes from bar to bar with the focus.
 
 ## Bar menus
 
-Put the `menus` module in a section of the bar: scrolling down turns that section into a menu
-bar, scrolling up brings it back (it also comes back on its own a few seconds after the mouse leaves the bar).
+Put the `menus` module in a section of the bar: a right click on the bar, where it does nothing
+else, turns that section into a menu bar, another one brings it back (it also comes back on its
+own a few seconds after the mouse leaves the bar). Modules with a right click of their own
+(volume, network, notifications, media, user, wallpaper, snapshots, tray icons) keep it.
 Each entry runs a dispatcher, like a key bind, and shows the key bound to the same action.
 
 ```ini
@@ -128,8 +130,7 @@ codes are listed in Microsoft's
 [Segoe Fluent Icons](https://learn.microsoft.com/windows/apps/design/style/segoe-fluent-icons-font)
 documentation.
 
-The default menus are written in the language chosen in the setup. Without the `menus` module,
-scrolling on the bar changes workspace.
+The default menus are written in the language chosen in the setup.
 
 ## Wallpapers
 

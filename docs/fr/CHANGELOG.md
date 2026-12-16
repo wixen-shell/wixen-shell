@@ -7,6 +7,15 @@ attention.
 
 English: [CHANGELOG.md](../../CHANGELOG.md).
 
+## [Unreleased]
+
+### Modifié
+
+- **Menus de la barre** : un clic droit sur la barre, là où il ne fait rien d'autre, fait
+  basculer la section `menus` sur les menus et la ramène, au lieu de la molette ; la molette
+  change de nouveau d'espace de travail partout sur la barre. Les modules qui ont leur propre
+  clic droit le gardent.
+
 ## [0.3.0] - 2026-12-15
 
 ### Ajouté
