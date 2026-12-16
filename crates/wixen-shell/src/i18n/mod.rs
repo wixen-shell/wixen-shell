@@ -97,6 +97,9 @@ pub struct Texts {
     pub whats_new_title: fn(&str) -> String,
     pub close: &'static str,
     pub replace_config: &'static str,
+    /// A bar menu's folder (`folder =`) with no file, or not found.
+    pub folder_empty: &'static str,
+    pub folder_missing: &'static str,
     pub update_config: &'static str,
     /// Under the notes when both are offered: what each does.
     pub config_choice: &'static str,

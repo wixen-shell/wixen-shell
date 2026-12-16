@@ -269,12 +269,53 @@ impl BarConfig {
     }
 }
 
-/// A menu of the bar's menus face: `menu = Title`, then its `item = Label, dispatcher[, args]`.
+/// A menu of the bar's menus face: `menu = Title`, then its `item = Label, dispatcher[, args]`
+/// and `folder = path` lines.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BarMenu {
     pub title: String,
-    /// None: a separator (`item = ---`).
-    pub items: Vec<Option<MenuItem>>,
+    pub items: Vec<MenuEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuEntry {
+    Item(MenuItem),
+    /// `item = ---`.
+    Separator,
+    /// `folder = path`: the files of a folder, read when the menu opens, its subfolders as
+    /// submenus.
+    Folder(MenuFolder),
+}
+
+impl MenuEntry {
+    pub fn item(&self) -> Option<&MenuItem> {
+        match self {
+            MenuEntry::Item(i) => Some(i),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuFolder {
+    /// As written: its `%VARIABLES%` are expanded when the menu opens.
+    pub path: String,
+    /// `extensions = yes` under it: the files' names show their extensions.
+    pub extensions: bool,
+    /// `sort = ...` under it (subfolders first whatever the order).
+    pub sort: FolderSort,
+    /// `exclude = *.ps1, Archives`: the names (`*` and `?` wildcards) left out, its subfolders'
+    /// included.
+    pub exclude: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderSort {
+    Name,
+    /// The last modified first.
+    Date,
+    /// By extension, then name.
+    Type,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1094,10 +1135,10 @@ impl Parser<'_> {
             "item" => {
                 let p: Vec<&str> = v.splitn(3, ',').map(str::trim).collect();
                 let item = match p[..] {
-                    ["---"] => Ok(None),
+                    ["---"] => Ok(MenuEntry::Separator),
                     [label, dispatcher, ..] if !label.is_empty() => {
                         crate::actions::parse(dispatcher, p.get(2).copied().unwrap_or("")).map(|action| {
-                            Some(MenuItem {
+                            MenuEntry::Item(MenuItem {
                                 label: label.to_string(),
                                 action,
                                 keys: String::new(),
@@ -1113,6 +1154,40 @@ impl Parser<'_> {
                     (Err(e), _) => self.error(format!("{key}: {e}")),
                 }
             }
+            "folder" => match (v.trim(), self.cfg.bar.menus.last_mut()) {
+                ("", _) => self.error(format!("{key}: expected a folder")),
+                (path, Some(menu)) => menu.items.push(MenuEntry::Folder(MenuFolder {
+                    path: path.to_string(),
+                    extensions: false,
+                    sort: FolderSort::Name,
+                    exclude: Vec::new(),
+                })),
+                (_, None) => self.error(format!("{key}: no 'menu = Title' before it")),
+            },
+            "extensions" | "sort" | "exclude" => {
+                let folder = match self.cfg.bar.menus.last_mut().and_then(|m| m.items.last_mut()) {
+                    Some(MenuEntry::Folder(f)) => f,
+                    _ => {
+                        self.error(format!("{key}: no 'folder = ...' right before it"));
+                        return true;
+                    }
+                };
+                let sort = match v.trim() {
+                    "name" => Some(FolderSort::Name),
+                    "date" => Some(FolderSort::Date),
+                    "type" => Some(FolderSort::Type),
+                    _ => None,
+                };
+                match (name, parse_bool(v), sort) {
+                    ("exclude", ..) => folder
+                        .exclude
+                        .extend(v.split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from)),
+                    ("extensions", Some(b), _) => folder.extensions = b,
+                    ("extensions", None, _) => self.error(format!("{key}: expected yes or no, got '{v}'")),
+                    (_, _, Some(sort)) => folder.sort = sort,
+                    _ => self.error(format!("{key}: expected name, date or type, got '{v}'")),
+                }
+            }
             "icon" => {
                 let item = self
                     .cfg
@@ -1120,7 +1195,10 @@ impl Parser<'_> {
                     .menus
                     .last_mut()
                     .and_then(|m| m.items.last_mut())
-                    .and_then(Option::as_mut);
+                    .and_then(|e| match e {
+                        MenuEntry::Item(i) => Some(i),
+                        _ => None,
+                    });
                 match (MenuIcon::parse(v), item) {
                     (Ok(icon), Some(item)) => item.icon = Some(icon),
                     (Ok(_), None) => self.error(format!("{key}: no 'item = ...' (not ---) right before it")),
@@ -1490,7 +1568,11 @@ impl Parser<'_> {
         // Each menu item shows the key doing the same (once every bind is known: later ones
         // replace earlier ones); a wheel bind is not a key to show.
         let binds = &self.cfg.binds;
-        for item in self.cfg.bar.menus.iter_mut().flat_map(|m| &mut m.items).flatten() {
+        let items = self.cfg.bar.menus.iter_mut().flat_map(|m| &mut m.items);
+        for item in items.filter_map(|e| match e {
+            MenuEntry::Item(i) => Some(i),
+            _ => None,
+        }) {
             if let Some(b) = binds
                 .iter()
                 .find(|b| b.action == item.action && b.vk != VK_WHEEL_DOWN && b.vk != VK_WHEEL_UP)
@@ -1543,17 +1625,48 @@ mod tests {
                    icon = %SystemRoot%\\x.ico\n item = C, exit\n icon = D800\n item = ---\n icon = E713\n}\n",
         );
         let items = &r.config.bar.menus[0].items;
-        assert_eq!(items[0].as_ref().unwrap().icon, Some(MenuIcon::Glyph('\u{E713}')));
+        assert_eq!(items[0].item().unwrap().icon, Some(MenuIcon::Glyph('\u{E713}')));
         assert_eq!(
-            items[1].as_ref().unwrap().icon,
+            items[1].item().unwrap().icon,
             Some(MenuIcon::File(r"%SystemRoot%\x.ico".into()))
         );
         // A surrogate is no character; an icon needs an item right before it.
-        assert_eq!(items[2].as_ref().unwrap().icon, None);
+        assert_eq!(items[2].item().unwrap().icon, None);
         assert_eq!(r.diags.len(), 3, "{:?}", r.diags);
         assert!(r.diags[0].msg.contains("no 'item"));
         assert!(r.diags[1].msg.contains("not a character"));
         assert!(r.diags[2].msg.contains("no 'item"));
+    }
+
+    #[test]
+    fn menu_folders() {
+        let r = p(
+            "menubar {\n extensions = yes\n menu = M\n folder = %USERPROFILE%\\Scripts\n extensions = yes\n \
+                   sort = date\n folder = C:\\Tools\n sort = type\n item = A, exit\n extensions = no\n folder =\n \
+                   folder = D:\\\n extensions = maybe\n sort = size\n exclude = *.ps1, ~*\n exclude = Old\n}\n",
+        );
+        let folder = |path: &str, extensions, sort| {
+            MenuEntry::Folder(MenuFolder {
+                path: path.into(),
+                extensions,
+                sort,
+                exclude: Vec::new(),
+            })
+        };
+        let items = &r.config.bar.menus[0].items;
+        assert_eq!(items[0], folder(r"%USERPROFILE%\Scripts", true, FolderSort::Date));
+        assert_eq!(items[1], folder(r"C:\Tools", false, FolderSort::Type));
+        let MenuEntry::Folder(d) = &items[3] else { panic!() };
+        assert_eq!((d.path.as_str(), d.sort), (r"D:\", FolderSort::Name));
+        assert_eq!(d.exclude, ["*.ps1", "~*", "Old"]);
+        assert_eq!(items.len(), 4);
+        // extensions and sort need a folder right before them.
+        assert_eq!(r.diags.len(), 5, "{:?}", r.diags);
+        assert!(r.diags[0].msg.contains("no 'folder"));
+        assert!(r.diags[1].msg.contains("no 'folder"));
+        assert!(r.diags[2].msg.contains("expected a folder"));
+        assert!(r.diags[3].msg.contains("yes or no"));
+        assert!(r.diags[4].msg.contains("name, date or type"));
     }
 
     #[test]
@@ -1563,7 +1676,7 @@ mod tests {
                 .menus
                 .iter()
                 .flat_map(|m| &m.items)
-                .map(|i| i.as_ref().map(|i| i.action.clone()))
+                .map(|i| i.item().map(|i| i.action.clone()))
                 .collect()
         };
         let en = p(&default_config(false, true));
@@ -1595,12 +1708,12 @@ mod tests {
         assert_eq!(menus[0].title, "Window");
         let items = &menus[0].items;
         assert_eq!(items.len(), 4);
-        let item = |i: usize| items[i].as_ref().unwrap();
+        let item = |i: usize| items[i].item().unwrap();
         assert_eq!(
             (item(0).label.as_str(), &item(0).action, item(0).keys.as_str()),
             ("Close", &Action::KillActive, "Win+Q")
         );
-        assert!(items[1].is_none());
+        assert_eq!(items[1], MenuEntry::Separator);
         // The wheel bind comes first but is not shown.
         assert_eq!(item(2).keys, "Win+PgDn");
         assert_eq!(

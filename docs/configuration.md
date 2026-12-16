@@ -130,6 +130,24 @@ codes are listed in Microsoft's
 [Segoe Fluent Icons](https://learn.microsoft.com/windows/apps/design/style/segoe-fluent-icons-font)
 documentation.
 
+A menu can also show a folder: `folder =` adds its files, which open as from the Explorer, and
+its subfolders as submenus, read each time the menu opens (hidden files left out). A PowerShell
+script (`.ps1`) runs in a PowerShell window, which stays open after it. The menu's title is
+yours, and items and folders can share a menu:
+
+```ini
+menubar {
+    menu = My scripts
+    folder = %USERPROFILE%\Scripts
+    extensions = yes                           # show the files' extensions (default: no)
+    sort = date                                # name (default), date (newest first) or type
+    exclude = *.ps1, Archives                  # names left out (* and ?), subfolders too
+}
+```
+
+Subfolders come first whatever the order. `exclude` compares whole names, any case, of files
+and subfolders alike, in the subfolders too; several `exclude` lines add up.
+
 The default menus are written in the language chosen in the setup.
 
 ## Wallpapers

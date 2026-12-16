@@ -9,6 +9,15 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ## [Unreleased]
 
+### Ajouté
+
+- **Menus de dossier** : `folder = chemin` dans un menu de la barre ajoute les fichiers d'un
+  dossier, qui s'ouvrent comme depuis l'Explorateur (un script PowerShell s'exécute, dans une
+  fenêtre PowerShell laissée ouverte), et ses sous-dossiers en sous-menus, lus à l'ouverture du
+  menu ; sous lui, `extensions = yes` affiche les extensions des fichiers et
+  `sort = name | date | type` les trie et `exclude = *.ps1, Archives` masque des noms. Le titre
+  du menu est libre.
+
 ### Modifié
 
 - **Menus de la barre** : un clic droit sur la barre, là où il ne fait rien d'autre, fait

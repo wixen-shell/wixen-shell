@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -35,6 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::Vector2;
 use wixen_core::actions::WallpaperCmd;
 use wixen_core::config::BarConfig;
+use wixen_core::config::FolderSort;
 use wixen_core::geom::Rect;
 
 use crate::sys::monitor::Monitor;
@@ -2603,6 +2605,8 @@ fn open_menu(h: HWND, monitor: usize, i: usize, span: (i32, i32)) {
     let previous = unsafe { GetForegroundWindow() };
     let mut next = Some((i, span));
     let mut chosen = None;
+    // The entries that can be chosen, the command of each its index + 1.
+    let mut choices = Vec::new();
     while let Some((i, span)) = next.take() {
         let Some(menu) = SHARED.with(|s| s.borrow().as_ref().and_then(|sh| sh.cfg.menus.get(i).cloned())) else {
             break;
@@ -2613,36 +2617,27 @@ fn open_menu(h: HWND, monitor: usize, i: usize, span: (i32, i32)) {
             let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96);
             let icon_size = windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXSMICON, dpi).max(16) as u32;
             let Ok(popup) = CreatePopupMenu() else { break };
-            for (k, item) in menu.items.iter().enumerate() {
-                let Some(item) = item else {
-                    let _ = AppendMenuW(popup, MF_SEPARATOR, 0, None);
-                    continue;
-                };
-                // After a tab: right-aligned, as Windows shows the shortcuts in its menus.
-                let text = match item.keys.as_str() {
-                    "" => item.label.clone(),
-                    keys => format!("{}\t{keys}", item.label),
-                };
-                let text = wide(&text);
-                let _ = AppendMenuW(popup, MF_STRING, k + 1, PCWSTR(text.as_ptr()));
-                if let Some(bmp) = item_icon(item, icon_size) {
-                    let info = MENUITEMINFOW {
-                        cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
-                        fMask: MIIM_BITMAP,
-                        hbmpItem: bmp,
-                        ..Default::default()
-                    };
-                    let _ = SetMenuItemInfoW(popup, (k + 1) as u32, false, &info);
+            choices.clear();
+            for entry in &menu.items {
+                match entry {
+                    wixen_core::config::MenuEntry::Separator => {
+                        let _ = AppendMenuW(popup, MF_SEPARATOR, 0, None);
+                    }
+                    wixen_core::config::MenuEntry::Item(item) => {
+                        // After a tab: right-aligned, as Windows shows the shortcuts in its menus.
+                        let text = match item.keys.as_str() {
+                            "" => item.label.clone(),
+                            keys => format!("{}\t{keys}", item.label),
+                        };
+                        choices.push(item.clone());
+                        menu_append(popup, MF_STRING, choices.len(), &text, item_icon(item, icon_size));
+                    }
+                    wixen_core::config::MenuEntry::Folder(f) => {
+                        menu_folder(popup, Path::new(&expand_env(&f.path)), f, 0, icon_size, &mut choices)
+                    }
                 }
             }
-            // The icons in the check marks' column, not in one of their own.
-            let style = MENUINFO {
-                cbSize: std::mem::size_of::<MENUINFO>() as u32,
-                fMask: MIM_STYLE,
-                dwStyle: MNS_CHECKORBMP,
-                ..Default::default()
-            };
-            let _ = SetMenuInfo(popup, &style);
+            menu_style(popup);
             set_open_menu(h, Some(i));
             win32::dark_menus(h);
             let _ = SetForegroundWindow(h);
@@ -2668,7 +2663,7 @@ fn open_menu(h: HWND, monitor: usize, i: usize, span: (i32, i32)) {
             cmd.0 as usize
         };
         next = MENU_NEXT.take();
-        chosen = cmd.checked_sub(1).and_then(|k| menu.items.get(k).cloned().flatten());
+        chosen = cmd.checked_sub(1).and_then(|k| choices.get(k).cloned());
         if next.is_none() && chosen.is_none() && title_under_cursor(h) == Some(i) {
             MENU_CLOSED.set(Some((i, Instant::now())));
         }
@@ -2684,6 +2679,163 @@ fn open_menu(h: HWND, monitor: usize, i: usize, span: (i32, i32)) {
             action: item.action,
         });
         show_menus(h, false);
+    }
+}
+
+/// Append `text` to `popup` (`id`: its command, or the submenu of an `MF_POPUP`), with `icon`.
+unsafe fn menu_append(
+    popup: HMENU,
+    flags: MENU_ITEM_FLAGS,
+    id: usize,
+    text: &str,
+    icon: Option<windows::Win32::Graphics::Gdi::HBITMAP>,
+) {
+    let text = wide(text);
+    let _ = AppendMenuW(popup, flags, id, PCWSTR(text.as_ptr()));
+    if let Some(bmp) = icon {
+        let info = MENUITEMINFOW {
+            cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
+            fMask: MIIM_BITMAP,
+            hbmpItem: bmp,
+            ..Default::default()
+        };
+        // By position: a submenu has no command.
+        let last = GetMenuItemCount(Some(popup)) - 1;
+        let _ = SetMenuItemInfoW(popup, last as u32, true, &info);
+    }
+}
+
+/// The icons in the check marks' column, not in one of their own.
+unsafe fn menu_style(popup: HMENU) {
+    let style = MENUINFO {
+        cbSize: std::mem::size_of::<MENUINFO>() as u32,
+        fMask: MIM_STYLE,
+        dwStyle: MNS_CHECKORBMP,
+        ..Default::default()
+    };
+    let _ = SetMenuInfo(popup, &style);
+}
+
+/// The menu entries of folder `dir`: its subfolders, then its files, in `folder`'s order; hidden,
+/// system and excluded ones left out.
+fn folder_entries(
+    dir: &Path,
+    folder: &wixen_core::config::MenuFolder,
+) -> std::io::Result<Vec<(String, std::path::PathBuf, bool)>> {
+    use std::os::windows::fs::MetadataExt;
+    const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
+    let mut entries: Vec<_> = std::fs::read_dir(dir)?
+        .flatten()
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            let name = e.file_name().to_string_lossy().into_owned();
+            let excluded = folder.exclude.iter().any(|p| name_matches(&name, p));
+            (meta.file_attributes() & HIDDEN_OR_SYSTEM == 0 && !excluded).then(|| {
+                // Newest first: the negated modification time.
+                let key = match folder.sort {
+                    FolderSort::Name => (0, String::new()),
+                    FolderSort::Date => (-(meta.last_write_time() as i64), String::new()),
+                    FolderSort::Type => (0, file_ext(&name).to_lowercase()),
+                };
+                (!meta.is_dir(), key, name.to_lowercase(), name, e.path())
+            })
+        })
+        .collect();
+    entries.sort_unstable_by(|a, b| (a.0, &a.1, &a.2).cmp(&(b.0, &b.1, &b.2)));
+    Ok(entries
+        .into_iter()
+        .map(|(file, _, _, name, path)| (name, path, !file))
+        .collect())
+}
+
+/// `name` matches `pattern` (`*` and `?` wildcards, any case), as in the Explorer.
+fn name_matches(name: &str, pattern: &str) -> bool {
+    let (name, pattern) = (wide(name), wide(pattern));
+    // SAFETY: two null-terminated strings alive for the call.
+    unsafe { windows::Win32::UI::Shell::PathMatchSpecW(PCWSTR(name.as_ptr()), PCWSTR(pattern.as_ptr())).as_bool() }
+}
+
+/// A file name's extension, empty without one (".gitignore" has none).
+fn file_ext(name: &str) -> &str {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => ext,
+        _ => "",
+    }
+}
+
+/// What opening file `path` from a menu runs: a PowerShell script in a PowerShell window that
+/// stays open after it, anything else as from the Explorer.
+fn open_file_command(path: &str) -> String {
+    if file_ext(path).eq_ignore_ascii_case("ps1") {
+        format!("powershell.exe -NoProfile -ExecutionPolicy Bypass -NoExit -File \"{path}\"")
+    } else {
+        format!("\"{path}\"")
+    }
+}
+
+/// A file's name in a menu: without its extension unless `extensions`, a shortcut's never.
+fn file_label(name: &str, extensions: bool) -> &str {
+    match file_ext(name) {
+        "" => name,
+        ext if !extensions || ext.eq_ignore_ascii_case("lnk") => &name[..name.len() - ext.len() - 1],
+        _ => name,
+    }
+}
+
+/// Append folder `dir`'s entries to `popup`, its subfolders as submenus (`depth` deep already);
+/// a file opens as from the Explorer, `choices` getting its entry.
+unsafe fn menu_folder(
+    popup: HMENU,
+    dir: &Path,
+    folder: &wixen_core::config::MenuFolder,
+    depth: usize,
+    icon_size: u32,
+    choices: &mut Vec<wixen_core::config::MenuItem>,
+) {
+    use wixen_core::config::{MenuIcon, MenuItem};
+    // Built before the menu shows: a large tree would hold the bar.
+    const MAX_DEPTH: usize = 4;
+    const MAX_ENTRIES: usize = 300;
+    let entries = match folder_entries(dir, folder) {
+        Ok(e) => e,
+        Err(e) => {
+            tracing::warn!("bar: menu folder {}: {e}", dir.display());
+            return menu_append(popup, MF_STRING | MF_GRAYED, 0, crate::i18n::tr().folder_missing, None);
+        }
+    };
+    if entries.is_empty() {
+        return menu_append(popup, MF_STRING | MF_GRAYED, 0, crate::i18n::tr().folder_empty, None);
+    }
+    for (name, path, is_dir) in entries.into_iter().take(MAX_ENTRIES) {
+        let path_str = path.to_string_lossy().into_owned();
+        let item = MenuItem {
+            label: String::new(),
+            action: wixen_core::actions::Action::Exec(open_file_command(&path_str)),
+            keys: String::new(),
+            icon: Some(MenuIcon::File(path_str)),
+        };
+        let icon = item_icon(&item, icon_size);
+        match CreatePopupMenu() {
+            Ok(sub) if is_dir && depth < MAX_DEPTH => {
+                menu_folder(sub, &path, folder, depth + 1, icon_size, choices);
+                menu_style(sub);
+                menu_append(popup, MF_POPUP, sub.0 as usize, &name, icon);
+            }
+            sub => {
+                if let Ok(sub) = sub {
+                    let _ = DestroyMenu(sub);
+                }
+                let label = if is_dir {
+                    &name
+                } else {
+                    file_label(&name, folder.extensions)
+                };
+                // An & would underline the next letter.
+                let label = label.replace('&', "&&");
+                choices.push(item);
+                menu_append(popup, MF_STRING, choices.len(), &label, icon);
+            }
+        }
     }
 }
 
@@ -3131,6 +3283,63 @@ impl Drop for Bars {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menu_files_label() {
+        assert_eq!(super::file_label("notes.txt", false), "notes");
+        assert_eq!(super::file_label("notes.txt", true), "notes.txt");
+        assert_eq!(super::file_label("Outil.lnk", true), "Outil");
+        assert_eq!(super::file_label("a.tar.gz", false), "a.tar");
+        assert_eq!(super::file_label(".gitignore", false), ".gitignore");
+        assert_eq!(super::file_label("README", false), "README");
+    }
+
+    #[test]
+    fn a_menu_runs_powershell_scripts() {
+        assert_eq!(
+            super::open_file_command(r"C:\s\Do it.PS1"),
+            r#"powershell.exe -NoProfile -ExecutionPolicy Bypass -NoExit -File "C:\s\Do it.PS1""#
+        );
+        assert_eq!(super::open_file_command(r"C:\s\a.txt"), r#""C:\s\a.txt""#);
+    }
+
+    #[test]
+    fn a_menu_folder_sorts_its_entries() {
+        use wixen_core::config::FolderSort;
+        let dir = std::env::temp_dir().join(format!("wixen-menu-sort-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("zsub")).unwrap();
+        for (i, name) in ["b.txt", "a.ps1", "c.md"].iter().enumerate() {
+            std::fs::write(dir.join(name), "").unwrap();
+            // Distinct modification times: the last written is the newest.
+            let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000 + i as u64 * 60);
+            std::fs::File::options()
+                .write(true)
+                .open(dir.join(name))
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
+        }
+        let names = |sort, exclude: &[&str]| -> Vec<String> {
+            let folder = wixen_core::config::MenuFolder {
+                path: String::new(),
+                extensions: false,
+                sort,
+                exclude: exclude.iter().map(|p| p.to_string()).collect(),
+            };
+            super::folder_entries(&dir, &folder)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.0)
+                .collect()
+        };
+        assert_eq!(names(FolderSort::Name, &[]), ["zsub", "a.ps1", "b.txt", "c.md"]);
+        assert_eq!(names(FolderSort::Date, &[]), ["zsub", "c.md", "a.ps1", "b.txt"]);
+        assert_eq!(names(FolderSort::Type, &[]), ["zsub", "c.md", "a.ps1", "b.txt"]);
+        // Any case, files and folders.
+        assert_eq!(names(FolderSort::Name, &["*.PS1", "ZSub", "?.md"]), ["b.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_menu_items_program_is_its_commands_first_word() {

@@ -133,6 +133,26 @@ autre. Les codes des glyphes sont listés dans la documentation
 [Segoe Fluent Icons](https://learn.microsoft.com/windows/apps/design/style/segoe-fluent-icons-font)
 de Microsoft.
 
+Un menu peut aussi afficher un dossier : `folder =` ajoute ses fichiers, qui s'ouvrent comme
+depuis l'Explorateur, et ses sous-dossiers en sous-menus, lus à chaque ouverture du menu (les
+fichiers cachés sont ignorés). Un script PowerShell (`.ps1`) s'exécute dans une fenêtre
+PowerShell, qui reste ouverte après lui. Le titre du menu est libre, et entrées et dossiers
+peuvent partager un menu :
+
+```ini
+menubar {
+    menu = Mes scripts
+    folder = %USERPROFILE%\Scripts
+    extensions = yes                           # affiche les extensions (par défaut : no)
+    sort = date                                # name (par défaut), date (récents d'abord) ou type
+    exclude = *.ps1, Archives                  # noms masqués (* et ?), sous-dossiers compris
+}
+```
+
+Les sous-dossiers viennent en tête quel que soit le tri. `exclude` compare les noms complets,
+sans tenir compte de la casse, des fichiers comme des sous-dossiers, dans les sous-dossiers
+aussi ; plusieurs lignes `exclude` s'additionnent.
+
 Les menus par défaut sont écrits dans la langue choisie à l'installation.
 
 ## Fonds d'écran

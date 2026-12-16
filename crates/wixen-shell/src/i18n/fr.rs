@@ -50,6 +50,8 @@ pub static TEXTS: Texts = Texts {
     whats_new_title: |v| format!("Nouveautés de Wixen-Shell {v}"),
     close: "Fermer",
     replace_config: "Remplacer ma config",
+    folder_empty: "(vide)",
+    folder_missing: "Dossier introuvable",
     update_config: "Mettre à jour ma config",
     config_choice: "La configuration par défaut a changé : **Mettre à jour ma config** y reporte ses changements en gardant les vôtres ; **Remplacer ma config** la met en place, la vôtre gardée en copie.",
 

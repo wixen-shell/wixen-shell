@@ -8,6 +8,14 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Folder menus**: `folder = path` in a bar menu adds the files of a folder, which open as from
+  the Explorer (a PowerShell script runs, in a PowerShell window left open), and its subfolders
+  as submenus, read when the menu opens; under it, `extensions = yes` shows the files'
+  extensions, `sort = name | date | type` orders them and `exclude = *.ps1, Archives` leaves
+  names out. The menu's title is any.
+
 ### Changed
 
 - **Bar menus**: a right click on the bar, where it does nothing else, turns the `menus` section
