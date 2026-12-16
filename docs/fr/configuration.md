@@ -154,6 +154,22 @@ Les sous-dossiers viennent en tête quel que soit le tri. `exclude` compare les 
 sans tenir compte de la casse, des fichiers comme des sous-dossiers, dans les sous-dossiers
 aussi ; plusieurs lignes `exclude` s'additionnent.
 
+Un bloc `submenu { }` dans un menu est un sous-menu, son `title` en premier, puis son `icon` s'il
+en a une ; il contient ce que contient un menu, d'autres sous-menus compris :
+
+```ini
+menubar {
+    menu = Outils
+    item = Terminal, exec, wt
+    submenu {
+        title = Réseau
+        icon = E968                            # l'icône du sous-menu (par défaut : ☰, E700)
+        item = Connexions, exec, ncpa.cpl
+        folder = %USERPROFILE%\Scripts\Réseau
+    }
+}
+```
+
 Les menus par défaut sont écrits dans la langue choisie à l'installation.
 
 ## Fonds d'écran

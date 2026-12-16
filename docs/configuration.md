@@ -149,6 +149,22 @@ menubar {
 Subfolders come first whatever the order. `exclude` compares whole names, any case, of files
 and subfolders alike, in the subfolders too; several `exclude` lines add up.
 
+A `submenu { }` block in a menu is a submenu, its `title` first, then its `icon` if any; it
+holds what a menu holds, other submenus included:
+
+```ini
+menubar {
+    menu = Tools
+    item = Terminal, exec, wt
+    submenu {
+        title = Network
+        icon = E968                            # the submenu's icon (default: ☰, E700)
+        item = Connections, exec, ncpa.cpl
+        folder = %USERPROFILE%\Scripts\Network
+    }
+}
+```
+
 The default menus are written in the language chosen in the setup.
 
 ## Wallpapers

@@ -18,6 +18,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   as submenus, read when the menu opens; under it, `extensions = yes` shows the files'
   extensions, `sort = name | date | type` orders them and `exclude = *.ps1, Archives` leaves
   names out. The menu's title is any.
+- **Submenus**: a `submenu { title = ... }` block in a bar menu is a submenu, holding items,
+  folders and other submenus; `icon =` right under its title gives it an icon (without one: the
+  menu glyph, ☰).
 
 ### Changed
 

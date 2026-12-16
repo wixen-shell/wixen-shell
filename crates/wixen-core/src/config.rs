@@ -284,6 +284,8 @@ impl BarConfig {
 pub struct BarMenu {
     pub title: String,
     pub items: Vec<MenuEntry>,
+    /// A submenu's icon (`icon = ...` right under its title).
+    pub icon: Option<MenuIcon>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -294,6 +296,8 @@ pub enum MenuEntry {
     /// `folder = path`: the files of a folder, read when the menu opens, its subfolders as
     /// submenus.
     Folder(MenuFolder),
+    /// `submenu { title = ... }`, with entries of its own.
+    Submenu(BarMenu),
 }
 
 impl MenuEntry {
@@ -670,6 +674,8 @@ struct Parser<'a> {
     file: PathBuf,
     line: usize,
     depth: usize,
+    /// A `submenu {` of the menubar is open, its `title = ...` not seen yet.
+    submenu_untitled: bool,
 }
 
 /// Parse `text` (the content of `path`). `read` loads `source`d files.
@@ -686,6 +692,7 @@ pub fn parse(text: &str, path: &Path, read: &dyn Fn(&Path) -> std::io::Result<St
         beziers,
         anims: HashMap::new(),
         animations_enabled: true,
+        submenu_untitled: false,
         read,
         file: path.to_path_buf(),
         line: 0,
@@ -854,8 +861,12 @@ impl Parser<'_> {
             return;
         }
         if line == "}" {
-            if self.sections.pop().is_none() {
-                self.error("unexpected '}'");
+            match self.sections.pop() {
+                None => self.error("unexpected '}'"),
+                Some(s) if s == "submenu" && std::mem::take(&mut self.submenu_untitled) => {
+                    self.error("submenu: no 'title = ...'")
+                }
+                Some(_) => {}
             }
             return;
         }
@@ -864,6 +875,9 @@ impl Parser<'_> {
             let name = name.trim();
             if name.is_empty() {
                 self.error(format!("bad section header '{line}'"));
+            }
+            if name == "submenu" && self.sections.first().is_some_and(|s| s == "menubar") {
+                self.submenu_untitled = true;
             }
             self.sections.push(name.to_string());
             return;
@@ -1145,11 +1159,37 @@ impl Parser<'_> {
     /// `menubar:...`: `menu = Title` starts a menu, `item = Label, dispatcher[, args]` (or `---`,
     /// a separator) adds to it.
     fn set_menubar(&mut self, key: &str, name: &str, v: &str) -> bool {
+        // In `submenu { }` blocks, `depth` deep: their entries go to the submenu.
+        let mut name = name;
+        let mut depth = 0;
+        while let Some(rest) = name.strip_prefix("submenu:") {
+            name = rest;
+            depth += 1;
+        }
+        let untitled = depth > 0 && self.submenu_untitled;
         match name {
+            "title" if depth == 0 => return false,
+            "title" if !untitled => self.error(format!("{key}: a submenu has one title, first")),
+            "title" => {
+                self.submenu_untitled = false;
+                let title = v.trim();
+                match Self::menu_items(&mut self.cfg.bar.menus, depth - 1) {
+                    _ if title.is_empty() => self.error(format!("{key}: expected a title")),
+                    Some(items) => items.push(MenuEntry::Submenu(BarMenu {
+                        title: title.to_string(),
+                        items: Vec::new(),
+                        icon: None,
+                    })),
+                    None => self.error(format!("{key}: no 'menu = Title' before it")),
+                }
+            }
+            "menu" if depth > 0 => return false,
+            _ if untitled => self.error(format!("{key}: no 'title = ...' first")),
             "menu" if v.trim().is_empty() => self.error(format!("{key}: expected a title")),
             "menu" => self.cfg.bar.menus.push(BarMenu {
                 title: v.trim().to_string(),
                 items: Vec::new(),
+                icon: None,
             }),
             "item" => {
                 let p: Vec<&str> = v.splitn(3, ',').map(str::trim).collect();
@@ -1167,15 +1207,15 @@ impl Parser<'_> {
                     }
                     _ => Err(format!("expected 'Label, dispatcher[, args]' or '---', got '{v}'")),
                 };
-                match (item, self.cfg.bar.menus.last_mut()) {
-                    (Ok(item), Some(menu)) => menu.items.push(item),
+                match (item, Self::menu_items(&mut self.cfg.bar.menus, depth)) {
+                    (Ok(item), Some(items)) => items.push(item),
                     (Ok(_), None) => self.error(format!("{key}: no 'menu = Title' before it")),
                     (Err(e), _) => self.error(format!("{key}: {e}")),
                 }
             }
-            "folder" => match (v.trim(), self.cfg.bar.menus.last_mut()) {
+            "folder" => match (v.trim(), Self::menu_items(&mut self.cfg.bar.menus, depth)) {
                 ("", _) => self.error(format!("{key}: expected a folder")),
-                (path, Some(menu)) => menu.items.push(MenuEntry::Folder(MenuFolder {
+                (path, Some(items)) => items.push(MenuEntry::Folder(MenuFolder {
                     path: path.to_string(),
                     extensions: false,
                     sort: FolderSort::Name,
@@ -1184,7 +1224,7 @@ impl Parser<'_> {
                 (_, None) => self.error(format!("{key}: no 'menu = Title' before it")),
             },
             "extensions" | "sort" | "exclude" => {
-                let folder = match self.cfg.bar.menus.last_mut().and_then(|m| m.items.last_mut()) {
+                let folder = match Self::menu_items(&mut self.cfg.bar.menus, depth).and_then(|i| i.last_mut()) {
                     Some(MenuEntry::Folder(f)) => f,
                     _ => {
                         self.error(format!("{key}: no 'folder = ...' right before it"));
@@ -1207,13 +1247,18 @@ impl Parser<'_> {
                     _ => self.error(format!("{key}: expected name, date or type, got '{v}'")),
                 }
             }
+            // Right under a submenu's title: its own.
+            "icon" if depth > 0 && Self::menu_items(&mut self.cfg.bar.menus, depth).is_some_and(|i| i.is_empty()) => {
+                let submenu = Self::menu_items(&mut self.cfg.bar.menus, depth - 1).and_then(|i| i.last_mut());
+                match (MenuIcon::parse(v), submenu) {
+                    (Ok(icon), Some(MenuEntry::Submenu(m))) => m.icon = Some(icon),
+                    (Err(e), _) => self.error(format!("{key}: {e}")),
+                    _ => {}
+                }
+            }
             "icon" => {
-                let item = self
-                    .cfg
-                    .bar
-                    .menus
-                    .last_mut()
-                    .and_then(|m| m.items.last_mut())
+                let item = Self::menu_items(&mut self.cfg.bar.menus, depth)
+                    .and_then(|i| i.last_mut())
                     .and_then(|e| match e {
                         MenuEntry::Item(i) => Some(i),
                         _ => None,
@@ -1227,6 +1272,18 @@ impl Parser<'_> {
             _ => return false,
         }
         true
+    }
+
+    /// The entries of the last menu, or `depth` deep of its last submenus.
+    fn menu_items(menus: &mut [BarMenu], depth: usize) -> Option<&mut Vec<MenuEntry>> {
+        let mut items = &mut menus.last_mut()?.items;
+        for _ in 0..depth {
+            items = match items.last_mut() {
+                Some(MenuEntry::Submenu(m)) => &mut m.items,
+                _ => return None,
+            };
+        }
+        Some(items)
     }
 
     /// Keywords outside any section: `exec`, `source`, window rules, binds...
@@ -1586,18 +1643,24 @@ impl Parser<'_> {
         self.cfg.bar.animate &= self.animations_enabled;
         // Each menu item shows the key doing the same (once every bind is known: later ones
         // replace earlier ones); a wheel bind is not a key to show.
-        let binds = &self.cfg.binds;
-        let items = self.cfg.bar.menus.iter_mut().flat_map(|m| &mut m.items);
-        for item in items.filter_map(|e| match e {
-            MenuEntry::Item(i) => Some(i),
-            _ => None,
-        }) {
-            if let Some(b) = binds
-                .iter()
-                .find(|b| b.action == item.action && b.vk != VK_WHEEL_DOWN && b.vk != VK_WHEEL_UP)
-            {
-                item.keys.clone_from(&b.keys);
+        fn show_keys(entries: &mut [MenuEntry], binds: &[Bind]) {
+            for entry in entries {
+                match entry {
+                    MenuEntry::Item(item) => {
+                        if let Some(b) = binds
+                            .iter()
+                            .find(|b| b.action == item.action && b.vk != VK_WHEEL_DOWN && b.vk != VK_WHEEL_UP)
+                        {
+                            item.keys.clone_from(&b.keys);
+                        }
+                    }
+                    MenuEntry::Submenu(m) => show_keys(&mut m.items, binds),
+                    _ => {}
+                }
             }
+        }
+        for menu in &mut self.cfg.bar.menus {
+            show_keys(&mut menu.items, &self.cfg.binds);
         }
         self.cfg.move_anim = self.anim_spec("windowsMove");
         self.cfg.open_anim = self.anim_spec("windowsIn");
@@ -1655,6 +1718,37 @@ mod tests {
         assert!(r.diags[0].msg.contains("no 'item"));
         assert!(r.diags[1].msg.contains("not a character"));
         assert!(r.diags[2].msg.contains("no 'item"));
+    }
+
+    #[test]
+    fn menu_submenus() {
+        let r = p("bind = SUPER, Q, killactive\nmenubar {\n menu = M\n item = A, exit\n submenu {\n  title = S\n  \
+                   icon = E968\n  item = Close, killactive\n  icon = E713\n  submenu {\n   title = T\n   folder = C:\\\n   sort = date\n  }\n  \
+                   item = ---\n }\n item = B, exit\n submenu {\n  item = Lost, exit\n }\n submenu {\n }\n \
+                   submenu {\n  title = U\n  title = V\n }\n}\n");
+        let items = &r.config.bar.menus[0].items;
+        assert_eq!(items.len(), 4, "{items:?}");
+        assert_eq!(items[2].item().unwrap().label, "B");
+        let MenuEntry::Submenu(s) = &items[1] else { panic!() };
+        assert_eq!((s.title.as_str(), s.items.len()), ("S", 3));
+        assert_eq!(s.icon, Some(MenuIcon::Glyph('\u{E968}')));
+        // Its items show their keys and take their icons.
+        let close = s.items[0].item().unwrap();
+        assert_eq!(
+            (close.keys.as_str(), &close.icon),
+            ("Win+Q", &Some(MenuIcon::Glyph('\u{E713}')))
+        );
+        let MenuEntry::Submenu(t) = &s.items[1] else { panic!() };
+        let [MenuEntry::Folder(f)] = &t.items[..] else { panic!() };
+        assert_eq!(f.sort, FolderSort::Date);
+        assert_eq!(s.items[2], MenuEntry::Separator);
+        let MenuEntry::Submenu(u) = &items[3] else { panic!() };
+        assert_eq!(u.title, "U");
+        assert_eq!(r.diags.len(), 4, "{:?}", r.diags);
+        assert!(r.diags[0].msg.contains("no 'title"));
+        assert!(r.diags[1].msg.contains("submenu: no 'title"));
+        assert!(r.diags[2].msg.contains("submenu: no 'title"));
+        assert!(r.diags[3].msg.contains("one title"));
     }
 
     #[test]

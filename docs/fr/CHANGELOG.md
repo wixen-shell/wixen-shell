@@ -20,6 +20,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   menu ; sous lui, `extensions = yes` affiche les extensions des fichiers et
   `sort = name | date | type` les trie et `exclude = *.ps1, Archives` masque des noms. Le titre
   du menu est libre.
+- **Sous-menus** : un bloc `submenu { title = ... }` dans un menu de la barre est un sous-menu,
+  qui contient des entrées, des dossiers et d'autres sous-menus ; `icon =` juste sous son titre
+  lui donne une icône (sans elle : le glyphe menu, ☰).
 
 ### Modifié
 

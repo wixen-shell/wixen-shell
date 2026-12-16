@@ -2528,25 +2528,30 @@ unsafe fn glyph_bitmap(c: char, size: u32, rgb: u32) -> Option<windows::Win32::G
     drawn.then_some(bmp)
 }
 
-/// The icon of a menu item as a 32-bit bitmap for its menu, `size` pixels square: its `icon`
-/// (a glyph in the menus' text colour, or a file's icon), else what its action runs.
-fn item_icon(item: &wixen_core::config::MenuItem, size: u32) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
+/// The icon of a menu entry as a 32-bit bitmap for its menu, `size` pixels square: its `icon`
+/// (a glyph in the menus' text colour, or a file's icon), else what its `action` runs.
+fn item_icon(
+    icon: Option<&wixen_core::config::MenuIcon>,
+    action: Option<&wixen_core::actions::Action>,
+    size: u32,
+) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
     use wixen_core::config::MenuIcon;
     // The menus follow the apps' light / dark mode (see `dark_menus`).
     let dark = crate::sys::win32::get_dword(
         w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
         w!("AppsUseLightTheme"),
     ) == Some(0);
-    let key = (format!("{:?} {:?} {dark}", item.icon, item.action), size);
+    let key = (format!("{icon:?} {action:?} {dark}"), size);
     if let Some(hit) = ITEM_ICONS.with(|c| c.borrow().get(&key).copied()) {
         return hit.map(|b| windows::Win32::Graphics::Gdi::HBITMAP(b as *mut _));
     }
     let picture = |src: String| crate::ui::launcher::icon(&src, size);
-    let bmp = match &item.icon {
+    let bmp = match icon {
         // SAFETY: a bitmap of our own, kept with the others.
         Some(MenuIcon::Glyph(c)) => unsafe { glyph_bitmap(*c, size, if dark { 0xFFFFFF } else { 0x000000 }) },
         Some(MenuIcon::File(f)) => picture(expand_env(f)).and_then(|ic| icon_dib(ic.size, &ic.bgra)),
-        None => icon_source(&item.action)
+        None => action
+            .and_then(icon_source)
             .and_then(picture)
             .and_then(|ic| icon_dib(ic.size, &ic.bgra)),
     };
@@ -2618,25 +2623,7 @@ fn open_menu(h: HWND, monitor: usize, i: usize, span: (i32, i32)) {
             let icon_size = windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXSMICON, dpi).max(16) as u32;
             let Ok(popup) = CreatePopupMenu() else { break };
             choices.clear();
-            for entry in &menu.items {
-                match entry {
-                    wixen_core::config::MenuEntry::Separator => {
-                        let _ = AppendMenuW(popup, MF_SEPARATOR, 0, None);
-                    }
-                    wixen_core::config::MenuEntry::Item(item) => {
-                        // After a tab: right-aligned, as Windows shows the shortcuts in its menus.
-                        let text = match item.keys.as_str() {
-                            "" => item.label.clone(),
-                            keys => format!("{}\t{keys}", item.label),
-                        };
-                        choices.push(item.clone());
-                        menu_append(popup, MF_STRING, choices.len(), &text, item_icon(item, icon_size));
-                    }
-                    wixen_core::config::MenuEntry::Folder(f) => {
-                        menu_folder(popup, Path::new(&expand_env(&f.path)), f, 0, icon_size, &mut choices)
-                    }
-                }
-            }
+            menu_entries(popup, &menu.items, icon_size, &mut choices);
             menu_style(popup);
             set_open_menu(h, Some(i));
             win32::dark_menus(h);
@@ -2702,6 +2689,58 @@ unsafe fn menu_append(
         // By position: a submenu has no command.
         let last = GetMenuItemCount(Some(popup)) - 1;
         let _ = SetMenuItemInfoW(popup, last as u32, true, &info);
+    }
+}
+
+/// A submenu's icon without its own: Segoe Fluent's menu glyph (☰).
+const SUBMENU_ICON: wixen_core::config::MenuIcon = wixen_core::config::MenuIcon::Glyph('\u{E700}');
+
+/// Append menu `entries` to `popup`, `choices` getting those that can be chosen (the command of
+/// each its index + 1).
+unsafe fn menu_entries(
+    popup: HMENU,
+    entries: &[wixen_core::config::MenuEntry],
+    icon_size: u32,
+    choices: &mut Vec<wixen_core::config::MenuItem>,
+) {
+    use wixen_core::config::MenuEntry;
+    if entries.is_empty() {
+        return menu_append(popup, MF_STRING | MF_GRAYED, 0, crate::i18n::tr().folder_empty, None);
+    }
+    for entry in entries {
+        match entry {
+            MenuEntry::Separator => {
+                let _ = AppendMenuW(popup, MF_SEPARATOR, 0, None);
+            }
+            MenuEntry::Item(item) => {
+                // After a tab: right-aligned, as Windows shows the shortcuts in its menus.
+                let text = match item.keys.as_str() {
+                    "" => item.label.clone(),
+                    keys => format!("{}\t{keys}", item.label),
+                };
+                choices.push(item.clone());
+                menu_append(
+                    popup,
+                    MF_STRING,
+                    choices.len(),
+                    &text,
+                    item_icon(item.icon.as_ref(), Some(&item.action), icon_size),
+                );
+            }
+            MenuEntry::Folder(f) => menu_folder(popup, Path::new(&expand_env(&f.path)), f, 0, icon_size, choices),
+            MenuEntry::Submenu(m) => {
+                let Ok(sub) = CreatePopupMenu() else { continue };
+                menu_entries(sub, &m.items, icon_size, choices);
+                menu_style(sub);
+                menu_append(
+                    popup,
+                    MF_POPUP,
+                    sub.0 as usize,
+                    &m.title,
+                    item_icon(Some(m.icon.as_ref().unwrap_or(&SUBMENU_ICON)), None, icon_size),
+                );
+            }
+        }
     }
 }
 
@@ -2814,7 +2853,7 @@ unsafe fn menu_folder(
             keys: String::new(),
             icon: Some(MenuIcon::File(path_str)),
         };
-        let icon = item_icon(&item, icon_size);
+        let icon = item_icon(item.icon.as_ref(), Some(&item.action), icon_size);
         match CreatePopupMenu() {
             Ok(sub) if is_dir && depth < MAX_DEPTH => {
                 menu_folder(sub, &path, folder, depth + 1, icon_size, choices);
