@@ -47,7 +47,7 @@ source = ~/wixen/binds.conf         # include another file (relative to this one
 
 | Section | What it sets |
 |---|---|
-| `general` | Gaps between windows and to the screen edges, window border; `border_size` (default 3): thickness of the focused window's border, drawn around it in the accent colour and sliding to the next window (0 or 1: Windows' own, 1 px); `border_blur` (default `true`): a motion blur for it while it moves, `border_blur_sensitivity` (`low`, `medium`: the default, `high`) how slow a movement still shows it. |
+| `general` | Gaps between windows and to the screen edges, window border; `border_size` (default 3): thickness of the focused window's border, drawn around it in the accent colour and sliding to the next window (0 or 1: Windows' own, 1 px); `border_blur` (default `true`): a motion blur for it while it moves, `border_blur_sensitivity` (`low`, `medium`: the default, `high`) how slow a movement still shows it; `border_accent` (`dark`, `normal`: the default, `light`) its shade of the accent colour. |
 | `decoration` | Rounded corners, dimming of the windows without the focus. |
 | `animations` | Animations on or off, `bezier` curves, `animation` lines (duration, curve, style) for windows, borders and workspaces. |
 | `dwindle` | The tiling layout: keep the split direction, split ratio. |

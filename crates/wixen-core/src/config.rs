@@ -489,6 +489,9 @@ pub struct Config {
     /// `general:border_blur_sensitivity = low | medium | high`: how far, in border thicknesses,
     /// the border must travel within the blur's trail for it to show (4, 2, 1).
     pub border_blur_min_path: f64,
+    /// `general:border_accent = dark | normal | light`: the focused window's border in the
+    /// accent shade one step darker, as is, or one step lighter (-1, 0, 1) of Windows' palette.
+    pub border_accent: i32,
     /// 0xRRGGBB.
     pub active_border: Option<u32>,
     pub inactive_border: Option<u32>,
@@ -590,6 +593,7 @@ impl Default for Config {
             border_size: 3,
             border_blur: true,
             border_blur_min_path: 2.0,
+            border_accent: 0,
             active_border: None,
             inactive_border: None,
             corners: None,
@@ -953,6 +957,12 @@ impl Parser<'_> {
                 "medium" => self.cfg.border_blur_min_path = 2.0,
                 "high" => self.cfg.border_blur_min_path = 1.0,
                 other => self.error(format!("{key}: expected low, medium or high, got '{other}'")),
+            },
+            "border_accent" => match v.trim() {
+                "dark" => self.cfg.border_accent = -1,
+                "normal" => self.cfg.border_accent = 0,
+                "light" => self.cfg.border_accent = 1,
+                other => self.error(format!("{key}: expected dark, normal or light, got '{other}'")),
             },
             _ => return false,
         }
@@ -1989,6 +1999,8 @@ mod tests {
             1.0
         );
         assert_eq!(p("general:border_blur_sensitivity = max").diags.len(), 1);
+        assert_eq!(p("general:border_accent = light").config.border_accent, 1);
+        assert_eq!(p("general:border_accent = bright").diags.len(), 1);
         assert!(!p("wixen {\n warp_cursor = false\n}\n").config.warp_cursor);
         assert!(r.config.update_check);
         assert!(!p("wixen {\n update_check = false\n}\n").config.update_check);

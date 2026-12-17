@@ -21,7 +21,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   `border_blur` (activé par défaut) lui donne un flou de mouvement quand elle se déplace : des
   copies qui s'estompent le long de son trajet, comme `pointer_blur` pour le pointeur ;
   `border_blur_sensitivity = low | medium | high` (par défaut `medium`) règle à partir de quelle
-  vitesse il apparaît.
+  vitesse il apparaît. `border_accent = dark | normal | light` (par défaut `normal`, `light` dans
+  la configuration par défaut) prend la couleur d'accent une nuance plus sombre ou plus claire (les
+  nuances de Windows).
 - **`pointer_blur`** (section `wixen`, activé par défaut) : un flou de mouvement pour le
   pointeur, des copies de votre propre pointeur qui s'estompent le long de son trajet quand il
   va vite, et quand Wixen-Shell le déplace sur une fenêtre (`warp_cursor`) ; en pause quand une application plein écran est au premier plan ;

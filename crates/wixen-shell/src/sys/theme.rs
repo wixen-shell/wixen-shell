@@ -106,6 +106,7 @@ pub fn apply_bar(bar: &mut BarConfig, s: &Source) {
 /// All the colours of `cfg` from Windows.
 pub fn apply(cfg: &mut Config, s: &Source) {
     apply_bar(&mut cfg.bar, s);
-    cfg.active_border = Some(s.palette[3]);
+    // The palette goes from light to dark, the accent itself in the middle.
+    cfg.active_border = Some(s.palette[(3 - cfg.border_accent.clamp(-1, 1)) as usize]);
     cfg.inactive_border = Some(if s.light { 0xAAAAAA } else { 0x595959 });
 }
