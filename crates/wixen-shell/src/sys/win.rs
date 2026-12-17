@@ -403,6 +403,7 @@ pub fn is_shell_class(class: &str) -> bool {
             | "WixenNotify"
             | "WixenAlert"
             | "WixenDim"
+            | "WixenRing"
             | "WixenBar"
             | "WixenBlack"
             | "WixenLauncher"

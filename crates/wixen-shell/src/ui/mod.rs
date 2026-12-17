@@ -17,5 +17,6 @@ pub mod panel;
 pub mod peek;
 pub mod pointer_blur;
 pub mod preview;
+pub mod ring;
 pub mod shelf;
 pub mod tray;

@@ -44,7 +44,11 @@ impl App {
         let mut msg = MSG::default();
         loop {
             unsafe {
-                if self.anim.active() || !self.borders.fades.is_empty() || overview::animating() {
+                if self.anim.active()
+                    || !self.borders.fades.is_empty()
+                    || self.borders.ring_moving
+                    || overview::animating()
+                {
                     while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                         if msg.message == WM_QUIT {
                             self.exit = true;
@@ -213,13 +217,15 @@ impl App {
                     self.raise_floating();
                     self.raise_held();
                 }
-                self.anim.frame();
+                self.anim_frame();
                 if !self.anim.active() {
                     self.on_anim_end();
                 }
-            } else if !self.borders.fades.is_empty() || overview_moving {
+            } else if !self.borders.fades.is_empty() || self.borders.ring_moving || overview_moving {
                 compositor::wait_vblank();
             }
+            // After the frame: an animation just over shows the ring now, not at the next event.
+            self.update_ring();
             self.check_min_sizes();
             self.check_float_moves();
             self.check_closing();

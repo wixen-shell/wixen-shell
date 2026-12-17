@@ -1,6 +1,7 @@
 //! Window borders (colour fades between active and inactive) and dimming of inactive windows.
 
 use super::*;
+use crate::ui::ring;
 
 /// Window borders: which window has the active colour, and the colour fades running.
 #[derive(Default)]
@@ -12,6 +13,10 @@ pub(super) struct Borders {
     pub(super) fades: Vec<BorderFade>,
     /// Windows in fullscreen, given square corners and no border (they fill their monitor).
     pub(super) square: HashSet<Win>,
+    /// The thicker border drawn around the focused window (`general:border_size`).
+    pub(super) ring: ring::Ring,
+    /// It is sliding or fading in (frames to draw).
+    pub(super) ring_moving: bool,
 }
 
 /// A border changing colour (`animation = border`).
@@ -20,6 +25,29 @@ pub(super) struct BorderFade {
     from: u32,
     to: u32,
     start: Instant,
+}
+
+/// Ring `request` (window, style): where the overlay draws it during an animation, above that
+/// overlay; otherwise around the real window. Returns true while the ring moves by itself.
+fn place_ring(ring: &mut ring::Ring, request: Option<(Win, ring::Style)>, anim: &Animator, spec: AnimSpec) -> bool {
+    let Some((window, style)) = request else {
+        return ring.update(None, ring::Style::default(), spec);
+    };
+    let target = match anim.drawn(window) {
+        Some((rect, opacity, overlay)) => ring::Target {
+            window,
+            frame: rect.inset(window.invisible_borders()),
+            above: overlay,
+            opacity,
+        },
+        None => ring::Target {
+            window,
+            frame: window.frame_rect(),
+            above: window,
+            opacity: 255,
+        },
+    };
+    ring.update(Some(target), style, spec)
 }
 
 /// The colour between `from` and `to` (0xRRGGBB) at `progress` (0 to 1).
@@ -129,7 +157,7 @@ impl App {
         win::set_border_color(window, color);
         // Windows' own open / close fade would play after Wixen-Shell's animation.
         win::set_transitions_disabled(window, true);
-        if self.cfg.corners.is_some() || self.borders.square.contains(&window) {
+        if self.cfg.corners.is_some() || self.ring_on() || self.borders.square.contains(&window) {
             win::set_corner_preference(window, self.corner_preference(window));
         }
         recovery::decorated(window);
@@ -144,8 +172,66 @@ impl App {
             Some(Corners::Square) => 1,
             Some(Corners::Round) => 2,
             Some(Corners::Small) => 3,
+            // The ring's corners need to know the window's: Windows 11's usual ones.
+            None if self.ring_on() => 2,
             None => 0,
         }
+    }
+
+    fn ring_on(&self) -> bool {
+        self.cfg.border && self.cfg.border_size > 1
+    }
+
+    /// The window to ring and how: the focused one, not in the overview, nor minimized,
+    /// maximized or fullscreen.
+    pub(super) fn ring_request(&self) -> Option<(Win, ring::Style)> {
+        let window = self
+            .wm
+            .focused
+            .filter(|_| self.ring_on() && overview::monitor().is_none())
+            .filter(|id| {
+                self.wm
+                    .windows
+                    .get(id)
+                    .is_some_and(|st| !st.minimized && self.wm.is_ws_visible(st.ws))
+            })
+            .map(Win::from_id)
+            .filter(|w| !self.borders.square.contains(w) && w.is_visible() && !w.is_maximized() && !w.is_cloaked())?;
+        let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(window.hwnd()) }.max(96) as i32;
+        let radius = match self.cfg.corners {
+            Some(Corners::Square) => 0,
+            Some(Corners::Small) => 4,
+            Some(Corners::Round) | None => 8,
+        };
+        let style = ring::Style {
+            color: self.cfg.active_border.unwrap_or(self.cfg.bar.accent),
+            thickness: self.cfg.border_size * dpi / 96,
+            radius: radius * dpi / 96,
+            blur: if self.cfg.border_blur {
+                self.cfg.border_blur_min_path
+            } else {
+                0.0
+            },
+        };
+        Some((window, style))
+    }
+
+    /// Ring the focused window when no animation runs (during one, `frame` places it).
+    pub(super) fn update_ring(&mut self) {
+        if self.anim.active() {
+            return;
+        }
+        let request = self.ring_request();
+        self.borders.ring_moving = place_ring(&mut self.borders.ring, request, &self.anim, self.cfg.border_anim);
+    }
+
+    /// The animation's next frame, the ring moving with the image of its window.
+    pub(super) fn anim_frame(&mut self) {
+        let request = self.ring_request();
+        let spec = self.cfg.border_anim;
+        let borders = &mut self.borders;
+        self.anim
+            .frame(|anim| borders.ring_moving = place_ring(&mut borders.ring, request, anim, spec));
     }
 
     /// Square corners and no border for the windows entering fullscreen, their usual ones back on

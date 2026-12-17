@@ -11,6 +11,17 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **`border_size`** (section `general`, 3 par défaut) : une bordure plus épaisse pour la fenêtre
+  active, dans la couleur d'accent, dessinée autour d'elle avec ses coins arrondis (celle de
+  Windows fait toujours 1 px). Elle glisse vers la fenêtre suivante quand le focus change, en
+  s'estompant à mi-chemin (`animation = border`, 200 ms dans la configuration par défaut, contre 539), suit sa
+  fenêtre pendant les animations de fenêtres et se masque dans l'aperçu et pour une fenêtre
+  agrandie ou plein écran ; 0 ou 1 garde la bordure de Windows seule. Sans
+  `decoration:rounding`, les fenêtres prennent les coins arrondis de Windows 11.
+  `border_blur` (activé par défaut) lui donne un flou de mouvement quand elle se déplace : des
+  copies qui s'estompent le long de son trajet, comme `pointer_blur` pour le pointeur ;
+  `border_blur_sensitivity = low | medium | high` (par défaut `medium`) règle à partir de quelle
+  vitesse il apparaît.
 - **`pointer_blur`** (section `wixen`, activé par défaut) : un flou de mouvement pour le
   pointeur, des copies de votre propre pointeur qui s'estompent le long de son trajet quand il
   va vite, et quand Wixen-Shell le déplace sur une fenêtre (`warp_cursor`) ; en pause quand une application plein écran est au premier plan ;
@@ -38,6 +49,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Réduire une fenêtre qui se réactive au passage** (Teams) : la fenêtre du dessous garde le
+  focus pour Wixen-Shell aussi (sa bordure, le titre de la barre), comme c'était déjà le cas pour
+  Windows.
 - **Fermer une fenêtre réduite** depuis l'aperçu, le dock ou la barre : quand son application
   la masque à la place (Teams, Arke : fermée dans la zone de notification), son cadre vide ne
   reste plus dans l'aperçu ni au-dessus de l'icône du dock.

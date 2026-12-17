@@ -585,7 +585,9 @@ impl Animator {
         self.topmost_wait.push(w);
     }
 
-    pub fn frame(&mut self) {
+    /// Draw the next frame. `before_present` runs once its images are set, before they reach the
+    /// screen: what must move with them (the focus ring) is placed there.
+    pub fn frame(&mut self, before_present: impl FnOnce(&Self)) {
         if !self.active {
             return;
         }
@@ -604,36 +606,12 @@ impl Animator {
             let area = self.overlays[i].area();
             for j in 0..self.scenes[i].len() {
                 let (w, r) = self.scenes[i][j];
-                let (rect, alpha) = if self.live.contains(&w) {
-                    let real = match self.live_asked.get(&w) {
-                        Some(a) if (w.window_rect().w, w.window_rect().h) != (a.w, a.h) => *a,
-                        _ => w.window_rect(),
-                    };
-                    let from = self.live_from.as_ref().and_then(|(m, t0)| Some((*m.get(&w)?, *t0)));
-                    let rect = match from {
-                        Some((from, t0)) => {
-                            let (le, ldone) = self
-                                .spec
-                                .progress(t.saturating_duration_since(t0).as_secs_f64() * 1000.0);
-                            if ldone {
-                                real
-                            } else {
-                                Rect::lerp(&from, &real, le)
-                            }
-                        }
-                        None => real,
-                    };
-                    (rect, 255)
-                } else {
-                    match self.items.get(&w) {
-                        Some(it) => it.at_on(t, area),
-                        None => (r, 255),
-                    }
-                };
+                let (rect, alpha) = self.drawn_at(w, r, t, area);
                 let va = (alpha as u32 * self.veil_alpha as u32 / 255) as u8;
                 self.overlays[i].set(j, rect, alpha, va);
             }
         }
+        before_present(self);
         wait_vblank();
         self.unveil_covered();
         let done = if self.manual {
@@ -725,6 +703,56 @@ impl Animator {
         // One extra composition so late repaints land before we reveal the real windows.
         wait_vblank();
         self.finish_now();
+    }
+
+    /// Where `w` (at `r` in the scene) is drawn at `t` in the overlay covering `area`: its window
+    /// rect and opacity.
+    fn drawn_at(&self, w: Win, r: Rect, t: Instant, area: Rect) -> (Rect, u8) {
+        if self.live.contains(&w) {
+            let real = match self.live_asked.get(&w) {
+                Some(a) if (w.window_rect().w, w.window_rect().h) != (a.w, a.h) => *a,
+                _ => w.window_rect(),
+            };
+            let from = self.live_from.as_ref().and_then(|(m, t0)| Some((*m.get(&w)?, *t0)));
+            let rect = match from {
+                Some((from, t0)) => {
+                    let (le, ldone) = self
+                        .spec
+                        .progress(t.saturating_duration_since(t0).as_secs_f64() * 1000.0);
+                    if ldone {
+                        real
+                    } else {
+                        Rect::lerp(&from, &real, le)
+                    }
+                }
+                None => real,
+            };
+            (rect, 255)
+        } else {
+            match self.items.get(&w) {
+                Some(it) => it.at_on(t, area),
+                None => (r, 255),
+            }
+        }
+    }
+
+    /// Where the focused window `w` is drawn in this frame (window rect, opacity) and the overlay
+    /// drawing it (the one showing most of it), if an overlay shows it.
+    pub fn drawn(&self, w: Win) -> Option<(Rect, u8, Win)> {
+        if !self.active {
+            return None;
+        }
+        let t = self.last_frame.unwrap_or_else(Instant::now);
+        (0..self.overlays.len().min(self.scenes.len()))
+            .filter(|i| self.overlays[*i].is_visible())
+            .filter_map(|i| {
+                let (_, r) = self.scenes[i].iter().find(|(s, _)| *s == w)?;
+                let area = self.overlays[i].area();
+                let (rect, alpha) = self.drawn_at(w, *r, t, area);
+                Some((rect.intersection(&area).area(), rect, alpha, self.overlays[i].hwnd()))
+            })
+            .max_by_key(|c| c.0)
+            .map(|(_, rect, alpha, overlay)| (rect, alpha, overlay))
     }
 
     /// Put visible overlays back on top (activating an always-on-top window can pass above them).

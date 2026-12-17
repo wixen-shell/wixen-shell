@@ -586,6 +586,13 @@ impl App {
             // Stay on this workspace (even if it is empty) and give focus back to what is shown.
             debug!("ignoring activation of hidden {:?} (not from the taskbar / Alt+Tab)", w);
             self.focus_shown_window();
+        } else if managed && !user_choice && self.minimize_sent.contains(&w) {
+            // Being minimized by us, it activates itself in passing (Teams): the focus stays on the
+            // window Windows activated next.
+            debug!("ignoring activation of {:?}, being minimized", w);
+            if win::foreground() == Some(w) {
+                self.focus_shown_window();
+            }
         } else if managed {
             let fx = self.wm.on_focus(id);
             self.handle(fx);

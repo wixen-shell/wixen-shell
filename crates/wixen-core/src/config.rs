@@ -481,6 +481,14 @@ pub struct Config {
     /// `general:border`: show Windows 11's window border in the `col.*_border` colours (its
     /// thickness is fixed at 1 px by Windows).
     pub border: bool,
+    /// `general:border_size`: thickness of the focused window's border, in pixels at 100 %
+    /// scaling; above 1, Wixen-Shell draws it around the window (0 or 1: Windows' own).
+    pub border_size: i32,
+    /// `general:border_blur`: a motion blur for that border while it moves.
+    pub border_blur: bool,
+    /// `general:border_blur_sensitivity = low | medium | high`: how far, in border thicknesses,
+    /// the border must travel within the blur's trail for it to show (4, 2, 1).
+    pub border_blur_min_path: f64,
     /// 0xRRGGBB.
     pub active_border: Option<u32>,
     pub inactive_border: Option<u32>,
@@ -579,6 +587,9 @@ impl Default for Config {
         Self {
             gaps: Gaps::default(),
             border: true,
+            border_size: 3,
+            border_blur: true,
+            border_blur_min_path: 2.0,
             active_border: None,
             inactive_border: None,
             corners: None,
@@ -935,6 +946,14 @@ impl Parser<'_> {
             "gaps_in" => self.cfg.gaps.inner = int!(self, key, v).clamp(0, 500),
             "gaps_out" => self.cfg.gaps.outer = int!(self, key, v).clamp(0, 500),
             "border" => self.cfg.border = boolean!(self, key, v),
+            "border_size" => self.cfg.border_size = int!(self, key, v).clamp(0, 20),
+            "border_blur" => self.cfg.border_blur = boolean!(self, key, v),
+            "border_blur_sensitivity" => match v.trim() {
+                "low" => self.cfg.border_blur_min_path = 4.0,
+                "medium" => self.cfg.border_blur_min_path = 2.0,
+                "high" => self.cfg.border_blur_min_path = 1.0,
+                other => self.error(format!("{key}: expected low, medium or high, got '{other}'")),
+            },
             _ => return false,
         }
         true
@@ -1963,6 +1982,13 @@ mod tests {
         assert!(r.config.warp_cursor);
         assert!(r.config.border);
         assert!(!p("general:border = false").config.border);
+        assert_eq!(p("general:border_size = 99").config.border_size, 20);
+        assert!(!p("general:border_blur = false").config.border_blur);
+        assert_eq!(
+            p("general:border_blur_sensitivity = high").config.border_blur_min_path,
+            1.0
+        );
+        assert_eq!(p("general:border_blur_sensitivity = max").diags.len(), 1);
         assert!(!p("wixen {\n warp_cursor = false\n}\n").config.warp_cursor);
         assert!(r.config.update_check);
         assert!(!p("wixen {\n update_check = false\n}\n").config.update_check);

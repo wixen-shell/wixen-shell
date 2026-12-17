@@ -106,17 +106,17 @@ struct Sprite {
 }
 
 /// A grow-only 32-bit DIB selected in a memory DC, `w` pixels a row.
-struct Canvas {
-    dc: HDC,
+pub(crate) struct Canvas {
+    pub(crate) dc: HDC,
     bmp: HBITMAP,
     old: HGDIOBJ,
     bits: *mut u32,
-    w: i32,
-    h: i32,
+    pub(crate) w: i32,
+    pub(crate) h: i32,
 }
 
 impl Canvas {
-    unsafe fn new(w: i32, h: i32) -> Option<Canvas> {
+    pub(crate) unsafe fn new(w: i32, h: i32) -> Option<Canvas> {
         let dc = CreateCompatibleDC(None);
         let bi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -146,7 +146,7 @@ impl Canvas {
         })
     }
 
-    fn pixels(&mut self) -> &mut [u32] {
+    pub(crate) fn pixels(&mut self) -> &mut [u32] {
         unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h) as usize) }
     }
 }
@@ -215,7 +215,7 @@ unsafe fn grab(c: HCURSOR) -> Option<Sprite> {
 }
 
 /// Each byte of `p` times `f` / 256 (`f` up to 256).
-fn mul(p: u32, f: u32) -> u32 {
+pub(crate) fn mul(p: u32, f: u32) -> u32 {
     ((((p & 0x00FF_00FF) * f) >> 8) & 0x00FF_00FF) | ((((p >> 8) & 0x00FF_00FF) * f) & 0xFF00_FF00)
 }
 
