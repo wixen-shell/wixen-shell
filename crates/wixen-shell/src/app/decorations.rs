@@ -15,7 +15,7 @@ pub(super) struct Borders {
     pub(super) square: HashSet<Win>,
     /// The thicker border drawn around the focused window (`general:border_size`).
     pub(super) ring: ring::Ring,
-    /// It is sliding or fading in (frames to draw).
+    /// It is fading in (frames to draw).
     pub(super) ring_moving: bool,
 }
 
@@ -28,10 +28,10 @@ pub(super) struct BorderFade {
 }
 
 /// Ring `request` (window, style): where the overlay draws it during an animation, above that
-/// overlay; otherwise around the real window. Returns true while the ring moves by itself.
-fn place_ring(ring: &mut ring::Ring, request: Option<(Win, ring::Style)>, anim: &Animator, spec: AnimSpec) -> bool {
+/// overlay; otherwise around the real window. Returns true while the ring fades in.
+fn place_ring(ring: &mut ring::Ring, request: Option<(Win, ring::Style)>, anim: &Animator) -> bool {
     let Some((window, style)) = request else {
-        return ring.update(None, ring::Style::default(), spec);
+        return ring.update(None, ring::Style::default());
     };
     let target = match anim.drawn(window) {
         Some((rect, opacity, overlay)) => ring::Target {
@@ -47,7 +47,7 @@ fn place_ring(ring: &mut ring::Ring, request: Option<(Win, ring::Style)>, anim: 
             opacity: 255,
         },
     };
-    ring.update(Some(target), style, spec)
+    ring.update(Some(target), style)
 }
 
 /// The colour between `from` and `to` (0xRRGGBB) at `progress` (0 to 1).
@@ -207,11 +207,6 @@ impl App {
             color: self.cfg.active_border.unwrap_or(self.cfg.bar.accent),
             thickness: self.cfg.border_size * dpi / 96,
             radius: radius * dpi / 96,
-            blur: if self.cfg.border_blur {
-                self.cfg.border_blur_min_path
-            } else {
-                0.0
-            },
         };
         Some((window, style))
     }
@@ -222,16 +217,15 @@ impl App {
             return;
         }
         let request = self.ring_request();
-        self.borders.ring_moving = place_ring(&mut self.borders.ring, request, &self.anim, self.cfg.border_anim);
+        self.borders.ring_moving = place_ring(&mut self.borders.ring, request, &self.anim);
     }
 
     /// The animation's next frame, the ring moving with the image of its window.
     pub(super) fn anim_frame(&mut self) {
         let request = self.ring_request();
-        let spec = self.cfg.border_anim;
         let borders = &mut self.borders;
         self.anim
-            .frame(|anim| borders.ring_moving = place_ring(&mut borders.ring, request, anim, spec));
+            .frame(|anim| borders.ring_moving = place_ring(&mut borders.ring, request, anim));
     }
 
     /// Square corners and no border for the windows entering fullscreen, their usual ones back on

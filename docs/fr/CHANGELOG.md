@@ -13,18 +13,12 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 - **`border_size`** (section `general`, 3 par défaut) : une bordure plus épaisse pour la fenêtre
   active, dans la couleur d'accent, dessinée autour d'elle avec ses coins arrondis (celle de
-  Windows fait toujours 1 px). Elle glisse vers la fenêtre suivante quand le focus change, en
-  s'estompant à mi-chemin (`animation = border`, 200 ms dans la configuration par défaut, contre 539), suit sa
-  fenêtre pendant les animations de fenêtres et se masque dans l'aperçu et pour une fenêtre
-  agrandie ou plein écran ; 0 ou 1 garde la bordure de Windows seule. Sans
+  Windows fait toujours 1 px). Elle apparaît en fondu rapide sur la fenêtre suivante quand le
+  focus change, suit sa fenêtre pendant les animations de fenêtres et se masque dans l'aperçu et
+  pour une fenêtre agrandie ou plein écran ; 0 ou 1 garde la bordure de Windows seule. Sans
   `decoration:rounding`, les fenêtres prennent les coins arrondis de Windows 11.
-  `border_blur` (activé par défaut) lui donne un flou de mouvement quand elle se déplace : des
-  copies qui s'estompent le long de son trajet, assez proches pour se fondre en une traînée floue
-  même sur un long glissement, comme `pointer_blur` pour le pointeur ;
-  `border_blur_sensitivity = low | medium | high` (par défaut `medium`) règle à partir de quelle
-  vitesse il apparaît. `border_accent = dark | normal | light` (par défaut `normal`, `light` dans
-  la configuration par défaut) prend la couleur d'accent une nuance plus sombre ou plus claire (les
-  nuances de Windows).
+  `border_accent = dark | normal | light` (par défaut `normal`, `light` dans la configuration par
+  défaut) prend la couleur d'accent une nuance plus sombre ou plus claire (les nuances de Windows).
 - **`pointer_blur`** (section `wixen`, activé par défaut) : un flou de mouvement pour le
   pointeur, des copies de votre propre pointeur qui s'estompent le long de son trajet quand il
   va vite, et quand Wixen-Shell le déplace sur une fenêtre (`warp_cursor`), les copies assez

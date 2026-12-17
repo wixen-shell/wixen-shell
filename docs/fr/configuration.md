@@ -48,7 +48,7 @@ source = ~/wixen/binds.conf         # inclut un autre fichier (relatif à celui-
 
 | Section | Ce qu'elle règle |
 |---|---|
-| `general` | Espaces entre les fenêtres et avec les bords de l'écran, bordure des fenêtres ; `border_size` (3 par défaut) : épaisseur de la bordure de la fenêtre active, dessinée autour d'elle dans la couleur d'accent et qui glisse vers la fenêtre suivante (0 ou 1 : celle de Windows, 1 px) ; `border_blur` (`true` par défaut) : un flou de mouvement quand elle se déplace, `border_blur_sensitivity` (`low`, `medium` : par défaut, `high`) à partir de quelle vitesse il apparaît ; `border_accent` (`dark`, `normal` : par défaut, `light`) sa nuance de la couleur d'accent. |
+| `general` | Espaces entre les fenêtres et avec les bords de l'écran, bordure des fenêtres ; `border_size` (3 par défaut) : épaisseur de la bordure de la fenêtre active, dessinée autour d'elle dans la couleur d'accent et qui apparaît en fondu rapide sur la fenêtre suivante (0 ou 1 : celle de Windows, 1 px) ; `border_accent` (`dark`, `normal` : par défaut, `light`) sa nuance de la couleur d'accent. |
 | `decoration` | Coins arrondis, assombrissement des fenêtres sans le focus. |
 | `animations` | Animations actives ou non, courbes `bezier`, lignes `animation` (durée, courbe, style) pour les fenêtres, les bordures et les espaces de travail. |
 | `dwindle` | La disposition en mosaïque : garder le sens de découpe, proportion de la découpe. |

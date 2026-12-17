@@ -12,16 +12,11 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 - **`border_size`** (`general` section, default 3): a thicker border for the focused window, in
   the accent colour, drawn around it with its rounded corners (Windows' own is always 1 px). It
-  slides to the next window when the focus changes, fading halfway (`animation = border`,
-  200 ms in the default configuration, was 539), follows its window through the window animations, and is
-  hidden in the overview and for a maximized or fullscreen window; 0 or 1 keeps Windows' border
-  alone. With no `decoration:rounding`, windows get Windows 11's rounded corners.
-  `border_blur` (on by default) gives it a motion blur while it moves: fading copies along its
-  path, close enough to merge into a smear even on a long slide, as `pointer_blur` does for the
-  pointer; `border_blur_sensitivity = low | medium | high`
-  (default `medium`) sets how slow a movement still shows it. `border_accent = dark | normal |
-  light` (default `normal`, `light` in the default configuration) takes the accent colour one
-  shade darker or lighter (Windows' own shades of it).
+  fades in quickly on the next window when the focus changes, follows its window through the
+  window animations, and is hidden in the overview and for a maximized or fullscreen window; 0 or
+  1 keeps Windows' border alone. With no `decoration:rounding`, windows get Windows 11's rounded
+  corners. `border_accent = dark | normal | light` (default `normal`, `light` in the default
+  configuration) takes the accent colour one shade darker or lighter (Windows' own shades of it).
 - **`pointer_blur`** (`wixen` section, on by default): a motion blur for the mouse pointer,
   fading copies of your own pointer drawn along its path while it moves fast, and when Wixen-Shell
   moves it to a window (`warp_cursor`), the copies close enough on that long jump too to merge

@@ -216,7 +216,7 @@ unsafe fn grab(c: HCURSOR) -> Option<Sprite> {
 }
 
 /// Each byte of `p` times `f` / 256 (`f` up to 256).
-pub(crate) fn mul(p: u32, f: u32) -> u32 {
+fn mul(p: u32, f: u32) -> u32 {
     ((((p & 0x00FF_00FF) * f) >> 8) & 0x00FF_00FF) | ((((p >> 8) & 0x00FF_00FF) * f) & 0xFF00_FF00)
 }
 
