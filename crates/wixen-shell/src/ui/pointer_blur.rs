@@ -24,8 +24,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const TRAIL: Duration = Duration::from_millis(25);
 /// Opacity right behind the pointer.
 const PEAK: f64 = 0.5;
-/// The most copies spread along the path in one frame.
-const MAX_COPIES: f64 = 100.0;
+/// The most copies spread along the path in one frame: enough to keep them a pixel or two apart
+/// on a long jump (a warp), where sparser ones show as separate sharp pointers.
+const MAX_COPIES: f64 = 1000.0;
 /// How many pixels of path a copy covers, for a 32 px pointer (the overlap correction).
 const COVER_PX: f64 = 10.0;
 

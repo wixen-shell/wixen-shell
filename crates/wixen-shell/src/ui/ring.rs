@@ -5,7 +5,7 @@
 //! `pointer_blur` does for the pointer.
 
 use std::collections::VecDeque;
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows::core::w;
@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::anim::AnimSpec;
 use wixen_core::geom::Rect;
 
-use super::pointer_blur::{mul, Canvas};
+use super::pointer_blur::Canvas;
 use crate::sys::win::Win;
 
 /// Colour (0xRRGGBB), thickness and inner corner radius, in physical pixels.
@@ -30,8 +30,10 @@ pub struct Style {
     pub blur: f64,
 }
 
-/// A ring picture's width, height and style, and its opaque pixels.
-type Sprite = ((i32, i32, Style), Vec<(i32, i32, u32)>);
+/// A row run of a ring picture: row, first and past-the-end column, alpha (0..=255).
+type Run = (i32, i32, i32, u32);
+/// A ring picture's width, height and style, and its opaque pixels as runs.
+type Sprite = ((i32, i32, Style), Vec<Run>);
 
 /// How far back in time the blur reaches.
 const TRAIL: Duration = Duration::from_millis(40);
@@ -39,8 +41,12 @@ const TRAIL: Duration = Duration::from_millis(40);
 const PEAK: f64 = 0.6;
 /// How much the ring fades halfway through a slide to the next window (0 to 1).
 const SLIDE_DIP: f64 = 1.0;
-/// The most copies drawn in one frame.
-const MAX_COPIES: f64 = 32.0;
+/// The most copies drawn in one frame: past it they spread apart and show as separate rings.
+const MAX_COPIES: f64 = 512.0;
+/// Fixed-point unit of the optical depth the copies add up (see `smear`).
+const DEPTH_ONE: f64 = 1024.0;
+/// The depth past which no light gets through (opaque).
+const DEPTH_MAX: i32 = 8 * 1024;
 
 /// What to ring: `window`'s visible `frame`, drawn right above `above` in the z-order (the
 /// window itself, or the overlay drawing it during an animation) at `opacity`.
@@ -83,9 +89,10 @@ pub struct Ring {
     trail: VecDeque<(Rect, Instant)>,
     /// The last picture shown had blur copies: the next one is painted again.
     blurred: bool,
-    /// The ring's opaque pixels for one size and style (x, y, premultiplied BGRA): the blur
-    /// copies are drawn from them.
+    /// The ring's opaque pixels for one size and style: the blur copies are drawn from them.
     sprite: Option<Sprite>,
+    /// `smear`'s depth buffer, kept between frames.
+    acc: Vec<i32>,
 }
 
 impl Ring {
@@ -256,9 +263,12 @@ impl Ring {
     fn show_blurred(&mut self, hwnd: HWND, outer: Rect, copies: &[(f64, f64, f64)], alpha: u8, style: Style) {
         let (w, h) = (outer.w, outer.h);
         if self.sprite.as_ref().is_none_or(|(key, _)| *key != (w, h, style)) {
-            let mut px = Vec::new();
-            ring_pixels(w, h, style, |x, y, p| px.push((x, y, p)));
-            self.sprite = Some(((w, h, style), px));
+            let mut runs: Vec<Run> = Vec::new();
+            ring_pixels(w, h, style, |x, y, p| match runs.last_mut() {
+                Some(r) if r.0 == y && r.2 == x && r.3 == p >> 24 => r.2 = x + 1,
+                _ => runs.push((y, x, x + 1, p >> 24)),
+            });
+            self.sprite = Some(((w, h, style), runs));
         }
         // Each copy's top-left corner, then the picture holding them all.
         let corners: Vec<(i32, i32, u32)> = copies
@@ -288,21 +298,18 @@ impl Ring {
         let (Some(cv), Some((_, sprite))) = (self.canvas.as_mut(), self.sprite.as_ref()) else {
             return;
         };
+        let corners: Vec<(i32, i32, u32)> = corners.iter().map(|&(x, y, f)| (x - x0, y - y0, f)).collect();
         let stride = cv.w as usize;
-        let px = cv.pixels();
-        for row in px.chunks_mut(stride).take(bh as usize) {
-            row[..bw as usize].fill(0);
-        }
-        // Oldest first: the newer copies, and the ring itself, over them.
-        for &(cx, cy, f) in &corners {
-            let (ox, oy) = (cx - x0, cy - y0);
-            for &(sx, sy, s) in sprite {
-                let s = if f >= 256 { s } else { mul(s, f) };
-                let d = &mut px[(oy + sy) as usize * stride + (ox + sx) as usize];
-                let sa = s >> 24;
-                *d = s + mul(*d, 256 - sa - (sa >> 7));
-            }
-        }
+        smear(
+            cv.pixels(),
+            stride,
+            bw,
+            bh,
+            &mut self.acc,
+            sprite,
+            &corners,
+            style.color,
+        );
         self.painted = None;
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
@@ -422,6 +429,72 @@ fn ring_pixels(w: i32, h: i32, s: Style, mut put: impl FnMut(i32, i32, u32)) {
     }
 }
 
+/// -ln(1 - k / 65280) in `DEPTH_ONE` units, for k = a copy's opacity (0..=256) x a pixel's
+/// alpha (0..=255): the optical depth that pixel of that copy adds.
+fn depth_table() -> &'static [i32] {
+    static TABLE: OnceLock<Vec<i32>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        (0..=65280)
+            .map(|k| {
+                let through = 1.0 - k as f64 / 65280.0;
+                (-through.ln() * DEPTH_ONE).round().min(DEPTH_MAX as f64) as i32
+            })
+            .collect()
+    })
+}
+
+/// Draw `copies` of a ring (its `runs`, at each top-left corner with an opacity in 1/256) in
+/// `px` (`w` x `h`, `stride` pixels a row, all of it overwritten), as layering them one over the
+/// other would. Being of one colour, they only add up their optical depth (-ln of the light let
+/// through): one add and one subtract per run in `acc`, then a running sum along each row. Dense
+/// copies cost little this way, where blending each pixel of each copy took 20 ms a frame.
+#[allow(clippy::too_many_arguments)]
+fn smear(
+    px: &mut [u32],
+    stride: usize,
+    w: i32,
+    h: i32,
+    acc: &mut Vec<i32>,
+    runs: &[Run],
+    copies: &[(i32, i32, u32)],
+    color: u32,
+) {
+    let (w, h) = (w as usize, h as usize);
+    let aw = w + 1;
+    acc.clear();
+    acc.resize(aw * h, 0);
+    let table = depth_table();
+    for &(ox, oy, f) in copies {
+        for &(y, x0, x1, a) in runs {
+            let d = table[(f.min(256) * a) as usize];
+            if d > 0 {
+                let row = (oy + y) as usize * aw;
+                acc[row + (ox + x0) as usize] += d;
+                acc[row + (ox + x1) as usize] -= d;
+            }
+        }
+    }
+    // The premultiplied pixel for each depth.
+    let pixel: Vec<u32> = (0..=DEPTH_MAX)
+        .map(|d| {
+            let a = if d >= DEPTH_MAX {
+                1.0
+            } else {
+                1.0 - (-(d as f64) / DEPTH_ONE).exp()
+            };
+            let ch = |shift: u32| (((color >> shift) & 0xFF) as f64 * a).round() as u32;
+            ((a * 255.0).round() as u32) << 24 | ch(16) << 16 | ch(8) << 8 | ch(0)
+        })
+        .collect();
+    for (row, sums) in px.chunks_mut(stride).zip(acc.chunks(aw)).take(h) {
+        let mut depth = 0;
+        for (p, &d) in row[..w].iter_mut().zip(sums) {
+            depth += d;
+            *p = pixel[depth.clamp(0, DEPTH_MAX) as usize];
+        }
+    }
+}
+
 /// Paint the ring in `px` (premultiplied BGRA, `stride` pixels a row), the rest cleared.
 fn paint(px: &mut [u32], stride: usize, w: i32, h: i32, s: Style) {
     for row in px.chunks_mut(stride).take(h as usize) {
@@ -431,8 +504,9 @@ fn paint(px: &mut [u32], stride: usize, w: i32, h: i32, s: Style) {
 }
 
 /// The blur copies along `trail` (frame rects, oldest first) at `now`: centre and opacity of each,
-/// oldest first, one every `thickness` or so of the path. None while the ring has travelled less
-/// than `min_path` thicknesses.
+/// oldest first, half a thickness apart so that they merge into a smear, each faint enough for the
+/// overlapping ones to add up to the fading opacity. None while the ring has travelled less than
+/// `min_path` thicknesses.
 fn copies(trail: &VecDeque<(Rect, Instant)>, now: Instant, thickness: i32, min_path: f64) -> Vec<(f64, f64, f64)> {
     let centre = |r: &Rect| (r.x as f64 + r.w as f64 / 2.0, r.y as f64 + r.h as f64 / 2.0);
     // Newest first: (centre, age in ms).
@@ -449,7 +523,9 @@ fn copies(trail: &VecDeque<(Rect, Instant)>, now: Instant, thickness: i32, min_p
     if len < min_path * t {
         return Vec::new();
     }
-    let step = (t * 0.75).max(len / MAX_COPIES);
+    let step = (t / 2.0).max(1.0).max(len / MAX_COPIES);
+    // How many copies cover a point of a side across the motion.
+    let overlap = t / step;
     let trail_ms = TRAIL.as_secs_f64() * 1000.0;
     let mut out = Vec::new();
     let mut d = step;
@@ -461,8 +537,13 @@ fn copies(trail: &VecDeque<(Rect, Instant)>, now: Instant, thickness: i32, min_p
         while seg_len > 0.0 && d <= walked + seg_len {
             let k = (d - walked) / seg_len;
             let age = a_age + (b_age - a_age) * k;
-            let f = PEAK * (1.0 - age / trail_ms).clamp(0.0, 1.0);
-            if f > 0.0 {
+            let target = PEAK * (1.0 - age / trail_ms).clamp(0.0, 1.0);
+            let f = if overlap > 1.0 {
+                1.0 - (1.0 - target).powf(1.0 / overlap)
+            } else {
+                target
+            };
+            if f * 256.0 >= 1.0 {
                 out.push((ax + (bx - ax) * k, ay + (by - ay) * k, f));
             }
             d += step;
@@ -476,6 +557,7 @@ fn copies(trail: &VecDeque<(Rect, Instant)>, now: Instant, thickness: i32, min_p
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::pointer_blur::mul;
 
     #[test]
     fn ring_is_solid_outside_the_frame_and_empty_inside() {
@@ -515,5 +597,38 @@ mod tests {
         assert!(c.len() >= 20);
         assert!(c.windows(2).all(|p| p[0].2 <= p[1].2 && p[0].0 < p[1].0));
         assert!(c.iter().all(|p| p.0 < 110.0 && p.2 <= PEAK));
+    }
+
+    #[test]
+    fn smear_matches_layering_the_copies() {
+        let s = Style {
+            color: 0x3080FF,
+            thickness: 3,
+            radius: 4,
+            blur: 2.0,
+        };
+        let (w, h) = (40, 30);
+        let mut pixels = Vec::new();
+        ring_pixels(w, h, s, |x, y, p| pixels.push((x, y, p)));
+        let runs: Vec<Run> = pixels.iter().map(|&(x, y, p)| (y, x, x + 1, p >> 24)).collect();
+        let copies = [(0, 0, 40), (2, 1, 90), (4, 2, 256)];
+        let (bw, bh) = (w + 4, h + 2);
+        let mut got = vec![0u32; (bw * bh) as usize];
+        smear(&mut got, bw as usize, bw, bh, &mut Vec::new(), &runs, &copies, s.color);
+        let mut want = vec![0u32; (bw * bh) as usize];
+        for &(ox, oy, f) in &copies {
+            for &(x, y, p) in &pixels {
+                let p = if f >= 256 { p } else { mul(p, f) };
+                let d = &mut want[((oy + y) * bw + ox + x) as usize];
+                let sa = p >> 24;
+                *d = p + mul(*d, 256 - sa - (sa >> 7));
+            }
+        }
+        for (g, w) in got.iter().zip(&want) {
+            for shift in [0, 8, 16, 24] {
+                let (a, b) = ((g >> shift) & 0xFF, (w >> shift) & 0xFF);
+                assert!(a.abs_diff(b) <= 3, "{g:08x} vs {w:08x}");
+            }
+        }
     }
 }
