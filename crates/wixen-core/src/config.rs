@@ -478,15 +478,13 @@ impl Default for WallpaperConfig {
 #[derive(Clone, Debug)]
 pub struct Config {
     pub gaps: Gaps,
-    /// `general:border`: show Windows 11's window border in the `col.*_border` colours (its
-    /// thickness is fixed at 1 px by Windows).
-    pub border: bool,
-    /// `general:border_size`: thickness of the focused window's border, in pixels at 100 %
-    /// scaling; above 1, Wixen-Shell draws it around the window (0 or 1: Windows' own).
-    pub border_size: i32,
-    /// `general:border_accent = dark | normal | light`: the focused window's border in the
+    /// `general:active_border`: how the focused window shows, every window keeping Windows' 1 px
+    /// border in the inactive colour: 0 not at all, 1 that border in the accent colour, above 1
+    /// a border of that thickness (pixels at 100 % scaling) drawn around it by Wixen-Shell.
+    pub active_border_size: i32,
+    /// `general:active_border_accent = dark | normal | light`: the focused window's border in the
     /// accent shade one step darker, as is, or one step lighter (-1, 0, 1) of Windows' palette.
-    pub border_accent: i32,
+    pub active_border_accent: i32,
     /// 0xRRGGBB.
     pub active_border: Option<u32>,
     pub inactive_border: Option<u32>,
@@ -497,8 +495,6 @@ pub struct Config {
     pub close_anim: AnimSpec,
     /// `cyclefloating` (windowsCycle): the whole shuffle, each half with the curve.
     pub cycle_anim: AnimSpec,
-    /// Border colour fade on focus change.
-    pub border_anim: AnimSpec,
     pub ws_anim: AnimSpec,
     /// `decoration:dim_inactive` / `dim_strength` (0..1).
     pub dim_inactive: bool,
@@ -584,9 +580,8 @@ impl Default for Config {
         let a = AnimSpec::default();
         Self {
             gaps: Gaps::default(),
-            border: true,
-            border_size: 3,
-            border_accent: 0,
+            active_border_size: 3,
+            active_border_accent: 0,
             active_border: None,
             inactive_border: None,
             corners: None,
@@ -594,7 +589,6 @@ impl Default for Config {
             open_anim: a,
             close_anim: a,
             cycle_anim: a,
-            border_anim: a,
             ws_anim: a,
             dim_inactive: false,
             dim_strength: 0.5,
@@ -759,14 +753,13 @@ fn first_int(v: &str) -> Option<i32> {
 const RULE_PREFIXES: [&str; 4] = ["class:", "title:", "wclass:", "floating:"];
 
 /// The animations, each falling back to its parent when not set.
-const ANIMATIONS: [&str; 8] = [
+const ANIMATIONS: [&str; 7] = [
     "global",
     "windows",
     "windowsIn",
     "windowsOut",
     "windowsMove",
     "windowsCycle",
-    "border",
     "workspaces",
 ];
 
@@ -942,12 +935,13 @@ impl Parser<'_> {
         match name {
             "gaps_in" => self.cfg.gaps.inner = int!(self, key, v).clamp(0, 500),
             "gaps_out" => self.cfg.gaps.outer = int!(self, key, v).clamp(0, 500),
-            "border" => self.cfg.border = boolean!(self, key, v),
-            "border_size" => self.cfg.border_size = int!(self, key, v).clamp(0, 20),
-            "border_accent" => match v.trim() {
-                "dark" => self.cfg.border_accent = -1,
-                "normal" => self.cfg.border_accent = 0,
-                "light" => self.cfg.border_accent = 1,
+            // Removed: Windows' border always shows (still accepted, so that older configs load).
+            "border" => {}
+            "active_border" => self.cfg.active_border_size = int!(self, key, v).clamp(0, 20),
+            "active_border_accent" => match v.trim() {
+                "dark" => self.cfg.active_border_accent = -1,
+                "normal" => self.cfg.active_border_accent = 0,
+                "light" => self.cfg.active_border_accent = 1,
                 other => self.error(format!("{key}: expected dark, normal or light, got '{other}'")),
             },
             _ => return false,
@@ -1454,6 +1448,11 @@ impl Parser<'_> {
         if p.len() < 2 {
             return self.error("animation expects 'NAME, ONOFF, DURATION, CURVE[, STYLE]'");
         }
+        // Removed: the border colour no longer changes with the focus (still accepted, so that
+        // older configs load).
+        if p[0] == "border" {
+            return;
+        }
         if !ANIMATIONS.contains(&p[0]) {
             return self.error(format!("unknown animation '{}' ({})", p[0], ANIMATIONS.join(", ")));
         }
@@ -1705,7 +1704,6 @@ impl Parser<'_> {
                 ..self.cfg.move_anim
             }
         };
-        self.cfg.border_anim = self.anim_spec("border");
         self.cfg.ws_anim = self.anim_spec("workspaces");
         let style = self.resolve_anim("workspaces").and_then(|e| e.style.clone());
         let ws_on = self.cfg.ws_anim.enabled;
@@ -1976,11 +1974,11 @@ mod tests {
         );
         assert_eq!(p("wixen {\n pointer_blur_sensitivity = max\n}").diags.len(), 1);
         assert!(r.config.warp_cursor);
-        assert!(r.config.border);
-        assert!(!p("general:border = false").config.border);
-        assert_eq!(p("general:border_size = 99").config.border_size, 20);
-        assert_eq!(p("general:border_accent = light").config.border_accent, 1);
-        assert_eq!(p("general:border_accent = bright").diags.len(), 1);
+        assert_eq!(r.config.active_border_size, 3);
+        assert!(p("general:border = false").diags.is_empty());
+        assert_eq!(p("general:active_border = 99").config.active_border_size, 20);
+        assert_eq!(p("general:active_border_accent = light").config.active_border_accent, 1);
+        assert_eq!(p("general:active_border_accent = bright").diags.len(), 1);
         assert!(!p("wixen {\n warp_cursor = false\n}\n").config.warp_cursor);
         assert!(r.config.update_check);
         assert!(!p("wixen {\n update_check = false\n}\n").config.update_check);
@@ -2148,10 +2146,11 @@ mod tests {
         for line in [
             "animation = fadeIn, 1, 300, default",
             "animation = workspaces, 1, 300, default, slidefade",
-            "animation = border, 1, 300, default, popin",
         ] {
             assert_eq!(p(line).diags.len(), 1, "{line}");
         }
+        // The removed border animation still loads.
+        assert!(p("animation = border, 1, 300, default, popin").diags.is_empty());
         let r = p("animation = workspaces, 1, 300, default, slidevert");
         assert_eq!(r.config.ws_style, WsAnimStyle::SlideVert);
     }

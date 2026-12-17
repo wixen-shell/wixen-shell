@@ -11,14 +11,17 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
-- **`border_size`** (section `general`, 3 par défaut) : une bordure plus épaisse pour la fenêtre
-  active, dans la couleur d'accent, dessinée autour d'elle avec ses coins arrondis (celle de
-  Windows fait toujours 1 px). Elle apparaît en fondu rapide sur la fenêtre suivante quand le
-  focus change, suit sa fenêtre pendant les animations de fenêtres et se masque dans l'aperçu et
-  pour une fenêtre agrandie ou plein écran ; 0 ou 1 garde la bordure de Windows seule. Sans
-  `decoration:rounding`, les fenêtres prennent les coins arrondis de Windows 11.
-  `border_accent = dark | normal | light` (par défaut `normal`, `light` dans la configuration par
-  défaut) prend la couleur d'accent une nuance plus sombre ou plus claire (les nuances de Windows).
+- **`active_border`** (section `general`, 3 par défaut) : comment se distingue la fenêtre active.
+  Toutes les fenêtres gardent la bordure 1 px de Windows, dans la couleur inactive tant que
+  Wixen-Shell tourne (ses couleurs reviennent à la sortie) ; 0 n'affiche rien d'autre, 1 cette
+  bordure dans la couleur d'accent sur la fenêtre active, et au-dessus de 1 une bordure plus
+  épaisse que Wixen-Shell dessine autour d'elle dans la couleur d'accent, avec ses coins
+  arrondis, qui suit sa fenêtre pendant les animations de fenêtres et se masque dans l'aperçu et
+  pour une fenêtre agrandie ou plein écran (sans `decoration:rounding`, les fenêtres prennent les
+  coins arrondis de Windows 11). Les deux apparaissent en fondu rapide sur la fenêtre suivante
+  quand le focus change. `active_border_accent = dark | normal | light` (par défaut `normal`,
+  `light` dans la configuration par défaut) prend la couleur d'accent une nuance plus sombre ou
+  plus claire (les nuances de Windows).
 - **`pointer_blur`** (section `wixen`, activé par défaut) : un flou de mouvement pour le
   pointeur, des copies de votre propre pointeur qui s'estompent le long de son trajet quand il
   va vite, et quand Wixen-Shell le déplace sur une fenêtre (`warp_cursor`), les copies assez
@@ -40,6 +43,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **Bordures des fenêtres** : `general:border` et `animation = border` disparaissent (laissés
+  dans une configuration, ils sont ignorés) : la bordure de Windows est toujours affichée, sa
+  couleur réglée par `active_border`. `accent_title_bars` ne colore plus que les barres de titre.
 - **Menus de la barre** : un clic droit sur la barre, là où il ne fait rien d'autre, fait
   basculer la section `menus` sur les menus et la ramène, au lieu de la molette ; la molette
   change de nouveau d'espace de travail partout sur la barre. Les modules qui ont leur propre

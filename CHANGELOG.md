@@ -10,12 +10,14 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
-- **`border_size`** (`general` section, default 3): a thicker border for the focused window, in
-  the accent colour, drawn around it with its rounded corners (Windows' own is always 1 px). It
-  fades in quickly on the next window when the focus changes, follows its window through the
-  window animations, and is hidden in the overview and for a maximized or fullscreen window; 0 or
-  1 keeps Windows' border alone. With no `decoration:rounding`, windows get Windows 11's rounded
-  corners. `border_accent = dark | normal | light` (default `normal`, `light` in the default
+- **`active_border`** (`general` section, default 3): how the focused window shows. Every window
+  keeps Windows' 1 px border, in the inactive colour while Wixen-Shell runs (its own colours back
+  on exit); 0 shows nothing else, 1 that border in the accent colour on the focused window, and
+  above 1 a thicker border that Wixen-Shell draws around it in the accent colour, with its
+  rounded corners, following its window through the window animations and hidden in the
+  overview and for a maximized or fullscreen window (with no `decoration:rounding`, windows get
+  Windows 11's rounded corners). Both fade in quickly on the next window when the focus changes.
+  `active_border_accent = dark | normal | light` (default `normal`, `light` in the default
   configuration) takes the accent colour one shade darker or lighter (Windows' own shades of it).
 - **`pointer_blur`** (`wixen` section, on by default): a motion blur for the mouse pointer,
   fading copies of your own pointer drawn along its path while it moves fast, and when Wixen-Shell
@@ -38,6 +40,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Changed
 
+- **Window borders**: `general:border` and `animation = border` are gone (left in a
+  configuration, they are ignored): Windows' border always shows, its colour set by
+  `active_border`. `accent_title_bars` now only colours the title bars.
 - **Bar menus**: a right click on the bar, where it does nothing else, turns the `menus` section
   to the menus and back, instead of the wheel; the wheel changes workspace anywhere on the bar
   again. Modules with a right click of their own keep it.

@@ -1,4 +1,5 @@
-//! Window borders (colour fades between active and inactive) and dimming of inactive windows.
+//! Window borders (Windows' 1 px one in the inactive colour, the focused window shown by the
+//! accent colour or a thicker border, `general:active_border`) and dimming of inactive windows.
 
 use super::*;
 use crate::ui::ring;
@@ -13,13 +14,13 @@ pub(super) struct Borders {
     pub(super) fades: Vec<BorderFade>,
     /// Windows in fullscreen, given square corners and no border (they fill their monitor).
     pub(super) square: HashSet<Win>,
-    /// The thicker border drawn around the focused window (`general:border_size`).
+    /// The thicker border drawn around the focused window (`general:active_border` above 1).
     pub(super) ring: ring::Ring,
     /// It is fading in (frames to draw).
     pub(super) ring_moving: bool,
 }
 
-/// A border changing colour (`animation = border`).
+/// A border fading to the accent colour (`general:active_border = 1`).
 pub(super) struct BorderFade {
     window: Win,
     from: u32,
@@ -60,11 +61,10 @@ fn blend(from: u32, to: u32, progress: f64) -> u32 {
 }
 
 impl App {
+    /// Windows' border colour for a window: the inactive one, also on the focused window unless
+    /// `active_border = 1` (0: nothing shows it; above 1: Wixen-Shell's thicker border does).
     pub(super) fn border_color_for(&self, active: bool) -> BorderColor {
-        if !self.cfg.border {
-            return BorderColor::Hidden;
-        }
-        let configured = if active {
+        let configured = if active && self.cfg.active_border_size == 1 {
             self.cfg.active_border
         } else {
             self.cfg.inactive_border
@@ -75,7 +75,8 @@ impl App {
         }
     }
 
-    /// Fade the border of `window` towards its active/inactive colour (`animation = border`).
+    /// The border of `window` to its active colour, fading in as the thicker border does, or to
+    /// its inactive one at once.
     pub(super) fn fade_border(&mut self, window: Win, active: bool) {
         let target = if self.borders.square.contains(&window) {
             BorderColor::Hidden
@@ -83,7 +84,7 @@ impl App {
             self.border_color_for(active)
         };
         self.borders.fades.retain(|fade| fade.window != window);
-        let (BorderColor::Rgb(to), true) = (&target, self.cfg.border_anim.enabled) else {
+        let (BorderColor::Rgb(to), true) = (&target, active && self.cfg.active_border_size == 1) else {
             self.borders.colors.remove(&window);
             win::set_border_color(window, target);
             return;
@@ -108,10 +109,9 @@ impl App {
 
     /// Advance the running border fades (one animation frame).
     pub(super) fn tick_border_fades(&mut self) {
-        let spec = self.cfg.border_anim;
         let colors = &mut self.borders.colors;
         self.borders.fades.retain(|fade| {
-            let (progress, done) = spec.progress(fade.start.elapsed().as_secs_f64() * 1000.0);
+            let (progress, done) = ring::fade_progress(fade.start);
             let color = if done {
                 fade.to
             } else {
@@ -179,7 +179,7 @@ impl App {
     }
 
     fn ring_on(&self) -> bool {
-        self.cfg.border && self.cfg.border_size > 1
+        self.cfg.active_border_size > 1
     }
 
     /// The window to ring and how: the focused one, not in the overview, nor minimized,
@@ -205,7 +205,7 @@ impl App {
         };
         let style = ring::Style {
             color: self.cfg.active_border.unwrap_or(self.cfg.bar.accent),
-            thickness: self.cfg.border_size * dpi / 96,
+            thickness: self.cfg.active_border_size * dpi / 96,
             radius: radius * dpi / 96,
         };
         Some((window, style))

@@ -1,6 +1,6 @@
-//! A thicker border around the focused window (`general:border_size`): a click-through layered
-//! window placed right above it in the z-order, drawing a ring around its visible frame,
-//! concentric with its rounded corners. It fades in quickly on the next window when the focus
+//! A thicker border around the focused window (`general:active_border` above 1): a
+//! click-through layered window placed right above it in the z-order, drawing a ring around its
+//! visible frame, concentric with its rounded corners. It fades in quickly on the next window when the focus
 //! changes.
 
 use std::sync::Once;
@@ -78,16 +78,12 @@ impl Ring {
             self.target = Some(window);
             self.fade_start = Some(Instant::now());
         }
-        let t = self
-            .fade_start
-            .map_or(1.0, |s| (s.elapsed().as_secs_f64() / FADE.as_secs_f64()).min(1.0));
-        if t >= 1.0 {
+        let (eased, done) = self.fade_start.map_or((1.0, true), fade_progress);
+        if done {
             self.fade_start = None;
         }
-        // Ease out: most of the fade at once.
-        let eased = 1.0 - (1.0 - t) * (1.0 - t);
         self.show(above, frame, (eased * opacity as f64).round() as u8, style);
-        t < 1.0
+        !done
     }
 
     pub fn hide(&mut self) {
@@ -272,6 +268,14 @@ fn ring_pixels(w: i32, h: i32, s: Style, mut put: impl FnMut(i32, i32, u32)) {
             }
         }
     }
+}
+
+/// The quick fade in of the focused window's border (this ring, or Windows' 1 px border turning
+/// to the accent colour): eased progress since `start`, and whether it is over.
+pub fn fade_progress(start: Instant) -> (f64, bool) {
+    let t = (start.elapsed().as_secs_f64() / FADE.as_secs_f64()).min(1.0);
+    // Ease out: most of the fade at once.
+    (1.0 - (1.0 - t) * (1.0 - t), t >= 1.0)
 }
 
 /// Paint the ring in `px` (premultiplied BGRA, `stride` pixels a row), the rest cleared.

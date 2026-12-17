@@ -47,9 +47,9 @@ source = ~/wixen/binds.conf         # include another file (relative to this one
 
 | Section | What it sets |
 |---|---|
-| `general` | Gaps between windows and to the screen edges, window border; `border_size` (default 3): thickness of the focused window's border, drawn around it in the accent colour and fading in quickly on the next window (0 or 1: Windows' own, 1 px); `border_accent` (`dark`, `normal`: the default, `light`) its shade of the accent colour. |
+| `general` | Gaps between windows and to the screen edges; `active_border` (default 3): how the focused window shows, every window keeping Windows' 1 px border in the inactive colour: 0 nothing else, 1 that border in the accent colour, above 1 a border that thick drawn around it by Wixen-Shell in the accent colour, with its rounded corners (both fade in quickly on the next window); `active_border_accent` (`dark`, `normal`: the default, `light`) its shade of the accent colour. |
 | `decoration` | Rounded corners, dimming of the windows without the focus. |
-| `animations` | Animations on or off, `bezier` curves, `animation` lines (duration, curve, style) for windows, borders and workspaces. |
+| `animations` | Animations on or off, `bezier` curves, `animation` lines (duration, curve, style) for windows and workspaces. |
 | `dwindle` | The tiling layout: keep the split direction, split ratio. |
 | `wixen` | Wixen-Shell itself: language, updates, focus and mouse, colours, mouse pointers, desktop icons. |
 | `bar` | Height, margins, font, time and date formats, and the modules it shows. |
@@ -68,7 +68,7 @@ The options of the `wixen` section you are most likely to touch:
 | `hide_desktop_icons` | `true` | Hide the desktop icons while Wixen-Shell runs. |
 | `update_check` | `true` | Look for a new version once a day. |
 | `auto_accent_color` | `true` | Windows' accent colour taken from the wallpaper. |
-| `accent_title_bars` | `true` | The accent colour on title bars and window borders. |
+| `accent_title_bars` | `true` | The accent colour on title bars. |
 | `breeze_cursor` | `true` | KDE's Breeze mouse pointers instead of Windows' own. |
 | `breeze_accent_cursor` | `true` | Their outline in the accent colour. |
 | `breeze_theme_cursor` | `auto` | `light`, `dark`, or `auto` (follows Windows' light or dark mode). |

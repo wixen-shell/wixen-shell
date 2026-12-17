@@ -48,9 +48,9 @@ source = ~/wixen/binds.conf         # inclut un autre fichier (relatif à celui-
 
 | Section | Ce qu'elle règle |
 |---|---|
-| `general` | Espaces entre les fenêtres et avec les bords de l'écran, bordure des fenêtres ; `border_size` (3 par défaut) : épaisseur de la bordure de la fenêtre active, dessinée autour d'elle dans la couleur d'accent et qui apparaît en fondu rapide sur la fenêtre suivante (0 ou 1 : celle de Windows, 1 px) ; `border_accent` (`dark`, `normal` : par défaut, `light`) sa nuance de la couleur d'accent. |
+| `general` | Espaces entre les fenêtres et avec les bords de l'écran ; `active_border` (3 par défaut) : comment se distingue la fenêtre active, toutes les fenêtres gardant la bordure 1 px de Windows dans la couleur inactive : 0 rien d'autre, 1 cette bordure dans la couleur d'accent, au-dessus de 1 une bordure de cette épaisseur dessinée autour d'elle par Wixen-Shell dans la couleur d'accent, avec ses coins arrondis (les deux apparaissent en fondu rapide sur la fenêtre suivante) ; `active_border_accent` (`dark`, `normal` : par défaut, `light`) sa nuance de la couleur d'accent. |
 | `decoration` | Coins arrondis, assombrissement des fenêtres sans le focus. |
-| `animations` | Animations actives ou non, courbes `bezier`, lignes `animation` (durée, courbe, style) pour les fenêtres, les bordures et les espaces de travail. |
+| `animations` | Animations actives ou non, courbes `bezier`, lignes `animation` (durée, courbe, style) pour les fenêtres et les espaces de travail. |
 | `dwindle` | La disposition en mosaïque : garder le sens de découpe, proportion de la découpe. |
 | `wixen` | Wixen-Shell lui-même : langue, mises à jour, focus et souris, couleurs, pointeurs de la souris, icônes du bureau. |
 | `bar` | Hauteur, marges, police, formats de l'heure et de la date, et les modules affichés. |
@@ -69,7 +69,7 @@ Les options de la section `wixen` que vous changerez le plus probablement :
 | `hide_desktop_icons` | `true` | Masque les icônes du bureau pendant que Wixen-Shell tourne. |
 | `update_check` | `true` | Cherche une nouvelle version une fois par jour. |
 | `auto_accent_color` | `true` | Couleur d'accent de Windows tirée du fond d'écran. |
-| `accent_title_bars` | `true` | La couleur d'accent sur les barres de titre et les bordures des fenêtres. |
+| `accent_title_bars` | `true` | La couleur d'accent sur les barres de titre. |
 | `breeze_cursor` | `true` | Les pointeurs de souris Breeze de KDE à la place de ceux de Windows. |
 | `breeze_accent_cursor` | `true` | Leur contour à la couleur d'accent. |
 | `breeze_theme_cursor` | `auto` | `light` (clair), `dark` (sombre), ou `auto` (suit le mode clair ou sombre de Windows). |
