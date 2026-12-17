@@ -44,6 +44,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Bar menus**: a right click on the bar, where it does nothing else, turns the `menus` section
   to the menus and back, instead of the wheel; the wheel changes workspace anywhere on the bar
   again. Modules with a right click of their own keep it.
+- **Dock**: a click on a pinned application opens a new window of it again (a single-instance
+  one shows its window), even when it has windows. The view of its windows stays on `Mod+A`, and
+  on a click for the applications not pinned.
 
 ### Fixed
 

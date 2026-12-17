@@ -443,7 +443,7 @@ impl App {
             .collect()
     }
 
-    /// A dock icon without windows was clicked, its `dock N` key pressed, or "+" (or "New
+    /// A pinned dock icon was clicked, its `dock N` key pressed, or "+" (or "New
     /// window") picked: a new window or instance of the application, on the dock's monitor. A
     /// single-instance application shows its window instead, followed to its workspace
     /// (`dock_launch`). Its windows are picked in its view (`ui::peek`).

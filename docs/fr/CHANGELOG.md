@@ -48,6 +48,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   basculer la section `menus` sur les menus et la ramène, au lieu de la molette ; la molette
   change de nouveau d'espace de travail partout sur la barre. Les modules qui ont leur propre
   clic droit le gardent.
+- **Dock** : un clic sur une application épinglée ouvre de nouveau une nouvelle fenêtre (une
+  application à instance unique affiche sa fenêtre), même si elle en a déjà. La vue de ses
+  fenêtres reste sur `Mod+A`, et sur un clic pour les applications non épinglées.
 
 ### Corrigé
 

@@ -2,9 +2,9 @@
 //!
 //! The app shows it while no window covers its place ([`spot`]) or with the mouse on the
 //! bottom edge ([`show`] /
-//! [`hide`]). A click opens a new window or instance of an application without windows
-//! ([`drain`]; a single-instance one shows its window), or the view of its windows in the
-//! middle of the screen (`ui::peek::expand`), a drag reorders the icons, and an icon dragged out of the dock is unpinned. A mark under an icon
+//! [`hide`]). A click on a pin opens a new window or instance of its application
+//! ([`drain`]; a single-instance one shows its window), on an application not pinned the view
+//! of its windows in the middle of the screen (`ui::peek::expand`), a drag reorders the icons, and an icon dragged out of the dock is unpinned. A mark under an icon
 //! shows the application has windows ([`set_running`]), and a right click opens a menu (new
 //! window, close its windows, file location, unpin). The other applications with windows
 //! follow the pins, past a separator (a click or the menu, no drag; the menu pins them). The
@@ -829,8 +829,8 @@ fn client_point(lp: LPARAM) -> (i32, i32) {
     ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32)
 }
 
-/// Button released: a click opens the view of the application's windows (`ui::peek::expand`),
-/// or a new window of it when it has none; a drag (of a pin) moves or unpins it.
+/// Button released: a click on a pin opens a new window of it; on an application not pinned,
+/// the view of its windows (`ui::peek::expand`); a drag (of a pin) moves or unpins it.
 fn release(x: i32, y: i32) {
     let Some((press, drag, under, to, out, id)) = with(|st| {
         let n = pins().len();
@@ -860,12 +860,13 @@ fn release(x: i32, y: i32) {
         Some(_) if to != from => set_pins(moved(pins(), from, to)),
         Some(_) => {}
         None if under == Some(from) => {
+            let pinned = from < pins().len();
             let view = with(|st| {
                 let windows = st
                     .running
                     .get(&id)
                     .map(|r| r.windows.clone())
-                    .filter(|w| !w.is_empty())?;
+                    .filter(|w| !pinned && !w.is_empty())?;
                 Some((windows, above(st, from), st.work, st.bar.clone(), st.blur, st.dpi))
             })
             .flatten();
