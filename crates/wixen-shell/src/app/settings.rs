@@ -145,6 +145,7 @@ impl App {
         } else {
             crate::sys::cursors::restore();
         }
+        crate::ui::pointer_blur::set_enabled(cfg.pointer_blur, cfg.pointer_blur_min_path);
         crate::sys::wallpaper::apply(&cfg.wallpaper);
     }
 

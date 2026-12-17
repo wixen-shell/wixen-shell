@@ -422,6 +422,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
     }
     match wp.0 as u32 {
         WM_MOUSEMOVE => {
+            crate::ui::pointer_blur::moved(x, y);
             // (A bindm-grabbed button was swallowed, so Windows does not see it as down: the grab
             // keeps its own bookkeeping.)
             if GRAB.with(|g| g.get()).is_some() {

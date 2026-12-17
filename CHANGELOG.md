@@ -10,6 +10,12 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **`pointer_blur`** (`wixen` section, on by default): a motion blur for the mouse pointer,
+  fading copies of your own pointer drawn along its path while it moves fast, and when Wixen-Shell
+  moves it to a window (`warp_cursor`); paused while a
+  fullscreen application is in front; `pointer_blur_sensitivity = low | medium | high`
+  (default `medium`) sets how slow a movement still shows it. After the Windhawk mod Pointer
+  Afterimage Motion Blur (Unlicense).
 - **`minimized_previews`** (`wixen` section): where the pictures of an empty workspace's
   minimized windows show, `top` (the default), `center` or `bottom` (above the dock). They were
   in the middle.

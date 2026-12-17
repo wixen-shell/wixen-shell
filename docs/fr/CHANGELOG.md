@@ -11,6 +11,11 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **`pointer_blur`** (section `wixen`, activé par défaut) : un flou de mouvement pour le
+  pointeur, des copies de votre propre pointeur qui s'estompent le long de son trajet quand il
+  va vite, et quand Wixen-Shell le déplace sur une fenêtre (`warp_cursor`) ; en pause quand une application plein écran est au premier plan ;
+  `pointer_blur_sensitivity = low | medium | high` (par défaut `medium`) règle à partir de
+  quelle vitesse il apparaît. D'après le mod Windhawk Pointer Afterimage Motion Blur (Unlicense).
 - **`minimized_previews`** (section `wixen`) : où s'affichent les images des fenêtres réduites
   d'un espace vide, `top` (par défaut), `center` ou `bottom` (au-dessus du dock). Elles étaient
   au milieu.

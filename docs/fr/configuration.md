@@ -73,6 +73,8 @@ Les options de la section `wixen` que vous changerez le plus probablement :
 | `breeze_cursor` | `true` | Les pointeurs de souris Breeze de KDE à la place de ceux de Windows. |
 | `breeze_accent_cursor` | `true` | Leur contour à la couleur d'accent. |
 | `breeze_theme_cursor` | `auto` | `light` (clair), `dark` (sombre), ou `auto` (suit le mode clair ou sombre de Windows). |
+| `pointer_blur` | `true` | Un flou de mouvement pour le pointeur : des copies de lui qui s'estompent le long de son trajet quand il va vite, et quand Wixen-Shell le déplace (`warp_cursor`) (d'après le mod Windhawk [Pointer Afterimage Motion Blur](https://github.com/sidlikesgrapess/CursorMotionBlur), Unlicense). En pause quand une application plein écran est au premier plan. |
+| `pointer_blur_sensitivity` | `medium` | À partir de quelle vitesse le flou apparaît : `low` (mouvements rapides seulement), `medium` ou `high` (mouvements plus lents aussi). |
 | `urgent_popup` | `bottom_right` | Où une fenêtre cachée qui demande l'attention montre sa miniature, ou `none`. |
 | `minimized_previews` | `top` | Où un espace vide montre les images de ses fenêtres réduites : `top`, `center` ou `bottom`. |
 

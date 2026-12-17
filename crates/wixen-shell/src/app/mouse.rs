@@ -838,8 +838,11 @@ impl App {
         }
         let (cx, cy) = r.center();
         debug!("cursor warp to {:?} ({cx}, {cy})", Win::from_id(id));
+        let from = win::cursor_pos();
         unsafe {
-            let _ = SetCursorPos(cx, cy);
+            if SetCursorPos(cx, cy).is_ok() {
+                crate::ui::pointer_blur::warped(from, (cx, cy));
+            }
         }
     }
 

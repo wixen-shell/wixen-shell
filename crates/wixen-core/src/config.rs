@@ -517,6 +517,11 @@ pub struct Config {
     pub breeze_accent_cursor: bool,
     /// `wixen:breeze_theme_cursor = auto | light | dark`.
     pub breeze_theme_cursor: CursorTheme,
+    /// `wixen:pointer_blur`: fading afterimages of the pointer along its path while it moves fast.
+    pub pointer_blur: bool,
+    /// `wixen:pointer_blur_sensitivity = low | medium | high`: how far, in pointer widths, the
+    /// pointer must travel within the blur's trail for it to show (1, 0.6, 0.35).
+    pub pointer_blur_min_path: f64,
     /// `wixen:follow_mouse_delay` (ms) before focusing the hovered window.
     pub follow_mouse_delay_ms: u32,
     /// `wixen:follow_mouse_floating`: hovering a floating (or pinned) window focuses it too.
@@ -600,6 +605,8 @@ impl Default for Config {
             breeze_cursor: true,
             breeze_accent_cursor: true,
             breeze_theme_cursor: CursorTheme::Auto,
+            pointer_blur: true,
+            pointer_blur_min_path: 0.6,
             disable_windows_focus_tracking: true,
             drag_size: (Dim::Pct(40.0), Dim::Pct(40.0)),
             focus_on_activate: false,
@@ -994,6 +1001,13 @@ impl Parser<'_> {
             "warp_cursor" => self.cfg.warp_cursor = boolean!(self, key, v),
             "update_check" => self.cfg.update_check = boolean!(self, key, v),
             "breeze_cursor" => self.cfg.breeze_cursor = boolean!(self, key, v),
+            "pointer_blur" => self.cfg.pointer_blur = boolean!(self, key, v),
+            "pointer_blur_sensitivity" => match v.trim() {
+                "low" => self.cfg.pointer_blur_min_path = 1.0,
+                "medium" => self.cfg.pointer_blur_min_path = 0.6,
+                "high" => self.cfg.pointer_blur_min_path = 0.35,
+                other => self.error(format!("{key}: expected low, medium or high, got '{other}'")),
+            },
             "breeze_accent_cursor" => self.cfg.breeze_accent_cursor = boolean!(self, key, v),
             "breeze_theme_cursor" => match v.trim() {
                 "auto" => self.cfg.breeze_theme_cursor = CursorTheme::Auto,
@@ -1936,6 +1950,16 @@ mod tests {
             VAlign::Bottom
         );
         assert_eq!(p("wixen {\n minimized_previews = left\n}").diags.len(), 1);
+        assert!(r.config.pointer_blur);
+        assert!(!p("wixen {\n pointer_blur = false\n}").config.pointer_blur);
+        assert_eq!(r.config.pointer_blur_min_path, 0.6);
+        assert_eq!(
+            p("wixen {\n pointer_blur_sensitivity = high\n}")
+                .config
+                .pointer_blur_min_path,
+            0.35
+        );
+        assert_eq!(p("wixen {\n pointer_blur_sensitivity = max\n}").diags.len(), 1);
         assert!(r.config.warp_cursor);
         assert!(r.config.border);
         assert!(!p("general:border = false").config.border);
