@@ -20,3 +20,4 @@ pub mod preview;
 pub mod ring;
 pub mod shelf;
 pub mod tray;
+pub mod viewer;

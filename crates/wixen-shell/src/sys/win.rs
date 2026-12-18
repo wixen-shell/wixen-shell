@@ -341,12 +341,22 @@ impl Win {
     pub fn never_app_window(self) -> bool {
         let ex = self.ex_style();
         let st = self.style();
-        (self.pid() == unsafe { GetCurrentProcessId() } && !self.class().starts_with("WixenTest"))
+        self.own_unmanaged()
             || ex.contains(WS_EX_TOOLWINDOW)
             || ex.contains(WS_EX_NOACTIVATE)
             || st.contains(WS_CHILD)
             || (self.owner().is_some() && !st.contains(WS_CAPTION))
             || is_shell_class(&self.class())
+    }
+
+    /// One of Wixen-Shell's own windows, except those it manages: the test windows and the
+    /// viewer of a shared screen.
+    fn own_unmanaged(self) -> bool {
+        if self.pid() != unsafe { GetCurrentProcessId() } {
+            return false;
+        }
+        let class = self.class();
+        !class.starts_with("WixenTest") && class != crate::ui::viewer::CLASS
     }
 
     /// Why a window would not be an application window once visible (File Explorer's new window
@@ -355,7 +365,7 @@ impl Win {
         if self.owner().is_some() {
             return Some("owned");
         }
-        if self.pid() == unsafe { GetCurrentProcessId() } && !self.class().starts_with("WixenTest") {
+        if self.own_unmanaged() {
             return Some("Wixen-Shell's own");
         }
         let ex = self.ex_style();

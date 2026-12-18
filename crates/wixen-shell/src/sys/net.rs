@@ -115,8 +115,8 @@ fn is_vpn(desc: &str) -> bool {
     .any(|k| d.contains(k))
 }
 
-unsafe fn sample(nlm: Option<&INetworkListManager>) -> NetState {
-    let mut st = NetState::default();
+/// The adapters (`IP_ADAPTER_ADDRESSES_LH` list in an 8-aligned buffer; empty on failure).
+unsafe fn adapters() -> Vec<u64> {
     let flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
     let mut size = 16 * 1024u32;
     let mut buf: Vec<u64> = Vec::new();
@@ -138,6 +138,75 @@ unsafe fn sample(nlm: Option<&INetworkListManager>) -> NetState {
             break;
         }
     }
+    buf
+}
+
+/// Walk the adapters of `buf` (from [`adapters`]).
+unsafe fn each_adapter(buf: &[u64], mut f: impl FnMut(&IP_ADAPTER_ADDRESSES_LH)) {
+    let mut p = if buf.is_empty() {
+        std::ptr::null()
+    } else {
+        buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH
+    };
+    while let Some(a) = p.as_ref() {
+        p = a.Next;
+        f(a);
+    }
+}
+
+/// IPv4 address and prefix length of each connected adapter whose network Windows counts as
+/// private or domain, never public: where screen sharing announces itself and listens. COM
+/// must be initialised on the calling thread.
+pub fn private_nets() -> Vec<(std::net::Ipv4Addr, u8)> {
+    use windows::Win32::Networking::NetworkListManager::NLM_NETWORK_CATEGORY_PUBLIC;
+    use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+    let mut ids = Vec::new();
+    // SAFETY: COM calls on objects we hold; the adapter list is read while its buffer lives.
+    unsafe {
+        let Ok(nlm) = CoCreateInstance::<_, INetworkListManager>(&NetworkListManager, None, CLSCTX_ALL) else {
+            return Vec::new();
+        };
+        if let Ok(conns) = nlm.GetNetworkConnections() {
+            loop {
+                let mut c = [None];
+                let mut n = 0u32;
+                if conns.Next(&mut c, Some(&mut n)).is_err() || n == 0 {
+                    break;
+                }
+                let Some(c) = c[0].take() else { break };
+                let private = c
+                    .GetNetwork()
+                    .and_then(|n| n.GetCategory())
+                    .is_ok_and(|cat| cat != NLM_NETWORK_CATEGORY_PUBLIC);
+                if let (true, Ok(id)) = (private, c.GetAdapterId()) {
+                    ids.push(id);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        each_adapter(&adapters(), |a| {
+            let name = a.AdapterName.to_string().unwrap_or_default();
+            let id = windows::core::GUID::try_from(name.trim_matches(['{', '}'])).ok();
+            if a.OperStatus != IfOperStatusUp || !id.is_some_and(|id| ids.contains(&id)) {
+                return;
+            }
+            let mut u = a.FirstUnicastAddress;
+            while let Some(ua) = u.as_ref() {
+                let sa = ua.Address.lpSockaddr;
+                if !sa.is_null() && (*sa).sa_family == AF_INET {
+                    let b = (*(sa as *const SOCKADDR_IN)).sin_addr.S_un.S_un_b;
+                    out.push((std::net::Ipv4Addr::new(b.s_b1, b.s_b2, b.s_b3, b.s_b4), ua.OnLinkPrefixLength));
+                }
+                u = ua.Next;
+            }
+        });
+        out
+    }
+}
+
+unsafe fn sample(nlm: Option<&INetworkListManager>) -> NetState {
+    let mut st = NetState::default();
+    let buf = adapters();
     // The physical link carrying the default route (lowest metric): (metric, link, name, ip).
     let mut best: Option<(u32, Link, String, String)> = None;
     let mut p = if buf.is_empty() {

@@ -10,6 +10,13 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **Screen sharing** with another Wixen-Shell user on the local network. In the launcher, `&`
+  lists the users heard of (name, computer, IP address; an IP address can be typed too) and `:`
+  has *Share my screen*. The person picked is asked to accept, then sees your monitor, mouse
+  pointer included, in a window Wixen-Shell tiles; closing it stops the share. The new bar module
+  `share` (in the default configuration) shows who you share with, and a click on it stops.
+  Only on private and domain networks (port 52770, allowed through the Windows firewall by the
+  installer for those networks); not encrypted.
 - **`active_border`** (`general` section, default 3): how the focused window shows. Every window
   keeps Windows' 1 px border, in the inactive colour while Wixen-Shell runs (its own colours back
   on exit); 0 shows nothing else, 1 that border in the accent colour on the focused window, and

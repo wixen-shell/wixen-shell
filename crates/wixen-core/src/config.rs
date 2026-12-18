@@ -190,7 +190,7 @@ impl WindowRule {
 }
 
 /// Modules the top bar can show.
-pub const BAR_MODULES: [&str; 19] = [
+pub const BAR_MODULES: [&str; 20] = [
     "workspaces",
     "layout",
     "snapshots",
@@ -210,6 +210,7 @@ pub const BAR_MODULES: [&str; 19] = [
     "space",
     "menus",
     "wallpaper",
+    "share",
 ];
 
 /// The top bar (`bar { ... }`). Colours are 0xRRGGBB.

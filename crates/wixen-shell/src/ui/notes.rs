@@ -352,6 +352,10 @@ fn logo(size: i32) -> Option<Vec<u8>> {
     )
 }
 
+pub fn is_open() -> bool {
+    ST.with(|s| s.try_borrow().map_or(true, |g| g.is_some()))
+}
+
 /// Close the window (also before exit: its Direct2D objects go with it).
 pub fn close() {
     let Some(st) = ST.with(|s| s.borrow_mut().take()) else {

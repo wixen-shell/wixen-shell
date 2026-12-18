@@ -522,6 +522,15 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim, align: f32)
         }
         "disks" => disk_items(sh),
         "media" => media_items(c, anim.media),
+        // This screen shared (`&` in the launcher): with whom, dimmed until they accept.
+        "share" => match crate::sys::share::status() {
+            Some((name, live)) => vec![
+                Item::icon(glyph::SCREEN, if live { c.warning } else { c.dim }),
+                Item::Space(6.0),
+                Item::Text(name, false, if live { c.text } else { c.dim }),
+            ],
+            None => vec![],
+        },
         "user" => vec![match crate::sys::user::picture(AVATAR as u32) {
             Some((stamp, px)) => Item::Avatar(stamp, px),
             None => Item::icon(glyph::PERSON, c.text),
@@ -1831,6 +1840,7 @@ fn module_click(module: &str, msg: u32) {
         // Right click: the application playing comes to the front.
         "media" if right => crate::sys::media::show_app(),
         "media" => crate::sys::media::toggle(),
+        "share" if msg == WM_LBUTTONUP => crate::sys::share::stop(),
         "user" if msg == WM_MBUTTONUP => crate::ui::launcher::items::Sys::Lock.run(),
         "user" => open_uri("ms-settings:yourinfo"),
         "wallpaper" if msg == WM_MBUTTONUP => crate::sys::wallpaper::command(WallpaperCmd::Favorite),

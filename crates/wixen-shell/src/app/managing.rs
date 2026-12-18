@@ -173,7 +173,9 @@ impl App {
             || self.wm.is_managed(w.id())
             || !w.exists()
             || self.only_test != (w.class() == TEST_CLASS)
-            || (w.pid() == unsafe { windows::Win32::System::Threading::GetCurrentProcessId() } && !self.only_test)
+            || (w.pid() == unsafe { windows::Win32::System::Threading::GetCurrentProcessId() }
+                && !self.only_test
+                && w.class() != crate::ui::viewer::CLASS)
         {
             return;
         }

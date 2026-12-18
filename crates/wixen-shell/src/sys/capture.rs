@@ -14,6 +14,19 @@ pub fn screenshot_bmp(area: Rect, path: &Path) -> Result<()> {
 
 /// The composed desktop in `area`, as top-down BGRA rows.
 pub fn capture(area: Rect) -> Result<Vec<u8>> {
+    grab(area, false)
+}
+
+/// `capture` with the mouse pointer drawn in (screen sharing). Without CAPTUREBLT, which hides
+/// the pointer during each copy: shared a few times a second, it would flicker.
+pub fn capture_with_cursor(area: Rect) -> Result<Vec<u8>> {
+    grab(area, true)
+}
+
+fn grab(area: Rect, cursor: bool) -> Result<Vec<u8>> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DrawIconEx, GetCursorInfo, GetIconInfo, CURSORINFO, CURSOR_SHOWING, DI_NORMAL, ICONINFO,
+    };
     let (w, h) = (area.w, area.h);
     let mut buf = vec![0u8; (w * h * 4) as usize];
     unsafe {
@@ -21,7 +34,24 @@ pub fn capture(area: Rect) -> Result<Vec<u8>> {
         let mem = CreateCompatibleDC(Some(screen));
         let bmp = CreateCompatibleBitmap(screen, w, h);
         let old = SelectObject(mem, bmp.into());
-        let blt = BitBlt(mem, 0, 0, w, h, Some(screen), area.x, area.y, SRCCOPY | CAPTUREBLT);
+        let rop = if cursor { SRCCOPY } else { SRCCOPY | CAPTUREBLT };
+        let blt = BitBlt(mem, 0, 0, w, h, Some(screen), area.x, area.y, rop);
+        let mut ci = CURSORINFO {
+            cbSize: std::mem::size_of::<CURSORINFO>() as u32,
+            ..Default::default()
+        };
+        if cursor && GetCursorInfo(&mut ci).is_ok() && ci.flags == CURSOR_SHOWING {
+            let mut ii = ICONINFO::default();
+            if GetIconInfo(ci.hCursor.into(), &mut ii).is_ok() {
+                let _ = DeleteObject(ii.hbmMask.into());
+                let _ = DeleteObject(ii.hbmColor.into());
+            }
+            let (x, y) = (
+                ci.ptScreenPos.x - area.x - ii.xHotspot as i32,
+                ci.ptScreenPos.y - area.y - ii.yHotspot as i32,
+            );
+            let _ = DrawIconEx(mem, x, y, ci.hCursor.into(), 0, 0, 0, None, DI_NORMAL);
+        }
         let mut bi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,

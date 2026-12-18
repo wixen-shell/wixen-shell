@@ -21,6 +21,7 @@ A copy of it sits next to `wixen-shell.exe` as `wixen-shell.default.conf`.
 - [Key binds](#key-binds)
 - [Window rules](#window-rules)
 - [The launcher](#the-launcher)
+- [Screen sharing](#screen-sharing)
 - [Default key binds](#default-key-binds)
 - [Command line: wxm](#command-line-wxm)
 - [Installation and updates](#installation-and-updates)
@@ -91,7 +92,7 @@ bar {
 
 The modules: `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`, `date`, `cpu`,
 `ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`, `wallpaper`,
-`menus`, and `space` to add a gap (repeat it for a wider one). Colours follow Windows: the
+`share` (who you share your screen with, see [Screen sharing](#screen-sharing)), `menus`, and `space` to add a gap (repeat it for a wider one). Colours follow Windows: the
 accent colour, light or dark mode.
 
 A `primary` block gives the main monitor's bar its own lists, a `secondary` block the other
@@ -268,9 +269,24 @@ A prefix narrows the search:
 | `?` | the web (or `g`, `yt`, `w`, `gh`, `ddg`, `maps` followed by a space) |
 | `#` | key binds |
 | `*` | favorite wallpapers |
+| `&` | Wixen-Shell users to share your screen with |
 
 `Ctrl+Enter` runs as administrator, `Shift+Enter` opens on a new workspace, and `Ctrl+D` adds an
 application to the dock.
+
+## Screen sharing
+
+Wixen-Shell can show your screen to another Wixen-Shell user on your local network. In the
+launcher, `&` lists the users heard of (their name, computer and IP address; you can also type
+an IP address), and `:` has a *Share my screen* entry. Pick someone: they are asked whether they
+accept, then your screen (the monitor you are on, mouse pointer included) shows in a window of
+theirs, which Wixen-Shell tiles like any other. The bar's `share` module shows who you share
+with; a click on it, or `&` then *Stop sharing*, stops. Closing the window stops it too.
+
+Only on networks Windows counts as private or domain, never public ones: Wixen-Shell announces
+its user and listens there only, on port 52770 (TCP and UDP; the installer allows it through the
+Windows firewall for those networks). Your screen goes to the person you picked alone, after they
+accept, but it is not encrypted, and the names shown are those each Wixen-Shell announces.
 
 ## Default key binds
 

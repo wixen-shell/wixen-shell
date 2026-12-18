@@ -1206,6 +1206,7 @@ fn draw_footer(st: &State, frame: &Frame, y: f32, rows: usize, text: &str) {
         (":", "Wixen-Shell"),
         ("!", t.hint_system),
         ("@", t.hint_windows),
+        ("&", t.hint_share),
         ("#", t.hint_shortcuts),
         ("*", t.hint_wallpapers),
         ("?", "web"),

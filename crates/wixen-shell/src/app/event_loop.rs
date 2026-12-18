@@ -76,8 +76,14 @@ impl App {
                     Some(NotesAction::ReplaceConfig) => self.refresh_config(false),
                     Some(NotesAction::UpdateConfig) => self.refresh_config(true),
                     Some(NotesAction::Install(u)) => self.install_update(&u),
+                    Some(NotesAction::AcceptShare) => crate::sys::share::answer(true),
                     None => {}
                 }
+            }
+            // The share request closed without Accept (Decline, Escape, replaced).
+            if matches!(self.notes_action[..], [NotesAction::AcceptShare]) && !crate::ui::notes::is_open() {
+                self.notes_action.clear();
+                crate::sys::share::answer(false);
             }
             for l in launcher::drain() {
                 self.on_launch(l);
@@ -494,6 +500,7 @@ impl App {
             }
             Cmd::Veiled(w) => self.on_veiled(w),
             Cmd::Update(e) => self.on_update(e),
+            Cmd::Share(e) => self.on_share(e),
             Cmd::SimDragStart(i) => {
                 if let Some(w) = self.test_window(i) {
                     self.on_event(EVENT_SYSTEM_MOVESIZESTART, w);

@@ -75,6 +75,8 @@ pub enum Cmd {
     Veiled(Win),
     /// A newer version, or an update that failed (`update`).
     Update(crate::update::Event),
+    /// A share request, or the sharing state changed (`sys::share`).
+    Share(crate::sys::share::Event),
 }
 
 /// What the action button of the notes window does (`ui::notes`).
@@ -82,6 +84,8 @@ enum NotesAction {
     ReplaceConfig,
     UpdateConfig,
     Install(crate::update::Update),
+    /// Accept the screen-sharing request.
+    AcceptShare,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -396,6 +400,13 @@ pub fn run(opts: Opts) -> Result<()> {
         let (tx, wake) = (tx.clone(), wake.clone());
         crate::update::start(move |e| {
             let _ = tx.send(Cmd::Update(e));
+            wake();
+        });
+    }
+    if !test {
+        let (tx, wake) = (tx.clone(), wake.clone());
+        crate::sys::share::start(move |e| {
+            let _ = tx.send(Cmd::Share(e));
             wake();
         });
     }

@@ -207,6 +207,11 @@ impl App {
                     .with_file_name("wixen-shell.log"),
             ),
             Do::System(s) => s.run(),
+            Do::Share(ip) => {
+                let m = self.wm.focused_monitor.min(self.mons.len() - 1);
+                crate::sys::share::share(ip, self.mons[m].rect);
+            }
+            Do::StopShare => crate::sys::share::stop(),
             Do::Window(_) | Do::Copy(_) | Do::Complete(_) => {}
         }
     }
@@ -703,6 +708,23 @@ impl App {
         };
         self.show_notes(&title, &notes, tr().close, &labels);
         self.notes_action = actions;
+    }
+
+    /// A screen-sharing request (accepted or declined in the notes window), or a change to tell.
+    pub(super) fn on_share(&mut self, e: crate::sys::share::Event) {
+        match e {
+            crate::sys::share::Event::Request(p) => {
+                let text = (tr().share_request)(&p.name, &p.pc, &p.ip.to_string());
+                let notes = [crate::release::Note::Text(text)];
+                self.show_notes(tr().share_request_title, &notes, tr().decline, &[tr().accept]);
+                self.notes_action = vec![super::NotesAction::AcceptShare];
+            }
+            crate::sys::share::Event::Notice(msg) => {
+                let area = self.mons[self.wm.focused_monitor.min(self.mons.len() - 1)].work;
+                notify::show(&[msg], notify::Kind::Info, area, 5);
+                bar::refresh_soon();
+            }
+        }
     }
 
     /// A newer version found (offered with its changes), or an update that failed.

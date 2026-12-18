@@ -230,6 +230,33 @@ pub struct Texts {
     pub hint_command: &'static str,
     pub hint_system: &'static str,
     pub hint_windows: &'static str,
+
+    // ── Screen sharing ──
+    pub mode_share: &'static str,
+    pub hint_share: &'static str,
+    /// The launcher's entry (title, subtitle).
+    pub share_screen: (&'static str, &'static str),
+    /// (IP address) typed after `&`.
+    pub share_with: fn(&str) -> String,
+    /// (name)
+    pub share_stop: fn(&str) -> String,
+    /// No other Wixen-Shell heard of (title, subtitle).
+    pub no_peers: (&'static str, &'static str),
+    /// Banners. (name)
+    pub share_asking: fn(&str) -> String,
+    pub share_started: fn(&str) -> String,
+    pub share_refused: fn(&str) -> String,
+    pub share_ended: fn(&str) -> String,
+    /// (name, error)
+    pub share_failed: fn(&str, &str) -> String,
+    pub share_view_ended: fn(&str) -> String,
+    /// The request: title, then text (name, computer, IP address) and its buttons.
+    pub share_request_title: &'static str,
+    pub share_request: fn(&str, &str, &str) -> String,
+    pub accept: &'static str,
+    pub decline: &'static str,
+    /// The viewer window. (name)
+    pub share_window_title: fn(&str) -> String,
     pub hint_shortcuts: &'static str,
     pub hint_wallpapers: &'static str,
     /// The `*` prefix without any favorite wallpaper: how to add one.

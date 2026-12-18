@@ -22,6 +22,7 @@ c'est la référence. Une copie se trouve à côté de `wixen-shell.exe` sous le
 - [Raccourcis](#raccourcis)
 - [Règles de fenêtres](#règles-de-fenêtres)
 - [Le lanceur](#le-lanceur)
+- [Partage d'écran](#partage-décran)
 - [Raccourcis par défaut](#raccourcis-par-défaut)
 - [Ligne de commande : wxm](#ligne-de-commande--wxm)
 - [Installation et mises à jour](#installation-et-mises-à-jour)
@@ -93,7 +94,7 @@ bar {
 
 Les modules : `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`, `date`, `cpu`,
 `ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`, `wallpaper`,
-`menus`, et `space` pour ajouter un espace (répétez-le pour l'élargir). Les couleurs suivent
+`share` (avec qui vous partagez votre écran, voir [Partage d'écran](#partage-décran)), `menus`, et `space` pour ajouter un espace (répétez-le pour l'élargir). Les couleurs suivent
 Windows : couleur d'accent, mode clair ou sombre.
 
 Un bloc `primary` donne ses propres listes à la barre de l'écran principal, un bloc `secondary` à
@@ -276,9 +277,26 @@ Un préfixe restreint la recherche :
 | `?` | le web (ou `g`, `yt`, `w`, `gh`, `ddg`, `maps` suivis d'un espace) |
 | `#` | les raccourcis |
 | `*` | les fonds d'écran favoris |
+| `&` | les utilisateurs de Wixen-Shell avec qui partager votre écran |
 
 `Ctrl+Entrée` lance en administrateur, `Maj+Entrée` ouvre sur un nouvel espace de travail, et
 `Ctrl+D` ajoute une application au dock.
+
+## Partage d'écran
+
+Wixen-Shell peut montrer votre écran à un autre utilisateur de Wixen-Shell de votre réseau local.
+Dans le lanceur, `&` liste les utilisateurs repérés (leur nom, leur ordinateur et leur adresse IP ;
+vous pouvez aussi taper une adresse IP), et `:` propose *Partager mon écran*. Choisissez
+quelqu'un : on lui demande s'il accepte, puis votre écran (le moniteur où vous êtes, pointeur de
+la souris compris) s'affiche dans une fenêtre chez lui, que Wixen-Shell range comme les autres. Le
+module de barre `share` indique avec qui vous partagez ; un clic dessus, ou `&` puis *Arrêter le
+partage*, l'arrête. Fermer la fenêtre l'arrête aussi.
+
+Seulement sur les réseaux que Windows considère comme privés ou de domaine, jamais publics :
+Wixen-Shell n'annonce son utilisateur et n'écoute que là, sur le port 52770 (TCP et UDP ;
+l'installateur l'autorise dans le pare-feu Windows pour ces réseaux). Votre écran ne part que vers
+la personne choisie, une fois qu'elle a accepté, mais il n'est pas chiffré, et les noms affichés
+sont ceux que chaque Wixen-Shell annonce.
 
 ## Raccourcis par défaut
 

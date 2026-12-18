@@ -17,6 +17,7 @@ pub mod notifications;
 pub mod process;
 pub mod recovery;
 pub mod session;
+pub mod share;
 pub mod shellcloak;
 pub mod stats;
 pub mod systray;

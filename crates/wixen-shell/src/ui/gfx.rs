@@ -413,6 +413,8 @@ pub mod glyph {
     pub const OPEN: char = '\u{E8A7}';
     pub const PERSON: char = '\u{E77B}';
     pub const PHOTO: char = '\u{E91B}';
+    /// The `share` module.
+    pub const SCREEN: char = '\u{E7F4}';
     /// The `layout` module: tiled as usual, `focus` mode.
     pub const TILES: char = '\u{E8A9}';
     pub const FOCUS: char = '\u{E890}';

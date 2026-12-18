@@ -29,6 +29,8 @@ pub mod glyph {
     pub const DOC: char = '\u{E8A5}';
     pub const KEYBOARD: char = '\u{E765}';
     pub const PHOTO: char = '\u{E91B}';
+    pub const SCREEN: char = '\u{E7F4}';
+    pub const PERSON: char = '\u{E77B}';
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +84,9 @@ pub enum Do {
     System(Sys),
     /// Text to type in the box (e.g. a prefix hint).
     Complete(String),
+    /// Share the screen with the Wixen-Shell at this address (`sys::share`).
+    Share(std::net::Ipv4Addr),
+    StopShare,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -219,6 +224,13 @@ fn commands() -> Vec<Item> {
         ),
         a("overview", t.workspace_overview, Action::Overview),
         a("toggleclassic", t.classic_windows, Action::ToggleClassic),
+        Item::new(
+            "cmd:share",
+            t.share_screen.0,
+            t.share_screen.1,
+            IconSrc::Glyph(glyph::SCREEN),
+            Do::Complete("&".into()),
+        ),
         quit,
     ];
     v.extend(wallpaper.into_iter().flatten());
@@ -458,6 +470,7 @@ pub fn mode_label(input: &str) -> Option<&'static str> {
         ':' => Some("Wixen-Shell"),
         '!' => Some(tr().mode_system),
         '@' => Some(tr().mode_windows),
+        '&' => Some(tr().mode_share),
         '#' => Some(tr().mode_shortcuts),
         '*' => Some(tr().mode_wallpapers),
         '?' => Some("Web"),
@@ -559,6 +572,7 @@ pub fn search(input: &str, ctx: &Ctx) -> Vec<Item> {
             }
             v
         }
+        Some('&') => share_items(rest, ctx),
         Some('#') => {
             let mut v = if rest.is_empty() {
                 bind_items(ctx.binds)
@@ -607,6 +621,40 @@ pub fn search(input: &str, ctx: &Ctx) -> Vec<Item> {
         None => empty_view(ctx),
         Some(_) => everything(trimmed, ctx),
     }
+}
+
+/// `&`: the share to stop, then the other Wixen-Shells to share the screen with (or the
+/// address typed).
+fn share_items(rest: &str, ctx: &Ctx) -> Vec<Item> {
+    let t = tr();
+    let screen = IconSrc::Glyph(glyph::SCREEN);
+    let mut v = Vec::new();
+    if let Some((name, _)) = crate::sys::share::status() {
+        v.push(Item::new("", (t.share_stop)(&name), "", screen.clone(), Do::StopShare));
+    }
+    if let Ok(ip) = rest.parse::<std::net::Ipv4Addr>() {
+        v.push(Item::new("", (t.share_with)(rest), "", screen, Do::Share(ip)));
+        return v;
+    }
+    let peers: Vec<Item> = crate::sys::share::peers()
+        .into_iter()
+        .map(|p| {
+            let sub = format!("{} · {}", p.pc, p.ip);
+            Item::new(format!("share:{}", p.name), p.name, sub, IconSrc::Glyph(glyph::PERSON), Do::Share(p.ip))
+        })
+        .collect();
+    if peers.is_empty() && v.is_empty() {
+        let (title, sub) = t.no_peers;
+        return vec![Item::new("", title, sub, screen, Do::Complete("&".into()))];
+    }
+    if rest.is_empty() {
+        v.extend(peers);
+    } else {
+        let mut found = rank(peers, rest, ctx, |_| 0);
+        sort(&mut found);
+        v.extend(found);
+    }
+    v
 }
 
 fn calc_item(r: f64) -> Item {
