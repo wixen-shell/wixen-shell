@@ -14,7 +14,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   lists the users heard of (name, computer, IP address; an IP address can be typed too) and `:`
   has *Share my screen*. The person picked is asked to accept, then sees your monitor, mouse
   pointer included, in a window Wixen-Shell tiles; closing it stops the share. The new bar module
-  `share` (in the default configuration) shows who you share with, and a click on it stops.
+  `share` (in the default configuration) shows who you share with, and a click on it stops;
+  so do *Stop sharing* in the launcher (`&` or `:`) and in the tray icon's menu.
+  `wixen:share_fps` (default 15, 1 to 30) sets how many pictures a second it sends at most.
   Only on private and domain networks (port 52770, allowed through the Windows firewall by the
   installer for those networks); not encrypted.
 - **`active_border`** (`general` section, default 3): how the focused window shows. Every window

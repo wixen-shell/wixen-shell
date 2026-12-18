@@ -37,7 +37,6 @@ const ANNOUNCE_EVERY: Duration = Duration::from_secs(5);
 const PEER_TTL: Duration = Duration::from_secs(16);
 /// How long a request waits for its answer.
 const ANSWER_WAIT: Duration = Duration::from_secs(60);
-const FRAME: Duration = Duration::from_millis(100);
 /// Square compared between frames, a multiple of the JPEG blocks.
 const TILE: usize = 64;
 const MAX_NAME: usize = 256;
@@ -126,8 +125,9 @@ pub fn stop() {
     notify(Event::Notice((tr().share_ended)(&o.name)));
 }
 
-/// Share monitor `area` with the Wixen-Shell at `ip` (in place of any share).
-pub fn share(ip: Ipv4Addr, area: Rect) {
+/// Share monitor `area` with the Wixen-Shell at `ip` (in place of any share), at most `fps`
+/// pictures a second.
+pub fn share(ip: Ipv4Addr, area: Rect, fps: u32) {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     stop();
     let name = peers().into_iter().find(|p| p.ip == ip).map_or(ip.to_string(), |p| p.name);
@@ -142,7 +142,7 @@ pub fn share(ip: Ipv4Addr, area: Rect) {
     }
     notify(Event::Notice((tr().share_asking)(&name)));
     let _ = std::thread::Builder::new().name("wixen-share-send".into()).spawn(move || {
-        let end = send(ip, area, id);
+        let end = send(ip, area, id, fps);
         // Not ours any more: stopped by the user, who was told.
         let mine = OUT.lock().ok().and_then(|mut o| o.take_if(|o| o.id == id)).is_some();
         if !mine {
@@ -167,7 +167,7 @@ enum End {
     Failed(anyhow::Error),
 }
 
-fn send(ip: Ipv4Addr, area: Rect, id: u64) -> End {
+fn send(ip: Ipv4Addr, area: Rect, id: u64, fps: u32) -> End {
     let mut s = match TcpStream::connect_timeout(&SocketAddr::from((ip, PORT)), Duration::from_secs(3)) {
         Ok(s) => s,
         Err(e) => return End::Failed(e.into()),
@@ -205,14 +205,14 @@ fn send(ip: Ipv4Addr, area: Rect, id: u64) -> End {
         None => return End::Closed,
     };
     notify(Event::Notice((tr().share_started)(&name)));
-    if let Err(e) = stream(&mut s, area) {
+    if let Err(e) = stream(&mut s, area, Duration::from_secs(1) / fps.max(1)) {
         info!("screen sharing with {ip} ended: {e:#}");
     }
     End::Closed
 }
 
-/// Send `area` until the connection breaks.
-fn stream(s: &mut TcpStream, area: Rect) -> Result<()> {
+/// Send `area`, a picture each `frame` at most, until the connection breaks.
+fn stream(s: &mut TcpStream, area: Rect, frame: Duration) -> Result<()> {
     let (w, h) = (area.w as usize, area.h as usize);
     let wic = Wic::new()?;
     let mut msg = vec![b'S'];
@@ -240,7 +240,7 @@ fn stream(s: &mut TcpStream, area: Rect) -> Result<()> {
         out.push(b'F');
         s.write_all(&out)?;
         prev = px;
-        std::thread::sleep(FRAME.saturating_sub(t.elapsed()));
+        std::thread::sleep(frame.saturating_sub(t.elapsed()));
     }
 }
 

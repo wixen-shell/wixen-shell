@@ -514,6 +514,8 @@ pub struct Config {
     pub warp_cursor: bool,
     /// `wixen:update_check`: look for a new version on GitHub once a day.
     pub update_check: bool,
+    /// `wixen:share_fps`: pictures per second a screen share sends at most (1 to 30).
+    pub share_fps: u32,
     /// `wixen:breeze_cursor`: KDE's Breeze mouse pointers instead of Windows' own.
     pub breeze_cursor: bool,
     /// `wixen:breeze_accent_cursor`: their outline in Windows' accent colour.
@@ -605,6 +607,7 @@ impl Default for Config {
             pin_minimized_follow_monitor: true,
             warp_cursor: true,
             update_check: true,
+            share_fps: 15,
             breeze_cursor: true,
             breeze_accent_cursor: true,
             breeze_theme_cursor: CursorTheme::Auto,
@@ -1010,6 +1013,7 @@ impl Parser<'_> {
             "follow_mouse" => self.cfg.follow_mouse = boolean!(self, key, v),
             "warp_cursor" => self.cfg.warp_cursor = boolean!(self, key, v),
             "update_check" => self.cfg.update_check = boolean!(self, key, v),
+            "share_fps" => self.cfg.share_fps = int!(self, key, v).clamp(1, 30) as u32,
             "breeze_cursor" => self.cfg.breeze_cursor = boolean!(self, key, v),
             "pointer_blur" => self.cfg.pointer_blur = boolean!(self, key, v),
             "pointer_blur_sensitivity" => match v.trim() {
@@ -1983,6 +1987,10 @@ mod tests {
         assert!(!p("wixen {\n warp_cursor = false\n}\n").config.warp_cursor);
         assert!(r.config.update_check);
         assert!(!p("wixen {\n update_check = false\n}\n").config.update_check);
+        assert_eq!(r.config.share_fps, 15);
+        assert_eq!(p("wixen {\n share_fps = 20\n}\n").config.share_fps, 20);
+        assert_eq!(p("wixen {\n share_fps = 0\n}\n").config.share_fps, 1);
+        assert_eq!(p("wixen {\n share_fps = fast\n}\n").diags.len(), 1);
         let c = p("wixen {\n breeze_cursor = true\n breeze_theme_cursor = light\n}\n").config;
         assert!(c.breeze_cursor && c.breeze_accent_cursor);
         assert_eq!(c.breeze_theme_cursor, CursorTheme::Light);

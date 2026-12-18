@@ -16,9 +16,11 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   adresse IP) et `:` propose *Partager mon écran*. La personne choisie doit accepter, puis voit
   votre moniteur, pointeur de la souris compris, dans une fenêtre que Wixen-Shell range comme les
   autres ; la fermer arrête le partage. Le nouveau module de barre `share` (dans la configuration
-  par défaut) indique avec qui vous partagez, et un clic dessus l'arrête. Seulement sur les
-  réseaux privés et de domaine (port 52770, autorisé dans le pare-feu Windows par l'installateur
-  pour ces réseaux) ; non chiffré.
+  par défaut) indique avec qui vous partagez, et un clic dessus l'arrête ; tout comme *Arrêter le
+  partage* dans le lanceur (`&` ou `:`) et dans le menu de l'icône de la zone de notification.
+  `wixen:share_fps` (15 par défaut, de 1 à 30) fixe le nombre maximal d'images envoyées par seconde.
+  Seulement sur les réseaux privés et de domaine (port 52770, autorisé dans le pare-feu Windows
+  par l'installateur pour ces réseaux) ; non chiffré.
 - **`active_border`** (section `general`, 3 par défaut) : comment se distingue la fenêtre active.
   Toutes les fenêtres gardent la bordure 1 px de Windows, dans la couleur inactive tant que
   Wixen-Shell tourne (ses couleurs reviennent à la sortie) ; 0 n'affiche rien d'autre, 1 cette

@@ -234,6 +234,15 @@ fn commands() -> Vec<Item> {
         quit,
     ];
     v.extend(wallpaper.into_iter().flatten());
+    if let Some((name, _)) = crate::sys::share::status() {
+        v.push(Item::new(
+            "cmd:stopshare",
+            (t.share_stop)(&name),
+            "Wixen-Shell",
+            IconSrc::Glyph(glyph::SCREEN),
+            Do::StopShare,
+        ));
+    }
     v
 }
 

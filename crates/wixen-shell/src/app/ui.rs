@@ -209,7 +209,7 @@ impl App {
             Do::System(s) => s.run(),
             Do::Share(ip) => {
                 let m = self.wm.focused_monitor.min(self.mons.len() - 1);
-                crate::sys::share::share(ip, self.mons[m].rect);
+                crate::sys::share::share(ip, self.mons[m].rect, self.cfg.share_fps);
             }
             Do::StopShare => crate::sys::share::stop(),
             Do::Window(_) | Do::Copy(_) | Do::Complete(_) => {}

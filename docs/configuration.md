@@ -281,7 +281,10 @@ launcher, `&` lists the users heard of (their name, computer and IP address; you
 an IP address), and `:` has a *Share my screen* entry. Pick someone: they are asked whether they
 accept, then your screen (the monitor you are on, mouse pointer included) shows in a window of
 theirs, which Wixen-Shell tiles like any other. The bar's `share` module shows who you share
-with; a click on it, or `&` then *Stop sharing*, stops. Closing the window stops it too.
+with; a click on it stops, as does *Stop sharing* in the launcher (`&` or `:`) or in the tray
+icon's menu. Closing the window stops it too. `wixen:share_fps` (default 15, 1 to 30) is how many
+pictures a second it sends at most: more is smoother, but asks more of the network and of the
+computer sharing.
 
 Only on networks Windows counts as private or domain, never public ones: Wixen-Shell announces
 its user and listens there only, on port 52770 (TCP and UDP; the installer allows it through the

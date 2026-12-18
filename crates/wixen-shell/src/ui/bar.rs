@@ -1626,7 +1626,7 @@ unsafe fn draw_menus(rt: &ID2D1RenderTarget, sh: &Shared, mut x: f32, h: f32, op
 }
 
 /// Modules with a hit zone: they react to clicks, or show a tooltip.
-const CLICKABLE: [&str; 11] = [
+const CLICKABLE: [&str; 12] = [
     "layout",
     "volume",
     "network",
@@ -1638,6 +1638,7 @@ const CLICKABLE: [&str; 11] = [
     "media",
     "user",
     "wallpaper",
+    "share",
 ];
 const TIMER_SOON: usize = 2;
 /// Animation frames (~60 per second) while a pill or the accordion moves.
@@ -2071,6 +2072,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     media_hover(h);
                 }
                 Some((_, Hit::Snapshot(n), span)) => text_label(h, Some((crate::i18n::tr().snapshot_tip)(n)), span),
+                Some((_, Hit::Module("share"), span)) => {
+                    let tip = crate::sys::share::status().map(|(name, _)| (crate::i18n::tr().share_stop)(&name));
+                    text_label(h, tip, span)
+                }
                 Some((_, Hit::Module("wallpaper"), span)) => {
                     let tip = crate::sys::wallpaper::shown().map(|(p, paused)| match paused {
                         true => format!("{}\n{}", p.caption(), crate::i18n::tr().wallpaper_paused),

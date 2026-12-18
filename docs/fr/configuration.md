@@ -289,8 +289,11 @@ Dans le lanceur, `&` liste les utilisateurs repérés (leur nom, leur ordinateur
 vous pouvez aussi taper une adresse IP), et `:` propose *Partager mon écran*. Choisissez
 quelqu'un : on lui demande s'il accepte, puis votre écran (le moniteur où vous êtes, pointeur de
 la souris compris) s'affiche dans une fenêtre chez lui, que Wixen-Shell range comme les autres. Le
-module de barre `share` indique avec qui vous partagez ; un clic dessus, ou `&` puis *Arrêter le
-partage*, l'arrête. Fermer la fenêtre l'arrête aussi.
+module de barre `share` indique avec qui vous partagez ; un clic dessus l'arrête, tout comme
+*Arrêter le partage* dans le lanceur (`&` ou `:`) ou dans le menu de l'icône de la zone de
+notification. Fermer la fenêtre l'arrête aussi. `wixen:share_fps` (15 par défaut, de 1 à 30) est
+le nombre maximal d'images envoyées par seconde : plus il est grand, plus c'est fluide, mais plus
+le réseau et l'ordinateur qui partage sont sollicités.
 
 Seulement sur les réseaux que Windows considère comme privés ou de domaine, jamais publics :
 Wixen-Shell n'annonce son utilisateur et n'écoute que là, sur le port 52770 (TCP et UDP ;
