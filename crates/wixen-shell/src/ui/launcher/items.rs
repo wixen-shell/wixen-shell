@@ -649,7 +649,13 @@ fn share_items(rest: &str, ctx: &Ctx) -> Vec<Item> {
         .into_iter()
         .map(|p| {
             let sub = format!("{} · {}", p.pc, p.ip);
-            Item::new(format!("share:{}", p.name), p.name, sub, IconSrc::Glyph(glyph::PERSON), Do::Share(p.ip))
+            Item::new(
+                format!("share:{}", p.name),
+                p.name,
+                sub,
+                IconSrc::Glyph(glyph::PERSON),
+                Do::Share(p.ip),
+            )
         })
         .collect();
     if peers.is_empty() && v.is_empty() {

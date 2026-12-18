@@ -195,7 +195,10 @@ pub fn private_nets() -> Vec<(std::net::Ipv4Addr, u8)> {
                 let sa = ua.Address.lpSockaddr;
                 if !sa.is_null() && (*sa).sa_family == AF_INET {
                     let b = (*(sa as *const SOCKADDR_IN)).sin_addr.S_un.S_un_b;
-                    out.push((std::net::Ipv4Addr::new(b.s_b1, b.s_b2, b.s_b3, b.s_b4), ua.OnLinkPrefixLength));
+                    out.push((
+                        std::net::Ipv4Addr::new(b.s_b1, b.s_b2, b.s_b3, b.s_b4),
+                        ua.OnLinkPrefixLength,
+                    ));
                 }
                 u = ua.Next;
             }

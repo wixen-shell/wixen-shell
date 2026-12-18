@@ -80,7 +80,11 @@ fn receive(mut r: TcpStream, screen: &Mutex<Screen>, hwnd: isize) -> Result<()> 
                 s.px = vec![0; s.w * s.h * 4];
             }
             b'T' => {
-                let (x, y, len) = (read_u32(&mut r)? as usize, read_u32(&mut r)? as usize, read_u32(&mut r)?);
+                let (x, y, len) = (
+                    read_u32(&mut r)? as usize,
+                    read_u32(&mut r)? as usize,
+                    read_u32(&mut r)?,
+                );
                 ensure!(len <= MAX_JPEG, "strip too large");
                 let mut jpg = vec![0u8; len as usize];
                 r.read_exact(&mut jpg)?;
@@ -190,10 +194,30 @@ unsafe fn paint(h: HWND, dc: HDC, s: &Screen) {
     let (w, ht) = ((s.w as f32 * k).round() as i32, (s.h as f32 * k).round() as i32);
     let (x, y) = ((c.right - w) / 2, (c.bottom - ht) / 2);
     for r in [
-        RECT { left: 0, top: 0, right: c.right, bottom: y },
-        RECT { left: 0, top: y + ht, right: c.right, bottom: c.bottom },
-        RECT { left: 0, top: y, right: x, bottom: y + ht },
-        RECT { left: x + w, top: y, right: c.right, bottom: y + ht },
+        RECT {
+            left: 0,
+            top: 0,
+            right: c.right,
+            bottom: y,
+        },
+        RECT {
+            left: 0,
+            top: y + ht,
+            right: c.right,
+            bottom: c.bottom,
+        },
+        RECT {
+            left: 0,
+            top: y,
+            right: x,
+            bottom: y + ht,
+        },
+        RECT {
+            left: x + w,
+            top: y,
+            right: c.right,
+            bottom: y + ht,
+        },
     ] {
         FillRect(dc, &r, black);
     }

@@ -23,7 +23,9 @@ use tracing::{info, warn};
 use windows::core::{w, PWSTR};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::StructuredStorage::PROPBAG2;
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, STREAM_SEEK_CUR};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, STREAM_SEEK_CUR,
+};
 use windows::Win32::System::Variant::VARIANT;
 use wixen_core::geom::Rect;
 
@@ -88,15 +90,24 @@ pub fn start(f: impl Fn(Event) + Send + Sync + 'static) {
         return;
     }
     let id = RandomState::new().build_hasher().finish();
-    let _ = std::thread::Builder::new().name("wixen-share-find".into()).spawn(move || discover(id));
-    let _ = std::thread::Builder::new().name("wixen-share-listen".into()).spawn(listen);
+    let _ = std::thread::Builder::new()
+        .name("wixen-share-find".into())
+        .spawn(move || discover(id));
+    let _ = std::thread::Builder::new()
+        .name("wixen-share-listen".into())
+        .spawn(listen);
 }
 
 /// The Wixen-Shells heard of lately, by name.
 pub fn peers() -> Vec<Peer> {
     let mut v: Vec<Peer> = PEERS
         .lock()
-        .map(|p| p.iter().filter(|(_, t)| t.elapsed() < PEER_TTL).map(|(p, _)| p.clone()).collect())
+        .map(|p| {
+            p.iter()
+                .filter(|(_, t)| t.elapsed() < PEER_TTL)
+                .map(|(p, _)| p.clone())
+                .collect()
+        })
         .unwrap_or_default();
     v.sort_by_key(|p| p.name.to_lowercase());
     v
@@ -130,7 +141,10 @@ pub fn stop() {
 pub fn share(ip: Ipv4Addr, area: Rect, fps: u32) {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     stop();
-    let name = peers().into_iter().find(|p| p.ip == ip).map_or(ip.to_string(), |p| p.name);
+    let name = peers()
+        .into_iter()
+        .find(|p| p.ip == ip)
+        .map_or(ip.to_string(), |p| p.name);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut o) = OUT.lock() {
         *o = Some(Outgoing {
@@ -141,24 +155,26 @@ pub fn share(ip: Ipv4Addr, area: Rect, fps: u32) {
         });
     }
     notify(Event::Notice((tr().share_asking)(&name)));
-    let _ = std::thread::Builder::new().name("wixen-share-send".into()).spawn(move || {
-        let end = send(ip, area, id, fps);
-        // Not ours any more: stopped by the user, who was told.
-        let mine = OUT.lock().ok().and_then(|mut o| o.take_if(|o| o.id == id)).is_some();
-        if !mine {
-            return;
-        }
-        let t = tr();
-        let msg = match end {
-            End::Refused => (t.share_refused)(&name),
-            End::Closed => (t.share_ended)(&name),
-            End::Failed(e) => {
-                warn!("screen sharing with {ip}: {e:#}");
-                (t.share_failed)(&name, &e.to_string())
+    let _ = std::thread::Builder::new()
+        .name("wixen-share-send".into())
+        .spawn(move || {
+            let end = send(ip, area, id, fps);
+            // Not ours any more: stopped by the user, who was told.
+            let mine = OUT.lock().ok().and_then(|mut o| o.take_if(|o| o.id == id)).is_some();
+            if !mine {
+                return;
             }
-        };
-        notify(Event::Notice(msg));
-    });
+            let t = tr();
+            let msg = match end {
+                End::Refused => (t.share_refused)(&name),
+                End::Closed => (t.share_ended)(&name),
+                End::Failed(e) => {
+                    warn!("screen sharing with {ip}: {e:#}");
+                    (t.share_failed)(&name, &e.to_string())
+                }
+            };
+            notify(Event::Notice(msg));
+        });
 }
 
 enum End {
@@ -297,7 +313,11 @@ fn read_text(r: &mut impl Read) -> Result<String> {
 
 /// Without control characters (a name from the network goes on screen).
 fn clean(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_string()
+    s.chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 pub fn read_u32(r: &mut impl Read) -> Result<u32> {
@@ -391,15 +411,20 @@ fn listen() {
         };
         // Only through an adapter on a private network (dropped: the connection closes).
         if !NETS.lock().is_ok_and(|n| n.iter().any(|(a, _)| a == local.ip())) {
-            info!("screen sharing: request from {} refused (not a private network)", from.ip());
+            info!(
+                "screen sharing: request from {} refused (not a private network)",
+                from.ip()
+            );
             continue;
         }
         let ip = *from.ip();
-        let _ = std::thread::Builder::new().name("wixen-share-view".into()).spawn(move || {
-            if let Err(e) = incoming(s, ip) {
-                info!("screen sharing from {ip}: {e:#}");
-            }
-        });
+        let _ = std::thread::Builder::new()
+            .name("wixen-share-view".into())
+            .spawn(move || {
+                if let Err(e) = incoming(s, ip) {
+                    info!("screen sharing from {ip}: {e:#}");
+                }
+            });
     }
 }
 
@@ -450,7 +475,11 @@ impl Wic {
         // SAFETY: COM for this thread, then a plain object creation.
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            Ok(Wic(CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?))
+            Ok(Wic(CoCreateInstance(
+                &CLSID_WICImagingFactory,
+                None,
+                CLSCTX_INPROC_SERVER,
+            )?))
         }
     }
 
@@ -458,7 +487,9 @@ impl Wic {
     fn encode(&self, px: &[u8], w: u32, h: u32) -> Result<Vec<u8>> {
         // SAFETY: COM calls on objects we hold; `px` and `out` outlive them.
         unsafe {
-            let bmp = self.0.CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat32bppBGR, w * 4, px)?;
+            let bmp = self
+                .0
+                .CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat32bppBGR, w * 4, px)?;
             let mut out = vec![0u8; px.len() + 4096];
             let stream = self.0.CreateStream()?;
             // (Through `as_mut_ptr`: the encoder writes there.)
@@ -549,7 +580,10 @@ mod tests {
         assert!(in_nets(&nets, ip));
         assert!(!in_nets(&nets, Ipv4Addr::new(192, 168, 2, 5)));
         assert!(in_nets(&[(Ipv4Addr::new(10, 0, 0, 1), 0)], ip));
-        assert_eq!(broadcast(Ipv4Addr::new(192, 168, 1, 5), 24), Ipv4Addr::new(192, 168, 1, 255));
+        assert_eq!(
+            broadcast(Ipv4Addr::new(192, 168, 1, 5), 24),
+            Ipv4Addr::new(192, 168, 1, 255)
+        );
         assert_eq!(broadcast(Ipv4Addr::new(10, 1, 2, 3), 32), Ipv4Addr::new(10, 1, 2, 3));
     }
 
