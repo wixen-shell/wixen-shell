@@ -7,7 +7,7 @@ attention.
 
 English: [CHANGELOG.md](../../CHANGELOG.md).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-18
 
 ### Ajouté
 
