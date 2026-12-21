@@ -73,8 +73,10 @@ pub fn list() -> (HashMap<u32, Proc>, u64) {
     }
 }
 
-/// Up `pid`'s process tree (itself included), the first process `known` knows.
+/// Up `pid`'s process tree, the first process `known` knows: not itself (another window of the
+/// same application, a terminal's whose windows share a process, opens where the user is).
 pub fn caller<T>(procs: &HashMap<u32, Proc>, pid: u32, own: u32, known: impl Fn(u32) -> Option<T>) -> Caller<T> {
+    let start = pid;
     let mut pid = pid;
     // (Bounded: a parent id reused by a younger process could loop.)
     for _ in 0..32 {
@@ -86,7 +88,7 @@ pub fn caller<T>(procs: &HashMap<u32, Proc>, pid: u32, own: u32, known: impl Fn(
             "svchost.exe" => return Caller::Com,
             _ => {}
         }
-        if let Some(t) = known(pid) {
+        if let Some(t) = known(pid).filter(|_| pid != start) {
             return Caller::Found(t);
         }
         // A parent younger than its child is another process that got the id of the gone one.
@@ -171,6 +173,11 @@ mod tests {
         assert_eq!(caller(&p, 98, 99, known), Caller::Nothing);
         assert_eq!(caller(&p, 40, 99, known), Caller::Nothing);
         assert_eq!(caller(&p, 51, 99, known), Caller::Nothing);
+        // Its own windows elsewhere do not count: the browser's are on ws 3, its parent's on 7;
+        // the terminal's on ws 2, started by COM.
+        let known = |pid| [(10, 7), (14, 3), (22, 2)].iter().find(|k| k.0 == pid).map(|k| k.1);
+        assert_eq!(caller(&p, 14, 99, known), Caller::Found(7));
+        assert_eq!(caller(&p, 22, 99, known), Caller::Com);
         // The terminal shows the console of VsDebugConsole's conhost, not the older one.
         assert_eq!(handed_console(&p, 102 * S, Duration::from_secs(5)), Some(12));
         assert_eq!(handed_console(&p, 110 * S, Duration::from_secs(5)), None);

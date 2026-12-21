@@ -21,7 +21,8 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   seul dock).
 - **Fenêtres épinglées dans le dock** : les fenêtres épinglées sur tous les espaces (`pin`) ne
   comptent plus dans le dock (marques, applications non épinglées, fenêtres affichées au-dessus
-  d'une icône), sauf avec `dock:pinned_windows = true`.
+  d'une icône), et « Fermer ses fenêtres » de son menu les épargne, sauf avec
+  `dock:pinned_windows = true`.
 - **Défilement du dock** : les applications non épinglées ne sont plus limitées à 10 ; au-delà
   de la largeur de l'écran, elles défilent à la molette, en fondu là où elles sont coupées, et
   celle qui prend le focus ou demande l'attention vient en vue. Documenté dans la configuration
@@ -66,6 +67,10 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Nouvelles fenêtres sur l'espace précédent** : une nouvelle fenêtre d'une application lancée
+  quelques secondes plus tôt (un terminal, dont les fenêtres partagent un processus) s'ouvrait
+  sur l'espace de ses autres fenêtres au lieu de celui affiché. Seule la fenêtre d'une autre
+  application l'y suit désormais.
 - **Applications qui colorent leur bordure** : une application qui colore sa bordure Windows
   quand elle devient active (Claude, en orange) ne garde plus cette couleur par-dessus celle de
   Wixen-Shell, remise sur la fenêtre active peu après le changement de focus.

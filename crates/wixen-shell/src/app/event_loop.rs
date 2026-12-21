@@ -96,8 +96,11 @@ impl App {
                         self.launch_pinned(&id, false, mon)
                     }
                     dock::DockCmd::Close(id) => {
+                        // (Not the windows pinned to every workspace, unless the dock counts them.)
                         for w in self.pinned_windows(&id) {
-                            self.close_asked(Win::from_id(w));
+                            if self.cfg.dock_pinned_windows || self.wm.windows.get(&w).is_none_or(|s| !s.pinned) {
+                                self.close_asked(Win::from_id(w));
+                            }
                         }
                     }
                 }

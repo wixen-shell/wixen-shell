@@ -17,8 +17,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Dock by monitor**: with `dock:per_monitor`, a dock shows only the applications not pinned
   that have a window on its monitor (ignored with `always_visible = primary`, a single dock).
 - **Pinned windows on the dock**: the windows pinned to every workspace (`pin`) no longer count
-  on the dock (marks, applications not pinned, windows shown above an icon), unless
-  `dock:pinned_windows = true`.
+  on the dock (marks, applications not pinned, windows shown above an icon), and its menu's
+  "Close its windows" spares them, unless `dock:pinned_windows = true`.
 - **Dock scrolling**: the applications not pinned are no longer limited to 10; past the
   screen's width they scroll with the wheel, fading out where they are cut, and the one that
   gets the focus or asks for attention comes into sight. Documented in the default
@@ -59,6 +59,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **New windows on the previous workspace**: a new window of an application started a few
+  seconds before (a terminal, whose windows share one process) opened on the workspace of its
+  other windows instead of the one shown. Only another application's window follows it now.
 - **Applications colouring their own border**: one that colours its Windows border when
   activated (Claude, in orange) no longer keeps that colour over Wixen-Shell's, set again on the
   focused window shortly after the focus changes.
