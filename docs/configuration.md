@@ -49,7 +49,7 @@ source = ~/wixen/binds.conf         # include another file (relative to this one
 | Section | What it sets |
 |---|---|
 | `general` | Gaps between windows and to the screen edges; `active_border` (default 3): how the focused window shows, every window keeping Windows' 1 px border in the inactive colour: 0 nothing else, 1 that border in the accent colour, above 1 a border that thick drawn around it by Wixen-Shell in the accent colour, with its rounded corners (both fade in quickly on the next window); `active_border_accent` (`dark`, `normal`: the default, `light`) its shade of the accent colour. |
-| `decoration` | Rounded corners, dimming of the windows without the focus. |
+| `decoration` | Rounded corners, dimming of the windows without the focus, tiles dimmed behind a focused floating window. |
 | `animations` | Animations on or off, `bezier` curves, `animation` lines (duration, curve, style) for windows and workspaces. |
 | `dwindle` | The tiling layout: keep the split direction, split ratio. |
 | `wixen` | Wixen-Shell itself: language, updates, focus and mouse, colours, mouse pointers, desktop icons. |

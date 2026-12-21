@@ -500,6 +500,9 @@ pub struct Config {
     /// `decoration:dim_inactive` / `dim_strength` (0..1).
     pub dim_inactive: bool,
     pub dim_strength: f64,
+    /// `decoration:dim_behind_floating`: while a floating (or pinned) window has the focus, the
+    /// tiled windows of its monitor are darkened (by `dim_strength`).
+    pub dim_behind_floating: bool,
     pub ws_style: WsAnimStyle,
     pub preserve_split: bool,
     pub split_width_multiplier: f64,
@@ -595,6 +598,7 @@ impl Default for Config {
             ws_anim: a,
             dim_inactive: false,
             dim_strength: 0.5,
+            dim_behind_floating: true,
             ws_style: WsAnimStyle::Slide,
             preserve_split: true,
             split_width_multiplier: 1.0,
@@ -968,6 +972,7 @@ impl Parser<'_> {
                 Ok(strength) if (0.0..=1.0).contains(&strength) => self.cfg.dim_strength = strength,
                 _ => self.error(format!("{key}: expected a number between 0 and 1, got '{v}'")),
             },
+            "dim_behind_floating" => self.cfg.dim_behind_floating = boolean!(self, key, v),
             _ => return false,
         }
         true
@@ -1812,6 +1817,13 @@ mod tests {
         assert!(r.diags[2].msg.contains("expected a folder"));
         assert!(r.diags[3].msg.contains("yes or no"));
         assert!(r.diags[4].msg.contains("name, date or type"));
+    }
+
+    #[test]
+    fn behind_floating() {
+        let r = p("decoration {\n dim_behind_floating = false\n}\n");
+        assert!(!r.config.dim_behind_floating);
+        assert!(r.diags.is_empty(), "{:?}", r.diags);
     }
 
     #[test]

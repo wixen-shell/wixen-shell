@@ -47,6 +47,7 @@ impl App {
                 if self.anim.active()
                     || !self.borders.fades.is_empty()
                     || self.borders.ring_moving
+                    || self.dimmer.fading()
                     || overview::animating()
                 {
                     while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
@@ -199,6 +200,13 @@ impl App {
                 break;
             }
             self.tick_border_fades();
+            // Not under an animation: the overlay may hide the veils (one made after it started),
+            // their fade would be over, unseen, when it goes.
+            if self.dimmer.fading() && !self.anim.active() {
+                self.dimmer.tick();
+                // The animation's images of the veils fade with them.
+                self.anim.veils = self.dimmer.veils();
+            }
             // The overview follows the workspaces (windows opened, closed, moved meanwhile).
             if let Some(m) = overview::monitor() {
                 match self.overview_model(m) {
@@ -227,7 +235,11 @@ impl App {
                 if !self.anim.active() {
                     self.on_anim_end();
                 }
-            } else if !self.borders.fades.is_empty() || self.borders.ring_moving || overview_moving {
+            } else if !self.borders.fades.is_empty()
+                || self.borders.ring_moving
+                || self.dimmer.fading()
+                || overview_moving
+            {
                 compositor::wait_vblank();
             }
             // After the frame: an animation just over shows the ring now, not at the next event.

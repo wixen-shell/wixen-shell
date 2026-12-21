@@ -6,6 +6,23 @@ What changes from one version of Wixen-Shell to the next. Versions follow
 
 French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
+## [Unreleased]
+
+### Added
+
+- **`dim_behind_floating`** (`decoration` section): while a floating (or pinned) window has the
+  focus, the tiled windows of its monitor are darkened (by `dim_strength`), until a tiled window
+  gets the focus again; they stay so when the focus goes to another monitor from it. On by default; `dim_strength` goes from 0.2 to 0.5 in the default
+  configuration.
+- **Dimming fades**: the veils of `dim_inactive` and `dim_behind_floating` fade in and out
+  (as quickly as the focused window's border) instead of showing and going at once; when windows
+  animate (a floating window restored), once they have landed.
+
+### Fixed
+
+- **Dimmed windows' corners**: the veil of `dim_inactive` now has the rounded corners of the
+  window under it, instead of square ones going past them.
+
 ## [0.4.0] - 2026-12-18
 
 ### Added

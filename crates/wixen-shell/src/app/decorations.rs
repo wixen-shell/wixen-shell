@@ -126,15 +126,67 @@ impl App {
         });
     }
 
-    /// Inactive, visible managed windows to darken (`decoration:dim_inactive`).
+    /// Monitors whose tiles dim behind a floating (or pinned) window
+    /// (`decoration:dim_behind_floating`): those whose last focused window is one, still shown
+    /// there (its workspace without a fullscreen window), the focus on it or gone elsewhere since.
+    fn floating_focus_monitors(&mut self) -> Vec<usize> {
+        let monitor_of = |id| {
+            self.wm
+                .windows
+                .get(&id)
+                .and_then(|st| self.wm.workspaces.get(&st.ws))
+                .map(|ws| ws.monitor)
+        };
+        if let Some((id, m)) = self.wm.focused.and_then(|id| Some((id, monitor_of(id)?))) {
+            self.last_focus.insert(m, id);
+        }
+        self.last_focus
+            .iter()
+            .filter_map(|(&m, id)| {
+                let st = self.wm.windows.get(id)?;
+                let ws = self.wm.workspaces.get(&st.ws)?;
+                (ws.monitor == m
+                    && st.floating
+                    && !st.minimized
+                    && ws.fullscreen.is_none()
+                    && self.wm.is_ws_visible(st.ws))
+                .then_some(m)
+            })
+            .collect()
+    }
+
+    /// `id` is a tiled window shown on `monitor`.
+    fn tiled_on(&self, id: u64, monitor: usize) -> bool {
+        self.wm.windows.get(&id).is_some_and(|st| {
+            !st.floating
+                && !st.minimized
+                && self.wm.is_ws_visible(st.ws)
+                && self.wm.workspaces.get(&st.ws).is_some_and(|ws| ws.monitor == monitor)
+        })
+    }
+
+    /// Visible managed windows to darken: the inactive ones (`decoration:dim_inactive`), the
+    /// tiles behind a floating window (`decoration:dim_behind_floating`).
     pub(super) fn refresh_dims(&mut self) {
-        let targets: Vec<(Win, Rect)> = if self.cfg.dim_inactive && self.cfg.dim_strength > 0.0 {
+        let inactive = self.cfg.dim_inactive;
+        let behind = if self.cfg.dim_behind_floating {
+            self.floating_focus_monitors()
+        } else {
+            Vec::new()
+        };
+        let targets: Vec<(Win, Rect, u32)> = if (inactive || !behind.is_empty()) && self.cfg.dim_strength > 0.0 {
             self.wm
                 .windows
                 .iter()
-                .filter(|(id, st)| Some(**id) != self.wm.focused && !st.minimized && self.wm.is_ws_visible(st.ws))
-                .filter_map(|(id, _)| Some((Win::from_id(*id), self.wm.last_rect(*id)?)))
-                .filter(|(window, _)| self.drag.is_none_or(|drag| drag.win != *window))
+                .filter(|(id, st)| {
+                    (inactive && Some(**id) != self.wm.focused && !st.minimized && self.wm.is_ws_visible(st.ws))
+                        || behind.iter().any(|m| self.tiled_on(**id, *m))
+                })
+                .filter_map(|(id, _)| {
+                    let window = Win::from_id(*id);
+                    Some((window, self.wm.last_rect(*id)?, self.corner_preference(window)))
+                })
+                .filter(|(window, _, _)| self.drag.is_none_or(|drag| drag.win != *window))
                 .collect()
         } else {
             Vec::new()
@@ -142,7 +194,6 @@ impl App {
         let veil = (self.cfg.dim_strength * 255.0).round() as u8;
         self.dimmer.update(&targets, veil);
         self.anim.veils = self.dimmer.veils();
-        self.anim.veil_alpha = veil;
     }
 
     /// Border colour and corner shape from the config.

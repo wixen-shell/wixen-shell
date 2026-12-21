@@ -214,6 +214,8 @@ struct App {
     // ── Decorations and surfaces ──
     borders: decorations::Borders,
     dimmer: dim::Dimmer,
+    /// Last window focused on each monitor (`decoration:dim_behind_floating`).
+    last_focus: HashMap<usize, u64>,
     stacking: stacking::Stacking,
     /// Top bars (one per monitor).
     bars: bar::Bars,
@@ -555,6 +557,7 @@ impl App {
             hover: Default::default(),
             borders: Default::default(),
             dimmer: dim::Dimmer::default(),
+            last_focus: HashMap::new(),
             stacking: Default::default(),
             bars: bar::Bars::default(),
             bars_allowed: !test || std::env::var_os("WIXEN_TEST_BAR").is_some(),

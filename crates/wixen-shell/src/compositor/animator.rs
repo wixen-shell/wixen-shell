@@ -130,10 +130,9 @@ pub struct Animator {
     pub close_at_end: Vec<Win>,
     hold: Vec<Win>,
     hold_until: Option<Instant>,
-    /// Dim veils (`decoration:dim_inactive`): target window -> its veil window, drawn above it.
-    pub veils: HashMap<Win, Win>,
-    /// Veil opacity (`dim_strength`): DWM thumbnails ignore a layered window's own alpha.
-    pub veil_alpha: u8,
+    /// Dim veils (`decoration:dim_inactive`): target window -> (its veil window, drawn above it,
+    /// the veil's opacity now: DWM thumbnails ignore a layered window's own alpha).
+    pub veils: HashMap<Win, (Win, u8)>,
     /// Manual (live) mode: rects are set directly (resize drag) and the overlay stays up.
     manual: bool,
     /// When manual mode ended: keep showing a moment so the apps repaint at their final size.
@@ -206,7 +205,6 @@ impl Animator {
             hold: Vec::new(),
             hold_until: None,
             veils: HashMap::new(),
-            veil_alpha: 0,
             manual: false,
             manual_release: None,
             active: false,
@@ -542,13 +540,13 @@ impl Animator {
     /// Load `scene` into overlay `i` (windows and their veils, as shown at `now`) and show it.
     /// Returns whether the overlay was hidden until now.
     fn show_scene(&mut self, i: usize, scene: &[(Win, Rect)], now: Instant) -> Result<bool> {
-        let veils: Vec<Option<Win>> = scene.iter().map(|(w, _)| self.veils.get(w).copied()).collect();
+        let veils: Vec<Option<Win>> = scene.iter().map(|(w, _)| self.veils.get(w).map(|v| v.0)).collect();
         // (window opacity, veil opacity) of each window.
         let alphas: Vec<(u8, u8)> = scene
             .iter()
             .map(|(w, _)| {
                 let alpha = self.items.get(w).map(|it| it.at(now).1).unwrap_or(255);
-                (alpha, (alpha as u32 * self.veil_alpha as u32 / 255) as u8)
+                (alpha, self.veil_opacity(*w, alpha))
             })
             .collect();
         let ov = &mut self.overlays[i];
@@ -559,6 +557,12 @@ impl Animator {
         let newly_shown = !ov.is_visible();
         ov.show();
         Ok(newly_shown)
+    }
+
+    /// Opacity of `w`'s veil image, `w`'s own at `alpha`.
+    fn veil_opacity(&self, w: Win, alpha: u8) -> u8 {
+        let veil = self.veils.get(&w).map_or(0, |v| v.1);
+        (alpha as u32 * veil as u32 / 255) as u8
     }
 
     /// Start the clock of the `fresh` windows now (after `commit`).
@@ -607,7 +611,7 @@ impl Animator {
             for j in 0..self.scenes[i].len() {
                 let (w, r) = self.scenes[i][j];
                 let (rect, alpha) = self.drawn_at(w, r, t, area);
-                let va = (alpha as u32 * self.veil_alpha as u32 / 255) as u8;
+                let va = self.veil_opacity(w, alpha);
                 self.overlays[i].set(j, rect, alpha, va);
             }
         }

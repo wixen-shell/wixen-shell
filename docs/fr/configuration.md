@@ -50,7 +50,7 @@ source = ~/wixen/binds.conf         # inclut un autre fichier (relatif à celui-
 | Section | Ce qu'elle règle |
 |---|---|
 | `general` | Espaces entre les fenêtres et avec les bords de l'écran ; `active_border` (3 par défaut) : comment se distingue la fenêtre active, toutes les fenêtres gardant la bordure 1 px de Windows dans la couleur inactive : 0 rien d'autre, 1 cette bordure dans la couleur d'accent, au-dessus de 1 une bordure de cette épaisseur dessinée autour d'elle par Wixen-Shell dans la couleur d'accent, avec ses coins arrondis (les deux apparaissent en fondu rapide sur la fenêtre suivante) ; `active_border_accent` (`dark`, `normal` : par défaut, `light`) sa nuance de la couleur d'accent. |
-| `decoration` | Coins arrondis, assombrissement des fenêtres sans le focus. |
+| `decoration` | Coins arrondis, assombrissement des fenêtres sans le focus, fenêtres tuilées assombries derrière une fenêtre flottante qui a le focus. |
 | `animations` | Animations actives ou non, courbes `bezier`, lignes `animation` (durée, courbe, style) pour les fenêtres et les espaces de travail. |
 | `dwindle` | La disposition en mosaïque : garder le sens de découpe, proportion de la découpe. |
 | `wixen` | Wixen-Shell lui-même : langue, mises à jour, focus et souris, couleurs, pointeurs de la souris, icônes du bureau. |
