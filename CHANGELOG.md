@@ -59,7 +59,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   edges with rounded corners: the bar half the gaps from the top and the gaps from the sides,
   the dock half the gaps from the bottom. Off, they are attached to the edges, square. This
   replaces `bar:margin`. `dock:extend` (off by default) spreads the dock across the screen (but
-  the gaps on its sides when detached); attached, the dock always spreads across. `gaps_in`,
+  the gaps on its sides when detached), the applications (pinned, then the others) at its left
+  and the buttons at its right; attached, the dock always spreads across. `gaps_in`,
   `gaps_out` and `bar:margin` are now unknown options: replace them in your configuration.
   Documented in the default configuration and docs/configuration.md (en, fr).
 

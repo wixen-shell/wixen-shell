@@ -66,7 +66,8 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   à distance des bords de l'écran, coins arrondis : la barre à la moitié de `gaps` du haut et à
   `gaps` des côtés, le dock à la moitié de `gaps` du bas. Désactivé, ils sont collés aux bords,
   coins carrés. Remplace `bar:margin`. `dock:extend` (désactivé par défaut) étend le dock sur
-  toute la largeur de l'écran (moins `gaps` sur ses côtés en mode détaché) ; collé, le dock est
+  toute la largeur de l'écran (moins `gaps` sur ses côtés en mode détaché), les applications
+  (épinglées, puis les autres) à gauche et les boutons à droite ; collé, le dock est
   toujours étendu. `gaps_in`, `gaps_out` et `bar:margin` sont désormais des options inconnues :
   remplacez-les dans votre configuration. Documenté dans la configuration par défaut et
   docs/configuration.md (en, fr).

@@ -313,8 +313,11 @@ struct State {
     blur: bool,
     /// Across the work area (`dock:extend`).
     extend: bool,
-    /// Where the icons start in the window (centred in it when extended).
+    /// Where the icons start in the window (centred in it, but at its left edge when extended).
     inset: i32,
+    /// The others' room (client x, left and right, past the pins and before the buttons:
+    /// `others_room`).
+    room: (f32, f32),
     /// How far the applications not pinned scroll at most (pixels), past the screen's width;
     /// where they are, and where they ease to.
     max_scroll: f32,
@@ -415,6 +418,14 @@ fn place(st: &mut State) {
         st.extend,
     );
     (st.pos, st.size, st.inset) = ((r.x, r.y), (r.w, r.h), inset);
+    st.room = others_room(
+        r.w as f32,
+        inset as f32,
+        scale(st),
+        pins().len(),
+        st.others.len(),
+        buttons(),
+    );
     st.max_scroll = max_scroll as f32;
     st.scroll = st.scroll.min(st.max_scroll);
     st.scroll_to = st.scroll_to.min(st.max_scroll);
@@ -443,9 +454,9 @@ fn tail(n: usize, nb: usize) -> f32 {
 }
 
 /// The dock at scale `s` with `pins` pins, `others` other applications and `nb` buttons,
-/// centred at the bottom of `work` with `margin` (bottom, sides) or across it
-/// (`extend`); where its icons start in it, and how far the others scroll when they do not all
-/// fit in the width.
+/// centred at the bottom of `work` with `margin` (bottom, sides) or across it (`extend`, its
+/// icons from its left edge); where its icons start in it, and how far the others scroll when
+/// they do not all fit in the width.
 fn rect_in(
     work: Rect,
     s: f32,
@@ -469,9 +480,16 @@ fn rect_in(
     let h = height(s);
     (
         Rect::new(x, work.bottom() - margin.0 - h, w, h),
-        (w - icons) / 2,
+        if extend { 0 } else { (w - icons) / 2 },
         all - icons,
     )
+}
+
+/// In a dock `w` wide whose icons start at `inset` (scale `s`, `np` pins, `no` others, `nb`
+/// buttons): the others' room, from past the pins to before the buttons (client x); they start
+/// at its left. (Extended, `inset` is 0: the buttons at its right edge.)
+fn others_room(w: f32, inset: f32, s: f32, np: usize, no: usize, nb: usize) -> (f32, f32) {
+    (inset + left(np, np) * s, w - inset - (PAD + tail(np + no, nb)) * s)
 }
 
 /// The button (0..) at slot `i`, after the others.
@@ -489,26 +507,29 @@ fn slot_x(st: &State, np: usize, i: usize) -> f32 {
     if let Some(b) = button_at(st, np, i) {
         return button_x(st, b);
     }
-    st.inset as f32 + left(np, i) * scale(st) - if i >= np { st.scroll } else { 0.0 }
+    match i.checked_sub(np) {
+        None => st.inset as f32 + left(np, i) * scale(st),
+        Some(j) => st.room.0 + j as f32 * CELL * scale(st) - st.scroll,
+    }
 }
 
 /// Client x range the others show in (past the separator, to the end of the icons or to the
 /// buttons' separator).
-fn others_clip(st: &State, np: usize) -> (f32, f32) {
+fn others_clip(st: &State) -> (f32, f32) {
     let s = scale(st);
-    let l = st.inset as f32 + (left(np, np) - SEP / 2.0) * s + 1.0;
+    let (l, r) = st.room;
     let r = match buttons() {
-        0 => (st.size.0 - st.inset) as f32,
-        _ => button_x(st, 0) - SEP / 2.0 * s - 1.0,
+        0 => r + PAD * s,
+        _ => r + SEP / 2.0 * s - 1.0,
     };
-    (l, r)
+    (l - SEP / 2.0 * s + 1.0, r)
 }
 
 /// Scroll so that slot `i` (one of the others) is whole in sight.
 fn reveal(st: &mut State, np: usize, i: usize) {
     let s = scale(st);
-    let (l, r) = others_clip(st, np);
-    let at = st.inset as f32 + left(np, i) * s;
+    let (l, r) = others_clip(st);
+    let at = st.room.0 + (i - np) as f32 * CELL * s;
     // Its left edge at `l` at least, its right edge at `r` at most.
     let to = st.scroll_to.min(at - l - (SEP / 2.0 - 1.0) * s).max(at + CELL * s - r);
     st.scroll_to = to.clamp(0.0, st.max_scroll);
@@ -559,6 +580,7 @@ fn create(key: &str, work: Rect, dpi: u32, icon: u32, extend: bool, bar: &BarCon
             blur,
             extend,
             inset: 0,
+            room: (0.0, 0.0),
             max_scroll: 0.0,
             scroll: 0.0,
             scroll_to: 0.0,
@@ -1207,7 +1229,7 @@ fn icon_at(st: &State, x: i32, y: i32) -> Option<usize> {
     if y < 0 || y >= st.size.1 {
         return None;
     }
-    let (l, r) = others_clip(st, np);
+    let (l, r) = others_clip(st);
     (0..np + st.others.len() + buttons()).find(|&i| {
         let at = slot_x(st, np, i);
         (at..at + cell).contains(&x) && (i < np || button_at(st, np, i).is_some() || (l..r).contains(&x))
@@ -1638,10 +1660,10 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
         .map(|(slot, &i)| (slot, pins[i].clone()))
         .collect();
     shown.extend(st.others.iter().enumerate().map(|(j, o)| (np + j, o.0.clone())));
-    let (clip_l, clip_r) = others_clip(st, np);
+    let (clip_l, clip_r) = others_clip(st);
     let mut clipped = false;
     if !st.others.is_empty() {
-        let x = (st.inset as f32 + (left(np, np) - SEP / 2.0) * s).round();
+        let x = (st.room.0 - SEP / 2.0 * s).round();
         canvas.fill(
             gfx::rect(x, (PAD + 12.0) * s, x + s.max(1.0), (PAD + CELL - 12.0) * s),
             0.0,
@@ -1719,7 +1741,8 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
     let icons = BUTTONS.with(|b| b.borrow().iter().map(|b| b.1.clone()).collect::<Vec<_>>());
     for (b, icon) in icons.iter().enumerate() {
         let (x, slot) = (button_x(st, b), np + st.others.len() + b);
-        if b == 0 && np + st.others.len() > 0 {
+        // (Extended, the space before them parts them from the others.)
+        if b == 0 && np + st.others.len() > 0 && !st.extend {
             let line = (x - SEP / 2.0 * s).round();
             canvas.fill(
                 gfx::rect(line, (PAD + 12.0) * s, line + s.max(1.0), (PAD + CELL - 12.0) * s),
@@ -1929,7 +1952,7 @@ mod tests {
         );
         // Extended: across the work area but its side margins, the icons centred in it.
         let (e, inset, _) = rect_in(work, 1.0, 2, 0, 0, (5, 10), true);
-        assert_eq!((e.x, e.w, e.bottom(), inset), (10, 980, 795, (980 - r.w) / 2));
+        assert_eq!((e.x, e.w, e.bottom(), inset), (10, 980, 795, 0));
         let (a, ..) = rect_in(work, 1.0, 2, 0, 0, (0, 0), true);
         assert_eq!((a.x, a.w, a.bottom()), (0, 1000, 800));
         // Too many for the width: as wide as it goes, the others scrolling the rest (the
@@ -1937,5 +1960,13 @@ mod tests {
         let (wide, inset, scroll) = rect_in(work, 1.0, 2, 30, 1, (5, 10), false);
         let all = (PAD * 2.0 + 33.0 * CELL + 2.0 * SEP) as i32;
         assert_eq!((wide.x, wide.w, inset, scroll), (10, 980, 0, all - 980));
+    }
+
+    #[test]
+    fn others_room_is_between_the_pins_and_the_buttons() {
+        let (l, r) = others_room(400.0, 0.0, 1.0, 2, 3, 1);
+        assert_eq!((l, r), (left(2, 2), 400.0 - PAD - CELL - SEP));
+        // No buttons: to the end of the icons.
+        assert_eq!(others_room(400.0, 10.0, 1.0, 2, 3, 0).1, 390.0 - PAD);
     }
 }
