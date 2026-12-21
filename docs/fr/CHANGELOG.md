@@ -33,7 +33,8 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Assombrissement en fondu** : les voiles de `dim_inactive` et `dim_behind_floating`
   apparaissent et disparaissent en fondu (aussi vite que la bordure de la fenêtre active) au lieu
   d'apparaître et de partir d'un coup ; quand des fenêtres s'animent (une fenêtre flottante
-  restaurée), une fois qu'elles sont arrivées.
+  restaurée), une fois qu'elles sont arrivées. Les voiles des fenêtres qui quittent l'écran
+  (changement d'espace de travail) partent d'un coup, sans flash sur le nouvel espace.
 
 ### Corrigé
 

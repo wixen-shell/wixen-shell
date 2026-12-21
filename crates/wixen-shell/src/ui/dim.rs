@@ -56,14 +56,16 @@ pub struct Dimmer {
 impl Dimmer {
     /// Veil exactly `targets` (window, visible frame, its DWM corner preference: 0 Windows',
     /// 1 square, 2 round, 3 small round) with opacity `alpha` (0-255), fading in; the other veils
-    /// fade out, at once if their window is no longer there (closed, minimized, parked).
-    pub fn update(&mut self, targets: &[(Win, Rect, u32)], alpha: u8) {
+    /// fade out, at once if their window is no longer there (closed, minimized, parked, or about
+    /// to be: `shown` false, its workspace hidden).
+    pub fn update(&mut self, targets: &[(Win, Rect, u32)], alpha: u8, shown: impl Fn(Win) -> bool) {
         register();
         let keep: Vec<Win> = targets.iter().map(|(w, _, _)| *w).collect();
         let gone: Vec<Win> = self.veils.keys().filter(|w| !keep.contains(w)).copied().collect();
         for w in gone {
             let v = &self.veils[&w];
-            let there = w.exists() && w.is_visible() && !w.is_minimized() && w.frame_rect().intersects(&v.rect);
+            let there =
+                shown(w) && w.exists() && w.is_visible() && !w.is_minimized() && w.frame_rect().intersects(&v.rect);
             if there {
                 self.fade(w, 0);
             } else if let Some(v) = self.veils.remove(&w) {

@@ -192,7 +192,15 @@ impl App {
             Vec::new()
         };
         let veil = (self.cfg.dim_strength * 255.0).round() as u8;
-        self.dimmer.update(&targets, veil);
+        // A window of a workspace just hidden is still on screen until the switch parks it: its
+        // veil, left there to fade, would darken the new workspace.
+        let wm = &self.wm;
+        let shown = |w: Win| {
+            wm.windows
+                .get(&w.id())
+                .is_some_and(|st| !st.minimized && wm.is_ws_visible(st.ws))
+        };
+        self.dimmer.update(&targets, veil, shown);
         self.anim.veils = self.dimmer.veils();
     }
 

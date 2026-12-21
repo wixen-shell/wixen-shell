@@ -29,7 +29,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   configuration.
 - **Dimming fades**: the veils of `dim_inactive` and `dim_behind_floating` fade in and out
   (as quickly as the focused window's border) instead of showing and going at once; when windows
-  animate (a floating window restored), once they have landed.
+  animate (a floating window restored), once they have landed. The veils of windows leaving the
+  screen (workspace switch) go at once, without flashing on the new workspace.
 
 ### Fixed
 
