@@ -38,6 +38,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Applications qui colorent leur bordure** : une application qui colore sa bordure Windows
+  quand elle devient active (Claude, en orange) ne garde plus cette couleur par-dessus celle de
+  Wixen-Shell, remise sur la fenêtre active peu après le changement de focus.
 - **Coins des fenêtres assombries** : le voile de `dim_inactive` a maintenant les coins arrondis
   de la fenêtre qu'il couvre, au lieu de coins carrés qui les dépassaient.
 

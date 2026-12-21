@@ -246,6 +246,7 @@ impl App {
             self.update_ring();
             self.check_min_sizes();
             self.check_float_moves();
+            self.check_border_recolor();
             self.check_closing();
             self.check_veils();
             self.apply_probed_sizes();

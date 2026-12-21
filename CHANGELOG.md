@@ -34,6 +34,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **Applications colouring their own border**: one that colours its Windows border when
+  activated (Claude, in orange) no longer keeps that colour over Wixen-Shell's, set again on the
+  focused window shortly after the focus changes.
 - **Dimmed windows' corners**: the veil of `dim_inactive` now has the rounded corners of the
   window under it, instead of square ones going past them.
 

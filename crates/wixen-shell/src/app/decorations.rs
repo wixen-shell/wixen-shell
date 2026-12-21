@@ -18,7 +18,14 @@ pub(super) struct Borders {
     pub(super) ring: ring::Ring,
     /// It is fading in (frames to draw).
     pub(super) ring_moving: bool,
+    /// When to set the focused window's border colour again, and the timer waking the loop then.
+    recolor_at: Option<Instant>,
+    recolor_timer: usize,
 }
+
+/// Some applications colour their own border when activated (Claude: orange), after Wixen-Shell
+/// did: the focused window's colour is set again this long after the focus changed.
+const RECOLOR_DELAY: Duration = Duration::from_millis(100);
 
 /// A border fading to the accent colour (`general:active_border = 1`).
 pub(super) struct BorderFade {
@@ -323,6 +330,38 @@ impl App {
             self.fade_border(window, true);
         }
         self.borders.focus = focused;
+        self.borders.recolor_at = focused.map(|_| Instant::now() + RECOLOR_DELAY);
+        if focused.is_some() && self.borders.recolor_timer == 0 {
+            // SAFETY: a thread timer without callback; its messages only wake the loop.
+            self.borders.recolor_timer = unsafe { SetTimer(None, 0, RECOLOR_DELAY.as_millis() as u32, None) };
+        }
         self.refresh_dims();
+    }
+
+    /// Set the focused window's border colour again once `RECOLOR_DELAY` is over (its own
+    /// colour, set on its activation, would stay otherwise).
+    pub(super) fn check_border_recolor(&mut self) {
+        let Some(at) = self.borders.recolor_at else {
+            stop_timer(&mut self.borders.recolor_timer);
+            return;
+        };
+        if Instant::now() < at {
+            return;
+        }
+        self.borders.recolor_at = None;
+        stop_timer(&mut self.borders.recolor_timer);
+        let Some(window) = self.borders.focus.filter(|w| w.exists() && self.wm.is_managed(w.id())) else {
+            return;
+        };
+        // A fade still running sets it with each frame.
+        if self.borders.fades.iter().any(|f| f.window == window) {
+            return;
+        }
+        let color = if self.borders.square.contains(&window) {
+            BorderColor::Hidden
+        } else {
+            self.border_color_for(true)
+        };
+        win::set_border_color(window, color);
     }
 }
