@@ -10,6 +10,19 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **Dock always visible**: `dock:always_visible = primary` keeps the dock shown on the main
+  monitor, `all` on each monitor (`off`, the default: it comes and goes as before). Its place
+  is then kept free of windows, as the bar's: the windows stop the gaps above it. It goes out
+  of sight under a fullscreen window (Wixen-Shell's or an application's).
+- **Dock by monitor**: with `dock:per_monitor`, a dock shows only the applications not pinned
+  that have a window on its monitor (ignored with `always_visible = primary`, a single dock).
+- **Pinned windows on the dock**: the windows pinned to every workspace (`pin`) no longer count
+  on the dock (marks, applications not pinned, windows shown above an icon), unless
+  `dock:pinned_windows = true`.
+- **Dock scrolling**: the applications not pinned are no longer limited to 10; past the
+  screen's width they scroll with the wheel, fading out where they are cut, and the one that
+  gets the focus or asks for attention comes into sight. Documented in the default
+  configuration and docs/configuration.md (en, fr).
 - **`focusonactivate` window rule**: a window it matches that activates itself is followed to
   its workspace, as with `wixen:focus_on_activate` but for these windows only. With
   `windowrule = focusonactivate, class:^(firefox|chrome|msedge|brave)$`, a link opened from

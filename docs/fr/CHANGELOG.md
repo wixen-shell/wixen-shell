@@ -11,6 +11,21 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **Dock toujours visible** : `dock:always_visible = primary` garde le dock affiché sur le
+  moniteur principal, `all` sur chaque moniteur (`off`, par défaut : il apparaît et disparaît
+  comme avant). Sa place est alors gardée libre de fenêtres, comme celle de la barre : les
+  fenêtres s'arrêtent à `gaps` au-dessus. Il passe hors de vue sous une fenêtre plein écran
+  (de Wixen-Shell ou d'une application).
+- **Dock par moniteur** : avec `dock:per_monitor`, un dock n'affiche que les applications non
+  épinglées qui ont une fenêtre sur son moniteur (ignoré avec `always_visible = primary`, un
+  seul dock).
+- **Fenêtres épinglées dans le dock** : les fenêtres épinglées sur tous les espaces (`pin`) ne
+  comptent plus dans le dock (marques, applications non épinglées, fenêtres affichées au-dessus
+  d'une icône), sauf avec `dock:pinned_windows = true`.
+- **Défilement du dock** : les applications non épinglées ne sont plus limitées à 10 ; au-delà
+  de la largeur de l'écran, elles défilent à la molette, en fondu là où elles sont coupées, et
+  celle qui prend le focus ou demande l'attention vient en vue. Documenté dans la configuration
+  par défaut et docs/configuration.md (en, fr).
 - **Règle de fenêtre `focusonactivate`** : une fenêtre qu'elle désigne et qui s'active
   d'elle-même est suivie sur son espace, comme avec `wixen:focus_on_activate` mais pour ces
   fenêtres seulement. Avec `windowrule = focusonactivate, class:^(firefox|chrome|msedge|brave)$`,

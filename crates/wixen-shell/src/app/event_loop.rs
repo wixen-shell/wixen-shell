@@ -91,7 +91,10 @@ impl App {
             }
             for c in dock::drain() {
                 match c {
-                    dock::DockCmd::Open(id) => self.launch_pinned(&id, false),
+                    dock::DockCmd::Open(id, key) => {
+                        let mon = self.mons.iter().position(|m| m.key == key);
+                        self.launch_pinned(&id, false, mon)
+                    }
                     dock::DockCmd::Close(id) => {
                         for w in self.pinned_windows(&id) {
                             self.close_asked(Win::from_id(w));
@@ -110,7 +113,7 @@ impl App {
                 match c {
                     crate::ui::peek::PeekCmd::Go(w) => self.focus_urgent(Some(Win::from_id(w))),
                     crate::ui::peek::PeekCmd::Close(w) => self.close_asked(Win::from_id(w)),
-                    crate::ui::peek::PeekCmd::New(id) => self.launch_pinned(&id, false),
+                    crate::ui::peek::PeekCmd::New(id) => self.launch_pinned(&id, false, None),
                 }
             }
             for e in bar::drain() {
@@ -552,7 +555,7 @@ impl App {
         }
         if let Action::Dock(n) = a {
             if let Some(id) = dock::pins().get(n - 1) {
-                self.launch_pinned(id, true);
+                self.launch_pinned(id, true, None);
             }
             return;
         }

@@ -29,7 +29,7 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::actions::{self, Action, WsTarget};
 use wixen_core::anim::{AnimSpec, AnimStyle};
-use wixen_core::config::{Config, Corners, RuleEffect, WinInfo, WindowRule, WsAnimStyle};
+use wixen_core::config::{Config, Corners, DockVisible, RuleEffect, WinInfo, WindowRule, WsAnimStyle};
 use wixen_core::geom::Rect;
 use wixen_core::keys::MouseAction;
 use wixen_core::wm::{AddPlace, Effects, Placement, Slide, Wm};

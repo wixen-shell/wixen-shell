@@ -93,6 +93,17 @@ pub enum VAlign {
     Bottom,
 }
 
+/// `dock:always_visible`: where the dock stays shown, its place kept free of windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockVisible {
+    /// Shown while no window covers its place, or with the mouse on the bottom edge.
+    Off,
+    /// On the main monitor only.
+    Primary,
+    /// On every monitor.
+    All,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Corners {
     Square,
@@ -588,6 +599,14 @@ pub struct Config {
     pub dock_size: u32,
     /// `dock:extend`: the dock takes the monitor's width (always with the panels attached).
     pub dock_extend: bool,
+    /// `dock:always_visible = off | primary | all`.
+    pub dock_visible: DockVisible,
+    /// `dock:per_monitor`: a dock shows the applications not pinned that have windows on its
+    /// monitor only (ignored with `always_visible = primary`).
+    pub dock_per_monitor: bool,
+    /// `dock:pinned_windows`: the windows pinned to every workspace (`pin`) count on the dock
+    /// (its marks, the applications not pinned, the windows shown above an icon).
+    pub dock_pinned_windows: bool,
     /// `wixen:drag_size`: size of a tiled window while dragged with the mouse bind.
     pub drag_size: (Dim, Dim),
     pub binds: Vec<Bind>,
@@ -654,6 +673,9 @@ impl Default for Config {
             wallpaper: WallpaperConfig::default(),
             dock_size: 40,
             dock_extend: false,
+            dock_visible: DockVisible::Off,
+            dock_per_monitor: false,
+            dock_pinned_windows: false,
             binds: Vec::new(),
             mouse_binds: Vec::new(),
             click_binds: Vec::new(),
@@ -1167,6 +1189,14 @@ impl Parser<'_> {
         match name {
             "size" => self.cfg.dock_size = int!(self, key, v).clamp(16, 128) as u32,
             "extend" => self.cfg.dock_extend = boolean!(self, key, v),
+            "always_visible" => match v.trim() {
+                "off" => self.cfg.dock_visible = DockVisible::Off,
+                "primary" => self.cfg.dock_visible = DockVisible::Primary,
+                "all" => self.cfg.dock_visible = DockVisible::All,
+                other => self.error(format!("{key}: expected off, primary or all, got '{other}'")),
+            },
+            "per_monitor" => self.cfg.dock_per_monitor = boolean!(self, key, v),
+            "pinned_windows" => self.cfg.dock_pinned_windows = boolean!(self, key, v),
             _ => return false,
         }
         true
@@ -2005,6 +2035,13 @@ mod tests {
         let attached = p("general:panels_detached = false\ndock:extend = false\n").config;
         assert_eq!(attached.bar.margin, (0, 0));
         assert!(attached.dock_extend);
+        let dock = p("dock {\n always_visible = all\n per_monitor = true\n pinned_windows = true\n}\n");
+        assert_eq!(
+            (dock.config.dock_visible, dock.config.dock_per_monitor),
+            (DockVisible::All, true)
+        );
+        assert!(dock.config.dock_pinned_windows && !p("").config.dock_pinned_windows);
+        assert_eq!(p("dock:always_visible = yes\n").diags.len(), 1);
         // Removed options.
         assert_eq!(
             p("bar:margin = 6 10\ngeneral:gaps_in = 5\ngeneral:gaps_out = 10\n")

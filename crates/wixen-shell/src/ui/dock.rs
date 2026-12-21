@@ -1,29 +1,36 @@
-//! The dock: the applications starred in the launcher, in a row at the bottom of one monitor.
+//! The dock: the applications starred in the launcher, in a row at the bottom of a monitor.
 //!
 //! The app shows it while no window covers its place ([`spot`]) or with the mouse on the
-//! bottom edge ([`show`] /
-//! [`hide`]). A click on a pin opens a new window or instance of its application
+//! bottom edge ([`show`] / [`hide`]); or always, on the main monitor or on each one, its place
+//! kept free of windows ([`set_fixed`]). A click on a pin opens a new window or instance of its application
 //! ([`drain`]; a single-instance one shows its window), on an application not pinned the view
 //! of its windows in the middle of the screen (`ui::peek::expand`), a drag reorders the icons, and an icon dragged out of the dock is unpinned. A mark under an icon
 //! shows the application has windows ([`set_running`]), and a right click opens a menu (new
 //! window, close its windows, file location, unpin). The other applications with windows
 //! follow the pins, past a separator (a click or the menu, no drag; the menu pins them). The
 //! hovered icon grows, and above it show its application's windows (`ui::peek`), or its name
-//! when it has none (`ui::label`).
+//! when it has none (`ui::label`). Past the screen's width, the others scroll (the wheel).
 //! The pins live in
 //! `%APPDATA%\Wixen-Shell\dock-pins.txt`, one application id per line, in dock order.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap, ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR};
+use windows::Win32::Graphics::Direct2D::{
+    ID2D1Bitmap, ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+};
 use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, DWRITE_FONT_WEIGHT_NORMAL};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+};
+use windows::Win32::UI::Shell::{
+    SHAppBarMessage, ABE_BOTTOM, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABN_FULLSCREENAPP, ABN_POSCHANGED,
+    APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::BarConfig;
@@ -34,6 +41,8 @@ use crate::ui::gfx::{self, Canvas, Surface};
 
 const CLASS: PCWSTR = w!("WixenDock");
 const TIMER_ANIM: usize = 1;
+/// The shell's notifications about the appbars, to a dock always shown.
+const WM_APPBAR: u32 = WM_APP + 61;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const ANIM_MS: f32 = 160.0;
 /// A clicked icon pulses this long (the application may take a while to show).
@@ -96,7 +105,10 @@ fn moved<T>(mut v: Vec<T>, from: usize, to: usize) -> Vec<T> {
 
 thread_local! {
     static PINS: RefCell<Option<Vec<Vec<String>>>> = const { RefCell::new(None) };
-    static ST: RefCell<Option<State>> = const { RefCell::new(None) };
+    /// The docks: the one that comes and goes, and those always shown (`fixed`).
+    static ST: RefCell<Vec<State>> = const { RefCell::new(Vec::new()) };
+    /// Explorer's taskbar window when last looked for, and when.
+    static TASKBAR: Cell<Option<(Instant, isize)>> = const { Cell::new(None) };
     static OUT: RefCell<Vec<DockCmd>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -133,7 +145,7 @@ fn save(pins: Vec<Vec<String>>) {
         tracing::warn!("dock: cannot save the pins: {e}");
     }
     PINS.with(|p| *p.borrow_mut() = Some(pins));
-    relayout();
+    relayout_all();
 }
 
 /// The pins `ids`, in that order, each keeping the windows attached to it.
@@ -246,8 +258,9 @@ pub struct Running {
 
 /// What the dock asks of the app, for a pinned application.
 pub enum DockCmd {
-    /// Clicked (or "New window" in its menu): a new window or instance.
-    Open(String),
+    /// Clicked (or "New window" in its menu): a new window or instance, on the monitor of that
+    /// dock (its key).
+    Open(String, String),
     /// From the menu: close all its windows.
     Close(String),
 }
@@ -265,10 +278,28 @@ struct Gfx {
     text: IDWriteTextFormat,
 }
 
+/// The band a dock always shown keeps at the bottom of its monitor (an appbar, as the bar).
+#[derive(Clone, Copy, PartialEq)]
+struct Reserve {
+    /// Asked of the shell, and given.
+    want: Rect,
+    got: Rect,
+    /// Explorer's taskbar it was registered with (0: not yet): a new one forgot it.
+    taskbar: isize,
+    /// An application is fullscreen over it (game, video), as the shell reports.
+    covered: bool,
+}
+
 struct State {
     hwnd: HWND,
+    /// Its monitor (`Monitor::key`).
+    key: String,
+    /// Always shown, its band kept free of windows.
+    fixed: Option<Reserve>,
     /// Work area and DPI of its monitor.
     work: Rect,
+    /// Where it goes, at the bottom: the work area, or the band kept for it.
+    area: Rect,
     dpi: u32,
     /// Icon size (`dock:size`, DIPs).
     icon: u32,
@@ -279,6 +310,13 @@ struct State {
     extend: bool,
     /// Where the icons start in the window (centred in it when extended).
     inset: i32,
+    /// How far the applications not pinned scroll at most (pixels), past the screen's width;
+    /// where they are, and where they ease to.
+    max_scroll: f32,
+    scroll: f32,
+    scroll_to: f32,
+    /// The application not pinned last brought into sight (it got the focus, or asks for it).
+    followed: Option<String>,
     /// Shown fraction (0..1), animated from `from` to `to` since `since`.
     from: f32,
     to: f32,
@@ -310,9 +348,31 @@ struct State {
     mag_at: Instant,
 }
 
-/// Run `f` on the state unless it is already borrowed (re-entrant window messages).
-fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
-    ST.with(|s| s.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
+/// Run `f` on dock `h`'s state unless it is already borrowed (re-entrant window messages).
+fn with<R>(h: HWND, f: impl FnOnce(&mut State) -> R) -> Option<R> {
+    ST.with(|s| {
+        s.try_borrow_mut()
+            .ok()
+            .and_then(|mut g| g.iter_mut().find(|st| st.hwnd == h).map(f))
+    })
+}
+
+/// Run `f` on the dock that comes and goes, if there is one.
+fn roaming<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
+    ST.with(|s| {
+        s.try_borrow_mut()
+            .ok()
+            .and_then(|mut g| g.iter_mut().find(|st| st.fixed.is_none()).map(f))
+    })
+}
+
+/// Every dock's window.
+fn docks() -> Vec<HWND> {
+    ST.with(|s| {
+        s.try_borrow()
+            .map(|g| g.iter().map(|st| st.hwnd).collect())
+            .unwrap_or_default()
+    })
 }
 
 fn scale(st: &State) -> f32 {
@@ -338,10 +398,10 @@ fn item_id(st: &State, i: usize) -> Option<String> {
     }
 }
 
-/// Size and position for the current items, centred at the bottom of the work area.
+/// Size and position for the current items, centred at the bottom of its area.
 fn place(st: &mut State) {
-    let (r, inset) = rect_in(
-        st.work,
+    let (r, inset, max_scroll) = rect_in(
+        st.area,
         scale(st),
         pins().len(),
         st.others.len(),
@@ -349,23 +409,57 @@ fn place(st: &mut State) {
         st.extend,
     );
     (st.pos, st.size, st.inset) = ((r.x, r.y), (r.w, r.h), inset);
+    st.max_scroll = max_scroll as f32;
+    st.scroll = st.scroll.min(st.max_scroll);
+    st.scroll_to = st.scroll_to.min(st.max_scroll);
+}
+
+/// Height of the dock at scale `s`.
+fn height(s: f32) -> i32 {
+    ((PAD * 2.0 + CELL) * s).round() as i32
 }
 
 /// The dock at scale `s` with `pins` pins and `others` other applications, centred at the
-/// bottom of `work` with `margin` (bottom, sides) or across it (`extend`), and where its icons
-/// start in it.
-fn rect_in(work: Rect, s: f32, pins: usize, others: usize, margin: (i32, i32), extend: bool) -> (Rect, i32) {
+/// bottom of `work` with `margin` (bottom, sides) or across it (`extend`); where its icons
+/// start in it, and how far the others scroll when they do not all fit in the width.
+fn rect_in(work: Rect, s: f32, pins: usize, others: usize, margin: (i32, i32), extend: bool) -> (Rect, i32, i32) {
     let sep = if others == 0 { 0.0 } else { SEP };
-    let (icons, h) = (
-        ((PAD * 2.0 + (pins + others) as f32 * CELL + sep) * s).round() as i32,
-        ((PAD * 2.0 + CELL) * s).round() as i32,
-    );
+    let all = ((PAD * 2.0 + (pins + others) as f32 * CELL + sep) * s).round() as i32;
+    // (The pins always show, and a few of the others.)
+    let widest = (work.w - 2 * margin.1).max((left(pins, pins + 2) * s) as i32);
+    let icons = all.min(widest);
     let (x, w) = if extend {
-        (work.x + margin.1, work.w - 2 * margin.1)
+        (work.x + margin.1, widest)
     } else {
         (work.x + (work.w - icons) / 2, icons)
     };
-    (Rect::new(x, work.bottom() - margin.0 - h, w, h), (w - icons) / 2)
+    let h = height(s);
+    (
+        Rect::new(x, work.bottom() - margin.0 - h, w, h),
+        (w - icons) / 2,
+        all - icons,
+    )
+}
+
+/// Client x of slot `i`'s left edge, the others scrolled.
+fn slot_x(st: &State, np: usize, i: usize) -> f32 {
+    st.inset as f32 + left(np, i) * scale(st) - if i >= np { st.scroll } else { 0.0 }
+}
+
+/// Client x range the others show in (past the separator, to the end of the icons).
+fn others_clip(st: &State, np: usize) -> (f32, f32) {
+    let l = st.inset as f32 + (left(np, np) - SEP / 2.0) * scale(st) + 1.0;
+    (l, (st.size.0 - st.inset) as f32)
+}
+
+/// Scroll so that slot `i` (one of the others) is whole in sight.
+fn reveal(st: &mut State, np: usize, i: usize) {
+    let s = scale(st);
+    let (l, r) = others_clip(st, np);
+    let at = st.inset as f32 + left(np, i) * s;
+    // Its left edge at `l` at least, its right edge at `r` at most.
+    let to = st.scroll_to.min(at - l - (SEP / 2.0 - 1.0) * s).max(at + CELL * s - r);
+    st.scroll_to = to.clamp(0.0, st.max_scroll);
 }
 
 /// Where the dock goes at the bottom of `work` (monitor DPI `dpi`, icons of `icon`), down to
@@ -373,8 +467,8 @@ fn rect_in(work: Rect, s: f32, pins: usize, others: usize, margin: (i32, i32), e
 /// shortcut: while hidden, the other applications counted are those of its last showing.
 pub fn spot(work: Rect, dpi: u32, icon: u32, margin: (i32, i32), extend: bool) -> Rect {
     let s = dpi as f32 / 96.0 * icon as f32 / ICON;
-    let others = with(|st| st.others.len()).unwrap_or(0);
-    let (r, _) = rect_in(work, s, pins().len(), others, margin, extend);
+    let others = roaming(|st| st.others.len()).unwrap_or(0);
+    let (r, ..) = rect_in(work, s, pins().len(), others, margin, extend);
     Rect::from_ltrb(r.x, r.y, r.right(), work.bottom())
 }
 
@@ -385,55 +479,78 @@ fn offset(st: &State, v: f32) -> i32 {
     ((1.0 - v) * (st.size.1 + st.bar.margin.0) as f32).round() as i32
 }
 
-/// Show the dock at the bottom of `work` (sliding in), or keep it there.
-pub fn show(work: Rect, dpi: u32, icon: u32, extend: bool, bar: &BarConfig, blur: bool) {
-    let first = ST.with(|s| s.borrow().is_none());
-    if first {
+/// A new dock window and its state (not shown yet).
+#[allow(clippy::too_many_arguments)]
+fn create(key: &str, work: Rect, dpi: u32, icon: u32, extend: bool, bar: &BarConfig, blur: bool) -> Option<HWND> {
+    if ST.with(|s| s.borrow().is_empty()) {
         win32::register_class(CLASS, Some(wndproc));
         // Application icons come from shell items (COM) on this thread.
         // SAFETY: COM initialisation of the current thread, no pointers.
         let _ = unsafe {
             windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED)
         };
-        let Some(h) = win32::create_tool_popup(CLASS, w!("Wixen-Shell dock")) else {
-            tracing::warn!("dock: cannot create the window");
-            return;
-        };
-        ST.with(|s| {
-            *s.borrow_mut() = Some(State {
-                hwnd: h,
-                work,
-                dpi,
-                icon,
-                bar: bar.clone(),
-                blur,
-                extend,
-                inset: 0,
-                from: 0.0,
-                to: 0.0,
-                since: Instant::now(),
-                pos: (0, 0),
-                size: (0, 0),
-                hover: None,
-                numbers: false,
-                press: None,
-                drag: None,
-                gfx: None,
-                bitmaps: HashMap::new(),
-                pulse: None,
-                label_slot: None,
-                running: HashMap::new(),
-                bounce: HashMap::new(),
-                others: Vec::new(),
-                mag: Vec::new(),
-                mag_at: Instant::now(),
-            })
-        });
     }
-    let Some(Some((h, restyle))) = with(|st| {
-        let elsewhere = st.work != work || st.dpi != dpi || st.icon != icon;
-        let restyle = first || st.bar != *bar || st.blur != blur || st.extend != extend;
-        if st.to == 1.0 && !elsewhere && !restyle {
+    let Some(h) = win32::create_tool_popup(CLASS, w!("Wixen-Shell dock")) else {
+        tracing::warn!("dock: cannot create the window");
+        return None;
+    };
+    ST.with(|s| {
+        s.borrow_mut().push(State {
+            hwnd: h,
+            key: key.to_string(),
+            fixed: None,
+            work,
+            area: work,
+            dpi,
+            icon,
+            bar: bar.clone(),
+            blur,
+            extend,
+            inset: 0,
+            max_scroll: 0.0,
+            scroll: 0.0,
+            scroll_to: 0.0,
+            followed: None,
+            from: 0.0,
+            to: 0.0,
+            since: Instant::now(),
+            pos: (0, 0),
+            size: (0, 0),
+            hover: None,
+            numbers: false,
+            press: None,
+            drag: None,
+            gfx: None,
+            bitmaps: HashMap::new(),
+            pulse: None,
+            label_slot: None,
+            running: HashMap::new(),
+            bounce: HashMap::new(),
+            others: Vec::new(),
+            mag: Vec::new(),
+            mag_at: Instant::now(),
+        })
+    });
+    style(h, bar, blur);
+    Some(h)
+}
+
+/// The dock's look: the launcher's, with square corners when attached to the screen edge.
+fn style(h: HWND, bar: &BarConfig, blur: bool) {
+    crate::ui::launcher::style_window(h, bar, blur);
+    if bar.margin == (0, 0) {
+        win32::dwm_set(h, windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE, &1u32);
+    }
+}
+
+/// Show dock `h` at the bottom of `area` (sliding in), or keep it there; `key` and `work` are
+/// its monitor's.
+#[allow(clippy::too_many_arguments)]
+fn present(h: HWND, key: &str, work: Rect, area: Rect, dpi: u32, icon: u32, extend: bool, bar: &BarConfig, blur: bool) {
+    let Some(Some(restyle)) = with(h, |st| {
+        let elsewhere = st.area != area || st.dpi != dpi || st.icon != icon;
+        let restyle = st.bar != *bar || st.blur != blur || st.extend != extend;
+        if st.to == 1.0 && !elsewhere && !restyle && st.work == work {
             return None;
         }
         if st.dpi != dpi {
@@ -443,23 +560,21 @@ pub fn show(work: Rect, dpi: u32, icon: u32, extend: bool, bar: &BarConfig, blur
         st.from = if elsewhere { 0.0 } else { visible(st) };
         st.to = 1.0;
         st.since = Instant::now();
-        (st.work, st.dpi, st.icon, st.bar, st.blur, st.extend) = (work, dpi, icon, bar.clone(), blur, extend);
+        st.key = key.to_string();
+        (st.work, st.area, st.dpi, st.icon) = (work, area, dpi, icon);
+        (st.bar, st.blur, st.extend) = (bar.clone(), blur, extend);
         place(st);
-        Some((st.hwnd, restyle))
+        Some(restyle)
     }) else {
         return;
     };
     if restyle {
-        crate::ui::launcher::style_window(h, bar, blur);
-        // Attached to the screen edge (no margin): square corners, as the bar.
-        if bar.margin == (0, 0) {
-            win32::dwm_set(h, windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE, &1u32);
-        }
+        style(h, bar, blur);
     }
     // The label's names come from the launcher's index of applications.
     crate::ui::launcher::refresh_apps(Duration::from_secs(120));
-    update_label();
-    let Some(((x, y), (cw, ch), dy)) = with(|st| (st.pos, st.size, offset(st, st.from))) else {
+    update_label(h);
+    let Some(((x, y), (cw, ch), dy)) = with(h, |st| (st.pos, st.size, offset(st, st.from))) else {
         return;
     };
     win32::show_topmost(h, x, y + dy, cw, ch);
@@ -470,33 +585,217 @@ pub fn show(work: Rect, dpi: u32, icon: u32, extend: bool, bar: &BarConfig, blur
     }
 }
 
-/// Slide the dock out (not while an icon is held).
-pub fn hide() {
-    let h = with(|st| {
+/// Show the dock that comes and goes at the bottom of `work` (monitor `key`), or keep it there.
+pub fn show(key: &str, work: Rect, dpi: u32, icon: u32, extend: bool, bar: &BarConfig, blur: bool) {
+    let h = roaming(|st| st.hwnd).or_else(|| create(key, work, dpi, icon, extend, bar, blur));
+    if let Some(h) = h {
+        present(h, key, work, work, dpi, icon, extend, bar, blur);
+    }
+}
+
+/// Slide dock `h` out (not while an icon is held).
+fn slide_out(h: HWND) {
+    let out = with(h, |st| {
         if st.to == 0.0 || st.press.is_some() {
-            return None;
+            return false;
         }
         st.from = visible(st);
         st.to = 0.0;
         st.since = Instant::now();
         st.hover = None;
-        Some(st.hwnd)
-    })
-    .flatten();
-    if let Some(h) = h {
+        true
+    });
+    if out == Some(true) {
         // SAFETY: a timer on our own window.
         unsafe {
             let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
         }
-        update_label();
+        update_label(h);
         crate::ui::peek::hide_now();
     }
+}
+
+/// Slide the dock that comes and goes out.
+pub fn hide() {
+    if let Some(h) = roaming(|st| st.hwnd) {
+        slide_out(h);
+    }
+}
+
+/// A dock always shown on a monitor (`dock:always_visible`).
+pub struct Fixed {
+    /// The monitor's key, whole rectangle, work area and DPI.
+    pub key: String,
+    pub rect: Rect,
+    pub work: Rect,
+    pub dpi: u32,
+    /// A window is fullscreen there: the dock goes out of sight (its band stays kept).
+    pub hidden: bool,
+}
+
+/// Dock windows always shown, for the crash handler (the space kept must be given back).
+static APPBARS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+/// Give back the space kept by every dock always shown (exit / crash).
+pub fn remove_appbars() {
+    let hs: Vec<isize> = match APPBARS.lock() {
+        Ok(mut g) => g.drain(..).collect(),
+        Err(p) => p.into_inner().drain(..).collect(),
+    };
+    for h in hs {
+        let mut abd = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            hWnd: HWND(h as *mut _),
+            ..Default::default()
+        };
+        // SAFETY: a plain shell call about our own window.
+        unsafe {
+            SHAppBarMessage(ABM_REMOVE, &mut abd);
+        }
+    }
+}
+
+/// Explorer's taskbar window, looked for at most every 2 s (0: none, Explorer is not running).
+fn taskbar_now() -> isize {
+    TASKBAR.with(|t| match t.get() {
+        Some((at, tb)) if at.elapsed() < Duration::from_secs(2) => tb,
+        _ => {
+            let tb = crate::sys::systray::real_taskbar().map_or(0, |h| h.0 as isize);
+            t.set(Some((Instant::now(), tb)));
+            tb
+        }
+    })
+}
+
+/// Keep band `want` at the bottom of its monitor for dock `h` (registered with the shell first
+/// when `register`); the band the shell gives.
+unsafe fn reserve(h: HWND, want: Rect, register: bool) -> Option<Rect> {
+    if register {
+        // Elevated, Windows (UIPI) would drop the shell's notifications unless they are allowed.
+        let _ = ChangeWindowMessageFilterEx(h, WM_APPBAR, MSGFLT_ALLOW, None);
+        let mut abd = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            hWnd: h,
+            uCallbackMessage: WM_APPBAR,
+            ..Default::default()
+        };
+        if SHAppBarMessage(ABM_NEW, &mut abd) == 0 {
+            return None;
+        }
+        if let Ok(mut g) = APPBARS.lock() {
+            if !g.contains(&(h.0 as isize)) {
+                g.push(h.0 as isize);
+            }
+        }
+    }
+    let mut abd = APPBARDATA {
+        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+        hWnd: h,
+        uEdge: ABE_BOTTOM,
+        rc: windows::Win32::Foundation::RECT {
+            left: want.x,
+            top: want.y,
+            right: want.right(),
+            bottom: want.bottom(),
+        },
+        ..Default::default()
+    };
+    SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+    abd.rc.top = abd.rc.bottom - want.h;
+    SHAppBarMessage(ABM_SETPOS, &mut abd);
+    Some(Rect::from_ltrb(abd.rc.left, abd.rc.top, abd.rc.right, abd.rc.bottom))
+}
+
+/// Dock `h` gone: its space given back.
+fn destroy(h: HWND) {
+    let mut abd = APPBARDATA {
+        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+        hWnd: h,
+        ..Default::default()
+    };
+    // SAFETY: plain calls about our own window.
+    unsafe {
+        SHAppBarMessage(ABM_REMOVE, &mut abd);
+        let _ = DestroyWindow(h);
+    }
+    if let Ok(mut g) = APPBARS.lock() {
+        g.retain(|x| *x != h.0 as isize);
+    }
+    ST.with(|s| s.borrow_mut().retain(|st| st.hwnd != h));
+}
+
+/// Keep docks always shown on `places`, and on those only: each keeps a band at the bottom of
+/// its monitor free of windows (an appbar, as the bar), its height and its margin below. True
+/// when the bands changed: the work areas follow.
+pub fn set_fixed(places: &[Fixed], icon: u32, extend: bool, bar: &BarConfig, blur: bool) -> bool {
+    let gone: Vec<HWND> = ST.with(|s| {
+        s.borrow()
+            .iter()
+            .filter(|st| st.fixed.is_some() && !places.iter().any(|p| p.key == st.key))
+            .map(|st| st.hwnd)
+            .collect()
+    });
+    let mut changed = !gone.is_empty();
+    for h in gone {
+        destroy(h);
+    }
+    if places.is_empty() {
+        return changed;
+    }
+    let tb = taskbar_now();
+    for p in places {
+        let s = p.dpi as f32 / 96.0 * icon as f32 / ICON;
+        let band = height(s) + bar.margin.0;
+        let want = Rect::new(p.work.x, p.rect.bottom() - band, p.work.w, band);
+        let mine = ST.with(|s| {
+            s.borrow()
+                .iter()
+                .find(|st| st.fixed.is_some() && st.key == p.key)
+                .map(|st| st.hwnd)
+        });
+        let Some(h) = mine.or_else(|| create(&p.key, p.work, p.dpi, icon, extend, bar, blur)) else {
+            continue;
+        };
+        let none = Reserve {
+            want: Rect::default(),
+            got: want,
+            taskbar: 0,
+            covered: false,
+        };
+        let old = with(h, |st| *st.fixed.get_or_insert(none)).unwrap_or(none);
+        // Asked again when it changed, or of a new Explorer (it forgot the appbars).
+        if old.want != want || old.taskbar != tb {
+            // SAFETY: shell calls about our own window.
+            let got = unsafe { reserve(h, want, old.taskbar != tb) };
+            let now = Reserve {
+                want,
+                got: got.unwrap_or(want),
+                // (Not registered: tried again next time.)
+                taskbar: if got.is_some() { tb } else { 0 },
+                ..old
+            };
+            with(h, |st| st.fixed = Some(now));
+            changed |= mine.is_none() || now.got != old.got;
+            if got.is_some() && old.taskbar != 0 && old.taskbar != tb {
+                tracing::info!("dock: space kept again after an Explorer start");
+            }
+        }
+        let Some((area, covered)) = with(h, |st| st.fixed.map(|r| (r.got, r.covered))).flatten() else {
+            continue;
+        };
+        if p.hidden || covered {
+            slide_out(h);
+        } else {
+            present(h, &p.key, p.work, area, p.dpi, icon, extend, bar, blur);
+        }
+    }
+    changed
 }
 
 /// Back above everything: the animation overlays and the always-on-top floating windows.
 pub fn raise() {
     // (The cards, or the view over the whole monitor, under the dock: its icons stay in sight.)
-    let ours = crate::ui::peek::window().into_iter().chain(with(|st| st.hwnd));
+    let ours = crate::ui::peek::window().into_iter().chain(docks());
     for h in ours.chain(crate::ui::label::window()) {
         // SAFETY: plain window calls on our own windows.
         unsafe {
@@ -518,12 +817,13 @@ pub fn raise() {
 /// Where the mouse keeps the dock shown: around it, down to the bottom of the work area.
 /// Pixels the dock takes over the bottom of the work area, with room above it and its margin
 /// below (none before it was first shown).
+/// (Docks always shown keep their band out of the work area: none to take.)
 pub fn band() -> i32 {
-    with(|st| st.size.1 + (MARGIN * scale(st)).round() as i32 + st.bar.margin.0).unwrap_or(0)
+    roaming(|st| st.size.1 + (MARGIN * scale(st)).round() as i32 + st.bar.margin.0).unwrap_or(0)
 }
 
 pub fn hot_area() -> Option<Rect> {
-    with(|st| {
+    roaming(|st| {
         let m = (MARGIN * scale(st)).round() as i32;
         let (x, y) = st.pos;
         (st.to == 1.0).then(|| Rect::from_ltrb(x - m, y - m, x + st.size.0 + m, st.work.bottom()))
@@ -533,16 +833,24 @@ pub fn hot_area() -> Option<Rect> {
 
 /// Drop the Direct2D objects before exit (see `overview::release_graphics`).
 pub fn release_graphics() {
-    ST.with(|s| s.borrow_mut().take());
+    remove_appbars();
+    ST.with(|s| s.borrow_mut().clear());
     crate::ui::label::release_graphics();
     crate::ui::peek::release_graphics();
 }
 
-/// The pins changed: resize and repaint.
-fn relayout() {
-    let Some((h, (x, y), (w, hgt), dy)) = with(|st| {
+/// The pins changed: resize and repaint every dock.
+fn relayout_all() {
+    for h in docks() {
+        relayout(h);
+    }
+}
+
+/// Dock `h`'s items or place changed: resize and repaint.
+fn relayout(h: HWND) {
+    let Some(((x, y), (w, hgt), dy)) = with(h, |st| {
         place(st);
-        (st.hwnd, st.pos, st.size, offset(st, visible(st)))
+        (st.pos, st.size, offset(st, visible(st)))
     }) else {
         return;
     };
@@ -551,12 +859,12 @@ fn relayout() {
         let _ = SetWindowPos(h, None, x, y + dy, w, hgt, SWP_NOZORDER | SWP_NOACTIVATE);
         let _ = InvalidateRect(Some(h), None, false);
     }
-    with(|st| st.label_slot = None);
-    update_label();
+    with(h, |st| st.label_slot = None);
+    update_label(h);
 }
 
 fn tick(h: HWND) {
-    let Some(((x, y), dy, done, gone)) = with(|st| {
+    let Some(((x, y), dy, done, gone)) = with(h, |st| {
         if st
             .pulse
             .as_ref()
@@ -589,7 +897,7 @@ fn tick(h: HWND) {
         let _ = InvalidateRect(Some(h), None, false);
     }
     if done {
-        update_label();
+        update_label(h);
     }
 }
 
@@ -602,7 +910,8 @@ fn mag_target(hover: Option<usize>, i: usize) -> f32 {
     }
 }
 
-/// Ease the icons' growth towards the hover (none while dragging or hidden). True once settled.
+/// Ease the icons' growth towards the hover (none while dragging or hidden), and the others'
+/// scroll. True once settled.
 fn grow(st: &mut State) -> bool {
     let n = pins().len() + st.others.len();
     let hover = st.hover.filter(|_| st.drag.is_none() && st.to == 1.0);
@@ -620,6 +929,12 @@ fn grow(st: &mut State) -> bool {
         } else {
             settled = false;
         }
+    }
+    st.scroll += (st.scroll_to - st.scroll) * k;
+    if (st.scroll_to - st.scroll).abs() < 0.5 {
+        st.scroll = st.scroll_to;
+    } else {
+        settled = false;
     }
     settled
 }
@@ -652,7 +967,7 @@ fn app_name(id: &str) -> Option<String> {
 
 /// The screen point centred a little above icon `i` (its label, its menu).
 fn above(st: &State, i: usize) -> (i32, i32) {
-    let cx = st.pos.0 + st.inset + ((left(pins().len(), i) + CELL / 2.0) * scale(st)) as i32;
+    let cx = st.pos.0 + (slot_x(st, pins().len(), i) + CELL / 2.0 * scale(st)) as i32;
     (cx, st.pos.1 - (6.0 * st.dpi as f32 / 96.0) as i32)
 }
 
@@ -667,13 +982,13 @@ unsafe fn show_menu(h: HWND, i: usize) {
     const ID_ATTACH: usize = 100;
     let pinned = i < pins().len();
     // The label would cover the menu.
-    let Some((Some(id), (x, y), work)) = with(|st| {
+    let Some((Some(id), (x, y), work, key)) = with(h, |st| {
         st.hover = None;
-        (item_id(st, i), above(st, i), st.work)
+        (item_id(st, i), above(st, i), st.work, st.key.clone())
     }) else {
         return;
     };
-    let windows = with(|st| st.running.get(&id).map(|r| r.windows.clone())).flatten();
+    let windows = with(h, |st| st.running.get(&id).map(|r| r.windows.clone())).flatten();
     let running = windows.is_some();
     // Its windows that name another application than it (a web app run by its browser...):
     // each can be attached to a pin, whose windows they become.
@@ -692,7 +1007,7 @@ unsafe fn show_menu(h: HWND, i: usize) {
         }
     }
     let pin_list = pins();
-    update_label();
+    update_label(h);
     // (An application without a shortcut is its executable.)
     let target = match crate::ui::launcher::app_list().into_iter().find(|a| a.id == id) {
         Some(a) => a.target,
@@ -752,7 +1067,7 @@ unsafe fn show_menu(h: HWND, i: usize) {
         let _ = SetForegroundWindow(previous);
     }
     match cmd.0 as usize {
-        ID_NEW => OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id))),
+        ID_NEW => OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id, key))),
         ID_CLOSE => OUT.with(|o| o.borrow_mut().push(DockCmd::Close(id))),
         ID_REVEAL => {
             if let Some(t) = target {
@@ -779,8 +1094,8 @@ unsafe fn show_menu(h: HWND, i: usize) {
 
 /// Above the hovered icon (once the dock stands still): its application's windows if it has
 /// some (`ui::peek`), else its name; or nothing.
-fn update_label() {
-    let Some(what) = with(|st| {
+fn update_label(h: HWND) {
+    let Some(what) = with(h, |st| {
         let still = st.to == 1.0 && visible(st) >= 1.0 && st.drag.is_none();
         let slot = st.hover.filter(|_| still);
         if slot == st.label_slot {
@@ -830,13 +1145,17 @@ fn slot_at(st: &State, x: i32, n: usize) -> usize {
     ((((x - st.inset) as f32 - PAD * s) / (CELL * s)).floor().max(0.0) as usize).min(n.saturating_sub(1))
 }
 
-/// Icon (slot) under the client point.
+/// Icon (slot) under the client point (one of the others only where they show).
 fn icon_at(st: &State, x: i32, y: i32) -> Option<usize> {
-    let (np, x) = (pins().len(), (x - st.inset) as f32 / scale(st));
+    let (np, cell, x) = (pins().len(), CELL * scale(st), x as f32);
     if y < 0 || y >= st.size.1 {
         return None;
     }
-    (0..np + st.others.len()).find(|&i| (left(np, i)..left(np, i) + CELL).contains(&x))
+    let (l, r) = others_clip(st, np);
+    (0..np + st.others.len()).find(|&i| {
+        let at = slot_x(st, np, i);
+        (at..at + cell).contains(&x) && (i < np || (l..r).contains(&x))
+    })
 }
 
 /// A dragged icon this far from the row is unpinned when dropped.
@@ -850,8 +1169,8 @@ fn client_point(lp: LPARAM) -> (i32, i32) {
 
 /// Button released: a click on a pin opens a new window of it; on an application not pinned,
 /// the view of its windows (`ui::peek::expand`); a drag (of a pin) moves or unpins it.
-fn release(x: i32, y: i32) {
-    let Some((press, drag, under, to, out, id)) = with(|st| {
+fn release(h: HWND, x: i32, y: i32) {
+    let Some((press, drag, under, to, out, id, key)) = with(h, |st| {
         let n = pins().len();
         let press = st.press.take();
         (
@@ -861,6 +1180,7 @@ fn release(x: i32, y: i32) {
             slot_at(st, x, n),
             dragged_out(st, y),
             press.and_then(|(from, ..)| item_id(st, from)),
+            st.key.clone(),
         )
     }) else {
         return;
@@ -880,7 +1200,7 @@ fn release(x: i32, y: i32) {
         Some(_) => {}
         None if under == Some(from) => {
             let pinned = from < pins().len();
-            let view = with(|st| {
+            let view = with(h, |st| {
                 let windows = st
                     .running
                     .get(&id)
@@ -894,31 +1214,36 @@ fn release(x: i32, y: i32) {
                     crate::ui::label::hide();
                     crate::ui::peek::expand(&id, &windows, at, work, &bar, blur, dpi, !is_single(&id));
                 }
-                None => OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id))),
+                None => OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id, key))),
             }
         }
         None => {}
     }
-    update_label();
+    update_label(h);
 }
 
 /// The applications with windows, in dock order (the pins, then the others), with their windows.
+/// (Every dock's others: by monitor, each shows only some.)
 pub fn apps() -> Vec<(String, Vec<u64>)> {
-    with(|st| {
-        pins()
-            .into_iter()
-            .chain(st.others.iter().map(|o| o.0.clone()))
+    ST.with(|s| {
+        let Ok(g) = s.try_borrow() else { return Vec::new() };
+        // (Every dock has the same applications with windows.)
+        let Some(running) = g.first().map(|st| &st.running) else {
+            return Vec::new();
+        };
+        let mut ids = pins();
+        for o in g.iter().flat_map(|st| &st.others) {
+            if !ids.contains(&o.0) {
+                ids.push(o.0.clone());
+            }
+        }
+        ids.into_iter()
             .filter_map(|id| {
-                let windows = st
-                    .running
-                    .get(&id)
-                    .map(|r| r.windows.clone())
-                    .filter(|w| !w.is_empty())?;
+                let windows = running.get(&id).map(|r| r.windows.clone()).filter(|w| !w.is_empty())?;
                 Some((id, windows))
             })
             .collect()
     })
-    .unwrap_or_default()
 }
 
 /// The application `dir` places after `app` (-1: before) among `apps`, round the ends; the
@@ -939,7 +1264,7 @@ pub fn app_of(w: u64) -> Option<(String, Vec<u64>)> {
 
 /// Draw again (the view changed application).
 pub fn repaint() {
-    if let Some(h) = with(|st| st.hwnd) {
+    for h in docks() {
         // SAFETY: repaints our own window.
         unsafe {
             let _ = InvalidateRect(Some(h), None, false);
@@ -949,10 +1274,8 @@ pub fn repaint() {
 
 /// Pulse application `id`'s icon: it is being opened (click or `dock N`).
 pub fn pulse(id: &str) {
-    if let Some(h) = with(|st| {
-        st.pulse = Some((id.to_string(), Instant::now()));
-        st.hwnd
-    }) {
+    for h in docks() {
+        with(h, |st| st.pulse = Some((id.to_string(), Instant::now())));
         // SAFETY: a timer on our own window.
         unsafe {
             let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
@@ -961,60 +1284,91 @@ pub fn pulse(id: &str) {
 }
 
 /// The applications that have windows (id → how they stand), and those of them not pinned
-/// (id, name) to show after the pins.
-pub fn set_running(running: HashMap<String, Running>, others: Vec<(String, String)>) {
-    let Some((h, changed, resized, bounce)) = with(|st| {
-        let resized = st.others != others;
-        let changed = resized || st.running != running;
-        let mut bounce = false;
-        for (id, r) in &running {
-            // Two windows: it can open more (wrongly learnt single-instance, or a new version).
-            if r.windows.len() > 1 {
-                set_single(id, false);
+/// (id, name) to show after the pins on the dock of each monitor (by its key).
+pub fn set_running(running: HashMap<String, Running>, others: impl Fn(&str) -> Vec<(String, String)>) {
+    for (id, r) in &running {
+        // Two windows: it can open more (wrongly learnt single-instance, or a new version).
+        if r.windows.len() > 1 {
+            set_single(id, false);
+        }
+    }
+    let mut any = false;
+    for h in docks() {
+        let Some(key) = with(h, |st| st.key.clone()) else {
+            continue;
+        };
+        let others = others(&key);
+        let np = pins().len();
+        let Some((changed, resized, bounce)) = with(h, |st| {
+            let resized = st.others != others;
+            let changed = resized || st.running != running;
+            let mut bounce = false;
+            for (id, r) in &running {
+                if r.mark == Mark::Urgent && st.running.get(id).map(|r| r.mark) != Some(Mark::Urgent) {
+                    st.bounce.insert(id.clone(), Instant::now());
+                    bounce = true;
+                }
             }
-            if r.mark == Mark::Urgent && st.running.get(id).map(|r| r.mark) != Some(Mark::Urgent) {
-                st.bounce.insert(id.clone(), Instant::now());
-                bounce = true;
+            (st.running, st.others) = (running.clone(), others);
+            (changed, resized, bounce)
+        }) else {
+            continue;
+        };
+        any |= changed;
+        if resized {
+            relayout(h);
+        }
+        // The one not pinned that got the focus (or asks for attention) comes into sight.
+        let moved = with(h, |st| {
+            let wanted = st
+                .others
+                .iter()
+                .position(|o| st.running.get(&o.0).is_some_and(|r| r.mark != Mark::Open));
+            let id = wanted.map(|j| st.others[j].0.clone());
+            if id == st.followed {
+                return false;
+            }
+            st.followed = id;
+            let before = st.scroll_to;
+            if let Some(j) = wanted {
+                reveal(st, np, np + j);
+            }
+            st.scroll_to != before
+        });
+        if bounce || moved == Some(true) {
+            // SAFETY: a timer on our own window.
+            unsafe {
+                let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
             }
         }
-        (st.running, st.others) = (running, others);
-        (st.hwnd, changed, resized, bounce)
-    }) else {
-        return;
-    };
-    if bounce {
-        // SAFETY: a timer on our own window.
-        unsafe {
-            let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
+        if changed && !resized {
+            // SAFETY: repaints our own window.
+            unsafe {
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+            // What the hovered icon shows may have changed.
+            if with(h, |st| st.hover.is_some()) == Some(true) {
+                with(h, |st| st.label_slot = None);
+                update_label(h);
+            }
         }
     }
     // The windows shown above an icon follow (the mouse may be on them, not on the icon); also
     // when the icon goes (the last window of an application not pinned closed).
-    if changed {
+    if any {
         if let Some(app) = crate::ui::peek::app() {
-            let windows = with(|st| st.running.get(&app).map(|r| r.windows.clone())).flatten();
+            let windows = running.get(&app).map(|r| r.windows.clone());
             crate::ui::peek::update(&app, windows.as_deref());
-        }
-    }
-    if resized {
-        relayout();
-    } else if changed {
-        // SAFETY: repaints our own window.
-        unsafe {
-            let _ = InvalidateRect(Some(h), None, false);
-        }
-        // What the hovered icon shows may have changed.
-        if with(|st| st.hover.is_some()) == Some(true) {
-            with(|st| st.label_slot = None);
-            update_label();
         }
     }
 }
 
 /// Show the position numbers on the icons (the `dock N` modifiers are held), or not.
 pub fn set_numbers(on: bool) {
-    let changed = with(|st| std::mem::replace(&mut st.numbers, on) != on).unwrap_or(false);
-    if let Some(h) = with(|st| st.hwnd).filter(|_| changed) {
+    for h in docks() {
+        if with(h, |st| std::mem::replace(&mut st.numbers, on) == on).unwrap_or(true) {
+            continue;
+        }
         // SAFETY: repaints our own window.
         unsafe {
             let _ = InvalidateRect(Some(h), None, false);
@@ -1027,7 +1381,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             BeginPaint(h, &mut ps);
-            paint();
+            paint(h);
             let _ = EndPaint(h, &ps);
             LRESULT(0)
         }
@@ -1047,7 +1401,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 dwHoverTime: 0,
             };
             let _ = TrackMouseEvent(&mut track);
-            let moved = with(|st| {
+            let moved = with(h, |st| {
                 // (Only the pins are dragged: the others follow the windows.)
                 if let Some((_, px, py)) = st.press.filter(|p| p.0 < pins().len()) {
                     let far = (((x - px).pow(2) + (y - py).pow(2)) as f32).sqrt() > DRAG * scale(st);
@@ -1062,40 +1416,92 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 // The icons grow towards the hover.
                 let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
             }
-            update_label();
+            update_label(h);
             let _ = InvalidateRect(Some(h), None, false);
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
-            with(|st| st.hover = None);
+            with(h, |st| st.hover = None);
             let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
-            update_label();
+            update_label(h);
             let _ = InvalidateRect(Some(h), None, false);
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
             let (x, y) = client_point(lp);
-            if let Some(Some(i)) = with(|st| icon_at(st, x, y)) {
-                with(|st| st.press = Some((i, x, y)));
+            if let Some(Some(i)) = with(h, |st| icon_at(st, x, y)) {
+                with(h, |st| st.press = Some((i, x, y)));
                 SetCapture(h);
             }
             LRESULT(0)
         }
         WM_LBUTTONUP => {
             let (x, y) = client_point(lp);
-            release(x, y);
+            release(h, x, y);
             let _ = InvalidateRect(Some(h), None, false);
             LRESULT(0)
         }
         WM_RBUTTONUP => {
             let (x, y) = client_point(lp);
-            if let Some(Some(i)) = with(|st| icon_at(st, x, y).filter(|_| st.press.is_none())) {
+            if let Some(Some(i)) = with(h, |st| icon_at(st, x, y).filter(|_| st.press.is_none())) {
                 show_menu(h, i);
             }
             LRESULT(0)
         }
+        // The others scroll (down or right: on), a notch an icon.
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+            let notches = ((wp.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0;
+            let dir = if msg == WM_MOUSEWHEEL { -1.0 } else { 1.0 };
+            let moved = with(h, |st| {
+                let before = st.scroll_to;
+                st.scroll_to = (st.scroll_to + dir * notches * CELL * scale(st)).clamp(0.0, st.max_scroll);
+                st.scroll_to != before
+            });
+            if moved == Some(true) {
+                let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
+            }
+            LRESULT(0)
+        }
+        // An application went fullscreen over it (game, video): out of sight meanwhile (the app
+        // shows it again at its next look, `set_fixed`).
+        WM_APPBAR if wp.0 as u32 == ABN_FULLSCREENAPP => {
+            let fg = crate::sys::win::Win::from_hwnd(GetForegroundWindow());
+            // Our overlays and overview, or the desktop: not an application.
+            let ours = fg.pid() == windows::Win32::System::Threading::GetCurrentProcessId();
+            if lp.0 != 0 && (ours || crate::sys::win::is_shell_class(&fg.class())) {
+                return LRESULT(0);
+            }
+            let r = fg.window_rect();
+            let covered = with(h, |st| {
+                let a = st.area;
+                let covered = lp.0 != 0 && r.contains(a.x + 1, a.bottom() - 1);
+                if let Some(f) = &mut st.fixed {
+                    f.covered = covered;
+                }
+                covered
+            });
+            if covered == Some(true) {
+                slide_out(h);
+            }
+            LRESULT(0)
+        }
+        // Another appbar moved: the band is asked again.
+        WM_APPBAR if wp.0 as u32 == ABN_POSCHANGED => {
+            if let Some(want) = with(h, |st| st.fixed.map(|r| r.want)).flatten() {
+                if let Some(got) = reserve(h, want, false) {
+                    with(h, |st| {
+                        if let Some(r) = &mut st.fixed {
+                            r.got = got;
+                        }
+                        st.area = got;
+                    });
+                    relayout(h);
+                }
+            }
+            LRESULT(0)
+        }
         WM_CAPTURECHANGED => {
-            with(|st| {
+            with(h, |st| {
                 st.press = None;
                 st.drag = None;
             });
@@ -1108,8 +1514,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 
 // ── Drawing ──────────────────────────────────────────────────────────────────────────────────
 
-fn paint() {
-    with(|st| {
+fn paint(h: HWND) {
+    with(h, |st| {
         if st.to == 0.0 && visible(st) <= 0.0 {
             return;
         }
@@ -1168,6 +1574,8 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
         .map(|(slot, &i)| (slot, pins[i].clone()))
         .collect();
     shown.extend(st.others.iter().enumerate().map(|(j, o)| (np + j, o.0.clone())));
+    let (clip_l, clip_r) = others_clip(st, np);
+    let mut clipped = false;
     if !st.others.is_empty() {
         let x = (st.inset as f32 + (left(np, np) - SEP / 2.0) * s).round();
         canvas.fill(
@@ -1180,7 +1588,21 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
     // The application whose windows the view shows (`ui::peek`): in the accent colour.
     let viewed = crate::ui::peek::view_app();
     for (slot, id) in shown {
-        let x = st.inset as f32 + left(np, slot) * s;
+        let x = slot_x(st, np, slot);
+        // The others show past the separator only, fading out where they are cut.
+        let mut alpha = 1.0;
+        if slot >= np {
+            let center = x + CELL * s / 2.0;
+            let fade = CELL * s / 2.0;
+            alpha = ((center - clip_l) / fade).min((clip_r - center) / fade).clamp(0.0, 1.0);
+            if alpha <= 0.0 {
+                continue;
+            }
+            if !clipped {
+                rt.PushAxisAlignedClip(&gfx::rect(clip_l, 0.0, clip_r, h), D2D1_ANTIALIAS_MODE_ALIASED);
+                clipped = true;
+            }
+        }
         if viewed.as_deref() == Some(id.as_str()) {
             let cell = gfx::rect(
                 x + 2.0 * s,
@@ -1200,17 +1622,22 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
             canvas.fill(cell, 10.0 * s, c.text, if st.press.is_some() { 0.16 } else { 0.09 });
         }
         let mag = st.mag.get(slot).copied().unwrap_or(1.0);
-        draw_icon(st, rt, &canvas, g, &id, x, mag, 1.0);
+        draw_icon(st, rt, &canvas, g, &id, x, mag, alpha);
         // It has windows: a dot under the icon, a longer mark when one has the focus (accent) or
         // asks for attention (warning colour, as in the bar).
         if let Some(mark) = st.running.get(&id).map(|r| r.mark) {
             let (cx, cy, r) = (x + CELL * s / 2.0, (PAD + CELL - 3.0) * s, 2.0 * s);
-            let (half, color, alpha) = match mark {
+            let (half, color, mark_alpha) = match mark {
                 Mark::Open => (r, c.text, 0.6),
                 Mark::Focused => (3.0 * r, c.accent, 1.0),
                 Mark::Urgent => (3.0 * r, c.warning, 1.0),
             };
-            canvas.fill(gfx::rect(cx - half, cy - r, cx + half, cy + r), r, color, alpha);
+            canvas.fill(
+                gfx::rect(cx - half, cy - r, cx + half, cy + r),
+                r,
+                color,
+                alpha * mark_alpha,
+            );
         }
         // Its `dock N` number (1 to 9, then 0), on the corner of the icon.
         if st.numbers && dragged.is_none() && slot < np {
@@ -1221,6 +1648,9 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
                 canvas.draw_text(&layout, at, c.background, 1.0);
             }
         }
+    }
+    if clipped {
+        rt.PopAxisAlignedClip();
     }
     // (get: the pins may have changed during the drag, from the launcher.)
     if let (Some(pin), Some((x, y))) = (dragged.and_then(|i| pins.get(i)), st.drag) {
@@ -1332,13 +1762,17 @@ mod tests {
         assert_eq!(mag_target(None, 0), 1.0);
         // Centred at the bottom of the work area, its margin below; wider past the separator.
         let work = Rect::new(0, 0, 1000, 800);
-        let (r, inset) = rect_in(work, 1.0, 2, 0, (5, 10), false);
-        assert_eq!((r.x * 2 + r.w, r.bottom(), inset), (1000, 795, 0));
+        let (r, inset, scroll) = rect_in(work, 1.0, 2, 0, (5, 10), false);
+        assert_eq!((r.x * 2 + r.w, r.bottom(), inset, scroll), (1000, 795, 0, 0));
         assert_eq!(rect_in(work, 1.0, 2, 1, (5, 10), false).0.w, r.w + (CELL + SEP) as i32);
         // Extended: across the work area but its side margins, the icons centred in it.
-        let (e, inset) = rect_in(work, 1.0, 2, 0, (5, 10), true);
+        let (e, inset, _) = rect_in(work, 1.0, 2, 0, (5, 10), true);
         assert_eq!((e.x, e.w, e.bottom(), inset), (10, 980, 795, (980 - r.w) / 2));
-        let (a, _) = rect_in(work, 1.0, 2, 0, (0, 0), true);
+        let (a, ..) = rect_in(work, 1.0, 2, 0, (0, 0), true);
         assert_eq!((a.x, a.w, a.bottom()), (0, 1000, 800));
+        // Too many for the width: as wide as it goes, the others scrolling the rest.
+        let (wide, inset, scroll) = rect_in(work, 1.0, 2, 30, (5, 10), false);
+        let all = (PAD * 2.0 + 32.0 * CELL + SEP) as i32;
+        assert_eq!((wide.x, wide.w, inset, scroll), (10, 980, 0, all - 980));
     }
 }

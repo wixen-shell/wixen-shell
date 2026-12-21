@@ -5,9 +5,16 @@ use super::*;
 /// How long a workspace stays shown with the dock's place free before the dock comes up on it.
 const DOCK_EMPTY_DELAY: Duration = Duration::from_millis(300);
 
-/// What the dock's running marks follow: the managed windows, the focused one, the pins, the
-/// windows asking for attention.
-pub(super) type DockRunning = (Vec<u64>, Option<u64>, Vec<Vec<String>>, Vec<Win>);
+/// What the dock's running marks follow: the managed windows it counts (and their monitors), the
+/// focused one, the pins, the windows asking for attention, the monitor of the dock that comes
+/// and goes.
+pub(super) type DockRunning = (
+    Vec<(u64, Option<usize>)>,
+    Option<u64>,
+    Vec<Vec<String>>,
+    Vec<Win>,
+    Option<usize>,
+);
 
 /// A managed window as the dock sees it.
 struct WinApp {
@@ -218,13 +225,29 @@ impl App {
 
     // ── Dock ─────────────────────────────────────────────────────────────────────────────────
 
-    /// Show the dock where it is wanted, or hide it.
+    /// Show the docks where they are wanted, or hide them.
     pub(super) fn update_dock(&mut self) {
         let numbers = self.dock_hint.is_some_and(|t| t.elapsed() >= input::HINT_DELAY);
         dock::set_numbers(numbers);
-        self.dock_mon = self.dock_target();
+        let fixed = self.fixed_docks();
+        let kept = dock::set_fixed(
+            &fixed,
+            self.cfg.dock_size,
+            self.cfg.dock_extend,
+            &self.cfg.bar,
+            self.cfg.launcher.blur,
+        );
+        if kept && !self.classic {
+            // The docks always shown keep their band from the windows: work areas changed.
+            self.apply_monitors(monitor::enumerate());
+        }
+        self.dock_mon = match self.cfg.dock_visible {
+            DockVisible::Off => self.dock_target(),
+            _ => None,
+        };
         match self.dock_mon.and_then(|m| self.mons.get(m)) {
             Some(mon) => dock::show(
+                &mon.key,
                 mon.work,
                 mon.dpi,
                 self.cfg.dock_size,
@@ -234,7 +257,7 @@ impl App {
             ),
             None => dock::hide(),
         }
-        if self.dock_mon.is_some() {
+        if self.dock_mon.is_some() || !fixed.is_empty() {
             self.update_dock_running();
         }
         // Nothing else wakes the loop when a wait ends: a timer does, while one runs.
@@ -246,6 +269,34 @@ impl App {
             // SAFETY: a thread timer without callback; it only wakes the loop.
             self.dock_timer = unsafe { SetTimer(None, 0, 50, None) };
         }
+    }
+
+    /// The docks always shown (`dock:always_visible`): on the main monitor or on each one, out
+    /// of sight under a fullscreen window.
+    fn fixed_docks(&self) -> Vec<dock::Fixed> {
+        let all = match self.cfg.dock_visible {
+            _ if self.classic || !self.bars_allowed => return Vec::new(),
+            DockVisible::Off => return Vec::new(),
+            DockVisible::Primary => false,
+            DockVisible::All => true,
+        };
+        self.mons
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| all || m.primary)
+            .map(|(i, m)| dock::Fixed {
+                key: m.key.clone(),
+                rect: m.rect,
+                work: m.work,
+                dpi: m.dpi,
+                hidden: self
+                    .wm
+                    .monitors
+                    .get(i)
+                    .and_then(|ms| self.wm.workspaces.get(&ms.active_ws))
+                    .is_some_and(|w| w.fullscreen.is_some()),
+            })
+            .collect()
     }
 
     /// The monitor the dock belongs on: the focused one while its numbers show, the one whose
@@ -341,10 +392,13 @@ impl App {
             .keys()
             .copied()
             .filter(|&id| !self.closing(id))
+            // (The windows pinned to every workspace only with `dock:pinned_windows`.)
+            .filter(|id| self.cfg.dock_pinned_windows || self.wm.windows.get(id).is_none_or(|s| !s.pinned))
+            .map(|id| (id, self.win_monitor(Win::from_id(id))))
             .collect();
         ids.sort_unstable();
         let pins: Vec<Vec<String>> = dock::pins().iter().map(|p| dock::pin_ids(p)).collect();
-        let key = (ids, self.wm.focused, pins, self.urgent.clone());
+        let key = (ids, self.wm.focused, pins, self.urgent.clone(), self.dock_mon);
         if self
             .dock_running
             .as_ref()
@@ -353,7 +407,11 @@ impl App {
             return;
         }
         let apps = launcher::app_list();
-        let windows = self.window_apps();
+        let windows: Vec<WinApp> = self
+            .window_apps()
+            .into_iter()
+            .filter(|w| key.0.iter().any(|k| k.0 == w.id))
+            .collect();
         let mark = |ids: Vec<u64>| dock::Running {
             mark: if ids.iter().any(|w| self.urgent.contains(&Win::from_id(*w))) {
                 dock::Mark::Urgent
@@ -408,16 +466,24 @@ impl App {
                 None => others.push((id, name, vec![w.id])),
             }
         }
-        // shortcut: at most 10, past that the dock would outgrow a small screen.
-        let others = others
-            .into_iter()
-            .take(10)
-            .map(|(id, name, ids)| {
-                running.insert(id.clone(), mark(ids));
-                (id, name)
-            })
+        for (id, _, ids) in &others {
+            running.insert(id.clone(), mark(ids.clone()));
+        }
+        // By monitor (`dock:per_monitor`, but for a single dock on the main monitor): those with
+        // a window on the dock's monitor.
+        let per_monitor = self.cfg.dock_per_monitor && self.cfg.dock_visible != DockVisible::Primary;
+        let on: HashMap<u64, &str> = key
+            .0
+            .iter()
+            .filter_map(|&(w, m)| Some((w, self.mons.get(m?)?.key.as_str())))
             .collect();
-        dock::set_running(running, others);
+        dock::set_running(running, |mon: &str| {
+            others
+                .iter()
+                .filter(|o| !per_monitor || o.2.iter().any(|w| on.get(w) == Some(&mon)))
+                .map(|o| (o.0.clone(), o.1.clone()))
+                .collect()
+        });
         self.dock_running = Some((key, Instant::now()));
     }
 
@@ -459,7 +525,7 @@ impl App {
     /// window") picked: a new window or instance of the application, on the dock's monitor. A
     /// single-instance application shows its window instead, followed to its workspace
     /// (`dock_launch`). Its windows are picked in its view (`ui::peek`).
-    pub(super) fn launch_pinned(&mut self, id: &str, by_key: bool) {
+    pub(super) fn launch_pinned(&mut self, id: &str, by_key: bool, mon: Option<usize>) {
         // By key, all its windows minimized: the most recent one comes back (animated), as from
         // the bar.
         let mine = self.pinned_windows(id);
@@ -471,7 +537,7 @@ impl App {
         }
         let exe = pin_exes(&launcher::app_list(), &[id.to_string()]).pop().flatten();
         dock::pulse(id);
-        if let Some(m) = self.dock_mon {
+        if let Some(m) = mon.or(self.dock_mon) {
             self.wm.focused_monitor = m;
         }
         self.dock_launch = Some((id.to_string(), exe, Instant::now(), mine));

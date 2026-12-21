@@ -261,6 +261,7 @@ pub fn restore_all() {
     restore_shell_cloaks();
     restore_topmost();
     crate::ui::bar::remove_all_appbars();
+    crate::ui::dock::remove_appbars();
     crate::sys::taskbar::restore_where_window_open();
     crate::sys::taskbar::restore_taskbars();
     restore_snap();
