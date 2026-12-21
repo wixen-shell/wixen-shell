@@ -18,16 +18,9 @@ pub(super) struct Borders {
     pub(super) ring: ring::Ring,
     /// It is fading in (frames to draw).
     pub(super) ring_moving: bool,
-    /// When to set the focused window's border colour again, and the timer waking the loop then.
-    recolor_at: Option<Instant>,
-    recolor_timer: usize,
 }
 
-/// Some applications colour their own border when activated (Claude: orange), after Wixen-Shell
-/// did: the focused window's colour is set again this long after the focus changed.
-const RECOLOR_DELAY: Duration = Duration::from_millis(100);
-
-/// A border fading to the accent colour (`general:active_border = 1`).
+/// A border fading to the accent colour (`general:active_border` from 1).
 pub(super) struct BorderFade {
     window: Win,
     from: u32,
@@ -68,10 +61,10 @@ fn blend(from: u32, to: u32, progress: f64) -> u32 {
 }
 
 impl App {
-    /// Windows' border colour for a window: the inactive one, also on the focused window unless
-    /// `active_border = 1` (0: nothing shows it; above 1: Wixen-Shell's thicker border does).
+    /// Windows' border colour for a window: the accent one on the focused window from
+    /// `active_border = 1` (above 1, inside Wixen-Shell's thicker border), the inactive one else.
     pub(super) fn border_color_for(&self, active: bool) -> BorderColor {
-        let configured = if active && self.cfg.active_border_size == 1 {
+        let configured = if active && self.cfg.active_border_size >= 1 {
             self.cfg.active_border
         } else {
             self.cfg.inactive_border
@@ -91,7 +84,7 @@ impl App {
             self.border_color_for(active)
         };
         self.borders.fades.retain(|fade| fade.window != window);
-        let (BorderColor::Rgb(to), true) = (&target, active && self.cfg.active_border_size == 1) else {
+        let (BorderColor::Rgb(to), true) = (&target, active && self.cfg.active_border_size >= 1) else {
             self.borders.colors.remove(&window);
             win::set_border_color(window, target);
             return;
@@ -330,38 +323,6 @@ impl App {
             self.fade_border(window, true);
         }
         self.borders.focus = focused;
-        self.borders.recolor_at = focused.map(|_| Instant::now() + RECOLOR_DELAY);
-        if focused.is_some() && self.borders.recolor_timer == 0 {
-            // SAFETY: a thread timer without callback; its messages only wake the loop.
-            self.borders.recolor_timer = unsafe { SetTimer(None, 0, RECOLOR_DELAY.as_millis() as u32, None) };
-        }
         self.refresh_dims();
-    }
-
-    /// Set the focused window's border colour again once `RECOLOR_DELAY` is over (its own
-    /// colour, set on its activation, would stay otherwise).
-    pub(super) fn check_border_recolor(&mut self) {
-        let Some(at) = self.borders.recolor_at else {
-            stop_timer(&mut self.borders.recolor_timer);
-            return;
-        };
-        if Instant::now() < at {
-            return;
-        }
-        self.borders.recolor_at = None;
-        stop_timer(&mut self.borders.recolor_timer);
-        let Some(window) = self.borders.focus.filter(|w| w.exists() && self.wm.is_managed(w.id())) else {
-            return;
-        };
-        // A fade still running sets it with each frame.
-        if self.borders.fades.iter().any(|f| f.window == window) {
-            return;
-        }
-        let color = if self.borders.square.contains(&window) {
-            BorderColor::Hidden
-        } else {
-            self.border_color_for(true)
-        };
-        win::set_border_color(window, color);
     }
 }

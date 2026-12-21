@@ -53,6 +53,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Changed
 
+- **Active border**: with `general:active_border` above 1, the focused window's Windows
+  border is now in the accent colour too (shaded by `active_border_accent`), inside Wixen-Shell's
+  thicker border, instead of grey.
 - **Crashes in the log**: a panic is now written to `wixen-shell.log` (where it happened),
   not only to the console that a session started at logon does not have.
 - **Gaps and panels**: `general:gaps` (10 by default) replaces `gaps_in` and `gaps_out`: it is
@@ -79,9 +82,6 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **New windows on the previous workspace**: a new window of an application started a few
   seconds before (a terminal, whose windows share one process) opened on the workspace of its
   other windows instead of the one shown. Only another application's window follows it now.
-- **Applications colouring their own border**: one that colours its Windows border when
-  activated (Claude, in orange) no longer keeps that colour over Wixen-Shell's, set again on the
-  focused window shortly after the focus changes.
 - **Dimmed windows' corners**: the veil of `dim_inactive` now has the rounded corners of the
   window under it, instead of square ones going past them.
 

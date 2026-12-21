@@ -60,6 +60,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **Bordure active** : avec `general:active_border` au-dessus de 1, la bordure Windows de la
+  fenêtre active est désormais elle aussi dans la couleur d'accent (nuancée par
+  `active_border_accent`), à l'intérieur de la bordure plus épaisse de Wixen-Shell, au lieu du gris.
 - **Plantages dans le journal** : une panique est désormais écrite dans `wixen-shell.log` (avec
   l'endroit où elle s'est produite), pas seulement dans la console qu'une session lancée à
   l'ouverture de session n'a pas.
@@ -90,9 +93,6 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   quelques secondes plus tôt (un terminal, dont les fenêtres partagent un processus) s'ouvrait
   sur l'espace de ses autres fenêtres au lieu de celui affiché. Seule la fenêtre d'une autre
   application l'y suit désormais.
-- **Applications qui colorent leur bordure** : une application qui colore sa bordure Windows
-  quand elle devient active (Claude, en orange) ne garde plus cette couleur par-dessus celle de
-  Wixen-Shell, remise sur la fenêtre active peu après le changement de focus.
 - **Coins des fenêtres assombries** : le voile de `dim_inactive` a maintenant les coins arrondis
   de la fenêtre qu'il couvre, au lieu de coins carrés qui les dépassaient.
 
