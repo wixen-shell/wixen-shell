@@ -359,6 +359,14 @@ impl App {
             .contains(&RuleEffect::Maximize)
     }
 
+    /// `w` has a `focusonactivate` rule: activating itself, it is followed to its workspace.
+    pub(super) fn follows_activation(&self, w: Win) -> bool {
+        let floating = self.wm.windows.get(&w.id()).is_some_and(|s| s.floating);
+        self.cfg
+            .rules_for(&RuleSubject::of(w).info(floating))
+            .contains(&RuleEffect::FocusOnActivate)
+    }
+
     pub(super) fn should_manage(&self, w: Win) -> bool {
         !self.overlays.contains(&w)
             && !self.closing.contains(&w)

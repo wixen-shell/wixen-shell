@@ -656,7 +656,7 @@ impl App {
                 return false;
             }
         }
-        !was_silent && (from_shell || from_dock.is_some() || self.cfg.focus_on_activate)
+        !was_silent && (from_shell || from_dock.is_some() || self.cfg.focus_on_activate || self.follows_activation(w))
     }
 
     /// The existing window the application opened from the dock activated, with no new window of

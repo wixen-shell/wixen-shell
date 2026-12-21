@@ -261,8 +261,14 @@ windowrule = pin, class:^(Taskmgr)$
 Critères : `class` (le nom de l'exécutable sans `.exe`), `title`, `wclass` (la classe de
 fenêtre Win32), `floating`. Effets : `float`, `tile`, `size L H`, `move X Y`, `center`
 (fenêtres flottantes et épinglées seulement), `fullscreen`, `focus`, `pin`, `maximize` (son
-bouton agrandir est celui de l'application, pas le mode focus). Pour connaître la classe et le titre d'une fenêtre,
-lancez `wxm windows`.
+bouton agrandir est celui de l'application, pas le mode focus), `focusonactivate` (quand elle
+s'active d'elle-même, comme un navigateur dans lequel une autre application ouvre un lien,
+Wixen-Shell la suit sur son espace : `wixen:focus_on_activate` pour ces fenêtres seulement).
+Pour connaître la classe et le titre d'une fenêtre, lancez `wxm windows`.
+
+```ini
+windowrule = focusonactivate, class:^(firefox|chrome|msedge|brave)$
+```
 
 ## Le lanceur
 

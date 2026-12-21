@@ -11,6 +11,13 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **Règle de fenêtre `focusonactivate`** : une fenêtre qu'elle désigne et qui s'active
+  d'elle-même est suivie sur son espace, comme avec `wixen:focus_on_activate` mais pour ces
+  fenêtres seulement. Avec `windowrule = focusonactivate, class:^(firefox|chrome|msedge|brave)$`,
+  un lien ouvert depuis une autre application mène à la fenêtre du navigateur qui l'affiche,
+  même sur un autre espace. La configuration par défaut a cette règle pour Firefox, Chrome,
+  Edge, Brave, Vivaldi et Opera. Documentée dans la configuration par défaut et
+  docs/configuration.md (en, fr).
 - **Fonds d'écran depuis GitHub** : `wallpaper:source = github` prend les nouvelles images dans
   des banques de fonds d'écran sur GitHub, tirées au hasard parmi les fichiers JPEG et PNG des
   dépôts listés dans `wallpaper:github` (`owner/repo` ou `owner/repo/dossier`, séparés par des

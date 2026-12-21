@@ -254,7 +254,14 @@ windowrule = pin, class:^(Taskmgr)$
 Matchers: `class` (the executable's name without `.exe`), `title`, `wclass` (the Win32 window
 class), `floating`. Effects: `float`, `tile`, `size W H`, `move X Y`, `center` (floating and
 pinned windows only), `fullscreen`, `focus`, `pin`, `maximize` (its maximize button is the
-application's, not the focus mode). To find a window's class and title, run `wxm windows`.
+application's, not the focus mode), `focusonactivate` (when it activates itself, as a browser
+does when another application opens a link in it, Wixen-Shell follows it to its workspace:
+`wixen:focus_on_activate` for these windows only). To find a window's class and title, run
+`wxm windows`.
+
+```ini
+windowrule = focusonactivate, class:^(firefox|chrome|msedge|brave)$
+```
 
 ## The launcher
 

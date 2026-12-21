@@ -10,6 +10,12 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **`focusonactivate` window rule**: a window it matches that activates itself is followed to
+  its workspace, as with `wixen:focus_on_activate` but for these windows only. With
+  `windowrule = focusonactivate, class:^(firefox|chrome|msedge|brave)$`, a link opened from
+  another application takes you to the browser window that shows it, even on another workspace.
+  The default configuration has this rule for Firefox, Chrome, Edge, Brave, Vivaldi and Opera.
+  Documented in the default configuration and docs/configuration.md (en, fr).
 - **Wallpapers from GitHub**: `wallpaper:source = github` takes the new pictures from wallpaper
   banks on GitHub, picked at random among the JPEG and PNG files of the repositories listed in
   `wallpaper:github` (`owner/repo` or `owner/repo/folder`, separated by commas; `dharmx/walls` in
