@@ -424,12 +424,16 @@ impl Default for LauncherConfig {
     }
 }
 
-/// The Windows Spotlight wallpapers (`wallpaper { ... }`).
+/// The wallpapers: Windows Spotlight's or GitHub's (`wallpaper { ... }`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct WallpaperConfig {
     pub enabled: bool,
-    /// `source = spotlight | favorites`: new pictures, or the favorites only.
+    /// `source = spotlight | github | favorites`: new pictures, or the favorites only.
     pub favorites_only: bool,
+    /// `source = github`: new pictures from the `github` repositories rather than Spotlight.
+    pub from_github: bool,
+    /// `github = owner/repo[/folder], ...`: the picture banks of `source = github`.
+    pub github: Vec<String>,
     /// When the picture changes by itself.
     pub interval: WallpaperInterval,
     /// The same picture on the lock screen.
@@ -464,11 +468,22 @@ impl WallpaperInterval {
     }
 }
 
+/// `owner/repo` or `owner/repo/folder/...`, in the characters GitHub allows (no `..`).
+fn github_repo(r: &str) -> bool {
+    let parts: Vec<&str> = r.split('/').collect();
+    let name = |s: &str, extra: &str| {
+        !s.is_empty() && s != "." && s != ".." && s.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+    };
+    parts.len() >= 2 && name(parts[0], "-") && name(parts[1], "-_.") && parts[2..].iter().all(|f| name(f, "-_. ()&+,'"))
+}
+
 impl Default for WallpaperConfig {
     fn default() -> Self {
         Self {
             enabled: false,
             favorites_only: false,
+            from_github: false,
+            github: Vec::new(),
             interval: WallpaperInterval::Minutes(60),
             lock_screen: true,
             keep: 100,
@@ -1166,15 +1181,31 @@ impl Parser<'_> {
         true
     }
 
-    /// `wallpaper:...`: the Windows Spotlight wallpapers.
+    /// `wallpaper:...`: the Windows Spotlight or GitHub wallpapers.
     fn set_wallpaper(&mut self, key: &str, name: &str, v: &str) -> bool {
+        let w = &mut self.cfg.wallpaper;
         match name {
             "enabled" => self.cfg.wallpaper.enabled = boolean!(self, key, v),
             "source" => match v.trim() {
-                "spotlight" => self.cfg.wallpaper.favorites_only = false,
-                "favorites" => self.cfg.wallpaper.favorites_only = true,
-                other => self.error(format!("{key}: expected spotlight or favorites, got '{other}'")),
+                "spotlight" => (w.favorites_only, w.from_github) = (false, false),
+                "github" => (w.favorites_only, w.from_github) = (false, true),
+                "favorites" => w.favorites_only = true,
+                other => self.error(format!("{key}: expected spotlight, github or favorites, got '{other}'")),
             },
+            "github" => {
+                let mut repos = Vec::new();
+                for r in v
+                    .split(',')
+                    .map(|r| r.trim().trim_start_matches("https://github.com/").trim_matches('/'))
+                {
+                    match github_repo(r) {
+                        true => repos.push(r.to_string()),
+                        false if r.is_empty() => {}
+                        false => self.error(format!("{key}: expected owner/repo or owner/repo/folder, got '{r}'")),
+                    }
+                }
+                self.cfg.wallpaper.github = repos;
+            }
             "interval" => match WallpaperInterval::parse(v) {
                 Some(i) => self.cfg.wallpaper.interval = i,
                 None => self.error(format!(
@@ -1933,6 +1964,10 @@ mod tests {
         assert_eq!(interval("45m"), WallpaperInterval::Minutes(45));
         assert_eq!(interval("90"), WallpaperInterval::Minutes(90));
         assert_eq!(interval("1000h"), WallpaperInterval::Minutes(7 * 24 * 60));
+        let r = p("wallpaper {\n source = github\n github = dharmx/walls/nature, https://github.com/a-b/c.d/ , x, o/r/../x\n}\n");
+        let w = &r.config.wallpaper;
+        assert!(w.from_github && !w.favorites_only && r.diags.len() == 2);
+        assert_eq!(w.github, ["dharmx/walls/nature", "a-b/c.d"]);
         assert_eq!(p("wallpaper:interval = monthly\n").diags.len(), 1);
         assert!(w.lock_screen);
         assert_eq!(p("wallpaper:source = bing\nwallpaper:nope = 1\n").diags.len(), 2);

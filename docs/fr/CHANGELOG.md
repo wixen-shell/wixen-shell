@@ -11,6 +11,13 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **Fonds d'écran depuis GitHub** : `wallpaper:source = github` prend les nouvelles images dans
+  des banques de fonds d'écran sur GitHub, tirées au hasard parmi les fichiers JPEG et PNG des
+  dépôts listés dans `wallpaper:github` (`owner/repo` ou `owner/repo/dossier`, séparés par des
+  virgules ; `dharmx/walls` dans la configuration par défaut). Favoris, images bannies,
+  historique et écran de verrouillage marchent comme avec Windows à la une ; l'info-bulle montre
+  le fichier, son dossier et son dépôt, et « en savoir plus » l'ouvre sur GitHub.
+
 - **`dim_behind_floating`** (section `decoration`) : tant qu'une fenêtre flottante (ou épinglée)
   a le focus, les fenêtres tuilées de son écran sont assombries (de `dim_strength`), jusqu'à ce
   qu'une fenêtre tuilée reprenne le focus ; elles le restent quand le focus passe d'elle à un

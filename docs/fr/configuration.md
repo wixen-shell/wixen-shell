@@ -58,7 +58,7 @@ source = ~/wixen/binds.conf         # inclut un autre fichier (relatif à celui-
 | `launcher` | Nombre de résultats, fond translucide, vos propres entrées. |
 | `dock` | Taille des icônes. |
 | `menubar` | Les menus de la barre. |
-| `wallpaper` | Fonds d'écran Windows à la une. |
+| `wallpaper` | Fonds d'écran Windows à la une ou GitHub. |
 
 Les options de la section `wixen` que vous changerez le plus probablement :
 
@@ -180,12 +180,14 @@ Les menus par défaut sont écrits dans la langue choisie à l'installation.
 Wixen-Shell peut afficher les images de Windows à la une, mais à votre rythme : la suivante
 quand vous le demandez, des favoris, des images à ne plus jamais revoir, et la même image sur
 l'écran de verrouillage. Une fois activé, il remplace Windows à la une ; sa dernière image reste
-quand vous le quittez.
+quand vous le quittez. Il peut aussi prendre ses images dans des banques de fonds d'écran sur
+GitHub.
 
 ```ini
 wallpaper {
     enabled = true
-    source = spotlight      # ou favorites : les favoris seulement
+    source = spotlight      # ou github : les images des dépôts github ; favorites : les favoris seulement
+    github = dharmx/walls   # avec source = github : owner/repo ou owner/repo/dossier, séparés par des virgules
     interval = daily        # daily, weekly, ou une durée comme 2h, 45m (0 : seulement à la demande)
     lock_screen = true      # la même image sur l'écran de verrouillage
     keep = 100              # images gardées dans l'historique (les favoris le sont toujours)
@@ -197,6 +199,13 @@ milieu pour l'ajouter aux favoris (ou l'en retirer), un clic droit pour le reste
 ne plus afficher, en savoir plus, pause, ouvrir le dossier). Son info-bulle vous dit ce que
 montre l'image. Le dispatcher `wallpaper` fait de même depuis un raccourci, un menu ou `wxm`,
 et `*` dans le lanceur liste vos favoris.
+
+Avec `source = github`, chaque nouvelle image est tirée au hasard parmi les fichiers JPEG et PNG
+des dépôts `github` (publics), dans le dossier donné et ses sous-dossiers, ou tout le dépôt.
+`dharmx/walls/nature` ne prend que le dossier `nature` de `dharmx/walls` ; un lien copié depuis
+GitHub (`https://github.com/dharmx/walls`) marche aussi. Son info-bulle montre le nom du fichier,
+son dossier et son dépôt, et « en savoir plus » ouvre le fichier sur GitHub. La liste des fichiers
+de chaque dépôt est téléchargée à nouveau une fois par jour.
 
 Les images sont gardées dans `%APPDATA%\Wixen-Shell\wallpapers`, les favoris dans son dossier
 `favorites`.

@@ -10,6 +10,13 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **Wallpapers from GitHub**: `wallpaper:source = github` takes the new pictures from wallpaper
+  banks on GitHub, picked at random among the JPEG and PNG files of the repositories listed in
+  `wallpaper:github` (`owner/repo` or `owner/repo/folder`, separated by commas; `dharmx/walls` in
+  the default configuration). Favorites, banned pictures, the history and the lock screen work as
+  with Windows Spotlight; the tooltip shows the file, its folder and repository, and "learn more"
+  opens it on GitHub.
+
 - **`dim_behind_floating`** (`decoration` section): while a floating (or pinned) window has the
   focus, the tiled windows of its monitor are darkened (by `dim_strength`), until a tiled window
   gets the focus again; they stay so when the focus goes to another monitor from it. On by default; `dim_strength` goes from 0.2 to 0.5 in the default

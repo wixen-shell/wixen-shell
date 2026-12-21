@@ -1,5 +1,6 @@
 //! Windows Spotlight wallpapers (`wallpaper { ... }`): the pictures Windows shows on its desktop
-//! with "Windows Spotlight", taken from the same service, changed on demand and on a timer, with a
+//! with "Windows Spotlight", taken from the same service (or, with `source = github`, from picture
+//! banks on GitHub), changed on demand and on a timer, with a
 //! history, favorites and banned pictures, and the same picture on the lock screen. The next
 //! picture is downloaded ahead, so "next" is instant.
 //!
@@ -20,6 +21,8 @@ use wixen_core::config::{WallpaperConfig, WallpaperInterval};
 
 /// The service behind Windows Spotlight on the desktop (4 pictures per answer).
 const API: &str = "https://fd.api.iris.microsoft.com/v4/api/selection?placement=88000820&bcnt=4&fmt=json";
+/// A GitHub repository's list of files is downloaded again after this long.
+const GITHUB_LIST_AGE: Duration = Duration::from_secs(24 * 3600);
 
 /// A picture of the history.
 #[derive(Clone, Debug, PartialEq)]
@@ -331,6 +334,16 @@ fn run(rx: Receiver<Msg>) {
         match msg {
             Some(Msg::Configure(new)) => {
                 let starting = cfg.is_none() && new.is_some();
+                // Another source: the picture downloaded ahead was the old one's.
+                if cfg
+                    .as_ref()
+                    .zip(new.as_ref())
+                    .is_some_and(|(o, n)| (o.from_github, &o.github) != (n.from_github, &n.github))
+                {
+                    for p in st.ahead.drain(..) {
+                        let _ = std::fs::remove_file(p.path());
+                    }
+                }
                 cfg = new;
                 // Nothing shown yet: the first picture now.
                 if starting && st.history.is_empty() {
@@ -352,8 +365,11 @@ fn run(rx: Receiver<Msg>) {
         // The next new picture, downloaded now rather than when asked for (not needed while
         // "next" still goes forward in the history).
         let new_next = st.pos + 1 >= st.history.len();
-        if cfg.as_ref().is_some_and(|c| !c.favorites_only) && st.ahead.is_empty() && new_next {
-            fetch_ahead(&mut st);
+        if let Some(c) = cfg
+            .as_ref()
+            .filter(|c| !c.favorites_only && st.ahead.is_empty() && new_next)
+        {
+            fetch_ahead(&mut st, c);
             st.save();
         }
     }
@@ -448,7 +464,7 @@ fn step(st: &mut State, cfg: &WallpaperConfig, dir: i32) {
         st.pos += 1;
     } else {
         if st.ahead.is_empty() {
-            fetch_ahead(st);
+            fetch_ahead(st, cfg);
         }
         if st.ahead.is_empty() {
             return;
@@ -636,8 +652,17 @@ fn parse_answer(text: &str) -> Vec<(Picture, String)> {
         .collect()
 }
 
-/// Download one new picture ahead (not seen, not banned), from at most two answers.
-fn fetch_ahead(st: &mut State) {
+/// Download one new picture ahead (not seen, not banned): from GitHub or Windows Spotlight.
+fn fetch_ahead(st: &mut State, cfg: &WallpaperConfig) {
+    if cfg.from_github {
+        fetch_github(st, &cfg.github);
+    } else {
+        fetch_spotlight(st);
+    }
+}
+
+/// Spotlight's new picture, from at most two answers.
+fn fetch_spotlight(st: &mut State) {
     let (locale, country) = locale();
     let answer = dir().join("answer.json");
     for _ in 0..2 {
@@ -654,6 +679,105 @@ fn fetch_ahead(st: &mut State) {
         }
     }
     tracing::info!("wallpaper: no new picture from Windows Spotlight");
+}
+
+/// `s` in a URL: every byte but letters, digits, `-._~` and `/` percent-encoded.
+fn url_path(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// The pictures (JPEG, PNG) of a repository's list of files (GitHub's `git/trees` answer) under
+/// the folder of `repo` (`owner/repo[/folder]`), with their download address. The id is the
+/// file's git hash: the same picture under two names is one.
+fn parse_tree(text: &str, repo: &str) -> Vec<(Picture, String)> {
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let mut parts = repo.splitn(3, '/');
+    let (owner, name) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+    let folder = parts
+        .next()
+        .map(|f| format!("{}/", f.trim_matches('/')))
+        .unwrap_or_default();
+    let files = v["tree"].as_array().cloned().unwrap_or_default();
+    files
+        .iter()
+        .filter_map(|f| {
+            let path = f["path"].as_str()?;
+            let lower = path.to_ascii_lowercase();
+            let picture = [".jpg", ".jpeg", ".png"].iter().any(|e| lower.ends_with(e));
+            if f["type"].as_str() != Some("blob") || !picture || !path.starts_with(&folder) {
+                return None;
+            }
+            let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
+            let p = Picture {
+                id: f["sha"].as_str()?.to_string(),
+                title: file.rsplit_once('.').map_or(file, |(stem, _)| stem).replace('_', " "),
+                place: dir.rsplit('/').next().unwrap_or_default().to_string(),
+                copyright: format!("{owner}/{name}"),
+                link: format!("https://github.com/{owner}/{name}/blob/HEAD/{}", url_path(path)),
+                favorite: false,
+            };
+            let url = format!(
+                "https://raw.githubusercontent.com/{owner}/{name}/HEAD/{}",
+                url_path(path)
+            );
+            safe_id(&p.id).then_some((p, url))
+        })
+        .collect()
+}
+
+/// A repository's list of files: downloaded again once a day (GitHub allows 60 asks an hour).
+fn github_list(repo: &str) -> String {
+    let mut parts = repo.splitn(3, '/');
+    let (owner, name) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+    let folder = dir().join("github");
+    let file = folder.join(format!("{owner}_{name}.json"));
+    let fresh = std::fs::metadata(&file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < GITHUB_LIST_AGE);
+    if !fresh {
+        let _ = std::fs::create_dir_all(&folder);
+        // A failed download keeps the old list, if any.
+        download(
+            &format!("https://api.github.com/repos/{owner}/{name}/git/trees/HEAD?recursive=1"),
+            &file,
+        );
+    }
+    std::fs::read_to_string(&file).unwrap_or_default()
+}
+
+/// A new picture from the `repos`, picked at random.
+fn fetch_github(st: &mut State, repos: &[String]) {
+    use std::hash::{BuildHasher, RandomState};
+    if repos.is_empty() {
+        return tracing::warn!("wallpaper: source = github but no wallpaper:github repository");
+    }
+    let mut new: Vec<(Picture, String)> = repos
+        .iter()
+        .flat_map(|r| parse_tree(&github_list(r), r))
+        .filter(|(p, _)| !st.knows(&p.id))
+        .collect();
+    // A few tries: a file can fail to download.
+    for _ in 0..3 {
+        if new.is_empty() {
+            break;
+        }
+        let i = (RandomState::new().hash_one(st.history.len()) % new.len() as u64) as usize;
+        let (p, url) = new.swap_remove(i);
+        if download(&url, &p.path()) {
+            st.ahead.push(p);
+            return;
+        }
+    }
+    tracing::info!("wallpaper: no new picture from {}", repos.join(", "));
 }
 
 /// Test favorites for the launcher (turned on).
@@ -733,6 +857,41 @@ mod tests {
         let gone = st.prune(1);
         assert_eq!(gone.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["2", "5"]);
         assert_eq!(st.history[st.pos].id, "4");
+    }
+
+    #[test]
+    fn reads_a_github_tree() {
+        let tree = json!({"tree": [
+            {"path": "nature/Big Lake.JPG", "type": "blob", "sha": "abc123"},
+            {"path": "nature/sub/x.png", "type": "blob", "sha": "def456"},
+            {"path": "nature/readme.md", "type": "blob", "sha": "111"},
+            {"path": "city/y.jpg", "type": "blob", "sha": "222"},
+            {"path": "nature/bad.jpg", "type": "blob", "sha": "../x"},
+            {"path": "nature", "type": "tree", "sha": "333"}
+        ]});
+        let got = parse_tree(&tree.to_string(), "o/r/nature/");
+        assert_eq!(
+            got.iter().map(|(p, _)| p.id.as_str()).collect::<Vec<_>>(),
+            ["abc123", "def456"]
+        );
+        let (p, url) = &got[0];
+        assert_eq!(
+            (p.title.as_str(), p.place.as_str(), p.copyright.as_str()),
+            ("Big Lake", "nature", "o/r")
+        );
+        assert_eq!(url, "https://raw.githubusercontent.com/o/r/HEAD/nature/Big%20Lake.JPG");
+        assert_eq!(got[1].0.place, "sub");
+        assert_eq!(
+            parse_tree(
+                &json!({"tree": [{"path": "a_b.png", "type": "blob", "sha": "1"}]}).to_string(),
+                "o/r"
+            )[0]
+            .0
+            .title,
+            "a b"
+        );
+        // The whole repository without a folder.
+        assert_eq!(parse_tree(&tree.to_string(), "o/r").len(), 3);
     }
 
     #[test]

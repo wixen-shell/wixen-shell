@@ -57,7 +57,7 @@ source = ~/wixen/binds.conf         # include another file (relative to this one
 | `launcher` | Number of results, translucent background, your own entries. |
 | `dock` | Icon size. |
 | `menubar` | The bar's menus. |
-| `wallpaper` | Windows Spotlight wallpapers. |
+| `wallpaper` | Windows Spotlight or GitHub wallpapers. |
 
 The options of the `wixen` section you are most likely to touch:
 
@@ -174,12 +174,14 @@ The default menus are written in the language chosen in the setup.
 
 Wixen-Shell can show Windows Spotlight's pictures, but at your pace: the next one when you ask,
 favorites, pictures you never want to see again, and the same picture on the lock screen. When
-it is on, it replaces Windows' own Spotlight; its last picture stays when you quit.
+it is on, it replaces Windows' own Spotlight; its last picture stays when you quit. It can also
+take its pictures from wallpaper banks on GitHub.
 
 ```ini
 wallpaper {
     enabled = true
-    source = spotlight      # or favorites: the favorites only
+    source = spotlight      # or github: the github repositories' pictures; favorites: the favorites only
+    github = dharmx/walls   # with source = github: owner/repo or owner/repo/folder, separated by commas
     interval = daily        # daily, weekly, or a duration like 2h, 45m (0: only when you ask)
     lock_screen = true      # the same picture on the lock screen
     keep = 100              # pictures kept in the history (favorites always are)
@@ -191,6 +193,13 @@ to add it to the favorites (or remove it), a right click for the rest (previous,
 again, learn more, pause, open the folder). Its tooltip tells you what the picture shows. The
 `wallpaper` dispatcher does the same from a key bind, a menu or `wxm`, and `*` in the launcher
 lists your favorites.
+
+With `source = github`, each new picture is picked at random among the JPEG and PNG files of the
+`github` repositories (public ones), in the folder given and its subfolders, or the whole
+repository. `dharmx/walls/nature` takes only the `nature` folder of `dharmx/walls`; a link
+copied from GitHub (`https://github.com/dharmx/walls`) works too. Its tooltip shows the file's
+name, folder and repository, and "learn more" opens the file on GitHub. The list of files of each
+repository is downloaded again once a day.
 
 The pictures are kept in `%APPDATA%\Wixen-Shell\wallpapers`, the favorites in its `favorites`
 folder.
