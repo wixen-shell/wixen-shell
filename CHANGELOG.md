@@ -10,6 +10,12 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **Dock buttons**: `dock:button = Label, icon, dispatcher[, args]` adds a button at the end of
+  the dock, past a separator, that runs a dispatcher of the keybinds on the dock's monitor; its
+  icon is a Segoe Fluent Icons code or a file (a glyph in the accent colour), its label shows on
+  hover, and the buttons stay in place while the applications not pinned scroll. The default
+  configuration has two: the workspaces view and the launcher. Documented in docs/configuration.md
+  (en, fr).
 - **Dock always visible**: `dock:always_visible = primary` keeps the dock shown on the main
   monitor, `all` on each monitor (`off`, the default: it comes and goes as before). Its place
   is then kept free of windows, as the bar's: the windows stop the gaps above it. It goes out

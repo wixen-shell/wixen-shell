@@ -11,6 +11,12 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **Boutons du dock** : `dock:button = Libellé, icône, dispatcher[, arguments]` ajoute un bouton
+  au bout du dock, derrière un séparateur, qui lance un dispatcher des raccourcis sur le moniteur
+  du dock ; son icône est un code Segoe Fluent Icons ou un fichier (un glyphe en couleur
+  d'accent), son libellé s'affiche au survol, et les boutons restent en place pendant que les
+  applications non épinglées défilent. La configuration par défaut en a deux : la vue des espaces
+  et le lanceur. Documenté dans docs/configuration.md (en, fr).
 - **Dock toujours visible** : `dock:always_visible = primary` garde le dock affiché sur le
   moniteur principal, `all` sur chaque moniteur (`off`, par défaut : il apparaît et disparaît
   comme avant). Sa place est alors gardée libre de fenêtres, comme celle de la barre : les

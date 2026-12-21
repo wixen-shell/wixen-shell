@@ -2585,7 +2585,7 @@ fn icon_dib(size: u32, bgra: &[u8]) -> Option<windows::Win32::Graphics::Gdi::HBI
 }
 
 /// `s` with its `%VARIABLES%` expanded.
-fn expand_env(s: &str) -> String {
+pub(crate) fn expand_env(s: &str) -> String {
     let src = wide(s);
     let mut buf = [0u16; 1024];
     // SAFETY: plain call filling a local buffer.

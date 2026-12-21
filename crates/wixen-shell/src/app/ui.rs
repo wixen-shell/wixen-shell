@@ -229,6 +229,13 @@ impl App {
     pub(super) fn update_dock(&mut self) {
         let numbers = self.dock_hint.is_some_and(|t| t.elapsed() >= input::HINT_DELAY);
         dock::set_numbers(numbers);
+        dock::set_buttons(
+            self.cfg
+                .dock_buttons
+                .iter()
+                .map(|b| (b.label.clone(), b.icon.clone()))
+                .collect(),
+        );
         let fixed = self.fixed_docks();
         let kept = dock::set_fixed(
             &fixed,

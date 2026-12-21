@@ -9,7 +9,8 @@
 //! window, close its windows, file location, unpin). The other applications with windows
 //! follow the pins, past a separator (a click or the menu, no drag; the menu pins them). The
 //! hovered icon grows, and above it show its application's windows (`ui::peek`), or its name
-//! when it has none (`ui::label`). Past the screen's width, the others scroll (the wheel).
+//! when it has none (`ui::label`). Past the screen's width, the others scroll (the wheel). At
+//! its end, past a separator, the buttons of `dock:button` (a dispatcher each).
 //! The pins live in
 //! `%APPDATA%\Wixen-Shell\dock-pins.txt`, one application id per line, in dock order.
 
@@ -33,7 +34,7 @@ use windows::Win32::UI::Shell::{
     APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
-use wixen_core::config::BarConfig;
+use wixen_core::config::{BarConfig, MenuIcon};
 use wixen_core::geom::Rect;
 
 use crate::sys::win32;
@@ -109,6 +110,8 @@ thread_local! {
     static ST: RefCell<Vec<State>> = const { RefCell::new(Vec::new()) };
     /// Explorer's taskbar window when last looked for, and when.
     static TASKBAR: Cell<Option<(Instant, isize)>> = const { Cell::new(None) };
+    /// The buttons at the end of the docks (`dock:button`): label, icon.
+    static BUTTONS: RefCell<Vec<(String, MenuIcon)>> = const { RefCell::new(Vec::new()) };
     static OUT: RefCell<Vec<DockCmd>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -258,6 +261,8 @@ pub struct Running {
 
 /// What the dock asks of the app, for a pinned application.
 pub enum DockCmd {
+    /// Button `.0` (of `dock:button`) clicked, on the dock of monitor `.1` (its key).
+    Button(usize, String),
     /// Clicked (or "New window" in its menu): a new window or instance, on the monitor of that
     /// dock (its key).
     Open(String, String),
@@ -405,6 +410,7 @@ fn place(st: &mut State) {
         scale(st),
         pins().len(),
         st.others.len(),
+        buttons(),
         st.bar.margin,
         st.extend,
     );
@@ -419,14 +425,41 @@ fn height(s: f32) -> i32 {
     ((PAD * 2.0 + CELL) * s).round() as i32
 }
 
-/// The dock at scale `s` with `pins` pins and `others` other applications, centred at the
-/// bottom of `work` with `margin` (bottom, sides) or across it (`extend`); where its icons
-/// start in it, and how far the others scroll when they do not all fit in the width.
-fn rect_in(work: Rect, s: f32, pins: usize, others: usize, margin: (i32, i32), extend: bool) -> (Rect, i32, i32) {
+/// How many buttons (`dock:button`) end the docks.
+fn buttons() -> usize {
+    BUTTONS.with(|b| b.borrow().len())
+}
+
+/// The buttons at the end of the docks: label, icon.
+pub fn set_buttons(new: Vec<(String, MenuIcon)>) {
+    if BUTTONS.with(|b| b.replace(new.clone())) != new {
+        relayout_all();
+    }
+}
+
+/// Width (DIPs) of `nb` buttons at the end of `n` icons, their separator included.
+fn tail(n: usize, nb: usize) -> f32 {
+    nb as f32 * CELL + if n > 0 && nb > 0 { SEP } else { 0.0 }
+}
+
+/// The dock at scale `s` with `pins` pins, `others` other applications and `nb` buttons,
+/// centred at the bottom of `work` with `margin` (bottom, sides) or across it
+/// (`extend`); where its icons start in it, and how far the others scroll when they do not all
+/// fit in the width.
+fn rect_in(
+    work: Rect,
+    s: f32,
+    pins: usize,
+    others: usize,
+    nb: usize,
+    margin: (i32, i32),
+    extend: bool,
+) -> (Rect, i32, i32) {
     let sep = if others == 0 { 0.0 } else { SEP };
-    let all = ((PAD * 2.0 + (pins + others) as f32 * CELL + sep) * s).round() as i32;
-    // (The pins always show, and a few of the others.)
-    let widest = (work.w - 2 * margin.1).max((left(pins, pins + 2) * s) as i32);
+    let end = tail(pins + others, nb);
+    let all = ((PAD * 2.0 + (pins + others) as f32 * CELL + sep + end) * s).round() as i32;
+    // (The pins always show, a few of the others, and the buttons.)
+    let widest = (work.w - 2 * margin.1).max(((left(pins, pins + 2) + end) * s) as i32);
     let icons = all.min(widest);
     let (x, w) = if extend {
         (work.x + margin.1, widest)
@@ -441,15 +474,34 @@ fn rect_in(work: Rect, s: f32, pins: usize, others: usize, margin: (i32, i32), e
     )
 }
 
-/// Client x of slot `i`'s left edge, the others scrolled.
+/// The button (0..) at slot `i`, after the others.
+fn button_at(st: &State, np: usize, i: usize) -> Option<usize> {
+    i.checked_sub(np + st.others.len()).filter(|&b| b < buttons())
+}
+
+/// Client x of button `b`'s left edge, at the end of the icons.
+fn button_x(st: &State, b: usize) -> f32 {
+    (st.size.0 - st.inset) as f32 - (PAD + (buttons() - b) as f32 * CELL) * scale(st)
+}
+
+/// Client x of slot `i`'s left edge, the others scrolled (the buttons stay at the end).
 fn slot_x(st: &State, np: usize, i: usize) -> f32 {
+    if let Some(b) = button_at(st, np, i) {
+        return button_x(st, b);
+    }
     st.inset as f32 + left(np, i) * scale(st) - if i >= np { st.scroll } else { 0.0 }
 }
 
-/// Client x range the others show in (past the separator, to the end of the icons).
+/// Client x range the others show in (past the separator, to the end of the icons or to the
+/// buttons' separator).
 fn others_clip(st: &State, np: usize) -> (f32, f32) {
-    let l = st.inset as f32 + (left(np, np) - SEP / 2.0) * scale(st) + 1.0;
-    (l, (st.size.0 - st.inset) as f32)
+    let s = scale(st);
+    let l = st.inset as f32 + (left(np, np) - SEP / 2.0) * s + 1.0;
+    let r = match buttons() {
+        0 => (st.size.0 - st.inset) as f32,
+        _ => button_x(st, 0) - SEP / 2.0 * s - 1.0,
+    };
+    (l, r)
 }
 
 /// Scroll so that slot `i` (one of the others) is whole in sight.
@@ -468,7 +520,7 @@ fn reveal(st: &mut State, np: usize, i: usize) {
 pub fn spot(work: Rect, dpi: u32, icon: u32, margin: (i32, i32), extend: bool) -> Rect {
     let s = dpi as f32 / 96.0 * icon as f32 / ICON;
     let others = roaming(|st| st.others.len()).unwrap_or(0);
-    let (r, ..) = rect_in(work, s, pins().len(), others, margin, extend);
+    let (r, ..) = rect_in(work, s, pins().len(), others, buttons(), margin, extend);
     Rect::from_ltrb(r.x, r.y, r.right(), work.bottom())
 }
 
@@ -913,7 +965,7 @@ fn mag_target(hover: Option<usize>, i: usize) -> f32 {
 /// Ease the icons' growth towards the hover (none while dragging or hidden), and the others'
 /// scroll. True once settled.
 fn grow(st: &mut State) -> bool {
-    let n = pins().len() + st.others.len();
+    let n = pins().len() + st.others.len() + buttons();
     let hover = st.hover.filter(|_| st.drag.is_none() && st.to == 1.0);
     // (Capped: the first step after a pause does not jump.)
     let dt = st.mag_at.elapsed().as_secs_f32().min(0.03) * 1000.0;
@@ -1104,6 +1156,10 @@ fn update_label(h: HWND) {
         st.label_slot = slot;
         let np = pins().len();
         let what = slot.and_then(|i| {
+            if let Some(b) = button_at(st, np, i) {
+                let label = BUTTONS.with(|bs| bs.borrow().get(b).map(|b| b.0.clone()));
+                return Some((None, label, above(st, i)));
+            }
             let id = item_id(st, i)?;
             let windows = st
                 .running
@@ -1152,9 +1208,9 @@ fn icon_at(st: &State, x: i32, y: i32) -> Option<usize> {
         return None;
     }
     let (l, r) = others_clip(st, np);
-    (0..np + st.others.len()).find(|&i| {
+    (0..np + st.others.len() + buttons()).find(|&i| {
         let at = slot_x(st, np, i);
-        (at..at + cell).contains(&x) && (i < np || (l..r).contains(&x))
+        (at..at + cell).contains(&x) && (i < np || button_at(st, np, i).is_some() || (l..r).contains(&x))
     })
 }
 
@@ -1170,7 +1226,7 @@ fn client_point(lp: LPARAM) -> (i32, i32) {
 /// Button released: a click on a pin opens a new window of it; on an application not pinned,
 /// the view of its windows (`ui::peek::expand`); a drag (of a pin) moves or unpins it.
 fn release(h: HWND, x: i32, y: i32) {
-    let Some((press, drag, under, to, out, id, key)) = with(h, |st| {
+    let Some((press, drag, under, to, out, id, key, button)) = with(h, |st| {
         let n = pins().len();
         let press = st.press.take();
         (
@@ -1181,6 +1237,7 @@ fn release(h: HWND, x: i32, y: i32) {
             dragged_out(st, y),
             press.and_then(|(from, ..)| item_id(st, from)),
             st.key.clone(),
+            press.and_then(|(from, ..)| button_at(st, n, from)),
         )
     }) else {
         return;
@@ -1188,6 +1245,13 @@ fn release(h: HWND, x: i32, y: i32) {
     // SAFETY: releases our own capture (WM_CAPTURECHANGED finds nothing left to cancel).
     unsafe {
         let _ = ReleaseCapture();
+    }
+    // A button clicked.
+    if let (Some((from, ..)), Some(b)) = (press, button) {
+        if under == Some(from) {
+            OUT.with(|o| o.borrow_mut().push(DockCmd::Button(b, key)));
+        }
+        return;
     }
     let (Some((from, ..)), Some(id)) = (press, id) else {
         return;
@@ -1652,6 +1716,30 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
     if clipped {
         rt.PopAxisAlignedClip();
     }
+    let icons = BUTTONS.with(|b| b.borrow().iter().map(|b| b.1.clone()).collect::<Vec<_>>());
+    for (b, icon) in icons.iter().enumerate() {
+        let (x, slot) = (button_x(st, b), np + st.others.len() + b);
+        if b == 0 && np + st.others.len() > 0 {
+            let line = (x - SEP / 2.0 * s).round();
+            canvas.fill(
+                gfx::rect(line, (PAD + 12.0) * s, line + s.max(1.0), (PAD + CELL - 12.0) * s),
+                0.0,
+                c.text,
+                0.25,
+            );
+        }
+        if dragged.is_none() && st.hover == Some(slot) {
+            let cell = gfx::rect(
+                x + 2.0 * s,
+                PAD * s + 2.0 * s,
+                x + (CELL - 2.0) * s,
+                (PAD + CELL - 2.0) * s,
+            );
+            canvas.fill(cell, 10.0 * s, c.text, if st.press.is_some() { 0.16 } else { 0.09 });
+        }
+        let mag = st.mag.get(slot).copied().unwrap_or(1.0);
+        draw_button(st, rt, &canvas, g, icon, x, mag);
+    }
     // (get: the pins may have changed during the drag, from the launcher.)
     if let (Some(pin), Some((x, y))) = (dragged.and_then(|i| pins.get(i)), st.drag) {
         let cell = (x as f32 - CELL * s / 2.0).clamp(0.0, w - CELL * s);
@@ -1719,6 +1807,68 @@ unsafe fn draw_icon(
     }
 }
 
+/// A button in the cell starting at `x`: a tile with its icon (a glyph in the accent colour),
+/// grown by `mag` from its bottom edge as the icons.
+unsafe fn draw_button(
+    st: &mut State,
+    rt: &ID2D1RenderTarget,
+    p: &Canvas,
+    g: &Surface<Gfx>,
+    icon: &MenuIcon,
+    x: f32,
+    mag: f32,
+) {
+    let s = g.scale;
+    let full = (ICON * s).round();
+    let size = (full * mag).round();
+    let bottom = (PAD * s + (CELL * s + full) / 2.0).round();
+    let (left, top) = ((x + (CELL * s - size) / 2.0).round(), bottom - size);
+    let r = gfx::rect(left, top, left + size, top + size);
+    let accent = st.bar.accent;
+    let c = match icon {
+        MenuIcon::Glyph(c) => *c,
+        MenuIcon::File(f) => {
+            let px = if size > full { (full * MAG).round() } else { full } as u32;
+            let key = (crate::ui::bar::expand_env(f), px);
+            let bitmap = match st.bitmaps.get(&key) {
+                Some(b) => b.clone(),
+                None => {
+                    let b = crate::ui::launcher::icon(&key.0, px).and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
+                    st.bitmaps.insert(key, b.clone());
+                    b
+                }
+            };
+            if let Some(b) = bitmap {
+                rt.DrawBitmap(&b, Some(&r), p.opacity(), D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+                return;
+            }
+            crate::ui::launcher::items::glyph::APP
+        }
+    };
+    p.fill(r, 10.0 * s * mag, accent, 0.16);
+    let Some((layout, m)) = p.layout(&c.to_string(), &g.glyph, full) else {
+        return;
+    };
+    let (cx, cy) = (left + size / 2.0, top + size / 2.0);
+    let scaled = |k: f32| windows_numerics::Matrix3x2 {
+        M11: k,
+        M12: 0.0,
+        M21: 0.0,
+        M22: k,
+        M31: cx * (1.0 - k),
+        M32: cy * (1.0 - k),
+    };
+    // The glyph grows with its tile, around its centre.
+    rt.SetTransform(&scaled(mag));
+    p.draw_text(
+        &layout,
+        ((cx - m.width / 2.0).round(), (cy - m.height / 2.0).round()),
+        accent,
+        1.0,
+    );
+    rt.SetTransform(&scaled(1.0));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1762,17 +1912,30 @@ mod tests {
         assert_eq!(mag_target(None, 0), 1.0);
         // Centred at the bottom of the work area, its margin below; wider past the separator.
         let work = Rect::new(0, 0, 1000, 800);
-        let (r, inset, scroll) = rect_in(work, 1.0, 2, 0, (5, 10), false);
+        let (r, inset, scroll) = rect_in(work, 1.0, 2, 0, 0, (5, 10), false);
         assert_eq!((r.x * 2 + r.w, r.bottom(), inset, scroll), (1000, 795, 0, 0));
-        assert_eq!(rect_in(work, 1.0, 2, 1, (5, 10), false).0.w, r.w + (CELL + SEP) as i32);
+        assert_eq!(
+            rect_in(work, 1.0, 2, 1, 0, (5, 10), false).0.w,
+            r.w + (CELL + SEP) as i32
+        );
+        // The buttons past their separator; alone, without one.
+        assert_eq!(
+            rect_in(work, 1.0, 2, 0, 2, (5, 10), false).0.w,
+            r.w + (2.0 * CELL + SEP) as i32
+        );
+        assert_eq!(
+            rect_in(work, 1.0, 0, 0, 1, (5, 10), false).0.w,
+            (PAD * 2.0 + CELL) as i32
+        );
         // Extended: across the work area but its side margins, the icons centred in it.
-        let (e, inset, _) = rect_in(work, 1.0, 2, 0, (5, 10), true);
+        let (e, inset, _) = rect_in(work, 1.0, 2, 0, 0, (5, 10), true);
         assert_eq!((e.x, e.w, e.bottom(), inset), (10, 980, 795, (980 - r.w) / 2));
-        let (a, ..) = rect_in(work, 1.0, 2, 0, (0, 0), true);
+        let (a, ..) = rect_in(work, 1.0, 2, 0, 0, (0, 0), true);
         assert_eq!((a.x, a.w, a.bottom()), (0, 1000, 800));
-        // Too many for the width: as wide as it goes, the others scrolling the rest.
-        let (wide, inset, scroll) = rect_in(work, 1.0, 2, 30, (5, 10), false);
-        let all = (PAD * 2.0 + 32.0 * CELL + SEP) as i32;
+        // Too many for the width: as wide as it goes, the others scrolling the rest (the
+        // buttons stay).
+        let (wide, inset, scroll) = rect_in(work, 1.0, 2, 30, 1, (5, 10), false);
+        let all = (PAD * 2.0 + 33.0 * CELL + 2.0 * SEP) as i32;
         assert_eq!((wide.x, wide.w, inset, scroll), (10, 980, 0, all - 980));
     }
 }

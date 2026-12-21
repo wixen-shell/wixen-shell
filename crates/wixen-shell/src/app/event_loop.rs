@@ -91,6 +91,14 @@ impl App {
             }
             for c in dock::drain() {
                 match c {
+                    dock::DockCmd::Button(b, key) => {
+                        if let Some(m) = self.mons.iter().position(|m| m.key == key) {
+                            self.wm.focused_monitor = m;
+                        }
+                        if let Some(b) = self.cfg.dock_buttons.get(b) {
+                            self.dispatch(b.action.clone(), None);
+                        }
+                    }
                     dock::DockCmd::Open(id, key) => {
                         let mon = self.mons.iter().position(|m| m.key == key);
                         self.launch_pinned(&id, false, mon)

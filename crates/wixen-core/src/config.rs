@@ -357,6 +357,16 @@ pub struct MenuItem {
     pub icon: Option<MenuIcon>,
 }
 
+/// A button at the end of the dock (`dock:button = Label, icon, dispatcher[, args]`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DockButton {
+    /// Shown above it while hovered.
+    pub label: String,
+    pub icon: MenuIcon,
+    /// Run on the monitor of the dock clicked.
+    pub action: Action,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuIcon {
     /// A Segoe Fluent Icons glyph, by its code (`icon = E713`).
@@ -607,6 +617,8 @@ pub struct Config {
     /// `dock:pinned_windows`: the windows pinned to every workspace (`pin`) count on the dock
     /// (its marks, the applications not pinned, the windows shown above an icon).
     pub dock_pinned_windows: bool,
+    /// `dock:button`: the buttons at the end of the dock, in order.
+    pub dock_buttons: Vec<DockButton>,
     /// `wixen:drag_size`: size of a tiled window while dragged with the mouse bind.
     pub drag_size: (Dim, Dim),
     pub binds: Vec<Bind>,
@@ -676,6 +688,7 @@ impl Default for Config {
             dock_visible: DockVisible::Off,
             dock_per_monitor: false,
             dock_pinned_windows: false,
+            dock_buttons: Vec::new(),
             binds: Vec::new(),
             mouse_binds: Vec::new(),
             click_binds: Vec::new(),
@@ -1197,6 +1210,23 @@ impl Parser<'_> {
             },
             "per_monitor" => self.cfg.dock_per_monitor = boolean!(self, key, v),
             "pinned_windows" => self.cfg.dock_pinned_windows = boolean!(self, key, v),
+            "button" => {
+                let p: Vec<&str> = v.splitn(4, ',').map(str::trim).collect();
+                let button = match p[..] {
+                    [label, icon, dispatcher, ..] if !label.is_empty() => MenuIcon::parse(icon).and_then(|icon| {
+                        crate::actions::parse(dispatcher, p.get(3).copied().unwrap_or("")).map(|action| DockButton {
+                            label: label.to_string(),
+                            icon,
+                            action,
+                        })
+                    }),
+                    _ => Err(format!("expected 'Label, icon, dispatcher[, args]', got '{v}'")),
+                };
+                match button {
+                    Ok(b) => self.cfg.dock_buttons.push(b),
+                    Err(e) => self.error(format!("{key}: {e}")),
+                }
+            }
             _ => return false,
         }
         true
@@ -2041,6 +2071,11 @@ mod tests {
             (DockVisible::All, true)
         );
         assert!(dock.config.dock_pinned_windows && !p("").config.dock_pinned_windows);
+        let b = p("dock {\n button = Workspaces, E7C4, overview\n button = Term, C:\\t.exe, exec, wt.exe -w 0\n button = Bad, E7C4\n}\n");
+        assert_eq!(b.config.dock_buttons.len(), 2);
+        assert_eq!(b.config.dock_buttons[0].icon, MenuIcon::Glyph('\u{E7C4}'));
+        assert_eq!(b.config.dock_buttons[1].icon, MenuIcon::File("C:\\t.exe".into()));
+        assert_eq!(b.diags.len(), 1);
         assert_eq!(p("dock:always_visible = yes\n").diags.len(), 1);
         // Removed options.
         assert_eq!(
