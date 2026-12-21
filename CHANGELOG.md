@@ -53,6 +53,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Changed
 
+- **Crashes in the log**: a panic is now written to `wixen-shell.log` (where it happened),
+  not only to the console that a session started at logon does not have.
 - **Gaps and panels**: `general:gaps` (10 by default) replaces `gaps_in` and `gaps_out`: it is
   the gap to the screen edges, and between two windows (half of it on each side of a window).
   `general:panels_detached` (on by default) makes the bar and the dock float off the screen
@@ -69,6 +71,11 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **Browser tabs dragged out**: a tab could no longer be dragged out of a tiled
+  Brave, Chrome or Edge window (nor a one-tab window dropped on another one): the new window
+  was tiled at once, and its move cancelled as a title-bar drag. A window that shows up while a
+  mouse button is held is now taken in once it is released, and a move the application starts
+  from its own content is left alone (a tiled window goes back to its place when it ends).
 - **New windows on the previous workspace**: a new window of an application started a few
   seconds before (a terminal, whose windows share one process) opened on the workspace of its
   other windows instead of the one shown. Only another application's window follows it now.

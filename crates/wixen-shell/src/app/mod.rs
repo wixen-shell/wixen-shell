@@ -204,6 +204,8 @@ struct App {
     // ── Mouse ──
     /// Window being moved/resized by the user.
     drag: Option<Drag>,
+    /// Tiled window last pressed on its content near its top (`on_left_press`).
+    press_in_client: Option<Win>,
     /// Shown workspace being dragged onto another monitor (bindm moveworkspace).
     ws_drag: Option<mouse::WsDrag>,
     /// Where the tiled window being moved with the mouse would land.
@@ -551,6 +553,7 @@ impl App {
             last_fg: None,
             min_sizes: Default::default(),
             drag: None,
+            press_in_client: None,
             ws_drag: None,
             drop_preview: Default::default(),
             live: Default::default(),

@@ -178,6 +178,8 @@ fn candidate(w: Win, only_test: bool) -> bool {
         && r.h >= MIN_H
         && !w.never_app_window()
         && (w.owner().is_none() || w.is_dialog())
+        // (Shown during a mouse drag: a browser tab pulled out, which must stay visible.)
+        && !crate::sys::input::any_button_down()
 }
 
 /// Smaller windows are never veiled (popups, notifications).

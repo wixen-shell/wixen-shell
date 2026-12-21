@@ -78,7 +78,7 @@ impl App {
         if managed {
             return;
         }
-        if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
+        if self.manage_now(w) && self.manage(w, AddPlace::Focused) {
             self.adopt(w, true);
         } else {
             self.lift_refused(w);
@@ -605,7 +605,7 @@ impl App {
             // put the floating windows back on top now and again a moment later.
             self.raise_floating();
             self.schedule_raise();
-        } else if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
+        } else if self.manage_now(w) && self.manage(w, AddPlace::Focused) {
             self.adopt(w, true);
         } else {
             self.lift_refused(w);
@@ -712,10 +712,15 @@ impl App {
     }
 
     /// The user starts moving or resizing a managed window with the mouse (title bar, borders):
-    /// a floating one only; a tiled one moves and resizes with the mouse binds.
+    /// a floating one only; a tiled one moves and resizes with the mouse binds. A move the
+    /// application starts from its own content (a browser tab dragged out) is left alone: the
+    /// window goes back to its place when it ends.
     fn on_move_size_start(&mut self, w: Win) {
         if !self.is_floating(w) {
-            win::cancel_move_size(w);
+            let (x, y) = win::cursor_pos();
+            if self.press_in_client != Some(w) && win::hit_test(w, x, y) != win::HTCLIENT {
+                win::cancel_move_size(w);
+            }
             return;
         }
         if self.is_fullscreen(w) {
@@ -731,6 +736,14 @@ impl App {
             by_bind: false,
             grab: (0, 0),
             edges: (0, 0),
+        });
+    }
+
+    /// Plain left press: on a tiled window's content near its top, a move it then starts is its
+    /// own (a browser's only tab dragged: it answers "title bar" there once the drag started).
+    pub(super) fn on_left_press(&mut self, x: i32, y: i32) {
+        self.press_in_client = self.hover_target(x, y).filter(|w| {
+            !self.is_floating(*w) && y < w.frame_rect().y + TOP_BAND && win::hit_test(*w, x, y) == win::HTCLIENT
         });
     }
 
@@ -776,6 +789,9 @@ impl App {
     }
 }
 
+/// Height of a window's top where its own content may start a move (a browser's tab strip).
+// shortcut: a vertical tab list (on the side) is not covered; widen if asked.
+const TOP_BAND: i32 = 100;
 /// How long a floating window that moved or resized itself must stay still before its floating
 /// frame follows it.
 const FLOAT_SETTLE: Duration = Duration::from_millis(150);

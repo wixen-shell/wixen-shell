@@ -566,6 +566,7 @@ pub fn is_close_button(w: Win, x: i32, y: i32) -> bool {
     hit_test(w, x, y) == HTCLOSE
 }
 
+pub const HTCLIENT: i64 = 1;
 pub const HTCAPTION: i64 = 2;
 pub const HTCLOSE: i64 = 20;
 pub const HTMINBUTTON: i64 = 8;

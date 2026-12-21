@@ -224,12 +224,13 @@ impl App {
             .waiting
             .keys()
             .copied()
-            .filter(|w| w.exists() && !self.wm.is_managed(w.id()) && self.should_manage(*w))
+            .filter(|w| w.exists() && !self.wm.is_managed(w.id()) && self.manage_now(*w))
             .collect();
         let wm = &self.wm;
+        let held = crate::sys::input::any_button_down();
         self.candidates
             .waiting
-            .retain(|w, until| *until > now && w.exists() && !wm.is_managed(w.id()) && !ready.contains(w));
+            .retain(|w, until| (*until > now || held) && w.exists() && !wm.is_managed(w.id()) && !ready.contains(w));
         for w in ready {
             if self.manage(w, AddPlace::Focused) {
                 debug!("managed late {:?} '{}'", w, w.title());
@@ -267,7 +268,7 @@ impl App {
         if self.wm.is_managed(w.id()) || !w.exists() {
             return;
         }
-        if self.should_manage(w) && self.manage(w, AddPlace::Focused) {
+        if self.manage_now(w) && self.manage(w, AddPlace::Focused) {
             self.adopt(w, true);
         } else {
             self.lift_refused(w);
@@ -282,7 +283,7 @@ impl App {
         }
         // (Read again: it may have become manageable since it was refused, its frame or title
         // just set. Then `check_veils` takes it in, soon.)
-        if self.should_manage(w) {
+        if self.manage_now(w) {
             self.wake_for_veils();
         } else {
             veil::lift(w, None);
@@ -365,6 +366,13 @@ impl App {
         self.cfg
             .rules_for(&RuleSubject::of(w).info(floating))
             .contains(&RuleEffect::FocusOnActivate)
+    }
+
+    /// `should_manage`, for a window that just showed up: not while a mouse button is held, as
+    /// a browser tab pulled out makes a new window that must follow the cursor, not be tiled;
+    /// `consider_later` takes it in once the button is released.
+    pub(super) fn manage_now(&self, w: Win) -> bool {
+        !crate::sys::input::any_button_down() && self.should_manage(w)
     }
 
     pub(super) fn should_manage(&self, w: Win) -> bool {

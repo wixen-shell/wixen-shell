@@ -282,6 +282,8 @@ unsafe extern "system" fn ctrl_handler(_ctrl: u32) -> BOOL {
 pub fn install() {
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // (stderr is lost without a console: the log file keeps where it happened.)
+        tracing::error!("panic: {info}");
         restore_all();
         prev(info);
         // Everything is put back: a panic on any thread must not leave the window manager running

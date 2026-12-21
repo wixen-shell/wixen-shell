@@ -483,6 +483,7 @@ impl App {
             Cmd::Input(InputEvent::MouseUp(x, y)) => self.on_mouse_up((x, y)),
             Cmd::Input(InputEvent::Click(a, x, y)) => self.on_click(a, x, y),
             Cmd::Input(InputEvent::Hover(x, y)) => self.on_hover((x, y)),
+            Cmd::Input(InputEvent::LeftPress(x, y)) => self.on_left_press(x, y),
             Cmd::Input(InputEvent::CloseRequest(h)) => {
                 let id = Win(h).id();
                 if self.wm.is_managed(id) {

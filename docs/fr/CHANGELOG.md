@@ -60,6 +60,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **Plantages dans le journal** : une panique est désormais écrite dans `wixen-shell.log` (avec
+  l'endroit où elle s'est produite), pas seulement dans la console qu'une session lancée à
+  l'ouverture de session n'a pas.
 - **Espaces et panneaux** : `general:gaps` (10 par défaut) remplace `gaps_in` et `gaps_out` :
   c'est l'espace avec les bords de l'écran, et entre deux fenêtres (la moitié de chaque côté
   d'une fenêtre). `general:panels_detached` (actif par défaut) fait flotter la barre et le dock
@@ -77,6 +80,12 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Onglets de navigateur détachés** : un onglet ne pouvait plus être sorti d'une fenêtre
+  tuilée de Brave, Chrome ou Edge (ni une fenêtre à un onglet déposée sur une autre) : la
+  nouvelle fenêtre était tuilée aussitôt, et son déplacement annulé comme celui d'une barre de
+  titre. Une fenêtre qui apparaît pendant qu'un bouton de la souris est enfoncé est désormais
+  prise en charge à son relâchement, et un déplacement que l'application lance depuis son propre
+  contenu est laissé faire (une fenêtre tuilée reprend sa place à la fin).
 - **Nouvelles fenêtres sur l'espace précédent** : une nouvelle fenêtre d'une application lancée
   quelques secondes plus tôt (un terminal, dont les fenêtres partagent un processus) s'ouvrait
   sur l'espace de ses autres fenêtres au lieu de celui affiché. Seule la fenêtre d'une autre
