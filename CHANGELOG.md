@@ -63,6 +63,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   and the buttons at its right; attached, the dock always spreads across. `gaps_in`,
   `gaps_out` and `bar:margin` are now unknown options: replace them in your configuration.
   Documented in the default configuration and docs/configuration.md (en, fr).
+- **Previous log kept**: at each start, the log of the previous session is kept as
+  `%APPDATA%\Wixen-Shell\wixen-shell.prev.log`, so a hang or a crash can still be looked into
+  after Wixen-Shell is started again.
 
 ### Fixed
 

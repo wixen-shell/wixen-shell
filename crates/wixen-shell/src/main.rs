@@ -60,7 +60,8 @@ fn attach_parent_console() {
 }
 
 /// Console (RUST_LOG, default info) + a detailed log file `%APPDATA%\Wixen-Shell\wixen-shell.log`
-/// (debug, recreated at each start) to diagnose issues after the fact.
+/// (debug, recreated at each start, the previous one kept as `wixen-shell.prev.log`) to diagnose
+/// issues after the fact.
 fn init_logging() {
     use tracing_subscriber::prelude::*;
     let console = tracing_subscriber::fmt::layer()
@@ -76,8 +77,25 @@ fn init_logging() {
     let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
     // A second Wixen-Shell (which will stop) must not wipe the log of the one running.
     let duplicate = name == "wixen-shell.log" && autostart::instance_running();
+    // A Wixen-Shell that only relaunches itself through the logon task appends its lines, so the
+    // relaunched one keeps the real previous session as the previous log.
+    let relay = name == "wixen-shell.log"
+        && !std::env::args().any(|a| a == autostart::FROM_TASK)
+        && autostart::should_relaunch_elevated();
+    if !duplicate && !relay {
+        // Keep the previous session's log: after a hang or a crash, it is the one that matters.
+        let _ = std::fs::rename(&path, path.with_extension("prev.log"));
+    }
     let file = (!duplicate)
-        .then(|| std::fs::File::create(&path).ok())
+        .then(|| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .append(relay)
+                .truncate(!relay)
+                .open(&path)
+                .ok()
+        })
         .flatten()
         .map(|f| {
             tracing_subscriber::fmt::layer()

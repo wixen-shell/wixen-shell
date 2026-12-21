@@ -383,5 +383,5 @@ next update can merge.
 |---|---|
 | `%APPDATA%\Wixen-Shell\wixen-shell.conf` | Your configuration. |
 | `%APPDATA%\Wixen-Shell\wixen-shell.conf.base` | The default configuration yours started from, for **Update my config**. |
-| `%APPDATA%\Wixen-Shell\wixen-shell.log` | The log, recreated at each start (tray menu > Open the log). |
+| `%APPDATA%\Wixen-Shell\wixen-shell.log` | The log, recreated at each start (tray menu > Open the log); the previous one is kept as `wixen-shell.prev.log`. |
 | `Program Files\Wixen-Shell\wixen-shell.default.conf` | The default configuration of the installed version. |

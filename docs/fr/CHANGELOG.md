@@ -71,6 +71,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   toujours étendu. `gaps_in`, `gaps_out` et `bar:margin` sont désormais des options inconnues :
   remplacez-les dans votre configuration. Documenté dans la configuration par défaut et
   docs/configuration.md (en, fr).
+- **Journal précédent conservé** : à chaque démarrage, le journal de la session précédente est
+  gardé sous `%APPDATA%\Wixen-Shell\wixen-shell.prev.log`, pour qu'un gel ou un plantage reste
+  analysable après le redémarrage de Wixen-Shell.
 
 ### Corrigé
 

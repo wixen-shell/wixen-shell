@@ -395,5 +395,5 @@ précédente n'a pas encore cette base : seul **Remplacer ma config** est alors 
 |---|---|
 | `%APPDATA%\Wixen-Shell\wixen-shell.conf` | Votre configuration. |
 | `%APPDATA%\Wixen-Shell\wixen-shell.conf.base` | La configuration par défaut dont la vôtre est partie, pour **Mettre à jour ma config**. |
-| `%APPDATA%\Wixen-Shell\wixen-shell.log` | Le journal, recréé à chaque démarrage (menu de l'icône > Ouvrir le journal). |
+| `%APPDATA%\Wixen-Shell\wixen-shell.log` | Le journal, recréé à chaque démarrage (menu de l'icône > Ouvrir le journal) ; le précédent est gardé sous `wixen-shell.prev.log`. |
 | `Program Files\Wixen-Shell\wixen-shell.default.conf` | La configuration par défaut de la version installée. |
