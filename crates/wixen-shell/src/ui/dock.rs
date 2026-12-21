@@ -46,7 +46,7 @@ const BOUNCE_MS: f32 = 1200.0;
 const CELL: f32 = 56.0;
 const ICON: f32 = 40.0;
 const PAD: f32 = 8.0;
-/// Between the dock and the bottom of the work area.
+/// Room around the dock where the mouse keeps it shown, and above it below the views.
 const MARGIN: f32 = 10.0;
 /// How far a pressed icon moves before it is dragged.
 const DRAG: f32 = 4.0;
@@ -272,8 +272,13 @@ struct State {
     dpi: u32,
     /// Icon size (`dock:size`, DIPs).
     icon: u32,
+    /// The bar's look, and its margin: the dock's too (below it, and on its sides extended).
     bar: BarConfig,
     blur: bool,
+    /// Across the work area (`dock:extend`).
+    extend: bool,
+    /// Where the icons start in the window (centred in it when extended).
+    inset: i32,
     /// Shown fraction (0..1), animated from `from` to `to` since `since`.
     from: f32,
     to: f32,
@@ -335,33 +340,41 @@ fn item_id(st: &State, i: usize) -> Option<String> {
 
 /// Size and position for the current items, centred at the bottom of the work area.
 fn place(st: &mut State) {
-    let r = rect_in(st.work, scale(st), pins().len(), st.others.len());
-    (st.pos, st.size) = ((r.x, r.y), (r.w, r.h));
+    let (r, inset) = rect_in(
+        st.work,
+        scale(st),
+        pins().len(),
+        st.others.len(),
+        st.bar.margin,
+        st.extend,
+    );
+    (st.pos, st.size, st.inset) = ((r.x, r.y), (r.w, r.h), inset);
 }
 
 /// The dock at scale `s` with `pins` pins and `others` other applications, centred at the
-/// bottom of `work`.
-fn rect_in(work: Rect, s: f32, pins: usize, others: usize) -> Rect {
+/// bottom of `work` with `margin` (bottom, sides) or across it (`extend`), and where its icons
+/// start in it.
+fn rect_in(work: Rect, s: f32, pins: usize, others: usize, margin: (i32, i32), extend: bool) -> (Rect, i32) {
     let sep = if others == 0 { 0.0 } else { SEP };
-    let (w, h) = (
+    let (icons, h) = (
         ((PAD * 2.0 + (pins + others) as f32 * CELL + sep) * s).round() as i32,
         ((PAD * 2.0 + CELL) * s).round() as i32,
     );
-    Rect::new(
-        work.x + (work.w - w) / 2,
-        work.bottom() - (MARGIN * s).round() as i32 - h,
-        w,
-        h,
-    )
+    let (x, w) = if extend {
+        (work.x + margin.1, work.w - 2 * margin.1)
+    } else {
+        (work.x + (work.w - icons) / 2, icons)
+    };
+    (Rect::new(x, work.bottom() - margin.0 - h, w, h), (w - icons) / 2)
 }
 
 /// Where the dock goes at the bottom of `work` (monitor DPI `dpi`, icons of `icon`), down to
 /// the bottom of the work area, even while it is hidden: a window there leaves it no room.
 /// shortcut: while hidden, the other applications counted are those of its last showing.
-pub fn spot(work: Rect, dpi: u32, icon: u32) -> Rect {
+pub fn spot(work: Rect, dpi: u32, icon: u32, margin: (i32, i32), extend: bool) -> Rect {
     let s = dpi as f32 / 96.0 * icon as f32 / ICON;
     let others = with(|st| st.others.len()).unwrap_or(0);
-    let r = rect_in(work, s, pins().len(), others);
+    let (r, _) = rect_in(work, s, pins().len(), others, margin, extend);
     Rect::from_ltrb(r.x, r.y, r.right(), work.bottom())
 }
 
@@ -369,11 +382,11 @@ pub fn spot(work: Rect, dpi: u32, icon: u32) -> Rect {
 /// bottom of the work area (no fade: the acrylic backdrop cannot fade with the content).
 /// shortcut: with a monitor right below, the slide shows on it; clip it if that setup matters.
 fn offset(st: &State, v: f32) -> i32 {
-    ((1.0 - v) * (st.size.1 as f32 + MARGIN * scale(st))).round() as i32
+    ((1.0 - v) * (st.size.1 + st.bar.margin.0) as f32).round() as i32
 }
 
 /// Show the dock at the bottom of `work` (sliding in), or keep it there.
-pub fn show(work: Rect, dpi: u32, icon: u32, bar: &BarConfig, blur: bool) {
+pub fn show(work: Rect, dpi: u32, icon: u32, extend: bool, bar: &BarConfig, blur: bool) {
     let first = ST.with(|s| s.borrow().is_none());
     if first {
         win32::register_class(CLASS, Some(wndproc));
@@ -394,6 +407,8 @@ pub fn show(work: Rect, dpi: u32, icon: u32, bar: &BarConfig, blur: bool) {
                 icon,
                 bar: bar.clone(),
                 blur,
+                extend,
+                inset: 0,
                 from: 0.0,
                 to: 0.0,
                 since: Instant::now(),
@@ -417,7 +432,7 @@ pub fn show(work: Rect, dpi: u32, icon: u32, bar: &BarConfig, blur: bool) {
     }
     let Some(Some((h, restyle))) = with(|st| {
         let elsewhere = st.work != work || st.dpi != dpi || st.icon != icon;
-        let restyle = first || st.bar != *bar || st.blur != blur;
+        let restyle = first || st.bar != *bar || st.blur != blur || st.extend != extend;
         if st.to == 1.0 && !elsewhere && !restyle {
             return None;
         }
@@ -428,7 +443,7 @@ pub fn show(work: Rect, dpi: u32, icon: u32, bar: &BarConfig, blur: bool) {
         st.from = if elsewhere { 0.0 } else { visible(st) };
         st.to = 1.0;
         st.since = Instant::now();
-        (st.work, st.dpi, st.icon, st.bar, st.blur) = (work, dpi, icon, bar.clone(), blur);
+        (st.work, st.dpi, st.icon, st.bar, st.blur, st.extend) = (work, dpi, icon, bar.clone(), blur, extend);
         place(st);
         Some((st.hwnd, restyle))
     }) else {
@@ -436,6 +451,10 @@ pub fn show(work: Rect, dpi: u32, icon: u32, bar: &BarConfig, blur: bool) {
     };
     if restyle {
         crate::ui::launcher::style_window(h, bar, blur);
+        // Attached to the screen edge (no margin): square corners, as the bar.
+        if bar.margin == (0, 0) {
+            win32::dwm_set(h, windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE, &1u32);
+        }
     }
     // The label's names come from the launcher's index of applications.
     crate::ui::launcher::refresh_apps(Duration::from_secs(120));
@@ -497,10 +516,10 @@ pub fn raise() {
 }
 
 /// Where the mouse keeps the dock shown: around it, down to the bottom of the work area.
-/// Pixels the dock takes over the bottom of the work area, its margin above and below (none
-/// before it was first shown).
+/// Pixels the dock takes over the bottom of the work area, with room above it and its margin
+/// below (none before it was first shown).
 pub fn band() -> i32 {
-    with(|st| st.size.1 + 2 * (MARGIN * scale(st)).round() as i32).unwrap_or(0)
+    with(|st| st.size.1 + (MARGIN * scale(st)).round() as i32 + st.bar.margin.0).unwrap_or(0)
 }
 
 pub fn hot_area() -> Option<Rect> {
@@ -633,7 +652,7 @@ fn app_name(id: &str) -> Option<String> {
 
 /// The screen point centred a little above icon `i` (its label, its menu).
 fn above(st: &State, i: usize) -> (i32, i32) {
-    let cx = st.pos.0 + ((left(pins().len(), i) + CELL / 2.0) * scale(st)) as i32;
+    let cx = st.pos.0 + st.inset + ((left(pins().len(), i) + CELL / 2.0) * scale(st)) as i32;
     (cx, st.pos.1 - (6.0 * st.dpi as f32 / 96.0) as i32)
 }
 
@@ -808,12 +827,12 @@ fn update_label() {
 /// Slot (0..n) under client x, clamped to the row.
 fn slot_at(st: &State, x: i32, n: usize) -> usize {
     let s = scale(st);
-    (((x as f32 - PAD * s) / (CELL * s)).floor().max(0.0) as usize).min(n.saturating_sub(1))
+    ((((x - st.inset) as f32 - PAD * s) / (CELL * s)).floor().max(0.0) as usize).min(n.saturating_sub(1))
 }
 
 /// Icon (slot) under the client point.
 fn icon_at(st: &State, x: i32, y: i32) -> Option<usize> {
-    let (np, x) = (pins().len(), x as f32 / scale(st));
+    let (np, x) = (pins().len(), (x - st.inset) as f32 / scale(st));
     if y < 0 || y >= st.size.1 {
         return None;
     }
@@ -1150,7 +1169,7 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
         .collect();
     shown.extend(st.others.iter().enumerate().map(|(j, o)| (np + j, o.0.clone())));
     if !st.others.is_empty() {
-        let x = ((left(np, np) - SEP / 2.0) * s).round();
+        let x = (st.inset as f32 + (left(np, np) - SEP / 2.0) * s).round();
         canvas.fill(
             gfx::rect(x, (PAD + 12.0) * s, x + s.max(1.0), (PAD + CELL - 12.0) * s),
             0.0,
@@ -1161,7 +1180,7 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
     // The application whose windows the view shows (`ui::peek`): in the accent colour.
     let viewed = crate::ui::peek::view_app();
     for (slot, id) in shown {
-        let x = left(np, slot) * s;
+        let x = st.inset as f32 + left(np, slot) * s;
         if viewed.as_deref() == Some(id.as_str()) {
             let cell = gfx::rect(
                 x + 2.0 * s,
@@ -1313,8 +1332,13 @@ mod tests {
         assert_eq!(mag_target(None, 0), 1.0);
         // Centred at the bottom of the work area, its margin below; wider past the separator.
         let work = Rect::new(0, 0, 1000, 800);
-        let r = rect_in(work, 1.0, 2, 0);
-        assert_eq!((r.x * 2 + r.w, r.bottom()), (1000, 800 - MARGIN as i32));
-        assert_eq!(rect_in(work, 1.0, 2, 1).w, r.w + (CELL + SEP) as i32);
+        let (r, inset) = rect_in(work, 1.0, 2, 0, (5, 10), false);
+        assert_eq!((r.x * 2 + r.w, r.bottom(), inset), (1000, 795, 0));
+        assert_eq!(rect_in(work, 1.0, 2, 1, (5, 10), false).0.w, r.w + (CELL + SEP) as i32);
+        // Extended: across the work area but its side margins, the icons centred in it.
+        let (e, inset) = rect_in(work, 1.0, 2, 0, (5, 10), true);
+        assert_eq!((e.x, e.w, e.bottom(), inset), (10, 980, 795, (980 - r.w) / 2));
+        let (a, _) = rect_in(work, 1.0, 2, 0, (0, 0), true);
+        assert_eq!((a.x, a.w, a.bottom()), (0, 1000, 800));
     }
 }

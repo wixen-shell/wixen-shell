@@ -228,6 +228,7 @@ impl App {
                 mon.work,
                 mon.dpi,
                 self.cfg.dock_size,
+                self.cfg.dock_extend,
                 &self.cfg.bar,
                 self.cfg.launcher.blur,
             ),
@@ -302,7 +303,13 @@ impl App {
         };
         let ws = active(m)?;
         let mon = self.mons.get(m)?;
-        let spot = dock::spot(mon.work, mon.dpi, self.cfg.dock_size);
+        let spot = dock::spot(
+            mon.work,
+            mon.dpi,
+            self.cfg.dock_size,
+            self.cfg.bar.margin,
+            self.cfg.dock_extend,
+        );
         // A window where it goes (its frame as laid out, or as dragged: wherever it is carried)
         // leaves it no room.
         let covered = self.wm.windows.iter().any(|(id, s)| {

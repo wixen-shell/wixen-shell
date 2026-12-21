@@ -35,8 +35,7 @@ c'est la référence. Une copie se trouve à côté de `wixen-shell.exe` sous le
 $terminal = wt.exe                  # une variable, utilisée plus bas sous la forme $terminal
 
 general {                           # une section
-    gaps_in = 5
-    gaps_out = 10
+    gaps = 10
 }
 decoration:rounding = 8             # équivaut à une ligne dans une section
 
@@ -49,14 +48,14 @@ source = ~/wixen/binds.conf         # inclut un autre fichier (relatif à celui-
 
 | Section | Ce qu'elle règle |
 |---|---|
-| `general` | Espaces entre les fenêtres et avec les bords de l'écran ; `active_border` (3 par défaut) : comment se distingue la fenêtre active, toutes les fenêtres gardant la bordure 1 px de Windows dans la couleur inactive : 0 rien d'autre, 1 cette bordure dans la couleur d'accent, au-dessus de 1 une bordure de cette épaisseur dessinée autour d'elle par Wixen-Shell dans la couleur d'accent, avec ses coins arrondis (les deux apparaissent en fondu rapide sur la fenêtre suivante) ; `active_border_accent` (`dark`, `normal` : par défaut, `light`) sa nuance de la couleur d'accent. |
+| `general` | `gaps` (10 par défaut) : espace avec les bords de l'écran et entre les fenêtres (la moitié de chaque côté d'une fenêtre) ; `panels_detached` (true par défaut) : la barre et le dock flottent à distance des bords de l'écran, coins arrondis (la barre à la moitié de `gaps` du haut et à `gaps` des côtés, le dock à la moitié de `gaps` du bas), false : collés aux bords, coins carrés ; `active_border` (3 par défaut) : comment se distingue la fenêtre active, toutes les fenêtres gardant la bordure 1 px de Windows dans la couleur inactive : 0 rien d'autre, 1 cette bordure dans la couleur d'accent, au-dessus de 1 une bordure de cette épaisseur dessinée autour d'elle par Wixen-Shell dans la couleur d'accent, avec ses coins arrondis (les deux apparaissent en fondu rapide sur la fenêtre suivante) ; `active_border_accent` (`dark`, `normal` : par défaut, `light`) sa nuance de la couleur d'accent. |
 | `decoration` | Coins arrondis, assombrissement des fenêtres sans le focus, fenêtres tuilées assombries derrière une fenêtre flottante qui a le focus. |
 | `animations` | Animations actives ou non, courbes `bezier`, lignes `animation` (durée, courbe, style) pour les fenêtres et les espaces de travail. |
 | `dwindle` | La disposition en mosaïque : garder le sens de découpe, proportion de la découpe. |
 | `wixen` | Wixen-Shell lui-même : langue, mises à jour, focus et souris, couleurs, pointeurs de la souris, icônes du bureau. |
-| `bar` | Hauteur, marges, police, formats de l'heure et de la date, et les modules affichés. |
+| `bar` | Hauteur, police, formats de l'heure et de la date, et les modules affichés. |
 | `launcher` | Nombre de résultats, fond translucide, vos propres entrées. |
-| `dock` | Taille des icônes. |
+| `dock` | Taille des icônes ; `extend` (false par défaut) : sur toute la largeur de l'écran, moins `gaps` sur ses côtés en mode détaché (toujours sur toute la largeur avec `panels_detached = false`). |
 | `menubar` | Les menus de la barre. |
 | `wallpaper` | Fonds d'écran Windows à la une ou GitHub. |
 

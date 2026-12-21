@@ -2008,7 +2008,7 @@ pub fn raise() {
     }
 }
 
-/// `bar:margin` of the current config.
+/// The bar's margin (top, sides) of the current config (from `general:gaps`).
 fn margin() -> (i32, i32) {
     SHARED.with(|s| s.borrow().as_ref().map_or((0, 0), |sh| sh.cfg.margin))
 }

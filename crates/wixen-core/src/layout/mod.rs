@@ -15,6 +15,6 @@ pub struct Gaps {
 
 impl Default for Gaps {
     fn default() -> Self {
-        Self { inner: 5, outer: 20 }
+        Self { inner: 5, outer: 10 }
     }
 }

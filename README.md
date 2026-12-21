@@ -152,8 +152,7 @@ A quick look:
 $terminal = wt.exe
 
 general {
-    gaps_in = 5
-    gaps_out = 10
+    gaps = 10
 }
 
 bind = SUPER, W, exec, $terminal

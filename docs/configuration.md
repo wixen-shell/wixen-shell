@@ -34,8 +34,7 @@ A copy of it sits next to `wixen-shell.exe` as `wixen-shell.default.conf`.
 $terminal = wt.exe                  # a variable, used as $terminal below
 
 general {                           # a section
-    gaps_in = 5
-    gaps_out = 10
+    gaps = 10
 }
 decoration:rounding = 8             # the same as one line in a section
 
@@ -48,14 +47,14 @@ source = ~/wixen/binds.conf         # include another file (relative to this one
 
 | Section | What it sets |
 |---|---|
-| `general` | Gaps between windows and to the screen edges; `active_border` (default 3): how the focused window shows, every window keeping Windows' 1 px border in the inactive colour: 0 nothing else, 1 that border in the accent colour, above 1 a border that thick drawn around it by Wixen-Shell in the accent colour, with its rounded corners (both fade in quickly on the next window); `active_border_accent` (`dark`, `normal`: the default, `light`) its shade of the accent colour. |
+| `general` | `gaps` (default 10): to the screen edges and between windows (half of it on each side of a window); `panels_detached` (default true): the bar and the dock float off the screen edges with rounded corners (the bar half the gaps from the top and the gaps from the sides, the dock half the gaps from the bottom), false: attached to them, square; `active_border` (default 3): how the focused window shows, every window keeping Windows' 1 px border in the inactive colour: 0 nothing else, 1 that border in the accent colour, above 1 a border that thick drawn around it by Wixen-Shell in the accent colour, with its rounded corners (both fade in quickly on the next window); `active_border_accent` (`dark`, `normal`: the default, `light`) its shade of the accent colour. |
 | `decoration` | Rounded corners, dimming of the windows without the focus, tiles dimmed behind a focused floating window. |
 | `animations` | Animations on or off, `bezier` curves, `animation` lines (duration, curve, style) for windows and workspaces. |
 | `dwindle` | The tiling layout: keep the split direction, split ratio. |
 | `wixen` | Wixen-Shell itself: language, updates, focus and mouse, colours, mouse pointers, desktop icons. |
-| `bar` | Height, margins, font, time and date formats, and the modules it shows. |
+| `bar` | Height, font, time and date formats, and the modules it shows. |
 | `launcher` | Number of results, translucent background, your own entries. |
-| `dock` | Icon size. |
+| `dock` | Icon size; `extend` (default false): across the screen, but the gaps on its sides when detached (always across with `panels_detached = false`). |
 | `menubar` | The bar's menus. |
 | `wallpaper` | Windows Spotlight or GitHub wallpapers. |
 

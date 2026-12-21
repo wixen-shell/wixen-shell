@@ -32,6 +32,18 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   animate (a floating window restored), once they have landed. The veils of windows leaving the
   screen (workspace switch) go at once, without flashing on the new workspace.
 
+### Changed
+
+- **Gaps and panels**: `general:gaps` (10 by default) replaces `gaps_in` and `gaps_out`: it is
+  the gap to the screen edges, and between two windows (half of it on each side of a window).
+  `general:panels_detached` (on by default) makes the bar and the dock float off the screen
+  edges with rounded corners: the bar half the gaps from the top and the gaps from the sides,
+  the dock half the gaps from the bottom. Off, they are attached to the edges, square. This
+  replaces `bar:margin`. `dock:extend` (off by default) spreads the dock across the screen (but
+  the gaps on its sides when detached); attached, the dock always spreads across. `gaps_in`,
+  `gaps_out` and `bar:margin` are now unknown options: replace them in your configuration.
+  Documented in the default configuration and docs/configuration.md (en, fr).
+
 ### Fixed
 
 - **Applications colouring their own border**: one that colours its Windows border when

@@ -221,8 +221,9 @@ pub const BAR_MODULES: [&str; 20] = [
 pub struct BarConfig {
     pub enabled: bool,
     pub height: i32,
-    /// Gaps (top, sides) between the bar and the screen edges, in pixels (`bar:margin = top
-    /// [sides]`); with one, the bar floats with rounded corners.
+    /// Gaps (top, sides) between the bar and the screen edges, in pixels: the inner and outer
+    /// gaps with `general:panels_detached` (the bar floats with rounded corners), else none.
+    /// The dock takes the same below it and, extended, on its sides.
     pub margin: (i32, i32),
     pub font: String,
     pub font_size: f32,
@@ -376,7 +377,7 @@ impl Default for BarConfig {
         Self {
             enabled: true,
             height: 30,
-            margin: (0, 0),
+            margin: (5, 10),
             font: "Segoe UI Variable Text".into(),
             font_size: 13.0,
             background: 0x1e1e2e,
@@ -496,7 +497,10 @@ impl Default for WallpaperConfig {
 
 #[derive(Clone, Debug)]
 pub struct Config {
+    /// `general:gaps`: to the screen edges (outer) and between windows; inner is half of it.
     pub gaps: Gaps,
+    /// `general:panels_detached`: the bar and the dock float off the screen edges, rounded.
+    pub panels_detached: bool,
     /// `general:active_border`: how the focused window shows, every window keeping Windows' 1 px
     /// border in the inactive colour: 0 not at all, 1 that border in the accent colour, above 1
     /// a border of that thickness (pixels at 100 % scaling) drawn around it by Wixen-Shell.
@@ -582,6 +586,8 @@ pub struct Config {
     pub wallpaper: WallpaperConfig,
     /// `dock:size`: icon size of the dock (pixels at 100 % scaling).
     pub dock_size: u32,
+    /// `dock:extend`: the dock takes the monitor's width (always with the panels attached).
+    pub dock_extend: bool,
     /// `wixen:drag_size`: size of a tiled window while dragged with the mouse bind.
     pub drag_size: (Dim, Dim),
     pub binds: Vec<Bind>,
@@ -604,6 +610,7 @@ impl Default for Config {
         let a = AnimSpec::default();
         Self {
             gaps: Gaps::default(),
+            panels_detached: true,
             active_border_size: 3,
             active_border_accent: 0,
             active_border: None,
@@ -646,6 +653,7 @@ impl Default for Config {
             launcher: LauncherConfig::default(),
             wallpaper: WallpaperConfig::default(),
             dock_size: 40,
+            dock_extend: false,
             binds: Vec::new(),
             mouse_binds: Vec::new(),
             click_binds: Vec::new(),
@@ -935,7 +943,7 @@ impl Parser<'_> {
         self.set(&key, &v);
     }
 
-    /// Apply `key = value` (`key` with its sections, `general:gaps_in`), or report it.
+    /// Apply `key = value` (`key` with its sections, `general:gaps`), or report it.
     fn set(&mut self, key: &str, v: &str) {
         let handled = match key.split_once(':') {
             Some(("general", name)) => self.set_general(key, name, v),
@@ -959,8 +967,12 @@ impl Parser<'_> {
     /// `general:...`. Returns false for an option it does not know.
     fn set_general(&mut self, key: &str, name: &str, v: &str) -> bool {
         match name {
-            "gaps_in" => self.cfg.gaps.inner = int!(self, key, v).clamp(0, 500),
-            "gaps_out" => self.cfg.gaps.outer = int!(self, key, v).clamp(0, 500),
+            "gaps" => {
+                let g = int!(self, key, v).clamp(0, 500);
+                // Inner on each side of a window: between two of them, the same as to the edge.
+                self.cfg.gaps = Gaps { inner: g / 2, outer: g };
+            }
+            "panels_detached" => self.cfg.panels_detached = boolean!(self, key, v),
             // Removed: Windows' border always shows (still accepted, so that older configs load).
             "border" => {}
             "active_border" => self.cfg.active_border_size = int!(self, key, v).clamp(0, 20),
@@ -1115,14 +1127,6 @@ impl Parser<'_> {
             "enabled" => self.cfg.bar.enabled = boolean!(self, key, v),
             "animate" => self.cfg.bar.animate = boolean!(self, key, v),
             "height" => self.cfg.bar.height = int!(self, key, v).clamp(16, 120),
-            "margin" => {
-                let n: Vec<Option<i32>> = words(v).map(|w| w.parse().ok()).collect();
-                match n[..] {
-                    [Some(a)] => self.cfg.bar.margin = (a.clamp(0, 100), a.clamp(0, 100)),
-                    [Some(a), Some(b)] => self.cfg.bar.margin = (a.clamp(0, 100), b.clamp(0, 100)),
-                    _ => self.error(format!("{key}: expected 'top' or 'top sides' in pixels, got '{v}'")),
-                }
-            }
             "font" => self.cfg.bar.font = v.trim().to_string(),
             "font_size" => match v.trim().parse::<f32>() {
                 Ok(size) if (6.0..=72.0).contains(&size) => self.cfg.bar.font_size = size,
@@ -1162,6 +1166,7 @@ impl Parser<'_> {
     fn set_dock(&mut self, key: &str, name: &str, v: &str) -> bool {
         match name {
             "size" => self.cfg.dock_size = int!(self, key, v).clamp(16, 128) as u32,
+            "extend" => self.cfg.dock_extend = boolean!(self, key, v),
             _ => return false,
         }
         true
@@ -1714,6 +1719,14 @@ impl Parser<'_> {
 
     fn finish(&mut self) {
         self.cfg.bar.animate &= self.animations_enabled;
+        // The panels' margins come from the gaps; attached, the dock takes the whole width.
+        let g = self.cfg.gaps;
+        self.cfg.bar.margin = if self.cfg.panels_detached {
+            (g.inner, g.outer)
+        } else {
+            (0, 0)
+        };
+        self.cfg.dock_extend |= !self.cfg.panels_detached;
         // Each menu item shows the key doing the same (once every bind is known: later ones
         // replace earlier ones); a wheel bind is not a key to show.
         fn show_keys(entries: &mut [MenuEntry], binds: &[Bind]) {
@@ -1982,11 +1995,23 @@ mod tests {
     }
 
     #[test]
-    fn bar_margin_takes_one_or_two_values() {
-        let margin = |v: &str| p(&format!("bar {{\n margin = {v}\n}}\n"));
-        assert_eq!(margin("8").config.bar.margin, (8, 8));
-        assert_eq!(margin("4 12").config.bar.margin, (4, 12));
-        assert!(!margin("4 x").diags.is_empty());
+    fn panels_take_their_margins_from_the_gaps() {
+        let detached = p("general:gaps = 12\n").config;
+        assert_eq!(detached.gaps, Gaps { inner: 6, outer: 12 });
+        assert_eq!(detached.bar.margin, (6, 12));
+        assert!(!detached.dock_extend);
+        assert!(p("dock:extend = true\n").config.dock_extend);
+        // Attached: no margin, and the dock always takes the whole width.
+        let attached = p("general:panels_detached = false\ndock:extend = false\n").config;
+        assert_eq!(attached.bar.margin, (0, 0));
+        assert!(attached.dock_extend);
+        // Removed options.
+        assert_eq!(
+            p("bar:margin = 6 10\ngeneral:gaps_in = 5\ngeneral:gaps_out = 10\n")
+                .diags
+                .len(),
+            3
+        );
     }
 
     #[test]
@@ -2058,22 +2083,22 @@ mod tests {
     #[test]
     fn unclosed_section_in_a_sourced_file_is_reported() {
         let r = parse(
-            "source = extra.conf\ngeneral:gaps_out = 4\n",
+            "source = extra.conf\ngeneral:gaps = 4\n",
             Path::new("main.conf"),
-            &|_| Ok("general {\n gaps_in = 3\n".to_string()),
+            &|_| Ok("general {\n panels_detached = false\n".to_string()),
         );
         assert_eq!(r.diags.len(), 1);
         assert_eq!(r.diags[0].file, Path::new("extra.conf"));
         // The including file goes on outside any section.
-        assert_eq!((r.config.gaps.inner, r.config.gaps.outer), (3, 4));
+        assert_eq!((r.config.panels_detached, r.config.gaps.outer), (false, 4));
     }
 
     #[test]
     fn a_value_ending_with_a_brace_opens_no_section() {
-        let r = p("exec-once = foo {\ngeneral {\n gaps_in = 7\n}\n");
+        let r = p("exec-once = foo {\ngeneral {\n gaps = 7\n}\n");
         assert!(r.diags.is_empty());
         assert_eq!(r.config.exec_once, vec!["foo {".to_string()]);
-        assert_eq!(r.config.gaps.inner, 7);
+        assert_eq!(r.config.gaps.outer, 7);
     }
 
     #[test]
@@ -2133,7 +2158,7 @@ mod tests {
 
     #[test]
     fn vars_sections_and_binds() {
-        let r = p("$mod = SUPER\n$t = wt.exe -p \"PS\"\ngeneral {\n  gaps_in = 3 # comment\n}\ngeneral:gaps_out = 7\n\
+        let r = p("$mod = SUPER\n$t = wt.exe -p \"PS\"\ngeneral {\n  gaps = 3 # comment\n}\ngeneral:gaps = 7\n\
                    bind = $mod SHIFT, pagedown, movetoworkspace, +1\nbind = $mod, Q, exec, $t, extra\nbinde = $mod, L, resizeactive, 10 0\n\
                    bindm = $mod, mouse:right, resizewindow\nbindc = $mod, mouse:right, minimize\nbindc = $mod, mouse:left, pin\n\
                    wixen {\n drag_threshold = 8\n scroll_event_delay = 150\n}\n");
@@ -2163,7 +2188,7 @@ mod tests {
     #[test]
     fn errors_have_line_numbers() {
         let r = p(
-            "general {\n gaps_in = abc\n}\nfoo = 1\ndecoration:blur:enabled = true\nbind = SUPER, Q, nope,\n\
+            "general {\n gaps = abc\n}\nfoo = 1\ndecoration:blur:enabled = true\nbind = SUPER, Q, nope,\n\
                    input:follow_mouse = 1\ngeneral {\n",
         );
         let lines: Vec<usize> = r.diags.iter().map(|d| d.line).collect();
@@ -2332,14 +2357,15 @@ windowrule = size 50% 600, class:^a$
     #[test]
     fn source_files() {
         let r = parse(
-            "source = extra.conf\ngeneral:gaps_in = 9\n",
+            "source = extra.conf\ngeneral:gaps = 9\n",
             Path::new("C:/cfg/main.conf"),
             &|path| {
                 assert!(path.ends_with("extra.conf"));
-                Ok("general:gaps_out = 11\n".into())
+                Ok("general:panels_detached = false\n".into())
             },
         );
-        assert_eq!(r.config.gaps, Gaps { inner: 9, outer: 11 });
+        assert_eq!(r.config.gaps, Gaps { inner: 4, outer: 9 });
+        assert!(!r.config.panels_detached);
         assert_eq!(r.files.len(), 2);
     }
 }

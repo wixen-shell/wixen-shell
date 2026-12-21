@@ -36,6 +36,19 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   restaurée), une fois qu'elles sont arrivées. Les voiles des fenêtres qui quittent l'écran
   (changement d'espace de travail) partent d'un coup, sans flash sur le nouvel espace.
 
+### Modifié
+
+- **Espaces et panneaux** : `general:gaps` (10 par défaut) remplace `gaps_in` et `gaps_out` :
+  c'est l'espace avec les bords de l'écran, et entre deux fenêtres (la moitié de chaque côté
+  d'une fenêtre). `general:panels_detached` (actif par défaut) fait flotter la barre et le dock
+  à distance des bords de l'écran, coins arrondis : la barre à la moitié de `gaps` du haut et à
+  `gaps` des côtés, le dock à la moitié de `gaps` du bas. Désactivé, ils sont collés aux bords,
+  coins carrés. Remplace `bar:margin`. `dock:extend` (désactivé par défaut) étend le dock sur
+  toute la largeur de l'écran (moins `gaps` sur ses côtés en mode détaché) ; collé, le dock est
+  toujours étendu. `gaps_in`, `gaps_out` et `bar:margin` sont désormais des options inconnues :
+  remplacez-les dans votre configuration. Documenté dans la configuration par défaut et
+  docs/configuration.md (en, fr).
+
 ### Corrigé
 
 - **Applications qui colorent leur bordure** : une application qui colore sa bordure Windows
