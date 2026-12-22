@@ -343,7 +343,11 @@ impl App {
         // Under the overview the real windows just go to their place: it shows them meanwhile.
         let animate = animate && !overview::is_open();
         let slides = std::mem::take(&mut self.slides);
-        let plan = self.plan_placements(&slides);
+        let mut plan = self.plan_placements(&slides);
+        // The bars whose place changed go there with the windows.
+        let bars = self.bars.take_moves();
+        plan.moves
+            .extend(bars.into_iter().map(|(w, from, to)| Move::new(w, from, to)));
         self.wrap = None;
         if plan.moves.is_empty() && plan.parks.is_empty() {
             self.refresh_dims();
@@ -660,6 +664,7 @@ impl App {
                 win::minimize_window(*w);
             }
             win::set_window_rects(&final_rects, true);
+            crate::ui::bar::paint_moved(&final_rects);
             for w in &unparked {
                 win::refresh_frame(*w);
             }

@@ -93,11 +93,20 @@ impl App {
         if self.classic {
             return;
         }
+        let bands = self.bands();
         if self.bars_allowed && self.bars.configure(&self.cfg.bar, &self.mons) {
             // The bars reserve screen space: work areas changed.
-            self.apply_monitors(self.monitors_now());
+            if first {
+                self.apply_monitors(self.monitors_now());
+            } else {
+                self.follow_bands(&bands);
+            }
         }
         if !first {
+            // (Their options may have changed what they show.)
+            self.dock_running = None;
+            // Now, for the windows to move once, with the bars and the docks.
+            self.place_docks();
             self.apply_added_rules(&added_rules);
             let ids: Vec<u64> = self.wm.windows.keys().copied().collect();
             for id in ids {

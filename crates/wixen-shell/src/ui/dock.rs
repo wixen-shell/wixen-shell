@@ -37,7 +37,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::{BarConfig, DockSide, MenuIcon};
-use wixen_core::geom::{Direction, Rect};
+use wixen_core::geom::{Direction, Insets, Rect};
 
 use crate::sys::win32;
 use crate::ui::gfx::{self, Canvas, Surface};
@@ -49,6 +49,8 @@ const TIMER_ANIM: usize = 1;
 const WM_APPBAR: u32 = WM_APP + 61;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const ANIM_MS: f32 = 160.0;
+/// The same when its place or its shape changes, with the windows.
+const CHANGE_MS: f32 = 240.0;
 /// A clicked icon pulses this long (the application may take a while to show).
 const PULSE_MS: f32 = 900.0;
 /// An application asking for attention bounces this long (three hops, lower and lower).
@@ -116,6 +118,8 @@ thread_local! {
     /// The buttons at the end of the docks (`dock:button`): label, icon.
     static BUTTONS: RefCell<Vec<(String, MenuIcon)>> = const { RefCell::new(Vec::new()) };
     static OUT: RefCell<Vec<DockCmd>> = const { RefCell::new(Vec::new()) };
+    /// Windows of docks gone, hidden, whose space is still to give back (`tell_shell`).
+    static GONE: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The pins, each with the AppUserModelIDs attached to it, in dock order.
@@ -286,6 +290,47 @@ struct Gfx {
     text: IDWriteTextFormat,
 }
 
+/// How a dock comes in and goes out.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Motion {
+    /// From under the screen's edge.
+    Slide,
+    Fade,
+    /// Fading over another one, of another shape at the same edge: together they stay opaque.
+    Cross,
+    /// From another place, that far from its own.
+    Glide(i32, i32),
+}
+
+impl Motion {
+    /// The usual one: at the bottom it slides, on a side it fades, the whole window with its
+    /// backdrop (another monitor is often past that edge: a slide would show there).
+    fn at(side: DockSide) -> Motion {
+        match side {
+            DockSide::Bottom => Motion::Slide,
+            DockSide::Left | DockSide::Right => Motion::Fade,
+        }
+    }
+
+    fn ms(self) -> f32 {
+        match self {
+            Motion::Slide | Motion::Fade => ANIM_MS,
+            Motion::Cross | Motion::Glide(..) => CHANGE_MS,
+        }
+    }
+
+    /// How far along at `t` (0..1) of its time, coming in or going out.
+    fn eased(self, t: f32, coming: bool) -> f32 {
+        match self {
+            Motion::Slide | Motion::Glide(..) => 1.0 - (1.0 - t).powi(3),
+            // (A fade slowing down would be over before it is seen.)
+            Motion::Fade => t,
+            Motion::Cross if coming => 1.0 - (1.0 - t).powi(2),
+            Motion::Cross => t * t,
+        }
+    }
+}
+
 /// How the docks look: `dock:...`, and the bar's look.
 #[derive(Clone, Copy)]
 pub struct Look<'a> {
@@ -293,6 +338,7 @@ pub struct Look<'a> {
     /// Icon size (DIPs).
     pub icon: u32,
     pub extend: bool,
+    pub per_monitor: bool,
     pub bar: &'a BarConfig,
     pub blur: bool,
 }
@@ -301,9 +347,10 @@ pub struct Look<'a> {
 #[derive(Clone, Copy, PartialEq)]
 struct Reserve {
     side: DockSide,
-    /// Asked of the shell, and given.
+    /// Asked of the shell, and given (what it should give, until it is `told`).
     want: Rect,
     got: Rect,
+    told: bool,
     /// Explorer's taskbar it was registered with (0: not yet): a new one forgot it.
     taskbar: isize,
     /// An application is fullscreen over it (game, video), as the shell reports.
@@ -319,6 +366,8 @@ struct State {
     key: String,
     /// Always shown, its band kept free of windows.
     fixed: Option<Reserve>,
+    /// No longer wanted, or replaced: gone for good once it is out (`let_go`).
+    leaving: bool,
     /// Work area and DPI of its monitor.
     work: Rect,
     /// Where it goes, at its edge: the work area, or the band kept for it.
@@ -331,6 +380,8 @@ struct State {
     blur: bool,
     /// All along its edge of the work area (`dock:extend`).
     extend: bool,
+    /// Its other applications are those of its monitor (`dock:per_monitor`).
+    per_monitor: bool,
     /// Where the icons start in the window (centred in it, but at its start when extended).
     inset: i32,
     /// The others' room (from, to, past the pins and before the buttons:
@@ -343,10 +394,12 @@ struct State {
     scroll_to: f32,
     /// The application not pinned last brought into sight (it got the focus, or asks for it).
     followed: Option<String>,
-    /// Shown fraction (0..1), animated from `from` to `to` since `since`.
+    /// Shown fraction (0..1), animated from `from` to `to` by `motion` since `since` (None: from
+    /// its next step on: drawing it the first time takes longer than the animation).
     from: f32,
     to: f32,
-    since: Instant,
+    since: Option<Instant>,
+    motion: Motion,
     pos: (i32, i32),
     size: (i32, i32),
     hover: Option<usize>,
@@ -388,15 +441,15 @@ fn roaming<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     ST.with(|s| {
         s.try_borrow_mut()
             .ok()
-            .and_then(|mut g| g.iter_mut().find(|st| st.fixed.is_none()).map(f))
+            .and_then(|mut g| g.iter_mut().find(|st| st.fixed.is_none() && !st.leaving).map(f))
     })
 }
 
-/// Every dock's window.
+/// Every dock's window, but those leaving.
 fn docks() -> Vec<HWND> {
     ST.with(|s| {
         s.try_borrow()
-            .map(|g| g.iter().map(|st| st.hwnd).collect())
+            .map(|g| g.iter().filter(|st| !st.leaving).map(|st| st.hwnd).collect())
             .unwrap_or_default()
     })
 }
@@ -405,14 +458,22 @@ fn scale(st: &State) -> f32 {
     st.dpi as f32 / 96.0 * st.icon as f32 / ICON
 }
 
+/// How much of its animation's time has passed (0..1).
+fn elapsed(st: &State) -> f32 {
+    let since = st.since.map_or(0.0, |s| s.elapsed().as_secs_f32() * 1000.0);
+    (since / st.motion.ms()).min(1.0)
+}
+
 fn visible(st: &State) -> f32 {
-    let t = (st.since.elapsed().as_secs_f32() * 1000.0 / ANIM_MS).min(1.0);
-    let t = match st.side {
-        DockSide::Bottom => 1.0 - (1.0 - t).powi(3),
-        // (A fade slowing down would be over before it is seen.)
-        DockSide::Left | DockSide::Right => t,
-    };
-    st.from + (st.to - st.from) * t
+    st.from + (st.to - st.from) * st.motion.eased(elapsed(st), st.to > 0.0)
+}
+
+/// The same, but whole on its way from another place.
+fn in_sight(st: &State) -> f32 {
+    match st.motion {
+        Motion::Glide(..) => st.to,
+        _ => visible(st),
+    }
 }
 
 /// `r`, in a dock `thick` across laid out as at the bottom, for one at `side` (turned to a
@@ -621,21 +682,37 @@ fn to_edge(side: DockSide, r: Rect, work: Rect) -> Rect {
     }
 }
 
-/// Pixels below its place for the shown fraction `v`: at the bottom, it slides in whole from
-/// under the work area.
+/// Pixels from its place (x, y) for the shown fraction `v`: it slides in whole from under the
+/// work area.
 /// shortcut: with a monitor right below, the slide shows on it; clip it if that setup matters.
-fn offset(st: &State, v: f32) -> i32 {
-    match st.side {
-        DockSide::Bottom => ((1.0 - v) * (st.size.1 + st.bar.margin.0) as f32).round() as i32,
-        DockSide::Left | DockSide::Right => 0,
+fn offset(st: &State, v: f32) -> (i32, i32) {
+    let left = |d: i32| ((1.0 - v) * d as f32).round() as i32;
+    match st.motion {
+        Motion::Slide => (0, left(st.size.1 + st.bar.margin.0)),
+        Motion::Glide(x, y) => (left(x), left(y)),
+        Motion::Fade | Motion::Cross => (0, 0),
     }
 }
 
-/// Its opacity (0 to 255) for the shown fraction `v`: on a side it fades, the whole window
-/// with its backdrop (another monitor is often past that edge: a slide would show there).
-/// None at the bottom, where it slides.
-fn opacity(st: &State, v: f32) -> Option<f32> {
-    (st.side != DockSide::Bottom).then_some(v * 255.0)
+/// Its opacity (0 to 255) for the shown fraction `v`.
+fn opacity(st: &State, v: f32) -> f32 {
+    match st.motion {
+        Motion::Fade | Motion::Cross => v * 255.0,
+        Motion::Slide | Motion::Glide(..) => 255.0,
+    }
+}
+
+/// Its window for the shown fraction `v`.
+fn window_rect(st: &State, v: f32) -> Rect {
+    let (dx, dy) = offset(st, v);
+    Rect::new(st.pos.0 + dx, st.pos.1 + dy, st.size.0, st.size.1)
+}
+
+/// With `look` it has another shape, or goes to another edge: a new dock replaces it. (Only
+/// moved a little, by the margin, it goes there itself.)
+fn reshaped(st: &State, look: &Look) -> bool {
+    (st.side, st.icon, st.extend, st.per_monitor) != (look.side, look.icon, look.extend, look.per_monitor)
+        || (look.extend && margins(st.side, &st.bar) != margins(look.side, look.bar))
 }
 
 /// A new dock window and its state (not shown yet).
@@ -658,6 +735,7 @@ fn create(key: &str, work: Rect, dpi: u32, look: Look) -> Option<HWND> {
             side: look.side,
             key: key.to_string(),
             fixed: None,
+            leaving: false,
             work,
             area: work,
             dpi,
@@ -665,6 +743,7 @@ fn create(key: &str, work: Rect, dpi: u32, look: Look) -> Option<HWND> {
             bar: look.bar.clone(),
             blur: look.blur,
             extend: look.extend,
+            per_monitor: look.per_monitor,
             inset: 0,
             room: (0.0, 0.0),
             max_scroll: 0.0,
@@ -673,7 +752,8 @@ fn create(key: &str, work: Rect, dpi: u32, look: Look) -> Option<HWND> {
             followed: None,
             from: 0.0,
             to: 0.0,
-            since: Instant::now(),
+            since: None,
+            motion: Motion::at(look.side),
             pos: (0, 0),
             size: (0, 0),
             hover: None,
@@ -702,29 +782,37 @@ fn style(h: HWND, look: Look) {
         win32::dwm_set(h, windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE, &1u32);
     }
     // (For its [`opacity`].)
-    crate::ui::fade::set_layered(h, look.side != DockSide::Bottom);
+    crate::ui::fade::set_layered(h, true);
 }
 
-/// Show dock `h` at the edge of `area` (sliding or fading in), or keep it there; `key` and
-/// `work` are its monitor's.
-fn present(h: HWND, key: &str, work: Rect, area: Rect, dpi: u32, look: Look) {
+/// Show dock `h` at the edge of `area` (sliding or fading in, `come` if given), or keep it
+/// there; `key` and `work` are its monitor's.
+fn present(h: HWND, key: &str, work: Rect, area: Rect, dpi: u32, look: Look, come: Option<Motion>) {
     let Some(Some(restyle)) = with(h, |st| {
         let elsewhere = st.area != area || st.dpi != dpi || st.icon != look.icon || st.side != look.side;
         let restyle = st.bar != *look.bar || st.blur != look.blur || st.extend != look.extend || st.side != look.side;
-        if st.to == 1.0 && !elsewhere && !restyle && st.work == work {
+        if st.to == 1.0 && !elsewhere && !restyle {
+            st.work = work;
             return None;
         }
         if st.dpi != dpi {
             st.gfx = None;
         }
-        // On another monitor it appears afresh; otherwise it goes on from where it is.
-        st.from = if elsewhere { 0.0 } else { visible(st) };
-        st.to = 1.0;
-        st.since = Instant::now();
+        let v = visible(st);
+        // In sight at this edge of this monitor: it glides from where it is.
+        let was = (in_sight(st) > 0.0 && st.key == key && st.side == look.side).then(|| window_rect(st, v));
         st.key = key.to_string();
         (st.work, st.area, st.dpi, st.icon) = (work, area, dpi, look.icon);
         (st.bar, st.blur, st.extend, st.side) = (look.bar.clone(), look.blur, look.extend, look.side);
+        st.per_monitor = look.per_monitor;
         place(st);
+        // Elsewhere it appears afresh; otherwise it goes on from where it is.
+        (st.from, st.motion) = match was {
+            Some(r) if elsewhere || restyle => (0.0, Motion::Glide(r.x - st.pos.0, r.y - st.pos.1)),
+            _ if elsewhere => (0.0, come.unwrap_or(Motion::at(st.side))),
+            _ => (v, come.unwrap_or(st.motion)),
+        };
+        (st.to, st.since) = (1.0, None);
         Some(restyle)
     }) else {
         return;
@@ -735,17 +823,11 @@ fn present(h: HWND, key: &str, work: Rect, area: Rect, dpi: u32, look: Look) {
     // The label's names come from the launcher's index of applications.
     crate::ui::launcher::refresh_apps(Duration::from_secs(120));
     update_label(h);
-    let Some(((x, y), (cw, ch), dy, alpha)) =
-        with(h, |st| (st.pos, st.size, offset(st, st.from), opacity(st, st.from)))
-    else {
+    let Some((r, alpha)) = with(h, |st| (window_rect(st, st.from), opacity(st, st.from))) else {
         return;
     };
-    if let Some(a) = alpha {
-        crate::ui::fade::set_opacity(h, a);
-    }
-    win32::show_topmost(h, x, y + dy, cw, ch);
-    // (From there on: the first time, loading the icons takes longer than the animation.)
-    with(h, |st| st.since = Instant::now());
+    crate::ui::fade::set_opacity(h, alpha);
+    win32::show_topmost(h, r.x, r.y, r.w, r.h);
     // SAFETY: plain window calls on our own window.
     unsafe {
         let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
@@ -755,9 +837,93 @@ fn present(h: HWND, key: &str, work: Rect, area: Rect, dpi: u32, look: Look) {
 
 /// Show the dock that comes and goes at the edge of `work` (monitor `key`), or keep it there.
 pub fn show(key: &str, work: Rect, dpi: u32, look: Look) {
+    // In sight there with another shape: a new one replaces it.
+    let old = roaming(|st| (st.key == key && in_sight(st) > 0.0 && reshaped(st, &look)).then_some(st.hwnd)).flatten();
+    let come = old.and_then(|h| let_go(h, Some(look.side)));
     let h = roaming(|st| st.hwnd).or_else(|| create(key, work, dpi, look));
     if let Some(h) = h {
-        present(h, key, work, work, dpi, look);
+        present(h, key, work, work, dpi, look, come);
+    }
+}
+
+/// Dock `h` is no longer wanted: its space given back, it goes out, then for good. With a new
+/// one at the edge `next` of its monitor: how that one comes in, if not the usual way.
+fn let_go(h: HWND, next: Option<DockSide>) -> Option<Motion> {
+    let come = with(h, |st| {
+        (st.fixed, st.leaving, st.press) = (None, true, None);
+        (next == Some(st.side) && in_sight(st) > 0.0).then_some(Motion::Cross)
+    })
+    .flatten();
+    slide_out(h);
+    if let Some(m) = come {
+        with(h, |st| st.motion = m);
+    }
+    if with(h, |st| visible(st) <= 0.0) == Some(true) {
+        destroy(h);
+    }
+    come
+}
+
+/// A dock keeps, or gave back, a band the shell does not know yet.
+pub fn to_tell() -> bool {
+    ST.with(|s| s.borrow().iter().any(|st| st.fixed.is_some_and(|r| !r.told))) || !GONE.with(|g| g.borrow().is_empty())
+}
+
+/// A dock is on its way.
+pub fn moving() -> bool {
+    ST.with(|s| {
+        s.borrow()
+            .iter()
+            .any(|st| st.leaving || st.from != st.to && elapsed(st) < 1.0)
+    })
+}
+
+/// Give back the space of the docks gone (see `App::tell_shell`).
+pub fn give_back() {
+    for h in GONE.with(|g| std::mem::take(&mut *g.borrow_mut())) {
+        unreserve(h);
+        // SAFETY: our own window, on this thread.
+        let _ = unsafe { DestroyWindow(h) };
+    }
+}
+
+/// Keep the space of the docks always shown at their new place (see `App::tell_shell`).
+pub fn tell_shell() {
+    let due: Vec<(HWND, Reserve)> = ST.with(|s| {
+        let s = s.borrow();
+        let due = s.iter().filter_map(|st| Some((st.hwnd, st.fixed.filter(|r| !r.told)?)));
+        due.collect()
+    });
+    if due.is_empty() {
+        return;
+    }
+    let tb = taskbar_now();
+    for (h, old) in due {
+        // (Registered first with a new Explorer: it forgot the appbars.)
+        // SAFETY: shell calls about our own window.
+        let got = unsafe { reserve(h, old.side, old.want, old.taskbar != tb) };
+        let moved = with(h, |st| {
+            let r = st.fixed.as_mut()?;
+            r.told = true;
+            // (Not registered: tried again next time.)
+            r.taskbar = if got.is_some() { tb } else { 0 };
+            r.got = got.unwrap_or(old.got);
+            Some(std::mem::replace(&mut st.area, r.got) != r.got)
+        });
+        if moved.flatten() == Some(true) {
+            relayout(h);
+        }
+        if got.is_some() && old.taskbar != 0 && old.taskbar != tb {
+            tracing::info!("dock: space kept again after an Explorer start");
+        }
+    }
+}
+
+/// Draw the docks that changed now, not once the messages are read.
+pub fn paint_now() {
+    for h in docks() {
+        // SAFETY: repaints our own window.
+        let _ = unsafe { windows::Win32::Graphics::Gdi::UpdateWindow(h) };
     }
 }
 
@@ -767,9 +933,8 @@ fn slide_out(h: HWND) {
         if st.to == 0.0 || st.press.is_some() {
             return false;
         }
-        st.from = visible(st);
-        st.to = 0.0;
-        st.since = Instant::now();
+        (st.from, st.motion) = (in_sight(st), Motion::at(st.side));
+        (st.to, st.since) = (0.0, None);
         st.hover = None;
         true
     });
@@ -882,20 +1047,32 @@ unsafe fn reserve(h: HWND, side: DockSide, want: Rect, register: bool) -> Option
     Some(Rect::from_ltrb(abd.rc.left, abd.rc.top, abd.rc.right, abd.rc.bottom))
 }
 
-/// Dock `h` gone: its space given back.
-fn destroy(h: HWND) {
+/// Give back the space kept by dock `h`.
+fn unreserve(h: HWND) {
     let mut abd = APPBARDATA {
         cbSize: std::mem::size_of::<APPBARDATA>() as u32,
         hWnd: h,
         ..Default::default()
     };
-    // SAFETY: plain calls about our own window.
-    unsafe {
-        SHAppBarMessage(ABM_REMOVE, &mut abd);
-        let _ = DestroyWindow(h);
+    // (Not locked during the call: messages come in meanwhile.)
+    let Ok(mut g) = APPBARS.lock() else { return };
+    let kept = g.iter().position(|x| *x == h.0 as isize).map(|i| g.remove(i));
+    drop(g);
+    if kept.is_some() {
+        // SAFETY: a plain shell call about our own window.
+        unsafe { SHAppBarMessage(ABM_REMOVE, &mut abd) };
     }
-    if let Ok(mut g) = APPBARS.lock() {
-        g.retain(|x| *x != h.0 as isize);
+}
+
+/// Dock `h` gone. Its window lasts until the shell is told, if it kept some space.
+fn destroy(h: HWND) {
+    if APPBARS.lock().is_ok_and(|g| g.contains(&(h.0 as isize))) {
+        // SAFETY: plain window call on our own window.
+        let _ = unsafe { ShowWindow(h, SW_HIDE) };
+        GONE.with(|g| g.borrow_mut().push(h));
+    } else {
+        // SAFETY: our own window, on this thread.
+        let _ = unsafe { DestroyWindow(h) };
     }
     ST.with(|s| s.borrow_mut().retain(|st| st.hwnd != h));
 }
@@ -905,33 +1082,46 @@ fn destroy(h: HWND) {
 /// True when the bands changed: the work areas follow.
 pub fn set_fixed(places: &[Fixed], look: Look) -> bool {
     let side = look.side;
-    let gone: Vec<HWND> = ST.with(|s| {
+    // Their work areas without the bands of the docks as they are.
+    let free: Vec<Rect> = places.iter().map(|p| p.work.outset(band(&p.key))).collect();
+    // Those not wanted, or of another shape: a new one replaces them.
+    let gone: Vec<(HWND, String)> = ST.with(|s| {
         s.borrow()
             .iter()
-            .filter(|st| st.fixed.is_some() && !places.iter().any(|p| p.key == st.key))
-            .map(|st| st.hwnd)
+            .filter(|st| st.fixed.is_some())
+            .filter(|st| !places.iter().any(|p| p.key == st.key) || reshaped(st, &look))
+            .map(|st| (st.hwnd, st.key.clone()))
             .collect()
     });
     let mut changed = !gone.is_empty();
-    for h in gone {
-        destroy(h);
+    let mut come: HashMap<String, Motion> = HashMap::new();
+    for (h, key) in gone {
+        let next = places.iter().any(|p| p.key == key).then_some(side);
+        come.extend(let_go(h, next).map(|m| (key, m)));
     }
     if places.is_empty() {
         return changed;
     }
     let tb = taskbar_now();
-    for p in places {
+    for (p, free) in places.iter().zip(free) {
         let s = p.dpi as f32 / 96.0 * look.icon as f32 / ICON;
         let band = thickness(s) + margins(side, look.bar).0;
-        let want = match side {
-            DockSide::Bottom => Rect::new(p.work.x, p.rect.bottom() - band, p.work.w, band),
-            DockSide::Left => Rect::new(p.rect.x, p.work.y, band, p.work.h),
-            DockSide::Right => Rect::new(p.rect.right() - band, p.work.y, band, p.work.h),
+        // At the monitor's edge; the shell gives the first free one (another application's bar
+        // may be there).
+        let at = |edge: Rect| match side {
+            DockSide::Bottom => Rect::new(free.x, edge.bottom() - band, free.w, band),
+            DockSide::Left => Rect::new(edge.x, free.y, band, free.h),
+            DockSide::Right => Rect::new(edge.right() - band, free.y, band, free.h),
         };
+        let (want, got) = (at(p.rect), at(free));
         let mine = ST.with(|s| {
             s.borrow()
                 .iter()
-                .find(|st| st.fixed.is_some() && st.key == p.key)
+                .find(|st| {
+                    // (The one that comes and goes stays, if it is in sight there.)
+                    let shown = !st.leaving && st.to == 1.0 && !reshaped(st, &look);
+                    st.key == p.key && (st.fixed.is_some() || shown)
+                })
                 .map(|st| st.hwnd)
         });
         let Some(h) = mine.or_else(|| create(&p.key, p.work, p.dpi, look)) else {
@@ -940,28 +1130,25 @@ pub fn set_fixed(places: &[Fixed], look: Look) -> bool {
         let none = Reserve {
             side,
             want: Rect::default(),
-            got: want,
+            got,
+            told: true,
             taskbar: 0,
             covered: false,
         };
-        let old = with(h, |st| *st.fixed.get_or_insert(none)).unwrap_or(none);
-        // Asked again when it changed, or of a new Explorer (it forgot the appbars).
+        let (new, old) = with(h, |st| (st.fixed.is_none(), *st.fixed.get_or_insert(none))).unwrap_or((false, none));
+        // Asked again when it changed, or of a new Explorer (it forgot the appbars): by
+        // `tell_shell`, a bit later.
         if old.want != want || old.taskbar != tb {
-            // SAFETY: shell calls about our own window.
-            let got = unsafe { reserve(h, side, want, old.taskbar != tb) };
+            let got = if old.want != want { got } else { old.got };
             let now = Reserve {
                 side,
                 want,
-                got: got.unwrap_or(want),
-                // (Not registered: tried again next time.)
-                taskbar: if got.is_some() { tb } else { 0 },
+                got,
+                told: false,
                 ..old
             };
             with(h, |st| st.fixed = Some(now));
-            changed |= mine.is_none() || now.got != old.got;
-            if got.is_some() && old.taskbar != 0 && old.taskbar != tb {
-                tracing::info!("dock: space kept again after an Explorer start");
-            }
+            changed |= new || now.got != old.got;
         }
         let Some((area, covered)) = with(h, |st| st.fixed.map(|r| (r.got, r.covered))).flatten() else {
             continue;
@@ -969,10 +1156,28 @@ pub fn set_fixed(places: &[Fixed], look: Look) -> bool {
         if p.hidden || covered {
             slide_out(h);
         } else {
-            present(h, &p.key, p.work, area, p.dpi, look);
+            present(h, &p.key, p.work, area, p.dpi, look, come.get(&p.key).copied());
         }
     }
     changed
+}
+
+/// The space a dock always shown keeps at the edges of monitor `key`.
+pub fn band(key: &str) -> Insets {
+    let kept = ST.with(|s| {
+        s.borrow()
+            .iter()
+            .find(|st| st.key == key && st.fixed.is_some())
+            .and_then(|st| st.fixed)
+    });
+    let mut band = Insets::default();
+    match kept {
+        Some(r) if r.side == DockSide::Bottom => band.b = r.got.h,
+        Some(r) if r.side == DockSide::Left => band.l = r.got.w,
+        Some(r) => band.r = r.got.w,
+        None => {}
+    }
+    band
 }
 
 /// `area` (the work area of monitor `key`) with the band a dock always shown keeps on a side: the
@@ -996,7 +1201,12 @@ pub fn widen(key: &str, area: Rect) -> Rect {
 pub fn raise() {
     let after = crate::sys::win::panels_after();
     // (The cards, or the view over the whole monitor, under the dock: its icons stay in sight.)
-    let ours = crate::ui::peek::window().into_iter().chain(docks());
+    let leaving: Vec<HWND> = ST.with(|s| {
+        s.try_borrow()
+            .map(|g| g.iter().filter(|st| st.leaving).map(|st| st.hwnd).collect())
+            .unwrap_or_default()
+    });
+    let ours = crate::ui::peek::window().into_iter().chain(leaving).chain(docks());
     for h in ours.chain(crate::ui::label::window()) {
         // SAFETY: plain window calls on our own windows.
         unsafe {
@@ -1061,15 +1271,15 @@ fn relayout_all() {
 
 /// Dock `h`'s items or place changed: resize and repaint.
 fn relayout(h: HWND) {
-    let Some(((x, y), (w, hgt), dy)) = with(h, |st| {
+    let Some(r) = with(h, |st| {
         place(st);
-        (st.pos, st.size, offset(st, visible(st)))
+        window_rect(st, visible(st))
     }) else {
         return;
     };
     // SAFETY: plain window calls on our own window.
     unsafe {
-        let _ = SetWindowPos(h, None, x, y + dy, w, hgt, SWP_NOZORDER | SWP_NOACTIVATE);
+        let _ = SetWindowPos(h, None, r.x, r.y, r.w, r.h, SWP_NOZORDER | SWP_NOACTIVATE);
         let _ = InvalidateRect(Some(h), None, false);
     }
     with(h, |st| st.label_slot = None);
@@ -1077,7 +1287,8 @@ fn relayout(h: HWND) {
 }
 
 fn tick(h: HWND) {
-    let Some(((x, y), dy, alpha, done, gone)) = with(h, |st| {
+    let Some((r, alpha, done, gone, leaving)) = with(h, |st| {
+        st.since.get_or_insert_with(Instant::now);
         if st
             .pulse
             .as_ref()
@@ -1085,26 +1296,28 @@ fn tick(h: HWND) {
         {
             st.pulse = None;
         }
-        let slid = st.since.elapsed().as_secs_f32() * 1000.0 >= ANIM_MS;
+        let slid = elapsed(st) >= 1.0;
         let gone = st.to == 0.0;
         let grown = grow(st);
         st.bounce.retain(|_, t| t.elapsed().as_secs_f32() * 1000.0 < BOUNCE_MS);
         (
-            st.pos,
-            offset(st, visible(st)),
+            window_rect(st, visible(st)),
             opacity(st, visible(st)),
             slid && (gone || (st.pulse.is_none() && grown && st.bounce.is_empty())),
             gone,
+            st.leaving,
         )
     }) else {
         return;
     };
-    if let Some(a) = alpha {
-        crate::ui::fade::set_opacity(h, a);
+    if done && gone && leaving {
+        destroy(h);
+        return;
     }
+    crate::ui::fade::set_opacity(h, alpha);
     // SAFETY: plain window calls on our own window.
     unsafe {
-        let _ = SetWindowPos(h, None, x, y + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        let _ = SetWindowPos(h, None, r.x, r.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         if done {
             let _ = KillTimer(Some(h), TIMER_ANIM);
             if gone {
@@ -1736,7 +1949,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         // Another appbar moved: the band is asked again.
         WM_APPBAR if wp.0 as u32 == ABN_POSCHANGED => {
-            if let Some((side, want)) = with(h, |st| st.fixed.map(|r| (r.side, r.want))).flatten() {
+            // (Not on its way to a new place: the shell is told of it afterwards.)
+            let kept = with(h, |st| st.fixed.filter(|r| r.told).map(|r| (r.side, r.want))).flatten();
+            if let Some((side, want)) = kept {
                 if let Some(got) = reserve(h, side, want, false) {
                     with(h, |st| {
                         if let Some(r) = &mut st.fixed {

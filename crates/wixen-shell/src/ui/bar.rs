@@ -154,6 +154,10 @@ struct Bar {
     open_menu: Option<usize>,
     /// How far the bar has slid down into its place (0: whole above the monitor's top).
     shown: Tween,
+    /// `rect` is where it goes, but the window is not there yet (`Bars::take_moves`).
+    to_move: bool,
+    /// The shell does not know yet that `rect` is its place (`tell_shell`).
+    to_tell: bool,
 }
 
 /// Length of the bar's animations.
@@ -1995,7 +1999,36 @@ pub fn steady(h: HWND) -> bool {
     })
 }
 
+/// The animation draws the bars on their way to their new place: they stay under its overlays.
+static DRAWN: AtomicBool = AtomicBool::new(false);
+
+pub fn set_drawn(on: bool) {
+    if DRAWN.swap(on, Ordering::Relaxed) && !on {
+        raise();
+    }
+}
+
+/// `w` is a bar.
+pub fn is_bar(w: Win) -> bool {
+    APPBARS.lock().unwrap().contains(&w.0)
+}
+
+/// Draw the bars of `moved` (windows just put at these places) at their new size now, not a few
+/// frames later.
+pub fn paint_moved(moved: &[(Win, Rect)]) {
+    for (w, _) in moved.iter().filter(|(w, _)| is_bar(*w)) {
+        // SAFETY: repaints our own window.
+        unsafe {
+            let _ = InvalidateRect(Some(w.hwnd()), None, false);
+            let _ = windows::Win32::Graphics::Gdi::UpdateWindow(w.hwnd());
+        }
+    }
+}
+
 pub fn raise() {
+    if DRAWN.load(Ordering::Relaxed) {
+        return;
+    }
     let after = crate::sys::win::panels_after();
     for h in APPBARS.lock().unwrap().iter() {
         // SAFETY: plain window call on our own window; a hidden bar stays hidden.
@@ -2040,13 +2073,54 @@ unsafe fn set_appbar_pos(h: HWND, r: Rect) -> Rect {
     let got = Rect::from_ltrb(abd.rc.left + side, abd.rc.top + m, abd.rc.right - side, abd.rc.bottom);
     let after = crate::sys::win::panels_after();
     let _ = SetWindowPos(h, Some(after), got.x, got.y, got.w, got.h, SWP_NOACTIVATE);
+    set_corners(h);
+    got
+}
+
+/// A bar has a new place the shell does not know yet.
+pub fn to_tell() -> bool {
+    BARS.with(|b| b.borrow().values().any(|x| x.to_tell))
+}
+
+/// Keep the space of the bars at their new place (see `App::tell_shell`).
+pub fn tell_shell() {
+    let due: Vec<(isize, Rect)> = BARS.with(|b| {
+        let mut b = b.borrow_mut();
+        let due = b.iter_mut().filter(|(_, x)| x.to_tell && !x.to_move);
+        due.map(|(h, x)| {
+            x.to_tell = false;
+            (*h, x.rect)
+        })
+        .collect()
+    });
+    for (h, r) in due {
+        // SAFETY: shell and window calls about our own window.
+        let got = unsafe { set_appbar_pos(HWND(h as *mut _), r) };
+        set_rect(h, got);
+        tracing::info!("bar: now at {got:?}");
+    }
+}
+
+/// Bar `h` is at `r`, or on its way there.
+fn set_rect(h: isize, r: Rect) {
+    BARS.with(|b| {
+        if let Some(x) = b.borrow_mut().get_mut(&h) {
+            x.rect = Rect::new(r.x, r.y, r.w.max(1), r.h.max(1));
+            if let Some(t) = &x.target {
+                gfx::fit_target(t, (x.rect.w, x.rect.h));
+            }
+        }
+    });
+}
+
+/// Rounded when it floats, square against the screen's edges.
+fn set_corners(h: HWND) {
     // 2 = rounded, 1 = square.
     win32::dwm_set(
         h,
         windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE,
-        &(if (m, side) != (0, 0) { 2u32 } else { 1u32 }),
+        &(if margin() != (0, 0) { 2u32 } else { 1u32 }),
     );
-    got
 }
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -2903,7 +2977,11 @@ unsafe fn menu_folder(
 unsafe fn on_appbar(h: HWND, wp: WPARAM, lp: LPARAM) {
     match wp.0 as u32 {
         ABN_POSCHANGED => {
-            let r = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect));
+            // (Not on its way to a new place: the shell is told of it afterwards.)
+            let r = BARS.with(|b| {
+                let b = b.borrow();
+                b.get(&(h.0 as isize)).filter(|x| !x.to_tell).map(|x| x.rect)
+            });
             if let Some(r) = r {
                 set_appbar_pos(h, r);
             }
@@ -3138,6 +3216,7 @@ impl Bars {
     /// Returns true if the reserved screen space changed (work areas will change).
     pub fn configure(&mut self, cfg: &BarConfig, mons: &[Monitor]) -> bool {
         let margin_changed = margin() != cfg.margin;
+        let bands: Vec<i32> = mons.iter().map(|m| self.band(&m.key)).collect();
         let font_changed = SHARED.with(|s| {
             s.borrow()
                 .as_ref()
@@ -3180,7 +3259,6 @@ impl Bars {
         }
         let wanted: Vec<(String, Rect)> = mons.iter().map(|m| (m.key.clone(), m.rect)).collect();
         let current: Vec<(String, Rect)> = self.bars.iter().map(|(k, r, _)| (k.clone(), *r)).collect();
-        let height_changed = BARS.with(|b| b.borrow().values().any(|x| x.rect.h != cfg.height));
         // The visible bar on monitor `m`: work area extents (minus side taskbars, but over a dock
         // on a side), on the top edge.
         let (top, side) = cfg.margin;
@@ -3188,27 +3266,27 @@ impl Bars {
             let a = crate::ui::dock::widen(&m.key, m.work);
             Rect::new(a.x + side, m.rect.y + top, a.w - 2 * side, cfg.height)
         };
-        if wanted == current && !height_changed && !margin_changed {
-            // Same monitors: follow the work area's left/right edges (taskbar moved / resized).
+        if wanted == current {
+            // Same monitors: follow the config (height, margin) and the work area's left/right
+            // edges (taskbar moved / resized), with the next layout (`take_moves`).
             let mut moved = false;
-            for ((_, _, h), m) in self.bars.iter().zip(mons) {
-                let hwnd = HWND(*h as *mut _);
+            for (((_, _, h), m), band) in self.bars.iter().zip(mons).zip(bands) {
                 let cur = BARS.with(|b| b.borrow().get(h).map(|x| x.rect));
                 let Some(cur) = cur else { continue };
-                let want = place(m);
-                if cur.x == want.x && cur.w == want.w {
+                // (Below another application's bar, if there is one.)
+                let want = Rect {
+                    y: m.work.y - band + top,
+                    ..place(m)
+                };
+                if cur.x == want.x && cur.w == want.w && cur.h == want.h && !margin_changed {
                     continue;
                 }
-                let got = unsafe { set_appbar_pos(hwnd, want) };
+                set_rect(*h, want);
                 BARS.with(|b| {
                     if let Some(x) = b.borrow_mut().get_mut(h) {
-                        x.rect = Rect::new(got.x, got.y, got.w.max(1), got.h.max(1));
-                        if let Some(t) = &x.target {
-                            gfx::fit_target(t, (x.rect.w, x.rect.h));
-                        }
+                        (x.to_move, x.to_tell) = (true, true);
                     }
                 });
-                tracing::info!("bar: monitor {} work area moved, bar now {:?}", m.device, got);
                 moved = true;
             }
             self.repaint();
@@ -3260,6 +3338,8 @@ impl Bars {
                             face: Tween::fixed(0.0),
                             open_menu: None,
                             shown: Tween::fixed(0.0),
+                            to_move: false,
+                            to_tell: false,
                         },
                     )
                 });
@@ -3283,6 +3363,29 @@ impl Bars {
         }
         tracing::info!("bar: {} bar(s)", self.bars.len());
         true
+    }
+
+    /// The bars whose place changed since the last layout (window, where it is, where it goes):
+    /// theirs to put there.
+    pub fn take_moves(&self) -> Vec<(Win, Rect, Rect)> {
+        let moves: Vec<(Win, Rect, Rect)> = BARS.with(|b| {
+            b.borrow_mut()
+                .iter_mut()
+                .filter_map(|(h, x)| std::mem::take(&mut x.to_move).then(|| (Win(*h), Win(*h).window_rect(), x.rect)))
+                .filter(|(_, from, to)| from != to)
+                .collect()
+        });
+        for (w, ..) in &moves {
+            set_corners(w.hwnd());
+        }
+        moves
+    }
+
+    /// The space the bar of monitor `key` keeps at its top (0: no bar there).
+    pub fn band(&self, key: &str) -> i32 {
+        let bar = self.bars.iter().find(|(k, ..)| k == key);
+        bar.and_then(|(_, _, h)| BARS.with(|b| b.borrow().get(h).map(|x| x.rect.h + margin().0)))
+            .unwrap_or(0)
     }
 
     /// New state for each monitor (same order as the monitors given to `configure`).

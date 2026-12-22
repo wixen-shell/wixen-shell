@@ -78,6 +78,10 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Changed
 
+- **Smooth layout changes**: when the configuration or the layout guide moves the bar, the dock
+  or the gaps, the bar and the windows glide together to their new place, in a single move, and
+  the dock fades from its old look to the new one. The bar was created again, the dock vanished,
+  and the windows jumped up to three times in two seconds.
 - **Popups fade**: the bar's panels (sound, network, player, user) and the names shown on hover
   (dock, bar) fade in and out, and the launcher fades out when it closes. The keyboard goes back
   to the window that had it right away, and from one icon to the next the name still changes at

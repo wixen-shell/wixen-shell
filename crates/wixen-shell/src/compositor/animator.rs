@@ -157,6 +157,8 @@ pub struct Animator {
     /// Veiled windows (`sys::veil`) to unveil once the overlay covering them has been on screen
     /// for that many more frames.
     unveil: Vec<(Win, u8)>,
+    /// What the overlays cover once the next transition is over (see `grow`).
+    areas_after: Vec<Rect>,
 }
 
 /// How long the images may wait at the end for the real windows to take their size.
@@ -219,6 +221,7 @@ impl Animator {
             order_hint: Vec::new(),
             order_wait: Vec::new(),
             unveil: Vec::new(),
+            areas_after: Vec::new(),
         };
         a.set_areas(areas)?;
         Ok(a)
@@ -237,6 +240,18 @@ impl Animator {
         self.overlays
             .push(ThumbOverlay::new(crate::sys::monitor::everything(), true)?);
         Ok(())
+    }
+
+    /// The work areas changed, the monitors did not: until the next transition is over, the
+    /// overlays cover what they did and `reach` too, then `areas`.
+    pub fn grow(&mut self, reach: &[Rect], areas: Vec<Rect>) {
+        if self.active {
+            self.finish_now();
+        }
+        for (ov, r) in self.overlays.iter_mut().zip(reach) {
+            ov.set_area(ov.area().union(r));
+        }
+        self.areas_after = areas;
     }
 
     /// Overlay `i` is the one of the `carried` windows, above the dock and the bar.
@@ -266,6 +281,7 @@ impl Animator {
             ov.raise();
             set_carried(Some(ov.hwnd()));
         }
+        crate::ui::notify::raise();
         crate::ui::dock::raise();
         crate::ui::bar::raise();
     }
@@ -376,6 +392,7 @@ impl Animator {
         let now = Instant::now();
         let n_moves = moves.len();
         let fresh = self.retarget_items(moves, hidden, now);
+        crate::ui::bar::set_drawn(self.items.keys().any(|w| crate::ui::bar::is_bar(*w)));
         self.settle_until = None;
 
         let mut scan = self.scan(&fresh, hidden);
@@ -852,6 +869,10 @@ impl Animator {
             ov.hide();
             ov.end();
         }
+        for (ov, a) in self.overlays.iter_mut().zip(self.areas_after.drain(..)) {
+            ov.set_area(a);
+        }
+        crate::ui::bar::set_drawn(false);
         for w in self.close_at_end.drain(..) {
             close_window(w);
         }

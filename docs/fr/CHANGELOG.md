@@ -87,6 +87,11 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **Changements d'agencement fluides** : quand la configuration ou le guide d'agencement déplace
+  la barre, le dock ou les espaces, la barre et les fenêtres glissent ensemble vers leur nouvelle
+  place, en un seul mouvement, et le dock passe en fondu de son ancien aspect au nouveau. La
+  barre était recréée, le dock disparaissait, et les fenêtres sautaient jusqu'à trois fois en
+  deux secondes.
 - **Fondus des petites fenêtres** : les panneaux de la barre (son, réseau, lecteur, utilisateur)
   et les noms affichés au survol (dock, barre) apparaissent et disparaissent en fondu, et le
   lanceur se ferme en fondu. Le clavier revient aussitôt à la fenêtre qui l'avait, et d'une icône

@@ -72,6 +72,15 @@ impl Rect {
             Rect::from_ltrb(left, top, right, bottom)
         }
     }
+    /// The smallest rectangle around both.
+    pub fn union(&self, other: &Rect) -> Rect {
+        Rect::from_ltrb(
+            self.x.min(other.x),
+            self.y.min(other.y),
+            self.right().max(other.right()),
+            self.bottom().max(other.bottom()),
+        )
+    }
     pub fn intersects(&self, other: &Rect) -> bool {
         !self.intersection(other).is_empty()
     }

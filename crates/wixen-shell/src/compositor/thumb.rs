@@ -127,6 +127,11 @@ impl ThumbOverlay {
         self.area
     }
 
+    /// Cover `area` from the next `show` on (hidden, after `end`).
+    pub fn set_area(&mut self, area: Rect) {
+        self.area = area;
+    }
+
     /// Register the wallpaper plus `scene` (bottom-to-top, screen-space window rects);
     /// `veils[i]` is the dim veil window drawn over item i. Safe to call while visible: new
     /// thumbnails are registered before old ones are dropped, and an unchanged list only updates rects.

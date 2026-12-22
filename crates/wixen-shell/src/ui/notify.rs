@@ -150,6 +150,15 @@ fn start_fade(h: HWND, from: f32, to: f32) {
     with(|st| st.fade = f);
 }
 
+/// The banner, if there is one, above the animation overlays.
+pub fn raise() {
+    if let Some(h) = with(|st| st.hwnd) {
+        let after = crate::sys::win::panels_after();
+        // SAFETY: plain window call on our own window.
+        let _ = unsafe { SetWindowPos(h, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    }
+}
+
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => {

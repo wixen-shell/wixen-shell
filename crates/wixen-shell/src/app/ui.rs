@@ -264,6 +264,16 @@ impl App {
 
     /// Show the docks where they are wanted, or hide them.
     pub(super) fn update_dock(&mut self) {
+        if self.place_docks() {
+            self.handle(Effects {
+                relayout: true,
+                ..Default::default()
+            });
+        }
+    }
+
+    /// As `update_dock`, the windows left to the next layout. Returns whether they have to move.
+    pub(super) fn place_docks(&mut self) -> bool {
         let numbers = self.dock_hint.is_some_and(|t| t.elapsed() >= input::HINT_DELAY);
         dock::set_numbers(numbers);
         dock::set_buttons(
@@ -274,10 +284,12 @@ impl App {
                 .collect(),
         );
         let fixed = self.fixed_docks();
-        let kept = dock::set_fixed(&fixed, self.dock_look());
-        if kept && !self.classic {
+        let bands = self.bands();
+        let kept = dock::set_fixed(&fixed, self.dock_look()) && !self.classic;
+        if kept {
             // The docks always shown keep their band from the windows: work areas changed.
-            self.apply_monitors(self.monitors_now());
+            self.follow_bands(&bands);
+            self.dock_running = None;
         }
         self.dock_mon = match self.cfg.dock_visible {
             DockVisible::Off => self.dock_target(),
@@ -290,6 +302,10 @@ impl App {
         if self.dock_mon.is_some() || !fixed.is_empty() {
             self.update_dock_running();
         }
+        if kept {
+            // Before the windows start to move: a new dock takes longer to draw than a frame.
+            dock::paint_now();
+        }
         // Nothing else wakes the loop when a wait ends: a timer does, while one runs.
         let waiting = (self.dock_hint.is_some() && !numbers)
             || self.dock_empty.is_some_and(|(_, t)| t.elapsed() < DOCK_EMPTY_DELAY)
@@ -300,6 +316,7 @@ impl App {
             // SAFETY: a thread timer without callback; it only wakes the loop.
             self.dock_timer = unsafe { SetTimer(None, 0, 50, None) };
         }
+        kept
     }
 
     /// How the docks look (`dock:...`).
@@ -308,6 +325,7 @@ impl App {
             side: self.cfg.dock_side,
             icon: self.cfg.dock_size,
             extend: self.cfg.dock_extend,
+            per_monitor: self.cfg.dock_per_monitor,
             bar: &self.cfg.bar,
             blur: self.cfg.launcher.blur,
         }
