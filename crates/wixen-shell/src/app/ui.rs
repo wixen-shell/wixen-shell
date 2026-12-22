@@ -346,7 +346,7 @@ impl App {
             extend: self.cfg.dock_extend,
             per_monitor: self.cfg.dock_per_monitor,
             bar: &self.cfg.bar,
-            blur: self.cfg.launcher.blur,
+            blur: self.cfg.dock_blur,
         }
     }
 
@@ -695,7 +695,7 @@ impl App {
             &windows,
             mon.work,
             &self.cfg.bar,
-            self.cfg.launcher.blur,
+            self.cfg.dock_blur,
             mon.dpi,
             plus,
         );

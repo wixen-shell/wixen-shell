@@ -637,6 +637,8 @@ pub struct Config {
     /// `dock:pinned_windows`: the windows pinned to every workspace (`pin`) count on the dock
     /// (its marks, the applications not pinned, the windows shown above an icon).
     pub dock_pinned_windows: bool,
+    /// `dock:blur`: translucent (acrylic) background of the dock, its names and its thumbnails.
+    pub dock_blur: bool,
     /// `dock:button`: the buttons at the end of the dock, in order.
     pub dock_buttons: Vec<DockButton>,
     /// `wixen:drag_size`: size of a tiled window while dragged with the mouse bind.
@@ -710,6 +712,7 @@ impl Default for Config {
             dock_visible: DockVisible::Off,
             dock_per_monitor: false,
             dock_pinned_windows: false,
+            dock_blur: true,
             dock_buttons: Vec::new(),
             binds: Vec::new(),
             mouse_binds: Vec::new(),
@@ -1307,6 +1310,7 @@ impl Parser<'_> {
             },
             "per_monitor" => self.cfg.dock_per_monitor = boolean!(self, key, v),
             "pinned_windows" => self.cfg.dock_pinned_windows = boolean!(self, key, v),
+            "blur" => self.cfg.dock_blur = boolean!(self, key, v),
             "button" => {
                 let p: Vec<&str> = v.splitn(4, ',').map(str::trim).collect();
                 let button = match p[..] {
@@ -2167,6 +2171,9 @@ mod tests {
             (DockVisible::All, true)
         );
         assert!(dock.config.dock_pinned_windows && !p("").config.dock_pinned_windows);
+        // The dock's background and the launcher's are set apart.
+        let solid = p("dock:blur = false\n").config;
+        assert!(!solid.dock_blur && solid.launcher.blur && dock.config.dock_blur);
         let b = p("dock {\n button = Workspaces, E7C4, overview\n button = Term, C:\\t.exe, exec, wt.exe -w 0\n button = Bad, E7C4\n}\n");
         assert_eq!(b.config.dock_buttons.len(), 2);
         assert_eq!(b.config.dock_buttons[0].icon, MenuIcon::Glyph('\u{E7C4}'));

@@ -58,6 +58,10 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Pinned windows on the dock**: the windows pinned to every workspace (`pin`) no longer count
   on the dock (marks, applications not pinned, windows shown above an icon), and its menu's
   "Close its windows" spares them, unless `dock:pinned_windows = true`.
+- **`dock:blur`** (on by default): the translucent (acrylic) background of the dock, its names and
+  its thumbnails. They followed `launcher:blur`, which is now for the launcher and the workspaces
+  view only: with `launcher:blur = false`, set `dock:blur = false` too for a solid dock.
+  Documented in the default configuration and docs/configuration.md (en, fr).
 - **Dock scrolling**: the applications not pinned are no longer limited to 10; past the
   screen's width they scroll with the wheel, fading out where they are cut, and the one that
   gets the focus or asks for attention comes into sight. Documented in the default
@@ -116,6 +120,11 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **Acrylic backgrounds**: the dock was never translucent, and the launcher only once its size
+  changed (a search typed): Windows paints the acrylic of a window that does not have the focus
+  when it shows a solid grey. Both now are from the start. The names, the thumbnails and the bar's
+  panels are shown the same way. The workspaces view stayed grey too: it is now translucent, its
+  corners slightly rounded (square, Windows may draw nothing behind it).
 - **Fades of the dock's thumbnails and of the launcher**: the whole window fades, its acrylic
   backdrop included. The backdrop came and went at once, and only what is drawn on it faded.
 - **Windows moved over the bar and the dock**: a window or a workspace moved with the mouse now

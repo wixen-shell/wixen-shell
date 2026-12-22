@@ -65,6 +65,10 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   comptent plus dans le dock (marques, applications non épinglées, fenêtres affichées au-dessus
   d'une icône), et « Fermer ses fenêtres » de son menu les épargne, sauf avec
   `dock:pinned_windows = true`.
+- **`dock:blur`** (activé par défaut) : le fond translucide (acrylique) du dock, de ses noms et de
+  ses miniatures. Ils suivaient `launcher:blur`, qui ne concerne plus que le lanceur et la vue des
+  espaces : avec `launcher:blur = false`, ajoutez `dock:blur = false` pour un dock opaque.
+  Documenté dans la configuration par défaut et docs/configuration.md (en, fr).
 - **Défilement du dock** : les applications non épinglées ne sont plus limitées à 10 ; au-delà
   de la largeur de l'écran, elles défilent à la molette, en fondu là où elles sont coupées, et
   celle qui prend le focus ou demande l'attention vient en vue. Documenté dans la configuration
@@ -129,6 +133,12 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Fonds acryliques** : le dock n'était jamais translucide, et le lanceur seulement une fois sa
+  taille changée (une recherche saisie) : Windows peint en gris uni l'acrylique d'une fenêtre qui
+  n'a pas le focus quand elle s'affiche. Tous deux le sont désormais dès le début. Les noms, les
+  miniatures et les panneaux de la barre s'affichent de la même façon. La vue des espaces restait
+  grise elle aussi : elle est maintenant translucide, ses coins légèrement arrondis (carrés,
+  Windows peut ne rien dessiner derrière elle).
 - **Fondus des miniatures du dock et du lanceur** : la fenêtre entière passe en fondu, fond
   acrylique compris. Le fond apparaissait et disparaissait d'un coup, seul son contenu était en
   fondu.

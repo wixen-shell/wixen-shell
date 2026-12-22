@@ -450,6 +450,7 @@ pub fn open(model: Model, style: Style) {
     });
     let Some(h) = shown else { return };
     let t_prep = t0.elapsed();
+    win32::draw_active(h);
     unsafe {
         let _ = SetWindowPos(
             h,
@@ -1552,12 +1553,13 @@ fn create_window() -> Option<HWND> {
     Some(h)
 }
 
-/// Dark, square, borderless; acrylic behind (or a plain backdrop).
+/// Dark, borderless; acrylic behind (or a plain backdrop).
 fn style_window(h: HWND, blur: bool) {
     const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
     win32::dwm_set(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &1u32);
-    // 1 = square corners.
-    win32::dwm_set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &1u32);
+    // 1 = square corners; 3 = small round ones: square and covering the monitor, DWM may take the
+    // window for opaque and draw nothing under it, which leaves the acrylic a plain grey.
+    win32::dwm_set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &(if blur { 3u32 } else { 1u32 }));
     win32::dwm_set(h, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE);
     win32::set_backdrop(h, blur);
 }

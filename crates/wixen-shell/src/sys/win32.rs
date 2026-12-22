@@ -15,9 +15,9 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, IsWindowVisible, LoadCursorW, RegisterClassExW, SendMessageTimeoutW, SetWindowPos, HWND_BROADCAST,
-    IDC_ARROW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_SHOWWINDOW, WM_SETTINGCHANGE, WNDCLASSEXW, WNDPROC,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, IsWindowVisible, LoadCursorW, RegisterClassExW, SendMessageTimeoutW, SetWindowPos,
+    HWND_BROADCAST, IDC_ARROW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_SHOWWINDOW, WM_NCACTIVATE, WM_SETTINGCHANGE,
+    WNDCLASSEXW, WNDPROC, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// Let the next popup menu of `owner` (tray, dock) follow the system's dark mode, as Explorer's
@@ -163,6 +163,7 @@ pub fn show_topmost(h: HWND, x: i32, y: i32, w: i32, ht: i32) {
         let hidden = !IsWindowVisible(h).as_bool();
         if hidden {
             dwm_set(h, DWMWA_CLOAK, &1u32);
+            draw_active(h);
         }
         let after = crate::sys::win::panels_after();
         let _ = SetWindowPos(h, Some(after), x, y, w, ht, SWP_SHOWWINDOW | SWP_NOACTIVATE);
@@ -172,6 +173,13 @@ pub fn show_topmost(h: HWND, x: i32, y: i32, w: i32, ht: i32) {
             dwm_set(h, DWMWA_CLOAK, &0u32);
         }
     }
+}
+
+/// Have the hidden window `h` drawn as an active one once shown, focus or not: DWM paints the
+/// acrylic of an inactive window a solid grey, and only looks again when it is shown or resized.
+pub fn draw_active(h: HWND) {
+    // SAFETY: a plain message to our own window (-1: no title bar to repaint).
+    unsafe { DefWindowProcW(h, WM_NCACTIVATE, WPARAM(1), LPARAM(-1)) };
 }
 
 /// Behind the window: acrylic (the desktop blurred, `blur`) or nothing. The client area must
