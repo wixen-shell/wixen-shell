@@ -109,6 +109,8 @@ pub enum DockVisible {
     Off,
     /// On the main monitor only.
     Primary,
+    /// On the monitor that has the focus: it follows it from one to the other.
+    Active,
     /// On every monitor.
     All,
 }
@@ -627,7 +629,7 @@ pub struct Config {
     pub dock_side: DockSide,
     /// `dock:extend`: the dock takes the whole screen edge (always with the panels attached).
     pub dock_extend: bool,
-    /// `dock:always_visible = off | primary | all`.
+    /// `dock:always_visible = off | primary | active | all`.
     pub dock_visible: DockVisible,
     /// `dock:per_monitor`: a dock shows the applications not pinned that have windows on its
     /// monitor only (ignored with `always_visible = primary`).
@@ -1299,8 +1301,9 @@ impl Parser<'_> {
             "always_visible" => match v.trim() {
                 "off" => self.cfg.dock_visible = DockVisible::Off,
                 "primary" => self.cfg.dock_visible = DockVisible::Primary,
+                "active" => self.cfg.dock_visible = DockVisible::Active,
                 "all" => self.cfg.dock_visible = DockVisible::All,
-                other => self.error(format!("{key}: expected off, primary or all, got '{other}'")),
+                other => self.error(format!("{key}: expected off, primary, active or all, got '{other}'")),
             },
             "per_monitor" => self.cfg.dock_per_monitor = boolean!(self, key, v),
             "pinned_windows" => self.cfg.dock_pinned_windows = boolean!(self, key, v),
@@ -2170,6 +2173,10 @@ mod tests {
         assert_eq!(b.config.dock_buttons[1].icon, MenuIcon::File("C:\\t.exe".into()));
         assert_eq!(b.diags.len(), 1);
         assert_eq!(p("dock:always_visible = yes\n").diags.len(), 1);
+        assert_eq!(
+            p("dock:always_visible = active\n").config.dock_visible,
+            DockVisible::Active
+        );
         assert_eq!(p("").config.dock_side, DockSide::Bottom);
         assert_eq!(p("dock:position = left\n").config.dock_side, DockSide::Left);
         assert_eq!(p("dock:position = top\n").diags.len(), 1);

@@ -134,7 +134,7 @@ pub static TEXTS: Texts = Texts {
         &["Detached", "Attached to the edges"],
         &["Left", "Bottom", "Right"],
         &["Fitted", "Whole edge"],
-        &["No", "Main monitor", "All"],
+        &["No", "Main monitor", "Active monitor", "All"],
         &["All", "The monitor's own"],
     ],
     guide_yes: "Yes",
@@ -154,6 +154,10 @@ pub static TEXTS: Texts = Texts {
             DockVisible::Primary if several => format!(
                 "The dock stays on the {edge} edge of the main monitor, its place kept free of windows. The other \
                 monitors have none."
+            ),
+            DockVisible::Active if several => format!(
+                "The dock stays on the {edge} edge of the active monitor, its place kept free of windows. It follows \
+                it from one monitor to another, and its place with it."
             ),
             _ if several => {
                 format!("The dock stays on the {edge} edge of each monitor, its place kept free of windows.")

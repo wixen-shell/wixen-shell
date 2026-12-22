@@ -138,7 +138,7 @@ pub static TEXTS: Texts = Texts {
         &["Détachés", "Collés aux bords"],
         &["Gauche", "Bas", "Droite"],
         &["Ajustée", "Tout le bord"],
-        &["Non", "Écran principal", "Tous"],
+        &["Non", "Écran principal", "Écran actif", "Tous"],
         &["Toutes", "Celles de l'écran"],
     ],
     guide_yes: "Oui",
@@ -158,6 +158,10 @@ pub static TEXTS: Texts = Texts {
             DockVisible::Primary if several => format!(
                 "Le dock reste affiché sur le bord {edge} de l'écran principal, sa place gardée libre de fenêtres. Les \
                 autres écrans n'en ont pas."
+            ),
+            DockVisible::Active if several => format!(
+                "Le dock reste affiché sur le bord {edge} de l'écran actif, sa place gardée libre de fenêtres. Il le \
+                suit d'un écran à l'autre, et sa place avec lui."
             ),
             _ if several => {
                 format!("Le dock reste affiché sur le bord {edge} de chaque écran, sa place gardée libre de fenêtres.")

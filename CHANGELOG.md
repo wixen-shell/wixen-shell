@@ -49,7 +49,10 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Dock always visible**: `dock:always_visible = primary` keeps the dock shown on the main
   monitor, `all` on each monitor (`off`, the default: it comes and goes as before). Its place
   is then kept free of windows, as the bar's: the windows stop the gaps above it. It goes out
-  of sight under a fullscreen window (Wixen-Shell's or an application's).
+  of sight under a fullscreen window (Wixen-Shell's or an application's). With `active`, a
+  single dock follows the focus from one monitor to another, and its place with it: the windows
+  of both glide to make room or take it back. It waits a moment (150 ms), so as not to stop on a
+  monitor the mouse only goes through, and stays where it is while the mouse is over it.
 - **Dock by monitor**: with `dock:per_monitor`, a dock shows only the applications not pinned
   that have a window on its monitor (ignored with `always_visible = primary`, a single dock).
 - **Pinned windows on the dock**: the windows pinned to every workspace (`pin`) no longer count

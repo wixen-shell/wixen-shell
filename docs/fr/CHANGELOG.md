@@ -54,7 +54,10 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   moniteur principal, `all` sur chaque moniteur (`off`, par défaut : il apparaît et disparaît
   comme avant). Sa place est alors gardée libre de fenêtres, comme celle de la barre : les
   fenêtres s'arrêtent à `gaps` au-dessus. Il passe hors de vue sous une fenêtre plein écran
-  (de Wixen-Shell ou d'une application).
+  (de Wixen-Shell ou d'une application). Avec `active`, un seul dock suit le focus d'un moniteur
+  à l'autre, et sa place avec lui : les fenêtres des deux glissent pour lui faire de la place ou
+  la reprendre. Il attend un instant (150 ms), pour ne pas s'arrêter sur un moniteur que la
+  souris ne fait que traverser, et reste où il est tant que la souris est dessus.
 - **Dock par moniteur** : avec `dock:per_monitor`, un dock n'affiche que les applications non
   épinglées qui ont une fenêtre sur son moniteur (ignoré avec `always_visible = primary`, un
   seul dock).

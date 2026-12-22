@@ -29,6 +29,9 @@ use crate::ui::launcher::mix;
 const CLASS: PCWSTR = w!("WixenGuide");
 const TIMER_ANIM: usize = 1;
 const ANIM_MS: f32 = 220.0;
+/// The dock that follows the focus goes to the other monitor of the picture, and back.
+const TIMER_FOLLOW: usize = 2;
+const FOLLOW_MS: u32 = 1800;
 /// At 96 dpi.
 const WIDTH: f32 = 580.0;
 const PAD: f32 = 24.0;
@@ -93,6 +96,7 @@ impl Choice {
             let visible = match self.visible {
                 DockVisible::Off => "off",
                 DockVisible::Primary => "primary",
+                DockVisible::Active => "active",
                 DockVisible::All => "all",
             };
             out.push(("dock:always_visible", visible));
@@ -146,27 +150,30 @@ struct Shape {
     dashed: bool,
 }
 
-/// The picture for `c`: the main monitor, and another one if there are `two`. Always the same
-/// number of shapes in the same order, so that each one moves from a picture to the next.
-fn picture(c: &Choice, two: bool, bar: &BarConfig) -> Vec<Shape> {
+/// The picture for `c`: the main monitor, and another one if there are `two`, which has the focus
+/// if `away`. Always the same number of shapes in the same order, so that each one moves from a
+/// picture to the next.
+fn picture(c: &Choice, two: bool, away: bool, bar: &BarConfig) -> Vec<Shape> {
     let mut out = Vec::new();
     if two {
-        screen(&mut out, c, bar, (2.0, 5.0, 404.0, 240.0), 1.0, true, true);
-        screen(&mut out, c, bar, (418.0, 113.0, 220.0, 132.0), 0.62, false, true);
+        let (main, other) = ((2.0, 5.0, 404.0, 240.0), (418.0, 113.0, 220.0, 132.0));
+        screen(&mut out, c, bar, main, 1.0, (true, !away), true);
+        screen(&mut out, c, bar, other, 0.62, (false, away), true);
     } else {
-        screen(&mut out, c, bar, (108.0, 5.0, 424.0, 240.0), 1.0, true, false);
+        screen(&mut out, c, bar, (108.0, 5.0, 424.0, 240.0), 1.0, (true, true), false);
     }
     out
 }
 
-/// One monitor at `x`, `y`, `w` × `h`, what is on it `k` times its size.
+/// One monitor at `x`, `y`, `w` × `h`, what is on it `k` times its size: the `main` one or not,
+/// `active` (it has the focus) or not.
 fn screen(
     out: &mut Vec<Shape>,
     c: &Choice,
     bar: &BarConfig,
     (x, y, w, h): (f32, f32, f32, f32),
     k: f32,
-    main: bool,
+    (main, active): (bool, bool),
     two: bool,
 ) {
     // The applications not pinned: two have a window on the main monitor, one on the other.
@@ -191,8 +198,12 @@ fn screen(
     let mut lines = vec![(add(0.0, 0.0, w, h, 4.0, bar.accent, 0.28), bar.text, 0.3, false)];
 
     // The dock: always shown (its place kept free), called by the mouse, or none on this monitor.
-    let fixed = c.visible == DockVisible::All || (c.visible == DockVisible::Primary && main);
-    let none = c.visible == DockVisible::Primary && !main;
+    let (fixed, none) = match c.visible {
+        DockVisible::Off => (false, false),
+        DockVisible::Primary => (main, !main),
+        DockVisible::Active => (active, !active),
+        DockVisible::All => (true, false),
+    };
     let edge = match (c.detached, column) {
         (false, _) => 0.0,
         (true, true) => gap,
@@ -217,7 +228,7 @@ fn screen(
     ];
     for (i, (l, t, w, h, app)) in windows.into_iter().enumerate() {
         let shape = add(l, t, w, h, 4.0 * k, mix(bar.background, bar.text, 0.14), 1.0);
-        let focused = main && i == 0;
+        let focused = active && i == 0;
         lines.push(match focused {
             true => (shape, bar.accent, 1.0, false),
             false => (shape, bar.text, 0.2, false),
@@ -370,6 +381,8 @@ struct State {
     size: (i32, i32),
     choice: Choice,
     two: bool,
+    /// The other monitor of the picture has the focus.
+    away: bool,
     visibles: Vec<DockVisible>,
     rows: Vec<Row>,
     /// Apply, Later.
@@ -423,7 +436,12 @@ pub fn open(choice: Choice, two: bool, work: Rect, dpi: u32, bar: &BarConfig) {
     // With one monitor: yes or no (yes is what the configuration says, if it does), and nothing
     // to choose by monitor.
     let visibles = match (two, choice.visible) {
-        (true, _) => vec![DockVisible::Off, DockVisible::Primary, DockVisible::All],
+        (true, _) => vec![
+            DockVisible::Off,
+            DockVisible::Primary,
+            DockVisible::Active,
+            DockVisible::All,
+        ],
         (false, DockVisible::Off) => vec![DockVisible::Off, DockVisible::All],
         (false, on) => vec![DockVisible::Off, on],
     };
@@ -470,7 +488,7 @@ pub fn open(choice: Choice, two: bool, work: Rect, dpi: u32, bar: &BarConfig) {
         gfx::rect((right - BUTTON.0) * s, top * s, right * s, (top + BUTTON.1) * s)
     };
     let right = WIDTH - PAD;
-    let shapes = picture(&choice, two, bar);
+    let shapes = picture(&choice, two, false, bar);
     let (w, ht) = ((WIDTH * s).round() as i32, (height * s).round() as i32);
     ST.with(|st| {
         *st.borrow_mut() = Some(State {
@@ -480,6 +498,7 @@ pub fn open(choice: Choice, two: bool, work: Rect, dpi: u32, bar: &BarConfig) {
             size: (w, ht),
             choice,
             two,
+            away: false,
             visibles,
             rows,
             buttons: [button(right - BUTTON.0 - 8.0), button(right)],
@@ -490,6 +509,7 @@ pub fn open(choice: Choice, two: bool, work: Rect, dpi: u32, bar: &BarConfig) {
             changed: Instant::now(),
         })
     });
+    with(State::follow);
     win32::show_topmost(h, work.x + (work.w - w) / 2, work.y + (work.h - ht) / 2, w, ht);
     crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(h));
 }
@@ -527,10 +547,29 @@ impl State {
     }
 
     fn choose(&mut self, row: usize, option: usize) {
-        let now = between(&self.from, &self.to, self.progress());
         self.choice.set(row, option, &self.visibles);
-        self.from = now;
-        self.to = picture(&self.choice, self.two, &self.bar);
+        self.away = false;
+        self.show();
+        self.follow();
+    }
+
+    /// The focus goes from one monitor of the picture to the other while the dock follows it.
+    fn follow(&mut self) {
+        let on = self.two && self.bar.animate && self.choice.visible == DockVisible::Active;
+        // SAFETY: a timer of our own window.
+        unsafe {
+            if on {
+                let _ = SetTimer(Some(self.hwnd), TIMER_FOLLOW, FOLLOW_MS, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_FOLLOW);
+            }
+        }
+    }
+
+    /// The picture goes to what it is now to show.
+    fn show(&mut self) {
+        self.from = between(&self.from, &self.to, self.progress());
+        self.to = picture(&self.choice, self.two, self.away, &self.bar);
         self.changed = Instant::now();
         // SAFETY: a timer and a repaint of our own window.
         unsafe {
@@ -588,6 +627,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 let _ = KillTimer(Some(h), TIMER_ANIM);
             }
             let _ = InvalidateRect(Some(h), None, false);
+        }
+        WM_TIMER if wp.0 == TIMER_FOLLOW => {
+            with(|st| {
+                st.away = !st.away;
+                st.show();
+            });
         }
         WM_MOUSEMOVE => {
             let changed = with(|st| {
@@ -759,13 +804,18 @@ mod tests {
 
     fn every() -> Vec<Choice> {
         let mut all = Vec::new();
-        for i in 0..72 {
+        for i in 0..96 {
             all.push(Choice {
                 detached: i % 2 == 0,
                 extend: i / 2 % 2 == 0,
                 per_monitor: i / 4 % 2 == 0,
                 side: SIDES[i / 8 % 3],
-                visible: [DockVisible::Off, DockVisible::Primary, DockVisible::All][i / 24],
+                visible: [
+                    DockVisible::Off,
+                    DockVisible::Primary,
+                    DockVisible::Active,
+                    DockVisible::All,
+                ][i / 24],
             });
         }
         all
@@ -774,10 +824,10 @@ mod tests {
     #[test]
     fn the_picture_moves_shape_by_shape() {
         let bar = BarConfig::default();
-        for two in [false, true] {
-            let count = picture(&every()[0], two, &bar).len();
+        for (two, away) in [(false, false), (true, false), (true, true)] {
+            let count = picture(&every()[0], two, false, &bar).len();
             for c in every() {
-                let shapes = picture(&c, two, &bar);
+                let shapes = picture(&c, two, away, &bar);
                 assert_eq!(shapes.len(), count, "{c:?}");
                 for s in &shapes {
                     assert!(s.r[0] <= s.r[2] && s.r[1] <= s.r[3], "{c:?} {s:?}");

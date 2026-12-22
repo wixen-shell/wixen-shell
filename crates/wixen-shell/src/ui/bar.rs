@@ -3381,6 +3381,12 @@ impl Bars {
         moves
     }
 
+    /// An application is fullscreen on monitor `key`, as the shell reports.
+    pub fn app_fullscreen(&self, key: &str) -> bool {
+        let bar = self.bars.iter().find(|(k, ..)| k == key);
+        bar.is_some_and(|(_, _, h)| BARS.with(|b| b.borrow().get(h).is_some_and(|x| x.app_fullscreen)))
+    }
+
     /// The space the bar of monitor `key` keeps at its top (0: no bar there).
     pub fn band(&self, key: &str) -> i32 {
         let bar = self.bars.iter().find(|(k, ..)| k == key);

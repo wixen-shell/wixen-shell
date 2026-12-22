@@ -234,6 +234,10 @@ struct App {
     last_bar_refresh: Instant,
     /// Monitor the dock is shown on.
     dock_mon: Option<usize>,
+    /// Monitor of the dock that follows the focus (`always_visible = active`), and the one it
+    /// goes to next, since when.
+    dock_on: Option<usize>,
+    dock_next: Option<(usize, Instant)>,
     /// Since when the `dock N` modifiers are held alone.
     dock_hint: Option<Instant>,
     /// Workspace of the focused monitor leaving the dock's place free, and since when.
@@ -586,6 +590,8 @@ impl App {
             bars_allowed: !test || std::env::var_os("WIXEN_TEST_BAR").is_some(),
             last_bar_refresh: Instant::now(),
             dock_mon: None,
+            dock_on: None,
+            dock_next: None,
             dock_hint: None,
             dock_empty: None,
             dock_edge: None,

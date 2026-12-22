@@ -8,6 +8,9 @@ const DOCK_EMPTY_DELAY: Duration = Duration::from_millis(300);
 /// the dock: on its way to that monitor, it does not.
 const DOCK_EDGE_DELAY: Duration = Duration::from_millis(150);
 const DOCK_EDGE: f32 = 6.0;
+/// How long a monitor keeps the focus before the dock follows it there: not on one the mouse only
+/// goes through.
+const DOCK_FOLLOW_DELAY: Duration = Duration::from_millis(150);
 
 /// Which of the monitors `rects` the point is on, how far from its edge `side`, and whether
 /// another one is past that edge there.
@@ -112,6 +115,17 @@ pub(super) fn min_icon(w: Win) -> String {
         })
         .map(|p| launcher::parsing_name(&p))
         .unwrap_or_else(|| w.exe_path())
+}
+
+/// The application that has the focus is fullscreen on `m` (game, video).
+fn app_fullscreen(m: &Monitor) -> bool {
+    win::foreground().is_some_and(|f| {
+        let r = f.window_rect();
+        f.covers_monitor_fullscreen()
+            && m.rect.contains(r.x + r.w / 2, r.y + r.h / 2)
+            && f.pid() != std::process::id()
+            && !win::is_shell_class(&f.class())
+    })
 }
 
 impl App {
@@ -283,6 +297,10 @@ impl App {
                 .map(|b| (b.label.clone(), b.icon.clone()))
                 .collect(),
         );
+        self.dock_on = match self.cfg.dock_visible {
+            DockVisible::Active => self.dock_follow(),
+            _ => None,
+        };
         let fixed = self.fixed_docks();
         let bands = self.bands();
         let kept = dock::set_fixed(&fixed, self.dock_look()) && !self.classic;
@@ -308,6 +326,7 @@ impl App {
         }
         // Nothing else wakes the loop when a wait ends: a timer does, while one runs.
         let waiting = (self.dock_hint.is_some() && !numbers)
+            || self.dock_next.is_some()
             || self.dock_empty.is_some_and(|(_, t)| t.elapsed() < DOCK_EMPTY_DELAY)
             || self.dock_edge.is_some_and(|(_, t)| t.elapsed() < DOCK_EDGE_DELAY);
         if !waiting {
@@ -331,30 +350,66 @@ impl App {
         }
     }
 
-    /// The docks always shown (`dock:always_visible`): on the main monitor or on each one, out
-    /// of sight under a fullscreen window.
-    fn fixed_docks(&self) -> Vec<dock::Fixed> {
-        let all = match self.cfg.dock_visible {
-            _ if self.classic || !self.bars_allowed => return Vec::new(),
-            DockVisible::Off => return Vec::new(),
-            DockVisible::Primary => false,
-            DockVisible::All => true,
+    /// The monitor of the dock that follows the focus: the one that has it, once it has kept it
+    /// for a moment and what moves has landed. The dock stays where it is under the mouse, as
+    /// long as its applications' windows show, and while a window is moved.
+    fn dock_follow(&mut self) -> Option<usize> {
+        let next = self.dock_next.take();
+        let focused = Some(self.wm.focused_monitor).filter(|&m| m < self.mons.len())?;
+        let Some(on) = self.dock_on.filter(|&m| m < self.mons.len() && m != focused) else {
+            return Some(focused);
         };
+        let (x, y) = win::cursor_pos();
+        if self.drag.is_some()
+            || self.ws_drag.is_some()
+            || overview::is_open()
+            || crate::ui::peek::view_area().is_some()
+            || dock::hot_area()
+                .into_iter()
+                .chain(crate::ui::peek::area())
+                .any(|r| r.contains(x, y))
+        {
+            return Some(on);
+        }
+        let since = next.filter(|n| n.0 == focused).map_or_else(Instant::now, |n| n.1);
+        if since.elapsed() >= DOCK_FOLLOW_DELAY && !self.anim.active() {
+            return Some(focused);
+        }
+        self.dock_next = Some((focused, since));
+        Some(on)
+    }
+
+    /// The docks always shown (`dock:always_visible`): on the main monitor, the one that has the
+    /// focus or each one, out of sight under a fullscreen window.
+    fn fixed_docks(&self) -> Vec<dock::Fixed> {
+        if self.classic || !self.bars_allowed {
+            return Vec::new();
+        }
+        // The shell is not told of the band of a dock that goes from one monitor to another.
+        let private = self.cfg.dock_visible == DockVisible::Active && self.mons.len() > 1;
         self.mons
             .iter()
             .enumerate()
-            .filter(|(_, m)| all || m.primary)
+            .filter(|(i, m)| match self.cfg.dock_visible {
+                DockVisible::Off => false,
+                DockVisible::Primary => m.primary,
+                DockVisible::Active => self.dock_on == Some(*i),
+                DockVisible::All => true,
+            })
             .map(|(i, m)| dock::Fixed {
                 key: m.key.clone(),
                 rect: m.rect,
                 work: m.work,
                 dpi: m.dpi,
+                private,
                 hidden: self
                     .wm
                     .monitors
                     .get(i)
                     .and_then(|ms| self.wm.workspaces.get(&ms.active_ws))
-                    .is_some_and(|w| w.fullscreen.is_some()),
+                    .is_some_and(|w| w.fullscreen.is_some())
+                    // (Nor does it say when an application is: it tells the bar.)
+                    || (private && (self.bars.app_fullscreen(&m.key) || app_fullscreen(m))),
             })
             .collect()
     }

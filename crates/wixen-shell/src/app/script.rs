@@ -80,11 +80,13 @@ pub(super) fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Se
                         win::focus_window(w);
                     }
                 }
-                // monitors all / monitors 0,1: simulate a monitor configuration.
+                // monitors all / monitors 0,1 / monitors halves (each one now makes two, side by
+                // side): simulate a monitor configuration.
                 "monitors" => {
                     info!("script: {item}");
                     let keep = match rest.trim() {
                         "all" => None,
+                        "halves" => Some(Vec::new()),
                         s => Some(s.split(',').filter_map(|i| i.trim().parse::<usize>().ok()).collect()),
                     };
                     send(Cmd::SimMonitors(keep));

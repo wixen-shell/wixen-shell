@@ -48,6 +48,18 @@ pub fn everything() -> Rect {
     }
 }
 
+/// Test only: `m`, of work area `work`, as two monitors side by side.
+pub fn halves(m: &Monitor, work: Rect) -> [Monitor; 2] {
+    let half = |r: Rect, i: i32| Rect::new(r.x + i * (r.w / 2), r.y, r.w / 2, r.h);
+    [0, 1].map(|i| Monitor {
+        key: format!("{}/{i}", m.key),
+        primary: m.primary && i == 0,
+        rect: half(m.rect, i),
+        work: half(work, i),
+        ..m.clone()
+    })
+}
+
 pub fn enumerate() -> Vec<Monitor> {
     unsafe extern "system" fn cb(h: HMONITOR, _: HDC, _: *mut RECT, lp: LPARAM) -> BOOL {
         let v = &mut *(lp.0 as *mut Vec<HMONITOR>);

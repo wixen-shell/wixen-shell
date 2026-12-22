@@ -351,6 +351,8 @@ struct Reserve {
     want: Rect,
     got: Rect,
     told: bool,
+    /// Never told (`Fixed::private`).
+    private: bool,
     /// Explorer's taskbar it was registered with (0: not yet): a new one forgot it.
     taskbar: isize,
     /// An application is fullscreen over it (game, video), as the shell reports.
@@ -964,6 +966,12 @@ pub struct Fixed {
     pub dpi: u32,
     /// A window is fullscreen there: the dock goes out of sight (its band stays kept).
     pub hidden: bool,
+    /// Its band is kept by Wixen-Shell alone. The shell would tell every window of each change,
+    /// a quarter of a second during which nothing else happens: too long for a dock that follows
+    /// the focus.
+    /// shortcut: a window Wixen-Shell does not manage, maximized, goes under that dock; tell the
+    /// shell once the focus has stayed for a while if that matters.
+    pub private: bool,
 }
 
 /// Dock windows always shown, for the crash handler (the space kept must be given back).
@@ -1089,7 +1097,10 @@ pub fn set_fixed(places: &[Fixed], look: Look) -> bool {
         s.borrow()
             .iter()
             .filter(|st| st.fixed.is_some())
-            .filter(|st| !places.iter().any(|p| p.key == st.key) || reshaped(st, &look))
+            .filter(|st| {
+                let same = |p: &Fixed| p.key == st.key && st.fixed.is_some_and(|r| r.private == p.private);
+                !places.iter().any(same) || reshaped(st, &look)
+            })
             .map(|st| (st.hwnd, st.key.clone()))
             .collect()
     });
@@ -1132,19 +1143,20 @@ pub fn set_fixed(places: &[Fixed], look: Look) -> bool {
             want: Rect::default(),
             got,
             told: true,
+            private: p.private,
             taskbar: 0,
             covered: false,
         };
         let (new, old) = with(h, |st| (st.fixed.is_none(), *st.fixed.get_or_insert(none))).unwrap_or((false, none));
         // Asked again when it changed, or of a new Explorer (it forgot the appbars): by
         // `tell_shell`, a bit later.
-        if old.want != want || old.taskbar != tb {
+        if old.want != want || (old.taskbar != tb && !p.private) {
             let got = if old.want != want { got } else { old.got };
             let now = Reserve {
                 side,
                 want,
                 got,
-                told: false,
+                told: p.private,
                 ..old
             };
             with(h, |st| st.fixed = Some(now));
@@ -1164,11 +1176,19 @@ pub fn set_fixed(places: &[Fixed], look: Look) -> bool {
 
 /// The space a dock always shown keeps at the edges of monitor `key`.
 pub fn band(key: &str) -> Insets {
+    band_if(key, |_| true)
+}
+
+/// As `band`, when the shell does not know of it (`Fixed::private`).
+pub fn private_band(key: &str) -> Insets {
+    band_if(key, |r| r.private)
+}
+
+fn band_if(key: &str, wanted: impl Fn(&Reserve) -> bool) -> Insets {
     let kept = ST.with(|s| {
-        s.borrow()
-            .iter()
-            .find(|st| st.key == key && st.fixed.is_some())
-            .and_then(|st| st.fixed)
+        let s = s.borrow();
+        let mut kept = s.iter().filter(|st| st.key == key).filter_map(|st| st.fixed);
+        kept.find(wanted)
     });
     let mut band = Insets::default();
     match kept {
@@ -1244,14 +1264,15 @@ pub fn room(area: Rect) -> Rect {
     }
 }
 
-/// Where the mouse keeps the dock shown: around it, out to the edge of the work area.
+/// Where the mouse keeps the dock shown, or on its monitor: around it, out to its edge.
 pub fn hot_area() -> Option<Rect> {
-    roaming(|st| {
+    ST.with(|s| {
+        let s = s.borrow();
+        let st = s.iter().find(|st| !st.leaving && st.to == 1.0)?;
         let m = (MARGIN * scale(st)).round() as i32;
         let r = Rect::new(st.pos.0, st.pos.1, st.size.0, st.size.1).shrink(-m);
-        (st.to == 1.0).then(|| to_edge(st.side, r, st.work))
+        Some(to_edge(st.side, r, st.area))
     })
-    .flatten()
 }
 
 /// Drop the Direct2D objects before exit (see `overview::release_graphics`).

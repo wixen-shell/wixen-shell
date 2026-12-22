@@ -526,6 +526,10 @@ impl App {
             }
             Cmd::SimMonitors(keep) => {
                 let mons = match keep {
+                    Some(k) if k.is_empty() => {
+                        let free = |m: &Monitor| m.work.outset(dock::band(&m.key));
+                        self.mons.iter().flat_map(|m| monitor::halves(m, free(m))).collect()
+                    }
                     Some(k) => {
                         self.monitor_watch.simulated = true;
                         k.iter()

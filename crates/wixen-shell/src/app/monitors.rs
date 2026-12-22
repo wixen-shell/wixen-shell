@@ -35,10 +35,14 @@ impl App {
         Rect::from_ltrb(m.work.x, top, m.work.right(), m.work.bottom())
     }
 
-    /// The monitors as they are now; those in use only when they are simulated (test runs stay
-    /// on theirs).
+    /// The monitors as they are now, without the band the shell does not know of
+    /// (`dock::private_band`); those in use only when they are simulated (test runs stay on
+    /// theirs).
     pub(super) fn monitors_now(&self) -> Vec<Monitor> {
         let mut mons = monitor::enumerate();
+        for m in &mut mons {
+            m.work = m.work.inset(dock::private_band(&m.key));
+        }
         if self.monitor_watch.simulated {
             mons.retain(|m| self.mons.iter().any(|o| o.key == m.key));
         }
@@ -61,7 +65,7 @@ impl App {
         let sig = |ms: &[Monitor]| -> Vec<(String, Rect, Rect, u32)> {
             ms.iter().map(|m| (m.key.clone(), m.rect, m.work, m.dpi)).collect()
         };
-        let now = monitor::enumerate();
+        let now = self.monitors_now();
         if now.is_empty() || sig(&now) == sig(&self.mons) {
             self.monitor_watch.pending = None;
             return;
