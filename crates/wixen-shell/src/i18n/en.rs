@@ -3,6 +3,7 @@
 use super::Texts;
 use wixen_core::actions::{Action, MonTarget, WallpaperCmd, WsTarget};
 use wixen_core::geom::Direction;
+use wixen_core::wm::NoticeKind;
 
 /// "1 window", "3 windows".
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -33,6 +34,13 @@ pub static TEXTS: Texts = Texts {
             "Wixen-Shell: {} ({added} added, {removed} removed)",
             plural(n, "monitor", "monitors")
         )
+    },
+    room: |kind, app, n| match kind {
+        NoticeKind::Elsewhere => format!("{app}: placed elsewhere, not enough room here"),
+        NoticeKind::Waiting => format!("Workspace {n} is full: {app} floats until there is room"),
+        NoticeKind::Tiled => format!("{app}: back in the tiling"),
+        NoticeKind::NewWorkspace => format!("Workspace {n} is full: {app} opened on the new workspace {}", n + 1),
+        NoticeKind::Kept => format!("{app}: stays floating"),
     },
 
     reload_config: "Reload the configuration",

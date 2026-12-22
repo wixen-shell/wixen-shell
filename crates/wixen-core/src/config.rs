@@ -84,6 +84,15 @@ pub enum ScreenCorner {
     BottomRight,
 }
 
+/// `wixen:overflow`: where a window goes when its workspace has no room for one more tile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Overflow {
+    /// It floats there until there is room.
+    Float,
+    /// On a new workspace, right after that one.
+    Workspace,
+}
+
 /// `wixen:minimized_previews`: where, vertically, an empty workspace shows the pictures of its
 /// minimized windows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -601,6 +610,8 @@ pub struct Config {
     /// `wixen:urgent_popup`: where a hidden window asking for attention shows its thumbnail
     /// (None: `none`, nowhere).
     pub urgent_popup: Option<ScreenCorner>,
+    /// `wixen:overflow = float | workspace`: where a window opened on a full workspace goes.
+    pub overflow: Overflow,
     /// `wixen:minimized_previews`: where the pictures of an empty workspace's minimized windows
     /// show.
     pub minimized_previews: VAlign,
@@ -686,6 +697,7 @@ impl Default for Config {
             auto_accent_color: true,
             accent_title_bars: true,
             urgent_popup: Some(ScreenCorner::BottomRight),
+            overflow: Overflow::Float,
             minimized_previews: VAlign::Top,
             bar: BarConfig::default(),
             launcher: LauncherConfig::default(),
@@ -1127,6 +1139,11 @@ impl Parser<'_> {
                 other => self.error(format!(
                     "{key}: expected top_left, top_right, bottom_left, bottom_right or none, got '{other}'"
                 )),
+            },
+            "overflow" => match v.trim() {
+                "float" => self.cfg.overflow = Overflow::Float,
+                "workspace" => self.cfg.overflow = Overflow::Workspace,
+                other => self.error(format!("{key}: expected float or workspace, got '{other}'")),
             },
             "minimized_previews" => match v.trim() {
                 "top" => self.cfg.minimized_previews = VAlign::Top,
@@ -2125,6 +2142,11 @@ mod tests {
             Some(ScreenCorner::TopLeft)
         );
         assert_eq!(p("wixen {\n urgent_popup = none\n}").config.urgent_popup, None);
+        assert_eq!(
+            p("wixen {\n overflow = workspace\n}").config.overflow,
+            Overflow::Workspace
+        );
+        assert_eq!(p("wixen {\n overflow = minimize\n}").diags.len(), 1);
         assert_eq!(p("wixen {\n urgent_popup = middle\n}").diags.len(), 1);
         assert_eq!(r.config.minimized_previews, VAlign::Top);
         assert_eq!(

@@ -147,6 +147,10 @@ struct App {
     /// Largest window rect each window accepts, when smaller than a monitor (mstsc: its session
     /// size): a larger one is refused whole, position included.
     max_sizes: HashMap<Win, (i32, i32)>,
+    /// Minimum frame the last window of each application (executable, window class) said it has:
+    /// the next one is placed with it at once, its own comes a moment later (`probe_sizes`).
+    /// Not one learnt from a refusal: a slow window can pass for one.
+    app_mins: HashMap<(String, String), (i32, i32)>,
     /// Window rect each floating window was last asked to take: found elsewhere with the same
     /// target, it placed or sized itself (or refused), and its floating frame follows it.
     float_asked: HashMap<Win, Rect>,
@@ -530,6 +534,7 @@ impl App {
             shown_at: HashMap::new(),
             park_x,
             max_sizes: HashMap::new(),
+            app_mins: HashMap::new(),
             float_asked: HashMap::new(),
             float_moved: HashMap::new(),
             float_timer: 0,

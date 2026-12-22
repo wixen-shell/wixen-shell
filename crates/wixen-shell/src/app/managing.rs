@@ -403,6 +403,7 @@ impl App {
             self.manage(w, AddPlace::Ws(ws));
             // Already open: its activations are the user's, not its own on opening.
             self.silent_new.remove(&w);
+            self.wm.opened = None;
             self.wm.gc_ws(ws);
             info!("reloaded rules applied to {:?} '{}'", w, w.title());
         }
@@ -538,6 +539,9 @@ impl App {
             // (VS Code starting): asked on another thread, or the open animation, which hides it
             // where Windows put it (often another monitor), would wait for it.
             if new_window {
+                if let Some(min) = self.app_mins.get(&(class.clone(), wclass.clone())) {
+                    self.wm.set_min_size(w.id(), *min);
+                }
                 probe_sizes(w);
             } else {
                 self.apply_sizes(w, win::min_frame_size(w), win::max_window_size(w));
@@ -574,7 +578,8 @@ impl App {
     fn apply_sizes(&mut self, w: Win, min: Option<(i32, i32)>, max: Option<(i32, i32)>) -> bool {
         let mut changed = false;
         if let Some((mw, mh)) = min {
-            changed |= self.wm.note_min_size(w.id(), mw, mh);
+            changed |= self.wm.set_min_size(w.id(), (mw, mh));
+            self.app_mins.insert((w.exe_stem(), w.class()), (mw, mh));
             debug!("min size {:?} '{}': {mw}x{mh} (asked)", w, w.title());
         }
         // shortcut: only a window limited when managed is followed (re-read on each placement);
@@ -679,7 +684,8 @@ impl App {
                 let work = self.wm.windows.get(&w.id()).and_then(|s| self.wm.workspaces.get(&s.ws));
                 let work = work.map(|x| self.wm.monitors[x.monitor].work);
                 let rect = e.rect.zip(work).map(|(r, k)| r.translate(k.x, k.y));
-                self.wm.restore_window(w.id(), floating, e.pinned, e.pin_floated, rect);
+                self.wm
+                    .restore_window(w.id(), floating, e.pinned, e.pin_floated, e.waiting, rect);
             }
             if minimized {
                 let _ = self.wm.set_minimized(w.id(), true);
@@ -719,6 +725,10 @@ impl App {
         for ws in all {
             self.wm.gc_ws(ws);
         }
+        // The windows with no room wait, floating; those that waited are tiled if there is now.
+        self.wm.opened = None;
+        let _ = self.wm.settle();
+        self.show_notices();
         if !self.only_test {
             // Index the applications now, so the launcher has them on first use.
             launcher::refresh_apps(Duration::ZERO);

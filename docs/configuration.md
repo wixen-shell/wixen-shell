@@ -75,6 +75,7 @@ The options of the `wixen` section you are most likely to touch:
 | `pointer_blur` | `true` | A motion blur for the mouse pointer: fading copies of it along its path while it moves fast, and when Wixen-Shell moves it (`warp_cursor`) (after the [Pointer Afterimage Motion Blur](https://github.com/sidlikesgrapess/CursorMotionBlur) Windhawk mod, Unlicense). Paused while a fullscreen application is in front. |
 | `pointer_blur_sensitivity` | `medium` | How slow a movement still shows the blur: `low` (fast movements only), `medium` or `high` (slower movements too). |
 | `urgent_popup` | `bottom_right` | Where a hidden window asking for attention shows its thumbnail (click it to go there), or `none`: a window that flashes, or that an application activates on a workspace not shown (the browser window in which a link opens). |
+| `overflow` | `float` | Where a window opened (or restored) on a workspace with no room left goes, each window keeping its minimum size: `float`, it floats in the middle of the screen until there is room, then it is tiled by itself (`togglefloating` or `pin` keeps it floating for good); `workspace`, on a new workspace right after that one. A window you move there or tile yourself always floats until there is room. Before that, a window that does not fit where it should go is tiled where there is room. A banner tells each case. |
 | `minimized_previews` | `top` | Where an empty workspace shows the pictures of its minimized windows: `top`, `center` or `bottom`. |
 
 ## The bar

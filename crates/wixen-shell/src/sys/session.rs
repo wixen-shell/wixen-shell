@@ -2,8 +2,8 @@
 //! next start, the windows still open, minimized ones included, go back where they were and as
 //! they were, instead of all landing on the first workspaces.
 //!
-//! Each window: its monitor, workspace and rank there, tiled or floating, pinned, its floating
-//! frame and the invisible borders it had shown. Each workspace: the shape of its tiling, its
+//! Each window: its monitor, workspace and rank there, tiled or floating (waiting for room or
+//! not), pinned, its floating frame and the invisible borders it had shown. Each workspace: the shape of its tiling, its
 //! fullscreen window and its `focus` mode. Each monitor: the workspace it shows. Each snapshot
 //! (`savesnapshot`): the workspaces it shows.
 //!
@@ -31,6 +31,7 @@ pub struct Entry {
     pub floating: Option<bool>,
     pub pinned: bool,
     pub pin_floated: bool,
+    pub waiting: bool,
     /// Floating frame, relative to its monitor's work area.
     pub rect: Option<Rect>,
     pub borders: Option<Insets>,
@@ -147,6 +148,7 @@ pub fn capture(wm: &Wm) -> Value {
                     "floating": s.floating,
                     "pinned": s.pinned,
                     "pin_floated": s.pin_floated,
+                    "waiting": s.waiting,
                     "minimized": s.minimized,
                     "rect": [r.x, r.y, r.w, r.h],
                     "borders": w.known_borders().map(|b| [b.l, b.t, b.r, b.b]),
@@ -194,6 +196,7 @@ pub fn parse(v: &Value) -> Session {
                 floating: w["floating"].as_bool(),
                 pinned: w["pinned"].as_bool().unwrap_or(false),
                 pin_floated: w["pin_floated"].as_bool().unwrap_or(false),
+                waiting: w["waiting"].as_bool().unwrap_or(false),
                 rect: ints::<4>(&w["rect"])
                     .map(|[x, y, w, h]| Rect::new(x, y, w, h))
                     .filter(|r| r.w > 0 && r.h > 0),
@@ -268,6 +271,7 @@ mod tests {
         wm.add_window(3, false, Rect::new(10, 10, 100, 100), on(0, 2));
         wm.add_window(4, true, Rect::new(2000, 10, 300, 200), on(1, 1));
         wm.toggle_pin(4);
+        wm.windows.get_mut(&4).unwrap().waiting = true;
         wm.monitors[0].active_ws = wm.monitors[0].channel[1];
         wm.workspaces.get_mut(&wm.monitors[0].channel[0]).unwrap().fullscreen = Some(2);
         wm.focused_monitor = 1;
@@ -281,7 +285,8 @@ mod tests {
         assert_eq!(at(3), Some(("left", 2, 0)));
         assert_eq!(at(4), Some(("right", 1, 0)));
         let four = &s.windows[&4];
-        assert_eq!((four.floating, four.pinned), (Some(true), true));
+        assert_eq!((four.floating, four.pinned, four.waiting), (Some(true), true, true));
+        assert!(!s.windows[&1].waiting);
         assert_eq!(four.rect, Some(Rect::new(80, 10, 300, 200)));
         assert_eq!(s.windows[&1].floating, Some(false));
         assert!(s.active.contains(&("left".to_string(), 2)));

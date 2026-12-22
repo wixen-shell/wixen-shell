@@ -10,6 +10,7 @@ mod fr;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use wixen_core::config::Language;
+use wixen_core::wm::NoticeKind;
 
 const ENGLISH: u8 = 0;
 const FRENCH: u8 = 1;
@@ -80,6 +81,8 @@ pub struct Texts {
     pub autostart_off: &'static str,
     /// (monitors, added, removed)
     pub monitors_changed: fn(usize, usize, usize) -> String,
+    /// What was done with a window for lack of room (its application, its workspace's number).
+    pub room: fn(NoticeKind, &str, usize) -> String,
 
     // ── Tray menu (also launcher commands) ──
     pub reload_config: &'static str,
@@ -316,5 +319,9 @@ mod tests {
             "Wixen-Shell : 2 écrans (1 ajouté, 0 retiré)"
         );
         assert_eq!((en.config_errors)(2), "Wixen-Shell: 2 configuration errors");
+        assert_eq!(
+            (fr.room)(super::NoticeKind::NewWorkspace, "Firefox", 2),
+            "Espace 2 plein : Firefox ouverte sur le nouvel espace 3"
+        );
     }
 }

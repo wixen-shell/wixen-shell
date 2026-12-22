@@ -53,6 +53,7 @@ impl App {
         self.wm.gaps = cfg.gaps;
         self.wm
             .set_layout_options(cfg.preserve_split, cfg.split_width_multiplier);
+        self.wm.overflow = cfg.overflow;
         self.anim.spec = cfg.move_anim;
         if self.keys {
             input::set_binds(
@@ -103,7 +104,10 @@ impl App {
                 self.decorate(Win::from_id(id), Some(id) == self.wm.focused);
             }
             self.borders.focus = self.wm.focused.map(Win::from_id);
-            self.apply(true);
+            self.handle(Effects {
+                relayout: true,
+                ..Default::default()
+            });
         }
     }
 
@@ -243,6 +247,7 @@ impl App {
         self.wm.gaps = self.cfg.gaps;
         self.wm
             .set_layout_options(self.cfg.preserve_split, self.cfg.split_width_multiplier);
+        self.wm.overflow = self.cfg.overflow;
         if mons.iter().map(|m| m.work).ne(self.mons.iter().map(|m| m.work)) {
             let areas: Vec<Rect> = mons.iter().map(|m| self.cover(m)).collect();
             if let Err(e) = self.anim.set_areas(&areas) {

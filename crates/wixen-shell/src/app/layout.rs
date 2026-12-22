@@ -72,6 +72,11 @@ impl App {
             fx.relayout |= more.relayout;
             fx.slides.extend(more.slides);
         }
+        // (Not while a window or a workspace is held with the mouse: once it is dropped.)
+        if fx.relayout && self.drag.is_none() && self.ws_drag.is_none() {
+            fx.merge(self.wm.settle());
+        }
+        self.show_notices();
         let switched = fx.slides.iter().any(|slide| slide.direction != 0);
         self.slides.append(&mut fx.slides);
         self.wrap = fx.wrap.or(self.wrap);
@@ -175,6 +180,24 @@ impl App {
         dock::raise();
         crate::ui::bar::raise();
         crate::ui::alert::raise();
+    }
+
+    /// Tell what was done with windows for lack of room (`wixen:overflow`), on their monitor.
+    pub(super) fn show_notices(&mut self) {
+        let notices = self.wm.take_notices();
+        let Some(mon) = notices
+            .last()
+            .and_then(|n| self.mons.get(self.win_monitor(Win::from_id(n.win))?))
+        else {
+            return;
+        };
+        let line = |n: &wixen_core::wm::Notice| {
+            let number = self.wm.ws_position(n.ws).map_or(0, |(_, number, _)| number);
+            (tr().room)(n.kind, &super::ui::app_name(Win::from_id(n.win)), number)
+        };
+        let lines: Vec<String> = notices.iter().map(line).collect();
+        debug!("room: {lines:?}");
+        notify::show(&lines[..lines.len().min(6)], notify::Kind::Info, mon.work, 4);
     }
 
     pub(super) fn bar_states(&self) -> Vec<bar::BarState> {

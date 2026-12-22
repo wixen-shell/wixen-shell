@@ -10,6 +10,15 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **Full workspaces**: tiled windows no longer overlap when their minimum sizes leave no room for
+  one more. A window that does not fit where it should go (under the mouse, beside the active
+  one) is tiled where there is room. With none left, `wixen:overflow` decides: `float` (the
+  default), it floats in the middle of the screen until there is room, then it is tiled by itself
+  (when a tile closes, is minimized, moved or floated), unless `togglefloating` or `pin` keeps it
+  floating; `workspace`, it opens on a new workspace right after the full one. A window restored
+  follows the same rule; one moved there or tiled by hand always floats until there is room. A
+  banner tells each case, on the monitor it happens on. Documented in the default configuration
+  and docs/configuration.md (en, fr).
 - **Links opened on another workspace**: when an application activates a window on a workspace
   not shown (a link opened in a browser), that window now asks for attention, as a flashing one:
   marked in the bar, its thumbnail in a corner (`wixen:urgent_popup`), a click on it or

@@ -1,11 +1,12 @@
 //! Platform-independent window-manager state: monitors, workspaces, focus and dispatchers.
 //! The platform layer feeds OS events in and applies the resulting `placements()`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::actions::{Action, MonTarget, WsTarget};
+use crate::config::Overflow;
 use crate::geom::{pick_neighbor, Direction, Rect};
-use crate::layout::{Dwindle, Gaps, Shape, WinId};
+use crate::layout::{Dwindle, Gaps, Shape, Spot, WinId};
 
 pub type WsId = i32;
 
@@ -58,6 +59,33 @@ pub struct WindowState {
     /// `center` rule: floating, it stays centered in its monitor's work area (moved, resized or
     /// sent elsewhere).
     pub centered: bool,
+    /// Floating because its workspace has no room for it: tiled again once there is some.
+    pub waiting: bool,
+    /// When it was tiled, or began waiting for room (a counter): the last tile in is the first one out.
+    arrived: u64,
+}
+
+/// What `Wm::settle` (or the user) did with a window for lack of room, to tell the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub win: WinId,
+    /// The workspace with no room (or with room again).
+    pub ws: WsId,
+    pub kind: NoticeKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeKind {
+    /// Tiled in another place than the one it was going to.
+    Elsewhere,
+    /// Floating until there is room.
+    Waiting,
+    /// There was room again: tiled.
+    Tiled,
+    /// On a new workspace, right after `ws`.
+    NewWorkspace,
+    /// It was waiting for room: the user made it stay floating (`togglefloating`).
+    Kept,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +164,11 @@ pub struct Wm {
     pub gaps: Gaps,
     pub preserve_split: bool,
     pub split_width_multiplier: f64,
+    /// `wixen:overflow`.
+    pub overflow: Overflow,
+    /// The tile last opened or restored, and whether it was restored: `overflow` is about it.
+    /// Any other without room (moved, tiled by hand...) waits, floating.
+    pub opened: Option<(WinId, bool)>,
     /// `savesnapshot`: the workspaces shown on the monitors, the focused monitor's first.
     pub snapshots: BTreeMap<u8, Vec<WsId>>,
     /// Focus history, most recent last.
@@ -145,6 +178,11 @@ pub struct Wm {
     /// Smallest frame (w, h) each window accepted to be, learnt when it refused a smaller one:
     /// the layout gives it at least that much and takes the room from its neighbours.
     min_sizes: HashMap<WinId, (i32, i32)>,
+    /// Workspaces whose tiles or their minimum sizes changed: `settle` checks they have room.
+    recheck: BTreeSet<WsId>,
+    /// Last `WindowState::arrived` given.
+    arrivals: u64,
+    notices: Vec<Notice>,
     /// Tiled window currently lifted out of its layout by a mouse move: (window, ws, tree before).
     lift: Option<(WinId, WsId, Dwindle)>,
     next_ws: WsId,
@@ -196,11 +234,16 @@ impl Wm {
             // The default config sets dwindle:preserve_split = true.
             preserve_split: true,
             split_width_multiplier: 1.0,
+            overflow: Overflow::Float,
+            opened: None,
             snapshots: BTreeMap::new(),
             history: Vec::new(),
             prev_ws: None,
             last_rects: HashMap::new(),
             min_sizes: HashMap::new(),
+            recheck: BTreeSet::new(),
+            arrivals: 0,
+            notices: Vec::new(),
             lift: None,
             next_ws: 1,
             to_minimize: Vec::new(),
@@ -220,13 +263,19 @@ impl Wm {
         wm
     }
 
+    /// An empty tiling with the layout options.
+    fn new_tree(&self) -> Dwindle {
+        let mut tree = Dwindle::new();
+        tree.preserve_split = self.preserve_split;
+        tree.split_width_multiplier = self.split_width_multiplier;
+        tree
+    }
+
     /// Append a new workspace at the end of `monitor`'s channel.
     fn create_ws(&mut self, monitor: usize) -> WsId {
         let id = self.next_ws;
         self.next_ws += 1;
-        let mut tree = Dwindle::new();
-        tree.preserve_split = self.preserve_split;
-        tree.split_width_multiplier = self.split_width_multiplier;
+        let tree = self.new_tree();
         let home = self.monitors[monitor].key.clone();
         self.workspaces.insert(
             id,
@@ -241,6 +290,17 @@ impl Wm {
             },
         );
         self.monitors[monitor].channel.push(id);
+        id
+    }
+
+    /// A new workspace right after `ws` in its monitor's channel.
+    fn create_ws_after(&mut self, ws: WsId) -> WsId {
+        let m = self.workspaces[&ws].monitor;
+        let id = self.create_ws(m);
+        let channel = &mut self.monitors[m].channel;
+        channel.pop();
+        let i = channel.iter().position(|x| *x == ws).map_or(channel.len(), |i| i + 1);
+        channel.insert(i, id);
         id
     }
 
@@ -415,6 +475,22 @@ impl Wm {
         let new = (cur.0.max(min_w), cur.1.max(min_h));
         let changed = new != *cur;
         *cur = new;
+        if changed {
+            self.recheck.insert(self.windows[&w].ws);
+        }
+        changed
+    }
+
+    /// `w` says it accepts no frame smaller than `min`: replaces what was known. Returns true if
+    /// that is new.
+    pub fn set_min_size(&mut self, w: WinId, min: (i32, i32)) -> bool {
+        let Some(ws) = self.windows.get(&w).map(|s| s.ws) else {
+            return false;
+        };
+        let changed = self.min_sizes.insert(w, min) != Some(min);
+        if changed {
+            self.recheck.insert(ws);
+        }
         changed
     }
 
@@ -474,7 +550,155 @@ impl Wm {
             }
         } else {
             ws.tree.insert_toward(w, target, at);
+            self.note_arrival(w);
             self.focus_take(w);
+        }
+    }
+
+    /// `w` was just tiled, or begins waiting for room.
+    fn note_arrival(&mut self, w: WinId) {
+        self.arrivals += 1;
+        if let Some(s) = self.windows.get_mut(&w) {
+            s.arrived = self.arrivals;
+            self.recheck.insert(s.ws);
+        }
+    }
+
+    /// What `settle` did since the last call, to tell the user.
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        std::mem::take(&mut self.notices)
+    }
+
+    fn notice(&mut self, win: WinId, ws: WsId, kind: NoticeKind) {
+        self.notices.push(Notice { win, ws, kind });
+    }
+
+    /// Before placing the windows: where the tiles or their minimum sizes changed, the last tiles
+    /// in that leave the others less than their minimum go elsewhere in the tiling, or out of it
+    /// (`overflow`). Then the windows waiting for room are tiled where there is some. Nothing
+    /// while a tile is held with the mouse: its place is not free.
+    pub fn settle(&mut self) -> Effects {
+        let mut fx = Effects::default();
+        if self.lift.is_some() {
+            return fx;
+        }
+        let recheck = std::mem::take(&mut self.recheck);
+        let all: Vec<WsId> = self.workspaces.keys().copied().collect();
+        for ws in all {
+            // (`focus` mode: a single tile. Its end checks the workspace again.)
+            // (None: just emptied, its pinned windows gone to a new workspace shown.)
+            if self.workspaces.get(&ws).is_none_or(|x| x.focus.is_some()) {
+                continue;
+            }
+            if recheck.contains(&ws) {
+                self.make_room(ws, &mut fx);
+            }
+            self.tile_waiting(ws);
+        }
+        fx
+    }
+
+    /// Insert `w` in the tiling of `ws`, at `spot` if it can, where every tile keeps its minimum
+    /// (`Dwindle::insert_fitting`).
+    fn tile_fitting(&mut self, w: WinId, ws: WsId, spot: Option<Spot>) -> Option<WinId> {
+        let x = self.workspaces.get_mut(&ws)?;
+        let work = self.monitors[x.monitor].work;
+        x.tree
+            .insert_fitting(w, spot, work, self.gaps, &min_of(&self.min_sizes))
+    }
+
+    fn make_room(&mut self, ws: WsId, fx: &mut Effects) {
+        let mut out = Vec::new();
+        while let Some(x) = self.workspaces.get_mut(&ws) {
+            let work = self.monitors[x.monitor].work;
+            if x.tree.fits(work, self.gaps, &min_of(&self.min_sizes)) {
+                break;
+            }
+            let arrived = |w: &WinId| self.windows.get(w).map_or(0, |s| s.arrived);
+            let Some(last) = x.tree.windows().into_iter().max_by_key(arrived) else {
+                break;
+            };
+            out.push((last, x.tree.spot(last)));
+            x.tree.remove(last);
+        }
+        for (w, spot) in out.into_iter().rev() {
+            // (The window it was beside may be out too.)
+            let spot = spot.filter(|s| self.workspaces[&ws].tree.contains(s.beside));
+            match self.tile_fitting(w, ws, spot) {
+                Some(t) if spot.is_some_and(|s| s.beside != t) => self.notice(w, ws, NoticeKind::Elsewhere),
+                Some(_) => {}
+                None => self.no_room(w, ws, fx),
+            }
+        }
+    }
+
+    /// `w`, just taken out of the tiling of `ws`, has no room there: on a new workspace after it
+    /// (`overflow`, for a window opened or restored), or floating until there is room.
+    fn no_room(&mut self, w: WinId, ws: WsId, fx: &mut Effects) {
+        let opened = self.opened.take_if(|(o, _)| *o == w);
+        let work = self.monitors[self.workspaces[&ws].monitor].work;
+        let min = min_of(&self.min_sizes)(w);
+        if let (Some((_, restored)), Overflow::Workspace) = (opened, self.overflow) {
+            // (Larger than the screen, it has no room there either.)
+            let alone = self.new_tree().insert_fitting(w, None, work, self.gaps, &|_| min);
+            if alone.is_some() {
+                let shown = self.is_ws_visible(ws);
+                let new = self.create_ws_after(ws);
+                self.windows.get_mut(&w).unwrap().ws = new;
+                let old = self.workspaces.get_mut(&ws).unwrap();
+                let fullscreen = old.fullscreen.take_if(|f| *f == w);
+                let x = self.workspaces.get_mut(&new).unwrap();
+                x.fullscreen = fullscreen;
+                x.tree.insert(w, None);
+                self.notice(w, ws, NoticeKind::NewWorkspace);
+                // The user follows it, unless it opened without the focus.
+                if shown && (restored || self.focused == Some(w)) {
+                    self.show_ws(new, fx);
+                }
+                return;
+            }
+        }
+        // In the middle of the screen, with the size it opened with, or from the tile it had.
+        let tile = self.last_rects.get(&w).filter(|_| opened.is_none());
+        let r = tile.map_or(self.windows[&w].float_rect, |r| r.scale_center(0.85));
+        let mut r = Rect::new(r.x, r.y, r.w.max(min.0), r.h.max(min.1)).centered_in(work);
+        // Not right over another one waiting there.
+        let waiting: Vec<(i32, i32)> = self.workspaces[&ws]
+            .floating
+            .iter()
+            .filter_map(|f| self.windows.get(f).filter(|s| s.waiting))
+            .map(|s| s.float_rect.center())
+            .collect();
+        while waiting.contains(&r.center()) {
+            r = r.translate(40, 40);
+        }
+        let s = self.windows.get_mut(&w).unwrap();
+        s.float_rect = fit_in(r, work);
+        s.floating = true;
+        s.waiting = true;
+        self.workspaces.get_mut(&ws).unwrap().floating.push(w);
+        self.note_arrival(w);
+        self.notice(w, ws, NoticeKind::Waiting);
+    }
+
+    /// The windows of `ws` waiting for room, the longest waiting first: tiled where there is some.
+    fn tile_waiting(&mut self, ws: WsId) {
+        let mut waiting: Vec<(u64, WinId)> = self.workspaces[&ws]
+            .floating
+            .iter()
+            .filter_map(|w| self.windows.get(w).filter(|s| s.waiting).map(|s| (s.arrived, *w)))
+            .collect();
+        waiting.sort_unstable();
+        for (_, w) in waiting {
+            if self.tile_fitting(w, ws, None).is_none() {
+                continue;
+            }
+            self.workspaces.get_mut(&ws).unwrap().floating.retain(|x| *x != w);
+            let s = self.windows.get_mut(&w).unwrap();
+            s.floating = false;
+            s.waiting = false;
+            self.note_arrival(w);
+            self.notice(w, ws, NoticeKind::Tiled);
         }
     }
 
@@ -561,6 +785,7 @@ impl Wm {
     /// it splits the tile under its centre (the nearest one), on its centre's side, as a new
     /// window does at the mouse.
     fn set_floating(&mut self, w: WinId, floating: bool) {
+        self.opened.take_if(|(o, _)| *o == w);
         let last = self.last_rects.get(&w).copied();
         let ws = self.windows[&w].ws;
         let at = (!floating)
@@ -649,8 +874,14 @@ impl Wm {
                 pinned: false,
                 pin_floated: false,
                 centered: false,
+                waiting: false,
+                arrived: 0,
             },
         );
+        // (A dialog opening with its window leaves it that one.)
+        if !floating {
+            self.opened = Some((w, false));
+        }
         self.attach_at(w, at);
         true
     }
@@ -749,6 +980,9 @@ impl Wm {
             }
         } else {
             self.windows.get_mut(&w).unwrap().minimized = false;
+            if !st.floating {
+                self.opened = Some((w, true));
+            }
             self.attach(w);
         }
         fx
@@ -787,8 +1021,17 @@ impl Wm {
         }
     }
 
-    /// `w` as it was in a saved session: tiled or floating, pinned, its floating frame.
-    pub fn restore_window(&mut self, w: WinId, floating: bool, pinned: bool, pin_floated: bool, rect: Option<Rect>) {
+    /// `w` as it was in a saved session: tiled or floating, pinned, waiting for room, its
+    /// floating frame.
+    pub fn restore_window(
+        &mut self,
+        w: WinId,
+        floating: bool,
+        pinned: bool,
+        pin_floated: bool,
+        waiting: bool,
+        rect: Option<Rect>,
+    ) {
         let Some(st) = self.windows.get(&w).cloned() else {
             return;
         };
@@ -800,6 +1043,7 @@ impl Wm {
         let s = self.windows.get_mut(&w).unwrap();
         s.pinned = pinned && floating;
         s.pin_floated = pin_floated && s.pinned;
+        s.waiting = waiting && floating && !pinned;
         if let Some(r) = rect {
             s.float_rect = r;
         }
@@ -939,6 +1183,7 @@ impl Wm {
         let s = self.windows.get_mut(&w).unwrap();
         s.pinned = true;
         s.pin_floated = !st.floating;
+        s.waiting = false;
         // Not on the shown workspace (moved silently...): bring it there.
         let shown = self.workspaces.get(&st.ws).map(|x| self.monitors[x.monitor].active_ws);
         if let Some(active) = shown.filter(|a| *a != st.ws) {
@@ -1098,6 +1343,7 @@ impl Wm {
     fn move_window_to_ws(&mut self, w: WinId, id: WsId) {
         let old = self.windows[&w].ws;
         let (old_m, new_m) = (self.workspaces[&old].monitor, self.workspaces[&id].monitor);
+        self.opened.take_if(|(o, _)| *o == w);
         self.detach(w);
         let st = self.windows.get_mut(&w).unwrap();
         st.ws = id;
@@ -1252,7 +1498,14 @@ impl Wm {
             Action::SwapWindow(d) => fx = self.move_window(*d, true),
             Action::ToggleFloating => {
                 let Some(w) = focused else { return fx };
-                let floating = !self.windows[&w].floating;
+                let st = self.windows.get_mut(&w).unwrap();
+                // Waiting for room, it cannot be tiled: it no longer waits.
+                if std::mem::take(&mut st.waiting) {
+                    let ws = st.ws;
+                    self.notice(w, ws, NoticeKind::Kept);
+                    return fx;
+                }
+                let floating = !st.floating;
                 self.set_floating(w, floating);
                 let st = self.windows.get_mut(&w).unwrap();
                 // Only a floating window can be pinned.
@@ -1302,6 +1555,9 @@ impl Wm {
                             tree.insert_toward(t, None, None);
                         }
                         wsr.tree = tree;
+                        // (Too many may have come meanwhile. Not a window just opened.)
+                        self.recheck.insert(ws);
+                        self.opened = None;
                     }
                     None if !floating => {
                         let wsr = self.workspaces.get_mut(&ws).unwrap();
@@ -1454,10 +1710,7 @@ impl Wm {
             let Some(ws) = self.workspaces.get_mut(&active) else {
                 continue;
             };
-            let mins = &self.min_sizes;
-            let mut vis: Vec<(WinId, Rect)> = ws
-                .tree
-                .layout_min(work, gaps, &|w| mins.get(&w).copied().unwrap_or((0, 0)));
+            let mut vis: Vec<(WinId, Rect)> = ws.tree.layout_min(work, gaps, &min_of(&self.min_sizes));
             for f in &ws.floating {
                 let Some(s) = self.windows.get_mut(f) else { continue };
                 if s.centered {
@@ -1492,9 +1745,8 @@ impl Wm {
         let Some(m) = self.monitors.get(wsr.monitor) else {
             return Vec::new();
         };
-        let mins = &self.min_sizes;
         let mut tree = wsr.tree.clone();
-        let mut v = tree.layout_min(m.work, self.gaps, &|w| mins.get(&w).copied().unwrap_or((0, 0)));
+        let mut v = tree.layout_min(m.work, self.gaps, &min_of(&self.min_sizes));
         v.extend(wsr.floating.iter().map(|f| {
             let s = &self.windows[f];
             (
@@ -1622,6 +1874,7 @@ impl Wm {
         }
         let mut sim = self.clone();
         sim.end_move(w, x, y, false);
+        sim.settle();
         let ws = sim.windows.get(&w)?.ws;
         if sim.workspaces.get(&ws).is_none_or(|x| x.tree.len() <= 1) {
             return None;
@@ -1706,6 +1959,8 @@ impl Wm {
             self.detach(w);
             self.windows.get_mut(&w).unwrap().ws = tws;
             self.workspaces.get_mut(&tws).unwrap().tree.insert_beside(w, t, side);
+            self.opened.take_if(|(o, _)| *o == w);
+            self.note_arrival(w);
             self.focus_take(w);
             if let Some(m) = self.workspaces.get(&tws).map(|x| x.monitor) {
                 self.focused_monitor = m;
@@ -1774,6 +2029,11 @@ impl Wm {
             ..Default::default()
         }
     }
+}
+
+/// The minimum frame of each window, as `Dwindle::layout_min` takes it (0: none known).
+fn min_of(mins: &HashMap<WinId, (i32, i32)>) -> impl Fn(WinId) -> (i32, i32) + '_ {
+    |w| mins.get(&w).copied().unwrap_or((0, 0))
 }
 
 /// `r` moved (and shrunk if needed) to lie within `area`.
@@ -1908,6 +2168,7 @@ mod tests {
         if let Some(f) = fx.focus {
             wm.on_focus(f);
         }
+        wm.settle();
         wm.placements();
         fx
     }
@@ -2836,6 +3097,169 @@ mod tests {
         assert!(!wm.placements().iter().any(|(w, _)| *w == 2));
         // Focusing it would restore it.
         assert_ne!(fx.focus, Some(2));
+    }
+
+    /// Windows opened one after the other on the focused monitor, placed, then telling their
+    /// minimum (700 x 400: a 1920 x 1080 workspace has room for four).
+    fn open(wm: &mut Wm, ids: std::ops::RangeInclusive<WinId>) {
+        for w in ids {
+            wm.add_window(w, false, Rect::new(100, 100, 640, 420), AddPlace::Focused);
+            wm.on_focus(w);
+            wm.settle();
+            wm.placements();
+            wm.set_min_size(w, (700, 400));
+            wm.settle();
+            assert!(all_fit(wm), "{w}: {:?}", wm.placements());
+        }
+    }
+
+    /// No tile smaller than its minimum: none spills over another.
+    fn all_fit(wm: &mut Wm) -> bool {
+        let shown = wm.placements();
+        wm.windows.iter().filter(|(_, s)| !s.floating).all(|(w, _)| {
+            let (Some(r), Some((mw, mh))) = (vis(&shown, *w), wm.min_size(*w)) else {
+                return true;
+            };
+            r.w >= mw && r.h >= mh
+        })
+    }
+
+    fn notices(wm: &mut Wm) -> Vec<(WinId, NoticeKind)> {
+        wm.take_notices().into_iter().map(|n| (n.win, n.kind)).collect()
+    }
+
+    #[test]
+    fn a_window_goes_where_there_is_room() {
+        let mut wm = two_monitors();
+        open(&mut wm, 1..=3);
+        let ws = wm.current_ws();
+        assert!(notices(&mut wm).is_empty());
+        // The active one, 3, has no room to share: 1 has.
+        open(&mut wm, 4..=4);
+        assert_eq!(notices(&mut wm), vec![(4, NoticeKind::Elsewhere)]);
+        assert_eq!(wm.workspaces[&ws].tree.len(), 4);
+    }
+
+    #[test]
+    fn without_room_a_window_floats_until_there_is() {
+        let mut wm = two_monitors();
+        open(&mut wm, 1..=6);
+        let ws = wm.current_ws();
+        let waits = |wm: &Wm, w: WinId| (wm.windows[&w].waiting, wm.windows[&w].floating);
+        assert_eq!((waits(&wm, 5), waits(&wm, 6)), ((true, true), (true, true)));
+        assert_eq!(wm.workspaces[&ws].tree.windows().len(), 4);
+        // In the middle of the screen, at its minimum at least, one beside the other.
+        let work = wm.monitors[0].work;
+        let middle = Rect::new(0, 0, 700, 420).centered_in(work);
+        assert_eq!(wm.windows[&5].float_rect, middle);
+        assert_eq!(wm.windows[&6].float_rect, middle.translate(40, 40));
+        notices(&mut wm);
+        // A tile goes: the longest waiting takes its place, the other one still waits.
+        wm.remove_window(2);
+        wm.settle();
+        assert_eq!(notices(&mut wm), vec![(5, NoticeKind::Tiled)]);
+        assert_eq!((waits(&wm, 5), waits(&wm, 6)), ((false, false), (true, true)));
+        assert!(all_fit(&mut wm));
+        // Kept floating by the user, it takes no place any more.
+        wm.on_focus(6);
+        d(&mut wm, "togglefloating", "");
+        assert_eq!(notices(&mut wm), vec![(6, NoticeKind::Kept)]);
+        wm.set_minimized(1, true);
+        wm.settle();
+        assert_eq!(waits(&wm, 6), (false, true));
+        // Restored: back in.
+        wm.set_minimized(1, false);
+        wm.settle();
+        assert!(!wm.windows[&1].floating && all_fit(&mut wm));
+        // Tiled by hand on a full workspace, it waits.
+        wm.on_focus(6);
+        d(&mut wm, "togglefloating", "");
+        assert_eq!(waits(&wm, 6), (true, true));
+        assert_eq!(wm.windows[&6].float_rect.center(), work.center());
+        // Sent to a workspace with room, it is tiled there.
+        d(&mut wm, "movetoworkspacesilent", "2");
+        assert_eq!(waits(&wm, 6), (false, false));
+    }
+
+    #[test]
+    fn a_waiting_window_is_not_tiled_in_the_place_of_a_held_one() {
+        let mut wm = two_monitors();
+        open(&mut wm, 1..=5);
+        wm.begin_move(1);
+        wm.settle();
+        assert!(wm.windows[&5].waiting);
+        wm.end_move(1, 0, 0, true);
+        wm.settle();
+        assert!(wm.windows[&5].waiting && all_fit(&mut wm));
+        // Dropped on the other monitor, its place is free.
+        wm.begin_move(1);
+        wm.end_move(1, 2500, 500, false);
+        wm.settle();
+        assert!(!wm.windows[&5].floating && all_fit(&mut wm));
+    }
+
+    #[test]
+    fn without_room_a_window_opens_on_a_new_workspace() {
+        let mut wm = two_monitors();
+        wm.overflow = Overflow::Workspace;
+        open(&mut wm, 1..=4);
+        let first = wm.current_ws();
+        d(&mut wm, "workspace", "2");
+        open(&mut wm, 10..=10);
+        let second = wm.current_ws();
+        d(&mut wm, "workspace", "1");
+        open(&mut wm, 5..=5);
+        // Right after the full one, and shown.
+        let new = wm.windows[&5].ws;
+        assert_eq!(wm.monitors[0].channel, vec![first, new, second]);
+        assert_eq!((wm.current_ws(), wm.focused), (new, Some(5)));
+        assert_eq!(notices(&mut wm).last(), Some(&(5, NoticeKind::NewWorkspace)));
+        // Opened without the focus, with a dialog: the workspace shown stays.
+        d(&mut wm, "workspace", "1");
+        wm.add_window(6, false, Rect::new(100, 100, 640, 420), AddPlace::Ws(first));
+        wm.add_window(20, true, Rect::new(100, 100, 300, 200), AddPlace::Ws(first));
+        wm.set_min_size(6, (700, 400));
+        wm.settle();
+        assert_eq!(wm.current_ws(), first);
+        assert_eq!(wm.ws_position(wm.windows[&6].ws), Some((0, 2, 4)));
+        // Sent there by the user: it stays there, floating.
+        wm.on_focus(10);
+        d(&mut wm, "movetoworkspace", "1");
+        assert!(wm.windows[&10].waiting && wm.windows[&10].ws == first);
+        // Larger than the screen: no workspace has room for it.
+        let count = wm.workspaces.len();
+        wm.add_window(7, false, Rect::new(100, 100, 640, 420), AddPlace::Focused);
+        wm.set_min_size(7, (2500, 400));
+        wm.settle();
+        assert!(wm.windows[&7].waiting && wm.workspaces.len() == count);
+    }
+
+    #[test]
+    fn a_window_restored_without_room_is_followed_to_its_new_workspace() {
+        let mut wm = two_monitors();
+        wm.overflow = Overflow::Workspace;
+        open(&mut wm, 1..=4);
+        wm.set_minimized(4, true);
+        open(&mut wm, 5..=5);
+        let full = wm.current_ws();
+        wm.set_minimized(4, false);
+        let fx = wm.settle();
+        assert_eq!((fx.focus, fx.slides.len()), (Some(4), 1));
+        assert!(wm.current_ws() != full && wm.current_ws() == wm.windows[&4].ws);
+    }
+
+    #[test]
+    fn leaving_the_focus_mode_with_too_many_tiles() {
+        let mut wm = two_monitors();
+        wm.overflow = Overflow::Workspace;
+        open(&mut wm, 1..=1);
+        d(&mut wm, "focus", "");
+        open(&mut wm, 2..=7);
+        assert_eq!(wm.workspaces[&wm.current_ws()].tree.len(), 1);
+        d(&mut wm, "focus", "");
+        let waiting = wm.windows.values().filter(|s| s.waiting).count();
+        assert_eq!((waiting, wm.workspaces.len()), (3, 2));
+        assert!(all_fit(&mut wm));
     }
 
     #[test]

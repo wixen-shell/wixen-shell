@@ -3,6 +3,7 @@
 use super::Texts;
 use wixen_core::actions::{Action, MonTarget, WallpaperCmd, WsTarget};
 use wixen_core::geom::Direction;
+use wixen_core::wm::NoticeKind;
 
 /// « 1 fenêtre », « 3 fenêtres » (0 et 1 au singulier, comme en français).
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -35,6 +36,13 @@ pub static TEXTS: Texts = Texts {
             plural(added, "ajouté", "ajoutés"),
             plural(removed, "retiré", "retirés")
         )
+    },
+    room: |kind, app, n| match kind {
+        NoticeKind::Elsewhere => format!("{app} : placée ailleurs, pas assez de place ici"),
+        NoticeKind::Waiting => format!("Espace {n} plein : {app} flottante en attendant de la place"),
+        NoticeKind::Tiled => format!("{app} : de retour dans la mosaïque"),
+        NoticeKind::NewWorkspace => format!("Espace {n} plein : {app} ouverte sur le nouvel espace {}", n + 1),
+        NoticeKind::Kept => format!("{app} : reste flottante"),
     },
 
     reload_config: "Recharger la configuration",

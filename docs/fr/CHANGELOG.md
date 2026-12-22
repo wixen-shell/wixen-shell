@@ -11,6 +11,16 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **Espaces pleins** : les fenêtres tuilées ne se chevauchent plus quand leurs tailles minimales
+  ne laissent plus de place pour une de plus. Une fenêtre qui ne tient pas là où elle devait
+  aller (sous la souris, à côté de la fenêtre active) est tuilée là où il y a de la place. S'il
+  n'y en a plus, `wixen:overflow` décide : `float` (par défaut), elle flotte au milieu de
+  l'écran en attendant de la place, puis se tuile d'elle-même (quand une tuile se ferme, est
+  réduite, déplacée ou rendue flottante), sauf si `togglefloating` ou `pin` la garde
+  flottante ; `workspace`, elle s'ouvre sur un nouvel espace juste après celui qui est plein. Une
+  fenêtre restaurée suit la même règle ; déplacée ou tuilée à la main, elle flotte toujours en
+  attendant de la place. Un bandeau signale chaque cas, sur l'écran concerné. Documenté dans la
+  configuration par défaut et docs/configuration.md (en, fr).
 - **Liens ouverts sur un autre espace** : quand une application active une fenêtre d'un espace
   qui n'est pas affiché (un lien ouvert dans un navigateur), cette fenêtre demande désormais
   l'attention, comme une fenêtre qui clignote : marquée dans la barre, sa miniature dans un coin

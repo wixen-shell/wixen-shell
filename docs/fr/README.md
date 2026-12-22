@@ -43,9 +43,10 @@ vous quittez Wixen-Shell, Windows retrouve exactement l'état où il était.
 
 ## Ce qu'il sait faire
 
-**La mosaïque.** Les fenêtres se partagent l'écran automatiquement. Une fenêtre peut aussi
-flotter, rester épinglée ou passer en plein écran, et des règles décident à l'avance comment
-s'ouvre telle application.
+**La mosaïque.** Les fenêtres se partagent l'écran automatiquement, sans jamais passer sous
+leur taille minimale : sur un espace plein, une nouvelle fenêtre flotte en attendant de la
+place, ou s'ouvre sur un nouvel espace. Une fenêtre peut aussi flotter, rester épinglée ou
+passer en plein écran, et des règles décident à l'avance comment s'ouvre telle application.
 
 **Les espaces de travail.** Chaque écran a les siens, qui apparaissent et disparaissent selon
 vos besoins. Ils survivent à un redémarrage, et un écran débranché les retrouve quand vous le

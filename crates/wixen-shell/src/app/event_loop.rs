@@ -419,7 +419,10 @@ impl App {
             stop_timer(&mut self.min_sizes.timer);
         }
         if changed {
-            self.apply(true);
+            self.handle(Effects {
+                relayout: true,
+                ..Default::default()
+            });
         }
     }
 

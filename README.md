@@ -42,8 +42,10 @@ Windows is left exactly as it was.
 
 ## What it does
 
-**Tiling.** Windows share the screen on their own. A window can also float, stay pinned or go
-fullscreen, and window rules decide ahead of time how a given application opens.
+**Tiling.** Windows share the screen on their own, never smaller than they accept to be: on a
+full workspace, a new one floats until there is room, or opens on a new workspace. A window can
+also float, stay pinned or go fullscreen, and window rules decide ahead of time how a given
+application opens.
 
 **Workspaces.** Each monitor has its own, which come and go as you need them. They survive a
 restart, and a monitor you unplug finds them again when you plug it back. Snapshots remember

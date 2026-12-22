@@ -52,6 +52,15 @@ pub enum Shape {
     },
 }
 
+/// Where a tile is: beside which window (whose tile it split), and how.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spot {
+    pub beside: WinId,
+    pub horizontal: bool,
+    /// On the left / on top of it.
+    pub first: bool,
+}
+
 pub const MIN_RATIO: f64 = 0.05;
 
 /// Smallest side of a split of `total`, whatever the windows' minimums (never squeezed to nothing).
@@ -222,6 +231,22 @@ impl Dwindle {
             .and_then(|t| self.leaf_of(t))
             .or_else(|| self.last_inserted.and_then(|t| self.leaf_of(t)))
             .unwrap_or_else(|| self.last_leaf(root));
+        let bbox = self.node(t).bbox;
+        let horizontal = self.auto_orientation(bbox);
+        let first = at.is_some_and(|(x, y)| {
+            if horizontal {
+                x < bbox.x + bbox.w / 2
+            } else {
+                y < bbox.y + bbox.h / 2
+            }
+        });
+        self.split(w, t, horizontal, first, true);
+        // A new split, never laid out: its first box decides its orientation (preserve_split).
+        self.node_mut(t).bbox = Rect::default();
+    }
+
+    /// The box of leaf `t` shared between its window and `w` (`first`: on the left / on top).
+    fn split(&mut self, w: WinId, t: usize, horizontal: bool, first: bool, auto: bool) {
         let (old_kind, bbox) = {
             let n = self.node(t);
             (n.kind.clone(), n.bbox)
@@ -236,25 +261,78 @@ impl Dwindle {
             kind: Kind::Leaf(w),
             bbox,
         });
-        let horizontal = self.auto_orientation(bbox);
-        let first = at.is_some_and(|(x, y)| {
-            if horizontal {
-                x < bbox.x + bbox.w / 2
-            } else {
-                y < bbox.y + bbox.h / 2
-            }
-        });
         let (a, b) = if first { (new, old) } else { (old, new) };
         self.node_mut(t).kind = Kind::Split {
             a,
             b,
             horizontal,
             ratio: 0.5,
-            auto: true,
+            auto,
         };
-        // A new split, never laid out: its first box decides its orientation (preserve_split).
-        self.node_mut(t).bbox = Rect::default();
         self.last_inserted = Some(w);
+    }
+
+    /// Where `w` is, when it shares a split with a single window.
+    pub fn spot(&self, w: WinId) -> Option<Spot> {
+        let l = self.leaf_of(w)?;
+        let Kind::Split { a, b, horizontal, .. } = self.node(self.node(l).parent?).kind else {
+            return None;
+        };
+        match self.node(if a == l { b } else { a }).kind {
+            Kind::Leaf(beside) => Some(Spot {
+                beside,
+                horizontal,
+                first: a == l,
+            }),
+            Kind::Split { .. } => None,
+        }
+    }
+
+    /// Whether every window gets its minimum `min` (as `layout_min`) once laid out in `area`.
+    pub fn fits(&self, area: Rect, gaps: Gaps, min: &dyn Fn(WinId) -> (i32, i32)) -> bool {
+        self.clone().layout_min(area, gaps, min).iter().all(|(w, r)| {
+            let (mw, mh) = min(*w);
+            r.w >= mw && r.h >= mh
+        })
+    }
+
+    /// Insert `w` where every window still gets its minimum: at `spot` if it can, else in the
+    /// largest tile that can be split, side by side or stacked. Returns the window whose tile it
+    /// shares (itself, alone); None, nothing changed: no room.
+    pub fn insert_fitting(
+        &mut self,
+        w: WinId,
+        spot: Option<Spot>,
+        area: Rect,
+        gaps: Gaps,
+        min: &dyn Fn(WinId) -> (i32, i32),
+    ) -> Option<WinId> {
+        // Laid out: the boxes to split are up to date.
+        let mut base = self.clone();
+        let mut tiles = base.layout_min(area, gaps, min);
+        if tiles.is_empty() {
+            base.insert(w, None);
+            return base.fits(area, gaps, min).then(|| {
+                *self = base;
+                w
+            });
+        }
+        let at = |t: WinId| spot.filter(|s| s.beside == t);
+        tiles.sort_by_key(|(t, r)| (at(*t).is_none(), std::cmp::Reverse(r.area())));
+        for (t, _) in tiles {
+            let l = base.leaf_of(t)?;
+            let natural = at(t).map_or(base.auto_orientation(base.node(l).bbox), |s| s.horizontal);
+            for horizontal in [natural, !natural] {
+                let mut tree = base.clone();
+                // (Its box is known: `preserve_split` keeps this orientation.)
+                tree.split(w, l, horizontal, at(t).is_some_and(|s| s.first), true);
+                if tree.fits(area, gaps, min) {
+                    *self = tree;
+                    return Some(t);
+                }
+            }
+        }
+        None
     }
 
     /// Insert `w` next to `target` on side `side` (mouse drop). Orientation is pinned.
@@ -267,31 +345,9 @@ impl Dwindle {
             self.insert(w, None);
             return;
         };
-        let (old_kind, bbox) = {
-            let n = self.node(t);
-            (n.kind.clone(), n.bbox)
-        };
-        let old = self.alloc(Node {
-            parent: Some(t),
-            kind: old_kind,
-            bbox,
-        });
-        let new = self.alloc(Node {
-            parent: Some(t),
-            kind: Kind::Leaf(w),
-            bbox,
-        });
         let first = matches!(side, Direction::Left | Direction::Up);
-        let (a, b) = if first { (new, old) } else { (old, new) };
         let horizontal = matches!(side, Direction::Left | Direction::Right);
-        self.node_mut(t).kind = Kind::Split {
-            a,
-            b,
-            horizontal,
-            ratio: 0.5,
-            auto: false,
-        };
-        self.last_inserted = Some(w);
+        self.split(w, t, horizontal, first, false);
     }
 
     /// Move the divider at one edge of `w` by `delta` pixels (positive = right/down),
@@ -687,6 +743,53 @@ mod tests {
         assert_eq!(rect_of(&l, 1).w, 960);
         // No minimum: unchanged.
         assert_eq!(d.layout_min(AREA, NOGAPS, &|_| (0, 0)), d.layout(AREA, NOGAPS));
+    }
+
+    #[test]
+    fn a_window_goes_where_every_minimum_is_kept() {
+        let min = |_| (700, 400);
+        let mut d = Dwindle::new();
+        d.preserve_split = true;
+        d.insert(1, None);
+        d.insert(2, Some(1));
+        d.layout(AREA, NOGAPS);
+        // Asked side by side with 2 (960 wide): stacked instead, still beside it.
+        let spot = Spot {
+            beside: 2,
+            horizontal: true,
+            first: true,
+        };
+        assert_eq!(d.insert_fitting(3, Some(spot), AREA, NOGAPS, &min), Some(2));
+        let l = d.layout_min(AREA, NOGAPS, &min);
+        assert_eq!(rect_of(&l, 3), Rect::new(960, 0, 960, 540));
+        // No room left beside 2: in the largest tile, 1.
+        assert_eq!(d.insert_fitting(4, Some(spot), AREA, NOGAPS, &min), Some(1));
+        // Full: nothing changes.
+        let full = d.shape();
+        assert_eq!(d.insert_fitting(5, None, AREA, NOGAPS, &min), None);
+        assert_eq!(d.shape(), full);
+        assert!(d.fits(AREA, NOGAPS, &min));
+        // Alone, but larger than the screen.
+        assert_eq!(
+            Dwindle::new().insert_fitting(1, None, AREA, NOGAPS, &|_| (2000, 0)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_spot_is_beside_a_single_window() {
+        let mut d = Dwindle::new();
+        d.insert(1, None);
+        assert_eq!(d.spot(1), None);
+        d.insert_beside(2, 1, Direction::Up);
+        let spot = Spot {
+            beside: 1,
+            horizontal: false,
+            first: true,
+        };
+        assert_eq!(d.spot(2), Some(spot));
+        d.insert_beside(3, 1, Direction::Right);
+        assert_eq!(d.spot(2), None);
     }
 
     #[test]

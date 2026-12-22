@@ -81,6 +81,26 @@ fn pin_exes(apps: &[launcher::App], ids: &[String]) -> Vec<Option<String>> {
         .collect()
 }
 
+/// The name of `w`'s application: the launcher's entry for its AppUserModelID or its executable,
+/// else the executable's, else (none readable, or the host of the UWP windows) its title.
+pub(super) fn app_name(w: Win) -> String {
+    let apps = launcher::app_list();
+    let (id, stem) = (w.app_id(), w.exe_stem());
+    let exe = stem.to_lowercase();
+    let app = apps
+        .iter()
+        .find(|a| id.as_ref().is_some_and(|id| a.id.eq_ignore_ascii_case(id)))
+        .or_else(|| {
+            apps.iter()
+                .find(|a| a.target.as_deref().and_then(exe_of).as_ref() == Some(&exe))
+        });
+    match app {
+        Some(a) => a.name.clone(),
+        None if exe.is_empty() || exe == "applicationframehost" => w.title(),
+        None => stem,
+    }
+}
+
 /// Icon of minimized window `w` in the bar: the dock pin its own AppUserModelID belongs to (a web
 /// app attached to one), else its executable's.
 pub(super) fn min_icon(w: Win) -> String {

@@ -41,17 +41,16 @@ pub fn spawn_one() {
     }
 }
 
-/// WIXEN_TEST_MINW for test window `h`: (minimum width, enforced silently).
-fn test_min_w(h: HWND) -> Option<(i32, bool)> {
+/// WIXEN_TEST_MINW for test window `h`: (minimum width, height, enforced silently).
+fn test_min(h: HWND) -> Option<(i32, i32, bool)> {
     let v = std::env::var("WIXEN_TEST_MINW").ok()?;
     let silent = v.ends_with('!');
     let v = v.trim_end_matches('!');
-    let (px, idx) = v
-        .split_once('@')
-        .map(|(p, i)| (p, i.parse().ok()))
-        .unwrap_or((v, Some(0isize)));
-    (unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) } == idx?)
-        .then(|| px.parse().ok().map(|px| (px, silent)))
+    let (px, on) = v.split_once('@').unwrap_or((v, "0"));
+    let (mw, mh) = px.split_once('x').unwrap_or((px, "0"));
+    let index = unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) };
+    (on == "all" || on.parse() == Ok(index))
+        .then(|| Some((mw.parse().ok()?, mh.parse().ok()?, silent)))
         .flatten()
 }
 
@@ -128,20 +127,23 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             set_cloak(h, false);
             LRESULT(0)
         }
-        // WIXEN_TEST_MINW=px[@index][!]: that test window (default 0) refuses to be narrower,
-        // telling it through WM_GETMINMAXINFO (Teams, Settings...), or with '!' only by
-        // correcting the size it is given (Firefox).
+        // WIXEN_TEST_MINW=px[xHEIGHT][@index|@all][!]: that test window (default 0), or all,
+        // refuses to be narrower (or lower), telling it through WM_GETMINMAXINFO (Teams,
+        // Settings...), or with '!' only by correcting the size it is given (Firefox).
         WM_GETMINMAXINFO => {
-            if let Some((v, false)) = test_min_w(h) {
-                (*(lp.0 as *mut MINMAXINFO)).ptMinTrackSize.x = v;
+            if let Some((mw, mh, false)) = test_min(h) {
+                let min = &mut (*(lp.0 as *mut MINMAXINFO)).ptMinTrackSize;
+                min.x = min.x.max(mw);
+                min.y = min.y.max(mh);
             }
             LRESULT(0)
         }
         WM_WINDOWPOSCHANGING => {
-            if let Some((v, true)) = test_min_w(h) {
+            if let Some((mw, mh, true)) = test_min(h) {
                 let p = &mut *(lp.0 as *mut WINDOWPOS);
-                if p.flags.0 & SWP_NOSIZE.0 == 0 && p.cx < v {
-                    p.cx = v;
+                if p.flags.0 & SWP_NOSIZE.0 == 0 {
+                    p.cx = p.cx.max(mw);
+                    p.cy = p.cy.max(mh);
                 }
             }
             LRESULT(0)
