@@ -566,7 +566,6 @@ pub fn is_close_button(w: Win, x: i32, y: i32) -> bool {
     hit_test(w, x, y) == HTCLOSE
 }
 
-pub const HTCLIENT: i64 = 1;
 pub const HTCAPTION: i64 = 2;
 pub const HTCLOSE: i64 = 20;
 pub const HTMINBUTTON: i64 = 8;
@@ -732,14 +731,6 @@ pub fn close_window(w: Win) {
     }
 }
 
-/// End the move / resize `w` is in with its title bar or border (posted: a hung app cannot
-/// block us). Its mouse capture goes, and with it Windows' move loop.
-pub fn cancel_move_size(w: Win) {
-    unsafe {
-        let _ = PostMessageW(Some(w.hwnd()), WM_CANCELMODE, WPARAM(0), LPARAM(0));
-    }
-}
-
 /// Like the title bar's minimize button (posted: a hung app cannot block us).
 pub fn maximize_window(w: Win) {
     unsafe {
@@ -804,6 +795,15 @@ pub fn restore_to(w: Win, r: Rect) {
 pub fn foreground() -> Option<Win> {
     let h = unsafe { GetForegroundWindow() };
     (!h.is_invalid()).then(|| Win::from_hwnd(h))
+}
+
+/// Keep the cursor within `r` (screen coordinates), or let it go everywhere again. Windows also
+/// lets it go at the end of a move or resize by a title bar or border.
+pub fn clip_cursor(r: Option<Rect>) {
+    let r = r.map(to_rect);
+    unsafe {
+        let _ = ClipCursor(r.as_ref().map(|r| r as *const RECT));
+    }
 }
 
 pub fn cursor_pos() -> (i32, i32) {

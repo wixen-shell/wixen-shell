@@ -369,7 +369,7 @@ impl App {
         // Never fight the user's mouse on the window being dragged.
         if self
             .drag
-            .is_some_and(|drag| drag.win == w && drag.mode == DragMode::Move)
+            .is_some_and(|drag| drag.win == w && (drag.mode == DragMode::Move || !drag.by_bind))
         {
             return;
         }

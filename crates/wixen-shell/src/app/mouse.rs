@@ -53,6 +53,22 @@ pub(super) struct WsDrag {
     pub(super) checked: bool,
 }
 
+/// What Windows is doing to a window that had frame `start` and now has `cur`. A move shifts two
+/// opposite edges; a resize leaves one of them in place, whichever border is held. (Its position
+/// alone does not tell: a resize by the left or top border changes it too.)
+fn native_mode(start: Rect, cur: Rect) -> DragMode {
+    let far = |a: i32, b: i32| (a - b).abs() > 2;
+    let (left, right) = (far(cur.x, start.x), far(cur.right(), start.right()));
+    let (top, bottom) = (far(cur.y, start.y), far(cur.bottom(), start.bottom()));
+    if (left && right) || (top && bottom) {
+        DragMode::Move
+    } else if left || right || top || bottom {
+        DragMode::Resize
+    } else {
+        DragMode::Pending
+    }
+}
+
 impl App {
     /// Show where the tiled window being moved would land if released at (x, y) now.
     pub(super) fn update_drop_preview(&mut self, (x, y): (i32, i32)) {
@@ -164,24 +180,149 @@ impl App {
         }
     }
 
+    /// The window dragged by its own title bar or border moved or changed size: Windows moves it
+    /// at its size, the layout follows as with the mouse binds.
+    pub(super) fn on_drag_motion(&mut self, w: Win) {
+        let Some(mut d) = self.drag.filter(|_| !self.is_floating(w)) else {
+            return;
+        };
+        let (id, cur) = (w.id(), w.frame_rect());
+        if d.mode == DragMode::Pending {
+            d.mode = native_mode(d.start, cur);
+            self.drag = Some(d);
+            if d.mode == DragMode::Move {
+                self.lift_native(w);
+            }
+        }
+        match d.mode {
+            DragMode::Pending => {}
+            DragMode::Move => self.update_drop_preview(win::cursor_pos()),
+            DragMode::Resize if cur == d.last => {}
+            DragMode::Resize => {
+                // From its slot, not its last frame: past a limit the two differ.
+                let slot = self.wm.last_rect(id).unwrap_or(d.last);
+                self.wm.resize_tiled(id, slot, cur);
+                d.last = cur;
+                let side = |near: i32, far: i32| match () {
+                    () if near.abs() > 2 => -1,
+                    () if far.abs() > 2 => 1,
+                    () => 0,
+                };
+                if d.edges.0 == 0 {
+                    d.edges.0 = side(cur.x - d.start.x, cur.right() - d.start.right());
+                }
+                if d.edges.1 == 0 {
+                    d.edges.1 = side(cur.y - d.start.y, cur.bottom() - d.start.bottom());
+                }
+                self.drag = Some(d);
+                // (Drawn where Windows puts it, not at its slot.)
+                self.anim.live = vec![w];
+                self.live_layout();
+                self.clip_resize(&d);
+            }
+        }
+    }
+
+    /// Windows starts moving tiled window `w`: out of the layout until it is dropped.
+    pub(super) fn lift_native(&mut self, w: Win) {
+        debug!("native move of {:?} '{}'", w, w.title());
+        if let Some(d) = self.drag.as_mut() {
+            d.mode = DragMode::Move;
+        }
+        self.anim.live = vec![w];
+        let fx = self.wm.begin_move(w.id());
+        self.handle(fx);
+        self.hold_on_top();
+    }
+
+    /// The border Windows moves goes no further than the minimum sizes of the other windows
+    /// allow: the cursor is held there, as Windows would size the window anyway.
+    fn clip_resize(&self, d: &Drag) {
+        const FAR: i32 = 100_000;
+        let id = d.win.id();
+        // `w` with the edges being moved pushed that far out (in, below 0).
+        let pushed = |by: i32| {
+            let side = |edge: i32, this: i32| if edge == this { by } else { 0 };
+            let by = wixen_core::geom::Insets {
+                l: side(d.edges.0, -1),
+                t: side(d.edges.1, -1),
+                r: side(d.edges.0, 1),
+                b: side(d.edges.1, 1),
+            };
+            self.wm.resize_preview(id, self.wm.last_rect(id)?.outset(by))
+        };
+        let (Some(small), Some(large)) = (pushed(-FAR), pushed(FAR)) else {
+            return;
+        };
+        // Where the cursor may go for an edge between `a` and `b`, grabbed `off` from it (read a
+        // little late: a border is not thicker than this).
+        let range = |a: i32, b: i32, off: i32| {
+            let off = off.clamp(-8, 8);
+            (a.min(b) + off, a.max(b) + off + 1)
+        };
+        let s = d.start;
+        let (l, r) = match d.edges.0 {
+            -1 => range(large.x, small.x, d.grab.0 - s.x),
+            1 => range(small.right(), large.right(), d.grab.0 - s.right()),
+            _ => (-FAR, FAR),
+        };
+        let (t, b) = match d.edges.1 {
+            -1 => range(large.y, small.y, d.grab.1 - s.y),
+            1 => range(small.bottom(), large.bottom(), d.grab.1 - s.bottom()),
+            _ => (-FAR, FAR),
+        };
+        win::clip_cursor(Some(Rect::from_ltrb(l, t, r, b)));
+    }
+
     /// End of a move/resize through the window's own title bar / border: a floating window keeps
-    /// where it was left; a tiled one, whose move was cancelled, goes back to its place.
+    /// where it was left, a tiled one lands where it was dropped.
     pub(super) fn on_drag_end(&mut self, w: Win) {
-        let native = self.drag.is_some_and(|d| d.win == w && !d.by_bind);
-        if native {
+        if self.drag.is_some_and(|d| d.win == w && !d.by_bind) {
+            // (Its last motion, the only one without "show window contents while dragging".)
+            self.on_drag_motion(w);
+        }
+        let native = self.drag.filter(|d| d.win == w && !d.by_bind);
+        if native.is_some() {
+            // Its image goes on from where Windows left it, not from before the resize.
+            self.anim.manual_set(&[(w, w.window_rect())]);
             self.end_drag();
         }
         if w.is_maximized() {
             win::restore_window(w);
         }
-        let mut fx = if native && self.is_floating(w) {
-            self.wm.drop_floating(w.id(), w.frame_rect())
-        } else {
-            Effects::default()
+        let end = w.frame_rect();
+        let mut fx = match native {
+            Some(_) if self.is_floating(w) => self.wm.drop_floating(w.id(), end),
+            Some(d) if d.mode == DragMode::Move => {
+                // (Esc: Windows put it back where it was; `last` is still its slot.)
+                let cancelled = (end.x - d.last.x).abs() <= 2 && (end.y - d.last.y).abs() <= 2;
+                debug!("native move of {:?} ends: cancelled={cancelled}", w);
+                if !cancelled && crate::sys::input::any_button_down() {
+                    // Ended by the application, the button still held: a tab back among those of
+                    // another window, its own about to close. Not dropped in the layout meanwhile;
+                    // taken in again on release if it is still there.
+                    let fx = self.remove_managed(w.id());
+                    self.consider_later(w);
+                    fx
+                } else {
+                    self.drop_lifted(w, win::cursor_pos(), cancelled)
+                }
+            }
+            _ => Effects::default(),
         };
         fx.relayout = true;
         self.handle(fx);
         self.drop_owned();
+    }
+
+    /// Tiled window `w`, lifted by a move, goes back in the layout at (x, y).
+    fn drop_lifted(&mut self, w: Win, (x, y): (i32, i32), cancelled: bool) -> Effects {
+        let mut fx = self.wm.end_move(w.id(), x, y, cancelled);
+        // Lifted, it left its fullscreen; one fullscreen by itself still is, where it lands.
+        if self.app_fullscreen.contains(&w) {
+            fx.merge(self.wm.set_fullscreen(w.id(), true));
+        }
+        fx
     }
 
     /// Win + left/right button pressed (bindm movewindow / resizewindow / moveworkspace).
@@ -323,8 +464,8 @@ impl App {
         crate::ui::grab::show(match d.mode {
             DragMode::Move => IDC_SIZEALL,
             // The corner held: top-left / bottom-right, or the other diagonal.
-            DragMode::Resize if d.edges.0 == d.edges.1 => IDC_SIZENWSE,
-            DragMode::Resize => IDC_SIZENESW,
+            _ if d.edges.0 == d.edges.1 => IDC_SIZENWSE,
+            _ => IDC_SIZENESW,
         });
     }
 
@@ -464,6 +605,8 @@ impl App {
         let (dx, dy) = (x - d.grab.0, y - d.grab.1);
         let floating = self.is_floating(w);
         match d.mode {
+            // (Windows' own drags only.)
+            DragMode::Pending => {}
             DragMode::Move => {
                 let nf = d.start.translate(dx, dy);
                 let wr = w.window_rect_for(nf);
@@ -544,6 +687,9 @@ impl App {
         // found away from its center would count as refusing it).
         if let Some(d) = self.drag.take() {
             self.float_asked.remove(&d.win);
+            if d.mode == DragMode::Resize && !d.by_bind {
+                win::clip_cursor(None);
+            }
         }
         crate::ui::grab::hide();
         crate::ui::bar::set_held(false);
@@ -585,12 +731,7 @@ impl App {
             self.wm.drop_floating(id, d.last)
         } else if d.mode == DragMode::Move {
             let cancelled = (x - d.grab.0).abs() <= 3 && (y - d.grab.1).abs() <= 3;
-            let mut fx = self.wm.end_move(id, x, y, cancelled);
-            // Lifted, it left its fullscreen; one fullscreen by itself still is, where it lands.
-            if self.app_fullscreen.contains(&w) {
-                fx.merge(self.wm.set_fullscreen(id, true));
-            }
-            fx
+            self.drop_lifted(w, (x, y), cancelled)
         } else {
             Effects::default()
         };
@@ -855,5 +996,30 @@ impl App {
         let fx = self.wm.on_focus(t.id());
         win::focus_window(t);
         self.handle(fx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_native_resize_is_never_taken_for_a_move() {
+        let s = Rect::new(100, 100, 800, 600);
+        let ltrb = |l, t, r, b| native_mode(s, Rect::from_ltrb(100 + l, 100 + t, 900 + r, 700 + b));
+        // Every border and corner, from its first pixels.
+        for d in 1..50 {
+            for (l, t, r, b) in [(-d, 0, 0, 0), (d, 0, 0, 0), (0, -d, 0, 0), (0, 0, d, 0), (0, 0, 0, d)] {
+                assert_ne!(ltrb(l, t, r, b), DragMode::Move);
+            }
+            for (l, t, r, b) in [(-d, -d, 0, 0), (0, -d, d, 0), (-d, 0, 0, d), (0, 0, d, d)] {
+                assert_ne!(ltrb(l, t, r, b), DragMode::Move);
+            }
+        }
+        assert_eq!(ltrb(-3, 0, 0, 0), DragMode::Resize);
+        assert_eq!(ltrb(0, 0, 9, 9), DragMode::Resize);
+        assert_eq!(ltrb(1, 1, 1, 1), DragMode::Pending);
+        assert_eq!(ltrb(4, 0, 4, 0), DragMode::Move);
+        assert_eq!(ltrb(-7, 5, -7, 5), DragMode::Move);
     }
 }

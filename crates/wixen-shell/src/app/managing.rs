@@ -369,8 +369,8 @@ impl App {
     }
 
     /// `should_manage`, for a window that just showed up: not while a mouse button is held, as
-    /// a browser tab pulled out makes a new window that must follow the cursor, not be tiled;
-    /// `consider_later` takes it in once the button is released.
+    /// a browser tab pulled out makes a new window that must follow the cursor, not be tiled:
+    /// `on_new_dragged` takes it in lifted, or else `consider_later` once the button is released.
     pub(super) fn manage_now(&self, w: Win) -> bool {
         !crate::sys::input::any_button_down() && self.should_manage(w)
     }

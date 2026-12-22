@@ -1619,7 +1619,19 @@ impl Wm {
         if sim.workspaces.get(&ws).is_none_or(|x| x.tree.len() <= 1) {
             return None;
         }
-        sim.placements().into_iter().find_map(|(id, p)| match p {
+        sim.frame_of(w)
+    }
+
+    /// The frame tiled window `w` would get resized to `new`, the others keeping their minimum
+    /// sizes (simulated on a copy).
+    pub fn resize_preview(&self, w: WinId, new: Rect) -> Option<Rect> {
+        let mut sim = self.clone();
+        sim.resize_tiled(w, self.last_rect(w)?, new);
+        sim.frame_of(w)
+    }
+
+    fn frame_of(&mut self, w: WinId) -> Option<Rect> {
+        self.placements().into_iter().find_map(|(id, p)| match p {
             Placement::Visible(r) if id == w => Some(r),
             _ => None,
         })
@@ -2675,6 +2687,13 @@ mod tests {
         let p2 = wm.placements();
         assert_eq!(vis(&p2, 1).unwrap().w, old.w + 192);
         assert_eq!(vis(&p2, 1).unwrap().h, 1080);
+        // As far as the other window's minimum, told without changing anything; an edge with no
+        // divider stays.
+        wm.note_min_size(2, 500, 0);
+        let p3 = wm.placements();
+        let far = Rect::new(old.x - 9000, old.y, old.w + 18000, old.h);
+        assert_eq!(wm.resize_preview(1, far), Some(Rect::new(0, 0, 1420, 1080)));
+        assert_eq!(wm.placements(), p3);
         // Floating window dragged to the other monitor follows it.
         wm.on_focus(2);
         d(&mut wm, "togglefloating", "");

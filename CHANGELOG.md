@@ -53,6 +53,12 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Changed
 
+- **Tiled windows move and resize by their title bar and borders again**, as with the mouse
+  binds: moved, a window leaves the layout, the others fill its place, and it lands where it is
+  dropped (the preview shows where); resized, the windows next to it follow, and the border
+  goes no further than their minimum sizes; on release they all stay as shown, with no bounce.
+  Unlike with `Win+left drag`, a window keeps its size while it is moved. Esc puts everything
+  back.
 - **Active border**: with `general:active_border` above 1, the focused window's Windows
   border is now in the accent colour too (shaded by `active_border_accent`), inside Wixen-Shell's
   thicker border, instead of grey.
@@ -76,9 +82,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 - **Browser tabs dragged out**: a tab could no longer be dragged out of a tiled
   Brave, Chrome or Edge window (nor a one-tab window dropped on another one): the new window
-  was tiled at once, and its move cancelled as a title-bar drag. A window that shows up while a
-  mouse button is held is now taken in once it is released, and a move the application starts
-  from its own content is left alone (a tiled window goes back to its place when it ends).
+  was tiled at once, and its move cancelled as a title-bar drag. It now follows the mouse, and
+  lands where it is dropped, as any window moved by its title bar (in `focus` mode: tiled as a
+  new window once dropped).
 - **New windows on the previous workspace**: a new window of an application started a few
   seconds before (a terminal, whose windows share one process) opened on the workspace of its
   other windows instead of the one shown. Only another application's window follows it now.

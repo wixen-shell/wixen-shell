@@ -40,9 +40,13 @@ impl App {
             EVENT_SYSTEM_MINIMIZEEND if managed => self.on_minimize_end(w),
             EVENT_SYSTEM_FOREGROUND => self.on_foreground(w, managed),
             EVENT_SYSTEM_MOVESIZESTART if managed && self.drag.is_none() => self.on_move_size_start(w),
+            EVENT_SYSTEM_MOVESIZESTART if self.drag.is_none() => self.on_new_dragged(w),
             EVENT_SYSTEM_MOVESIZEEND if managed => self.on_drag_end(w),
             // Dragged, then no longer managed (hidden meanwhile): the drag still has to end.
             EVENT_SYSTEM_MOVESIZEEND => self.cancel_drag(w),
+            EVENT_OBJECT_LOCATIONCHANGE if self.drag.is_some_and(|d| d.win == w && !d.by_bind) => {
+                self.on_drag_motion(w)
+            }
             // Fullscreen by itself, or no longer (its style changes, then it moves).
             EVENT_OBJECT_LOCATIONCHANGE if managed && self.repark_if_back(w) => {}
             EVENT_OBJECT_LOCATIONCHANGE if managed && self.check_app_fullscreen(w) => {}
@@ -711,40 +715,44 @@ impl App {
         }
     }
 
-    /// The user starts moving or resizing a managed window with the mouse (title bar, borders):
-    /// a floating one only; a tiled one moves and resizes with the mouse binds. A move the
-    /// application starts from its own content (a browser tab dragged out) is left alone: the
-    /// window goes back to its place when it ends.
+    /// The user starts moving or resizing a managed window by its title bar or its borders:
+    /// Windows moves it, the layout follows (`on_drag_motion`).
     fn on_move_size_start(&mut self, w: Win) {
-        if !self.is_floating(w) {
-            let (x, y) = win::cursor_pos();
-            if self.press_in_client != Some(w) && win::hit_test(w, x, y) != win::HTCLIENT {
-                win::cancel_move_size(w);
-            }
-            return;
-        }
         if self.is_fullscreen(w) {
             self.lift_owned(&[w]);
         }
         let frame = w.frame_rect();
+        // (Told late, Windows already moved it a little: a tiled one started at its slot.)
+        let slot = self.wm.last_rect(w.id()).filter(|_| !self.is_floating(w));
+        let last = slot.map_or(frame, |s| {
+            self.within_max(w, w.window_rect_for(s)).inset(w.invisible_borders())
+        });
         self.drag = Some(Drag {
             win: w,
             start: frame,
-            last: frame,
-            // (For `apply`: a window moved by hand is not moved back meanwhile.)
-            mode: DragMode::Move,
+            last,
+            mode: DragMode::Pending,
             by_bind: false,
-            grab: (0, 0),
+            grab: win::cursor_pos(),
             edges: (0, 0),
         });
     }
 
-    /// Plain left press: on a tiled window's content near its top, a move it then starts is its
-    /// own (a browser's only tab dragged: it answers "title bar" there once the drag started).
-    pub(super) fn on_left_press(&mut self, x: i32, y: i32) {
-        self.press_in_client = self.hover_target(x, y).filter(|w| {
-            !self.is_floating(*w) && y < w.frame_rect().y + TOP_BAND && win::hit_test(*w, x, y) == win::HTCLIENT
-        });
+    /// A browser tab pulled out: its new window, not taken in yet (`manage_now`), is already
+    /// being moved. Taken in lifted out of the layout, it lands where it is dropped.
+    fn on_new_dragged(&mut self, w: Win) {
+        // (In `focus` mode it would minimize the window it comes from: once dropped only.)
+        let ws = self.wm.monitors[self.wm.monitor_at(w.frame_rect())].active_ws;
+        let focus_mode = self.wm.workspaces.get(&ws).is_some_and(|x| x.focus.is_some());
+        if focus_mode || !self.should_manage(w) || !self.manage(w, AddPlace::Ws(ws)) {
+            return;
+        }
+        let fx = self.wm.on_focus(w.id());
+        self.on_move_size_start(w);
+        if !self.is_floating(w) {
+            self.lift_native(w);
+        }
+        self.handle(fx);
     }
 
     /// A managed window got maximized.
@@ -789,9 +797,6 @@ impl App {
     }
 }
 
-/// Height of a window's top where its own content may start a move (a browser's tab strip).
-// shortcut: a vertical tab list (on the side) is not covered; widen if asked.
-const TOP_BAND: i32 = 100;
 /// How long a floating window that moved or resized itself must stay still before its floating
 /// frame follows it.
 const FLOAT_SETTLE: Duration = Duration::from_millis(150);

@@ -32,8 +32,6 @@ pub enum InputEvent {
     Click(Action, i32, i32),
     /// Cursor moved with no button held (focus follows mouse, close-button tracking, dock).
     Hover(i32, i32),
-    /// Plain left press let through to the window under the cursor.
-    LeftPress(i32, i32),
     /// The title-bar X was clicked or Alt+F4 pressed on a managed window (animated close).
     CloseRequest(isize),
     /// The title-bar minimize button was clicked (animated minimize).
@@ -450,7 +448,6 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
                     });
                     return LRESULT(1);
                 }
-                emit(InputEvent::LeftPress(x, y));
             }
             if mods != 0 && GRAB.with(|g| g.get()).is_none() {
                 let drag = MOUSE_BINDS.lock().ok().and_then(|b| {

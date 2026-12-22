@@ -90,6 +90,8 @@ enum NotesAction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DragMode {
+    /// Started by Windows (title bar, border): a move or a resize, not known yet (`native_mode`).
+    Pending,
     /// Moving: the tiled window is lifted out of its layout and follows the cursor.
     Move,
     /// Border drag: dividers follow live.
@@ -105,9 +107,10 @@ struct Drag {
     mode: DragMode,
     /// Started by a `bindm` (Win + mouse button) rather than the window's own title/border.
     by_bind: bool,
-    /// Cursor at drag start (bindm).
+    /// Cursor at drag start.
     grab: (i32, i32),
-    /// Edges moved by a bindm resize: -1 = left/top, +1 = right/bottom.
+    /// Edges moved by a resize: -1 = left/top, +1 = right/bottom (0: neither, so far, for one of
+    /// Windows').
     edges: (i32, i32),
 }
 
@@ -204,8 +207,6 @@ struct App {
     // ── Mouse ──
     /// Window being moved/resized by the user.
     drag: Option<Drag>,
-    /// Tiled window last pressed on its content near its top (`on_left_press`).
-    press_in_client: Option<Win>,
     /// Shown workspace being dragged onto another monitor (bindm moveworkspace).
     ws_drag: Option<mouse::WsDrag>,
     /// Where the tiled window being moved with the mouse would land.
@@ -553,7 +554,6 @@ impl App {
             last_fg: None,
             min_sizes: Default::default(),
             drag: None,
-            press_in_client: None,
             ws_drag: None,
             drop_preview: Default::default(),
             live: Default::default(),

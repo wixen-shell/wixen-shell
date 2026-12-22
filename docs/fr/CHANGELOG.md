@@ -60,6 +60,13 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **Les fenêtres tuilées se déplacent et se redimensionnent de nouveau par leur barre de titre
+  et leurs bords**, comme avec les raccourcis souris : déplacée, une fenêtre sort du tuilage, les
+  autres comblent sa place, et elle se pose là où elle est lâchée (l'aperçu montre où) ;
+  redimensionnée, ses voisines suivent, et le bord ne va pas au-delà de leurs tailles
+  minimales ; au relâchement, toutes restent telles qu'affichées, sans rebond. Contrairement à
+  `Win+glisser gauche`, une fenêtre garde sa taille pendant le déplacement. Échap remet tout en
+  place.
 - **Bordure active** : avec `general:active_border` au-dessus de 1, la bordure Windows de la
   fenêtre active est désormais elle aussi dans la couleur d'accent (nuancée par
   `active_border_accent`), à l'intérieur de la bordure plus épaisse de Wixen-Shell, au lieu du gris.
@@ -86,9 +93,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Onglets de navigateur détachés** : un onglet ne pouvait plus être sorti d'une fenêtre
   tuilée de Brave, Chrome ou Edge (ni une fenêtre à un onglet déposée sur une autre) : la
   nouvelle fenêtre était tuilée aussitôt, et son déplacement annulé comme celui d'une barre de
-  titre. Une fenêtre qui apparaît pendant qu'un bouton de la souris est enfoncé est désormais
-  prise en charge à son relâchement, et un déplacement que l'application lance depuis son propre
-  contenu est laissé faire (une fenêtre tuilée reprend sa place à la fin).
+  titre. Elle suit désormais la souris et se pose là où elle est lâchée, comme toute fenêtre
+  déplacée par sa barre de titre (en mode `focus` : tuilée comme une nouvelle fenêtre une fois
+  lâchée).
 - **Nouvelles fenêtres sur l'espace précédent** : une nouvelle fenêtre d'une application lancée
   quelques secondes plus tôt (un terminal, dont les fenêtres partagent un processus) s'ouvrait
   sur l'espace de ses autres fenêtres au lieu de celui affiché. Seule la fenêtre d'une autre
