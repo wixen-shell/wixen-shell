@@ -27,6 +27,7 @@ use wixen_core::geom::Rect;
 use crate::i18n::tr;
 use crate::sys::net::Link;
 use crate::sys::win32;
+use crate::ui::fade::{self, Fade};
 use crate::ui::gfx::{self, glyph, Canvas, Surface};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +116,7 @@ const WM_PANEL_HIDE: u32 = WM_APP + 80;
 const TIMER_REFRESH: usize = 1;
 /// Checks whether the mouse is still over the hover panel (or its module).
 const TIMER_LEAVE: usize = 2;
+const TIMER_FADE: usize = 3;
 /// The mini player's refresh: its progress line moves.
 const PLAYER_MS: u32 = 500;
 
@@ -144,6 +146,9 @@ struct State {
     keep: Option<(i32, i32, i32, i32)>,
     /// Checks in a row that found the mouse away.
     away: u8,
+    /// The window that had the keyboard before the panel.
+    prev_fg: HWND,
+    fade: Fade,
 }
 
 thread_local! {
@@ -344,15 +349,24 @@ fn open(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig, dpi:
                 opened: Instant::now(),
                 keep: None,
                 away: 0,
+                prev_fg: HWND::default(),
+                fade: Fade::default(),
             })
         });
         crate::ui::launcher::style_window(h, bar, true);
+        fade::set_layered(h, true);
     }
     if kind == Kind::Network {
         crate::sys::net::refresh_now();
     }
     let rows = build(kind);
-    let Some((h, x, y, w, hgt)) = with(|st| {
+    // SAFETY: no arguments.
+    let fg = unsafe { GetForegroundWindow() };
+    let Some((h, x, y, w, hgt, fade)) = with(|st| {
+        // (Another panel open: the window before it.)
+        if fg != st.hwnd {
+            st.prev_fg = fg;
+        }
         if st.bar != *bar {
             st.bar = bar.clone();
             crate::ui::launcher::style_window(st.hwnd, bar, true);
@@ -371,13 +385,14 @@ fn open(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig, dpi:
         let y = bar_bottom + (6.0 * scale) as i32;
         st.keep = hovered.then_some((icon_span.0, bar_rect.y, icon_span.1, y));
         st.away = 0;
-        (st.hwnd, x, y, w, hgt)
+        (st.hwnd, x, y, w, hgt, st.fade)
     }) else {
         return;
     };
     let refresh_ms = if kind == Kind::Media { PLAYER_MS } else { 1000 };
+    let fade = fade.open(h, TIMER_FADE, fade::OPEN_MS, || win32::show_topmost(h, x, y, w, hgt));
+    with(|st| st.fade = fade);
     unsafe {
-        let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, w, hgt, SWP_SHOWWINDOW | SWP_NOACTIVATE);
         if hovered {
             let _ = SetTimer(Some(h), TIMER_LEAVE, 100, None);
         } else {
@@ -413,11 +428,12 @@ pub fn release_graphics() {
     ST.with(|s| s.borrow_mut().take());
 }
 
+/// Fade out; the keyboard goes back at once to the window that had it.
 pub fn hide() {
-    let Some(h) = with(|st| {
+    let Some((h, prev, fade)) = with(|st| {
         st.kind.take()?;
         st.dragging = false;
-        Some(st.hwnd)
+        Some((st.hwnd, st.prev_fg, st.fade))
     })
     .flatten() else {
         return;
@@ -426,8 +442,9 @@ pub fn hide() {
         let _ = KillTimer(Some(h), TIMER_REFRESH);
         let _ = KillTimer(Some(h), TIMER_LEAVE);
         let _ = ReleaseCapture();
-        let _ = ShowWindow(h, SW_HIDE);
     }
+    let fade = fade.close(h, TIMER_FADE, prev);
+    with(|st| st.fade = fade);
 }
 
 /// Rebuild the rows (data changed) and resize if needed.
@@ -546,6 +563,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        // Fading out, it takes no click (on "Shut down"...).
+        WM_NCHITTEST if open_kind().is_none() => LRESULT(HTTRANSPARENT as isize),
+        WM_TIMER if wp.0 == TIMER_FADE => {
+            if let Some(fade) = with(|st| st.fade) {
+                fade.tick(h, TIMER_FADE);
+            }
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN => {
             let (x, y) = lparam_xy(lp);
             match hit_at(x, y) {

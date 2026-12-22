@@ -176,7 +176,7 @@ impl App {
             } else {
                 win::focus_window(Win::from_id(id));
             }
-            launcher::hide(false);
+            launcher::hide();
             return;
         }
         self.key_launch = None;
@@ -734,7 +734,7 @@ impl App {
                 self.wm.focused_monitor = m;
             }
         }
-        launcher::hide(false);
+        launcher::hide_now();
         // Whatever is still animating lands now: the overview starts from the real screen.
         self.anim.finish_now();
         let Some(model) = self.overview_model(self.wm.focused_monitor) else {

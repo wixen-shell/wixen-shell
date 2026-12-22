@@ -69,6 +69,10 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **Fondus des petites fenêtres** : les panneaux de la barre (son, réseau, lecteur, utilisateur)
+  et les noms affichés au survol (dock, barre) apparaissent et disparaissent en fondu, et le
+  lanceur se ferme en fondu. Le clavier revient aussitôt à la fenêtre qui l'avait, et d'une icône
+  à l'autre le nom change toujours immédiatement.
 - **Les fenêtres tuilées se déplacent et se redimensionnent de nouveau par leur barre de titre
   et leurs bords**, comme avec les raccourcis souris : déplacée, une fenêtre sort du tuilage, les
   autres comblent sa place, et elle se pose là où elle est lâchée (l'aperçu montre où) ;
@@ -99,6 +103,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Fondus des miniatures du dock et du lanceur** : la fenêtre entière passe en fondu, fond
+  acrylique compris. Le fond apparaissait et disparaissait d'un coup, seul son contenu était en
+  fondu.
 - **Fenêtres déplacées sur la barre et le dock** : une fenêtre ou un espace déplacé à la souris
   passe désormais par-dessus, dès la prise et jusqu'au lâcher. Une fenêtre tuilée passait dessous
   pendant une seconde, puis dessus ; une flottante, ou un espace, toujours dessous.

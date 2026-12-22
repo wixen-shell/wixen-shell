@@ -701,19 +701,8 @@ fn style(h: HWND, look: Look) {
     if look.bar.margin == (0, 0) {
         win32::dwm_set(h, windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE, &1u32);
     }
-    // Only a layered window has an opacity ([`opacity`]).
-    // SAFETY: plain calls about our own window.
-    unsafe {
-        let old = GetWindowLongPtrW(h, GWL_EXSTYLE);
-        let layered = WS_EX_LAYERED.0 as isize;
-        let new = match look.side {
-            DockSide::Bottom => old & !layered,
-            DockSide::Left | DockSide::Right => old | layered,
-        };
-        if new != old {
-            SetWindowLongPtrW(h, GWL_EXSTYLE, new);
-        }
-    }
+    // (For its [`opacity`].)
+    crate::ui::fade::set_layered(h, look.side != DockSide::Bottom);
 }
 
 /// Show dock `h` at the edge of `area` (sliding or fading in), or keep it there; `key` and

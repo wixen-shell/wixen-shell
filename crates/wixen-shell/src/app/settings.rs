@@ -174,7 +174,7 @@ impl App {
         self.drag = None;
         crate::ui::grab::hide();
         self.drop_preview.hide();
-        launcher::hide(false);
+        launcher::hide_now();
         overview::hide_now();
         crate::ui::shelf::hide_all();
         self.bars.remove();

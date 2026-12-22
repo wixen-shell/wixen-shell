@@ -2,7 +2,7 @@
 //! of the screen): one card per window with its title
 //! and a live thumbnail (its last picture while minimized, else its application's icon). A click
 //! goes to that window, its close button (on the hovered card) or a middle click closes it
-//! ([`drain`]). The cards fade in and out (their content: the acrylic backdrop cannot fade), stay
+//! ([`drain`]). The cards fade in and out (the whole window, its acrylic backdrop included), stay
 //! while the mouse is over them, and go a moment after the mouse leaves them and the icon.
 //! A click on the icon ([`expand`]) opens the view, over the whole work area: the screen darkens,
 //! the cards' panel dissolves and their pictures fly one after the other to rows in the middle
@@ -175,7 +175,7 @@ struct State {
     /// out, the application next; and the wheel's rest (smaller than a notch).
     leaving: Option<(i32, Instant, String)>,
     wheel: i32,
-    /// Content opacity (0..1), eased from `from` to `to` since `since`.
+    /// The window's opacity (0..1), eased from `from` to `to` since `since`.
     from: f32,
     to: f32,
     since: Instant,
@@ -218,7 +218,7 @@ fn scale(st: &State) -> f32 {
     st.dpi as f32 / 96.0
 }
 
-/// Content opacity now, and whether the fade is over.
+/// The window's opacity now, and whether the fade is over.
 fn alpha(st: &State) -> (f32, bool) {
     let t = (ms_since(st.since) / FADE_MS).min(1.0);
     (st.from + (st.to - st.from) * (1.0 - (1.0 - t) * (1.0 - t)), t >= 1.0)
@@ -317,7 +317,7 @@ fn run(st: &State) {
     }
 }
 
-/// Fade the content to `to` from where it is.
+/// Fade the window to `to` from where it is.
 fn fade(st: &mut State, to: f32) {
     st.from = alpha(st).0;
     st.to = to;
@@ -478,13 +478,13 @@ pub(crate) fn view_layout(
     (pics, plus_at)
 }
 
-/// The thumbnails at the content's opacity, where their cards or pictures are now.
 /// `w` was closed from here a moment ago (`State::closed`).
 fn just_closed(st: &State, w: u64) -> bool {
     st.closed.is_some_and(|(c, t)| c == w && t.elapsed() < CLOSE_FOCUS)
 }
 
-fn update_thumbs(st: &State, a: f32) {
+/// The thumbnails where their cards or pictures are now.
+fn update_thumbs(st: &State) {
     let s = scale(st);
     for (i, (&t, &src)) in st
         .thumbs
@@ -494,8 +494,8 @@ fn update_thumbs(st: &State, a: f32) {
         .filter(|(_, (t, _))| **t != 0)
     {
         let (r, a) = match st.expanded {
-            true => (pic(st, i), a * pic_alpha(st, i)),
-            false => (card_pic(i, src, s), a),
+            true => (pic(st, i), pic_alpha(st, i)),
+            false => (card_pic(i, src, s), 1.0),
         };
         // The window just closed: its application may paint it (Teams: white, its logo) while
         // its card goes.
@@ -705,6 +705,7 @@ fn open(
             })
         });
         crate::ui::launcher::style_window(h, bar, blur);
+        crate::ui::fade::set_layered(h, true);
     }
     let placed = with(|st| {
         // SAFETY: a timer of our own window.
@@ -852,11 +853,14 @@ fn open(
             let _ = SetWindowPos(h, Some(HWND_TOPMOST), r.x, r.y, r.w, r.h, SWP_NOACTIVATE);
             let _ = InvalidateRect(Some(h), None, false);
         } else {
+            crate::ui::fade::set_opacity(h, 0.0);
             win32::show_topmost(h, r.x, r.y, r.w, r.h);
+            // (From there on: its first frame may take longer to paint than the fade.)
+            with(|st| st.since = Instant::now());
         }
     }
     // (Once the window is in place: the thumbnails are placed in it.)
-    with(|st| update_thumbs(st, alpha(st).0));
+    with(|st| update_thumbs(st));
     if opened {
         crate::sys::win::focus_window(Win::from_hwnd(h));
     }
@@ -966,7 +970,8 @@ pub fn release_graphics() {
 fn tick(h: HWND) {
     let Some((gone, next)) = with(|st| {
         let (a, faded) = alpha(st);
-        update_thumbs(st, a);
+        crate::ui::fade::set_opacity(h, a * 255.0);
+        update_thumbs(st);
         let gone = faded && !st.shown;
         // The pictures slid out: the next application's come in.
         let next = match &st.leaving {
@@ -1073,7 +1078,6 @@ pub(crate) fn close_button(p: &Canvas, r: D2D_RECT_F, on: bool, fmt: &IDWriteTex
 fn paint() {
     with(|st| {
         let (size, hwnd) = (st.size, st.hwnd);
-        let a = alpha(st).0;
         let (e, _) = ease(GROW_MS, st.grow_at);
         let veil = ease(GROW_MS, st.veil_at).0;
         // The view's pictures, where they are now and how opaque, and its "+".
@@ -1090,9 +1094,7 @@ fn paint() {
             // Bitmaps belonged to the previous target.
             st.bitmaps.clear();
         }
-        // The cards' backdrop is not faded (acrylic cannot be): only what is drawn on it.
-        let back = Canvas::new(rt.clone(), &g.dw);
-        let p = Canvas::new(rt.clone(), &g.dw).with_opacity(a);
+        let p = Canvas::new(rt.clone(), &g.dw);
         let s = g.scale;
         let c = &st.bar;
         let opacity = if st.blur { 0.72 } else { 0.98 };
@@ -1103,13 +1105,13 @@ fn paint() {
             rt.Clear(Some(&gfx::color(0, 0.0)));
             if st.expanded {
                 // The screen darkening, the cards' panel dissolving on its way to the pictures.
-                back.fill(whole, 0.0, 0x000000, VEIL * a * veil);
+                p.fill(whole, 0.0, 0x000000, VEIL * veil);
                 if st.panel && e < 1.0 {
                     let panel = lerp_rect(st.panel_from, st.panel_to, e);
-                    back.fill(panel, 8.0 * s, c.background, opacity * a * (1.0 - e));
+                    p.fill(panel, 8.0 * s, c.background, opacity * (1.0 - e));
                 }
                 for (i, (title, &(r, pa))) in st.titles.iter().zip(&pics).enumerate() {
-                    let p = Canvas::new(rt.clone(), &g.dw).with_opacity(a * pa);
+                    let p = Canvas::new(rt.clone(), &g.dw).with_opacity(pa);
                     let hovered = st.hover.filter(|h| h.0 == i);
                     let strip = gfx::rect(r.left, r.top - V_TITLE * s, r.right, r.top);
                     if hovered.is_some() {
@@ -1142,7 +1144,7 @@ fn paint() {
                     let on = st.hover.is_some_and(|h| h.0 == st.windows.len());
                     let (rgb, ink) = (c.accent, 1.0);
                     let (fill, edge) = if on { (0.4, 1.0) } else { (0.2, 0.7) };
-                    let q = Canvas::new(rt.clone(), &g.dw).with_opacity(a * pa);
+                    let q = Canvas::new(rt.clone(), &g.dw).with_opacity(pa);
                     q.fill(r, 10.0 * s, rgb, fill);
                     q.stroke(r, 10.0 * s, 1.5 * s, rgb, edge);
                     let side = r.right - r.left;
@@ -1155,7 +1157,7 @@ fn paint() {
                     }
                 }
             } else {
-                back.fill(whole, 0.0, c.background, opacity);
+                p.fill(whole, 0.0, c.background, opacity);
                 for (i, title) in st.titles.iter().enumerate() {
                     let x = card_left(i) * s;
                     let card = gfx::rect(x, PAD * s, x + CARD_W * s, (PAD + TITLE_H + THUMB_H) * s);
@@ -1271,7 +1273,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     OUT.with(|o| o.borrow_mut().push(PeekCmd::Close(w)));
                     with(|st| {
                         st.closed = Some((w, Instant::now()));
-                        update_thumbs(st, alpha(st).0);
+                        update_thumbs(st);
                     });
                 }
                 Some((Some(w), _)) if msg == WM_LBUTTONUP => {

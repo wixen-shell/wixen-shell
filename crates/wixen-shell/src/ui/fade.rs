@@ -1,10 +1,18 @@
-//! A layered window fading in or out (drop preview, banner, attention popup): its opacity
-//! (0 to 255) eased from one value to another, a step on each tick of a 15 ms timer.
+//! A layered window fading in or out (drop preview, banner, attention popup, launcher, panels,
+//! labels): its opacity (0 to 255) eased from one value to another, a step on each tick of a
+//! 15 ms timer.
 
 use std::time::Instant;
 
 use windows::Win32::Foundation::{COLORREF, HWND};
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetLayeredWindowAttributes, SetTimer, LWA_ALPHA};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindowLongPtrW, IsIconic, IsWindowVisible, KillTimer, SetLayeredWindowAttributes, SetTimer,
+    SetWindowLongPtrW, ShowWindow, GWL_EXSTYLE, LWA_ALPHA, SW_HIDE, WS_EX_LAYERED,
+};
+
+/// How long a popup takes to open, and to close (short: nothing waits for it).
+pub const OPEN_MS: f32 = 120.0;
+const CLOSE_MS: f32 = 80.0;
 
 #[derive(Clone, Copy, Default)]
 pub struct Fade {
@@ -55,6 +63,64 @@ impl Fade {
             let _ = unsafe { KillTimer(Some(h), timer) };
         }
         (a, done)
+    }
+
+    /// Show popup `h` with `show`, fading in from the opacity it has (none when hidden).
+    /// Returns its new fade. (Outside any borrow of its state: it paints.)
+    pub fn open(mut self, h: HWND, timer: usize, ms: f32, show: impl FnOnce()) -> Fade {
+        // SAFETY: a plain query.
+        let shown = unsafe { IsWindowVisible(h) }.as_bool();
+        if shown && self.to == 255.0 {
+            // Already shown, or on its way: moved or changed only.
+            show();
+            return self;
+        }
+        let from = if shown { self.value() } else { 0.0 };
+        set_opacity(h, from);
+        show();
+        // (From there on: the first frame may take longer to paint than the fade.)
+        self.start(h, timer, from, 255.0, ms);
+        self
+    }
+
+    /// Fade popup `h` out. The keyboard, if it has it, goes back at once to `prev`, the window
+    /// that had it before. Returns its new fade. (Outside any borrow of its state.)
+    pub fn close(mut self, h: HWND, timer: usize, prev: HWND) -> Fade {
+        // SAFETY: plain window calls; a bad handle only fails.
+        unsafe {
+            if GetForegroundWindow() == h && IsWindowVisible(prev).as_bool() && !IsIconic(prev).as_bool() {
+                crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(prev));
+            }
+            if GetForegroundWindow() == h {
+                // That window is gone: hidden at once, Windows activates the next one.
+                let _ = ShowWindow(h, SW_HIDE);
+                return Fade::default();
+            }
+        }
+        self.start(h, timer, self.value(), 0.0, CLOSE_MS);
+        self
+    }
+
+    /// A tick of popup `h`'s `timer`: hidden once faded out.
+    pub fn tick(&self, h: HWND, timer: usize) {
+        if self.step(h, timer).1 && self.to <= 0.0 {
+            // SAFETY: plain window call on our own window.
+            let _ = unsafe { ShowWindow(h, SW_HIDE) };
+        }
+    }
+}
+
+/// Make our window `h` layered or not: only a layered one has an opacity ([`set_opacity`]), which
+/// fades all of it, with its acrylic backdrop and its DWM thumbnails.
+pub fn set_layered(h: HWND, on: bool) {
+    // SAFETY: plain calls about our own window.
+    unsafe {
+        let old = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        let layered = WS_EX_LAYERED.0 as isize;
+        let new = if on { old | layered } else { old & !layered };
+        if new != old {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, new);
+        }
     }
 }
 

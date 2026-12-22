@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::i18n::tr;
 use crate::sys::win32;
+use crate::ui::fade::{self, Fade};
 use crate::ui::gfx::{self, Canvas, Surface};
 
 use windows::core::{w, PCWSTR};
@@ -77,6 +78,7 @@ const CLASS: PCWSTR = w!("WixenLauncher");
 const WM_LAUNCHER_HIDE: u32 = WM_APP + 70;
 const TIMER_CARET: usize = 1;
 const TIMER_ANIM: usize = 2;
+const TIMER_FADE: usize = 3;
 const ANIM_MS: f32 = 150.0;
 
 // Layout, in DIPs (scaled by the monitor DPI).
@@ -116,6 +118,7 @@ struct State {
     confirm: Option<String>,
     history: History,
     prev_fg: HWND,
+    fade: Fade,
     bitmaps: HashMap<String, Option<ID2D1Bitmap>>,
     gfx: Option<Surface<Gfx>>,
     opened: Instant,
@@ -187,13 +190,15 @@ fn create_window() -> Option<HWND> {
     let _ = unsafe {
         windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED)
     };
-    win32::create_tool_popup(CLASS, w!("Wixen-Shell launcher"))
+    let h = win32::create_tool_popup(CLASS, w!("Wixen-Shell launcher"))?;
+    fade::set_layered(h, true);
+    Some(h)
 }
 
 /// Show the launcher (or hide it if it is open: the same bind toggles it).
 pub fn open(ctx: OpenCtx) {
     if is_open() {
-        hide(true);
+        hide();
         return;
     }
     let exists = with(|_| ()).is_some();
@@ -228,6 +233,7 @@ pub fn open(ctx: OpenCtx) {
                 confirm: None,
                 history,
                 prev_fg: HWND::default(),
+                fade: Fade::default(),
                 bitmaps: HashMap::new(),
                 gfx: None,
                 opened: Instant::now(),
@@ -258,14 +264,14 @@ pub fn open(ctx: OpenCtx) {
         restyle
     });
     let Some(restyle) = restyle else { return };
-    let Some((h, (x, y), (cw, ch), bar, blur)) = with(|st| {
+    let Some((h, (x, y), (cw, ch), bar, blur, fade)) = with(|st| {
         let (w, hgt) = window_size(st);
         let work = st.ctx.work;
         let x = work.x + (work.w - w) / 2;
         let y = work.y + (work.h as f32 * 0.18) as i32;
         st.pos = (x, y);
         st.size = (w, hgt);
-        (st.hwnd, (x, y), (w, hgt), st.ctx.bar.clone(), st.ctx.cfg.blur)
+        (st.hwnd, (x, y), (w, hgt), st.ctx.bar.clone(), st.ctx.cfg.blur, st.fade)
     }) else {
         return;
     };
@@ -274,7 +280,10 @@ pub fn open(ctx: OpenCtx) {
             style_window(h, &bar, blur);
         }
         let dy = (10.0 * scale()) as i32;
-        win32::show_topmost(h, x, y + dy, cw, ch);
+        let fade = fade.open(h, TIMER_FADE, ANIM_MS, || {
+            win32::show_topmost(h, x, y + dy, cw, ch);
+        });
+        with(|st| (st.fade, st.opened) = (fade, Instant::now()));
         crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(h));
         let _ = SetTimer(Some(h), TIMER_CARET, 530, None);
         let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
@@ -290,15 +299,15 @@ pub fn release_graphics() {
     ST.with(|s| s.borrow_mut().take());
 }
 
-/// Hide; `restore`: give the focus back to the window that had it.
-pub fn hide(restore: bool) {
-    let Some((h, prev)) = with(|st| {
+/// Fade out; the keyboard goes back at once to the window that had it.
+pub fn hide() {
+    let Some((h, prev, fade)) = with(|st| {
         if !st.shown {
             return None;
         }
         st.shown = false;
         st.hover = None;
-        Some((st.hwnd, st.prev_fg))
+        Some((st.hwnd, st.prev_fg, st.fade))
     })
     .flatten() else {
         return;
@@ -306,10 +315,17 @@ pub fn hide(restore: bool) {
     unsafe {
         let _ = KillTimer(Some(h), TIMER_CARET);
         let _ = KillTimer(Some(h), TIMER_ANIM);
-        let _ = ShowWindow(h, SW_HIDE);
-        if restore && !prev.is_invalid() && IsWindow(Some(prev)).as_bool() {
-            crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(prev));
-        }
+    }
+    let fade = fade.close(h, TIMER_FADE, prev);
+    with(|st| st.fade = fade);
+}
+
+/// Hide at once, even while fading out: something else takes the whole screen.
+pub fn hide_now() {
+    hide();
+    if let Some(h) = with(|st| st.hwnd) {
+        // SAFETY: plain window call on our own window.
+        let _ = unsafe { ShowWindow(h, SW_HIDE) };
     }
 }
 
@@ -594,18 +610,16 @@ fn execute(ctrl: bool, shift: bool, alt: bool) {
         }),
         Some(Next::Copy(h, s)) => {
             unsafe { set_clipboard(h, &s) };
-            hide(true);
+            hide();
         }
         Some(Next::Launch(l)) => {
-            // Wixen-Shell actions (killactive, togglefloating...) act on the window that had the focus.
-            let restore = matches!(l.act, Do::Action(_));
             // A window to switch to is activated first and the launcher hidden after (by the
-            // app): hiding the active launcher would make Windows activate the previous window,
-            // after (and over) the chosen one.
+            // app): hiding the active launcher activates the previous window, after (and over)
+            // the chosen one.
             let later = matches!(l.act, Do::Window(_));
             OUT.with(|o| o.borrow_mut().push_back(l));
             if !later {
-                hide(restore);
+                hide();
             }
             unsafe {
                 let _ = PostThreadMessageW(
@@ -641,8 +655,8 @@ fn on_key(vk: u32) -> bool {
     const VK_F4: u32 = 0x73;
     let page = with(|st| visible_rows(st).max(1) as i32).unwrap_or(1);
     match vk {
-        VK_ESCAPE => hide(true),
-        VK_F4 if alt => hide(true),
+        VK_ESCAPE => hide(),
+        VK_F4 if alt => hide(),
         VK_RETURN => execute(ctrl, shift, alt),
         VK_UP => move_sel(-1),
         VK_DOWN => move_sel(1),
@@ -743,6 +757,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        // Fading out, it takes no click.
+        WM_NCHITTEST if !is_open() => LRESULT(HTTRANSPARENT as isize),
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             if on_key(wp.0 as u32) {
                 LRESULT(0)
@@ -777,12 +793,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_LAUNCHER_HIDE => {
             if GetForegroundWindow() != h {
-                hide(false);
+                hide();
             }
             LRESULT(0)
         }
         WM_CLOSE => {
-            hide(true);
+            hide();
             LRESULT(0)
         }
         WM_TIMER => {
@@ -790,6 +806,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 TIMER_CARET => {
                     with(|st| st.caret_on = !st.caret_on);
                     let _ = InvalidateRect(Some(h), None, false);
+                }
+                TIMER_FADE => {
+                    if let Some(fade) = with(|st| st.fade) {
+                        fade.tick(h, TIMER_FADE);
+                    }
                 }
                 TIMER_ANIM => {
                     let step = with(|st| {
@@ -924,10 +945,8 @@ struct Frame<'a> {
 /// Returns false when the device was lost (the target is recreated).
 unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool {
     let colors = st.ctx.bar.clone();
-    // Fade in when opened.
-    let t = (st.opened.elapsed().as_secs_f32() * 1000.0 / ANIM_MS).min(1.0);
     let frame = Frame {
-        canvas: Canvas::new(rt.clone(), &g.dw).with_opacity(1.0 - (1.0 - t).powi(2)),
+        canvas: Canvas::new(rt.clone(), &g.dw),
         gfx: g,
         colors: &colors,
         scale: g.scale,
@@ -939,8 +958,7 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
     // Background: tinted over the acrylic, or solid.
     let background = gfx::rect(0.0, 0.0, frame.width, st.size.1 as f32);
     let opacity = if st.ctx.cfg.blur { 0.72 } else { 0.98 };
-    // Not faded: from its first frame the backdrop is tinted, never plain grey acrylic.
-    Canvas::new(rt.clone(), &g.dw).fill(background, 0.0, colors.background, opacity);
+    frame.canvas.fill(background, 0.0, colors.background, opacity);
 
     let text: String = st.text.iter().collect();
     draw_input(st, &frame, rt, &text);

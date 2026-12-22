@@ -62,6 +62,10 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Changed
 
+- **Popups fade**: the bar's panels (sound, network, player, user) and the names shown on hover
+  (dock, bar) fade in and out, and the launcher fades out when it closes. The keyboard goes back
+  to the window that had it right away, and from one icon to the next the name still changes at
+  once.
 - **Tiled windows move and resize by their title bar and borders again**, as with the mouse
   binds: moved, a window leaves the layout, the others fill its place, and it lands where it is
   dropped (the preview shows where); resized, the windows next to it follow, and the border
@@ -89,6 +93,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **Fades of the dock's thumbnails and of the launcher**: the whole window fades, its acrylic
+  backdrop included. The backdrop came and went at once, and only what is drawn on it faded.
 - **Windows moved over the bar and the dock**: a window or a workspace moved with the mouse now
   passes over them from the start until it is dropped. A tiled window passed under them for a
   second, then over them; a floating one, a workspace always under them.

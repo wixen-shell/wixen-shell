@@ -12,6 +12,7 @@ use wixen_core::config::BarConfig;
 use wixen_core::geom::{Direction, Rect};
 
 use crate::sys::win32;
+use crate::ui::fade::{self, Fade};
 use crate::ui::gfx::{self, Canvas, Surface};
 
 struct State {
@@ -22,7 +23,10 @@ struct State {
     background: u32,
     color: u32,
     blur: bool,
+    fade: Fade,
 }
+
+const TIMER_FADE: usize = 1;
 
 thread_local! {
     static ST: RefCell<Option<State>> = const { RefCell::new(None) };
@@ -67,6 +71,7 @@ pub fn show(text: &str, at: Anchor, area: Rect, bar: &BarConfig, blur: bool, dpi
         let Some(h) = win32::create_tool_popup(CLASS, w!("Wixen-Shell label")) else {
             return;
         };
+        fade::set_layered(h, true);
         ST.with(|s| {
             *s.borrow_mut() = Some(State {
                 hwnd: h,
@@ -76,6 +81,7 @@ pub fn show(text: &str, at: Anchor, area: Rect, bar: &BarConfig, blur: bool, dpi
                 background: 0,
                 color: 0,
                 blur: false,
+                fade: Fade::default(),
             })
         });
     }
@@ -96,31 +102,40 @@ pub fn show(text: &str, at: Anchor, area: Rect, bar: &BarConfig, blur: bool, dpi
         st.text = text.to_string();
         st.size = (w, h);
         (st.background, st.color, st.blur) = (bar.background, bar.text, blur);
-        Some((st.hwnd, restyle, r.x, r.y, w, h))
+        Some((st.hwnd, restyle, r.x, r.y, w, h, st.fade))
     });
-    let Some((h, restyle, x, top, w, ht)) = place else {
+    let Some((h, restyle, x, top, w, ht, fade)) = place else {
         return;
     };
     if restyle {
         crate::ui::launcher::style_window(h, bar, blur);
     }
-    // SAFETY: plain window calls on our own window.
-    unsafe {
-        if IsWindowVisible(h).as_bool() {
-            let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, top, w, ht, SWP_NOACTIVATE);
-            let _ = InvalidateRect(Some(h), None, false);
-        } else {
-            win32::show_topmost(h, x, top, w, ht);
+    // (From one icon to the next it is already shown: its name changes at once.)
+    let fade = fade.open(h, TIMER_FADE, fade::OPEN_MS, || {
+        win32::show_topmost(h, x, top, w, ht);
+        // SAFETY: plain window call on our own window.
+        let _ = unsafe { InvalidateRect(Some(h), None, false) };
+    });
+    set_fade(fade);
+}
+
+fn set_fade(fade: Fade) {
+    ST.with(|s| {
+        if let Some(st) = s.borrow_mut().as_mut() {
+            st.fade = fade;
         }
-    }
+    });
+}
+
+fn fade_now() -> Fade {
+    ST.with(|s| s.borrow().as_ref().map(|st| st.fade)).unwrap_or_default()
 }
 
 pub fn hide() {
-    if let Some(h) = window() {
-        // SAFETY: plain window call on our own window.
-        unsafe {
-            let _ = ShowWindow(h, SW_HIDE);
-        }
+    let fade = fade_now();
+    // (Called again and again while the mouse is elsewhere: one fade out.)
+    if let Some(h) = window().filter(|_| fade.to > 0.0) {
+        set_fade(fade.close(h, TIMER_FADE, HWND::default()));
     }
 }
 
@@ -173,6 +188,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        WM_TIMER if wp.0 == TIMER_FADE => {
+            fade_now().tick(h, TIMER_FADE);
+            LRESULT(0)
+        }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         // The mouse goes through it.
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
