@@ -41,21 +41,38 @@ impl App {
         }
     }
 
-    /// The tiled window held with the mouse (and its drop preview, right below it) stays in
-    /// front of the other windows: those of a workspace shown meanwhile come back with their
-    /// old place in the z-order, or get activated.
+    /// The window moved with the mouse (and its drop preview, right below it), or the workspace,
+    /// stays in front of the other windows, the dock and the bar: those of a workspace shown
+    /// meanwhile come back with their old place in the z-order, or get activated.
     pub(super) fn raise_held(&mut self) {
-        let Some(d) = self.drag.filter(|d| d.mode == DragMode::Move) else {
-            return;
+        let playing = self.anim.active() && !self.anim.at_end();
+        // Bottom to top.
+        let moved: Vec<Win> = match (&self.ws_drag, self.drag) {
+            (Some(d), _) => d.wins.iter().map(|(w, _)| *w).collect(),
+            (_, Some(d)) if d.mode == DragMode::Move => {
+                let floating = self.is_floating(d.win);
+                // (A floating one has no image of its own above the overlay: once it is over.)
+                if floating && playing || !floating && !self.wm.is_lifted(d.win.id()) {
+                    return;
+                }
+                vec![d.win]
+            }
+            _ => return,
         };
-        if self.is_floating(d.win) || !self.wm.is_lifted(d.win.id()) {
-            return;
-        }
         self.drop_preview.to_top();
-        self.hold(d.win);
-        if self.anim.active() {
+        for w in &moved {
+            // (Already up and animated: nothing to do until the end, it would show for a frame.)
+            if !playing || !w.ex_style().contains(WS_EX_TOPMOST) {
+                self.hold(*w);
+            }
+        }
+        if playing {
             // Above the overlay, it would show at its final size while its shrink plays below.
             self.anim.raise();
+        } else {
+            win::set_carried(moved.first().copied());
+            dock::raise();
+            crate::ui::bar::raise();
         }
     }
 
@@ -74,6 +91,9 @@ impl App {
 
     /// The held windows are no longer always-on-top (unless they already were before).
     pub(super) fn drop_held(&mut self) {
+        win::set_carried(None);
+        dock::raise();
+        crate::ui::bar::raise();
         let held = std::mem::take(&mut self.stacking.held);
         if held.is_empty() {
             return;

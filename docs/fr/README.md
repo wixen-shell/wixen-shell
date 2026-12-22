@@ -59,7 +59,7 @@ de menus, que vous remplissez à votre goût.
 **Le lanceur.** Appuyez sur `Win` et tapez : applications, fenêtres ouvertes, calculs,
 recherches web. Il retient ce que vous utilisez le plus.
 
-**Le dock et la vue d'ensemble.** Vos applications favorites en bas de l'écran, et `Win+Espace`
+**Le dock et la vue d'ensemble.** Vos applications favorites en bas ou sur un côté de l'écran, et `Win+Espace`
 pour voir tous vos espaces d'un coup d'œil et y glisser des fenêtres.
 
 **Les fonds d'écran.** Les images de Windows à la une, mais à votre rythme : passez à la

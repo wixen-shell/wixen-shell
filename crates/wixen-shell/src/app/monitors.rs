@@ -35,6 +35,16 @@ impl App {
         Rect::from_ltrb(m.work.x, top, m.work.right(), m.work.bottom())
     }
 
+    /// The monitors as they are now; those in use only when they are simulated (test runs stay
+    /// on theirs).
+    pub(super) fn monitors_now(&self) -> Vec<Monitor> {
+        let mut mons = monitor::enumerate();
+        if self.monitor_watch.simulated {
+            mons.retain(|m| self.mons.iter().any(|o| o.key == m.key));
+        }
+        mons
+    }
+
     /// Poll the monitor configuration; apply it once it has been stable for a moment
     /// (spacedesk / docks fluctuate while connecting).
     pub(super) fn check_monitors(&mut self) {

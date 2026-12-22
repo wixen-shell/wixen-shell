@@ -4,6 +4,23 @@ use super::*;
 
 /// How long a workspace stays shown with the dock's place free before the dock comes up on it.
 const DOCK_EMPTY_DELAY: Duration = Duration::from_millis(300);
+/// On an edge with another monitor past it, the mouse rests this long, this near (DIPs), to call
+/// the dock: on its way to that monitor, it does not.
+const DOCK_EDGE_DELAY: Duration = Duration::from_millis(150);
+const DOCK_EDGE: f32 = 6.0;
+
+/// Which of the monitors `rects` the point is on, how far from its edge `side`, and whether
+/// another one is past that edge there.
+fn edge_distance(rects: &[Rect], side: DockSide, (x, y): (i32, i32)) -> Option<(usize, i32, bool)> {
+    let m = rects.iter().position(|r| r.contains(x, y))?;
+    let r = rects[m];
+    let (far, past) = match side {
+        DockSide::Bottom => (r.bottom() - 1 - y, (x, r.bottom())),
+        DockSide::Left => (x - r.x, (r.x - 1, y)),
+        DockSide::Right => (r.right() - 1 - x, (r.right(), y)),
+    };
+    Some((m, far, rects.iter().any(|o| o.contains(past.0, past.1))))
+}
 
 /// What the dock's running marks follow: the managed windows it counts (and their monitors), the
 /// focused one, the pins, the windows asking for attention, the monitor of the dock that comes
@@ -237,31 +254,17 @@ impl App {
                 .collect(),
         );
         let fixed = self.fixed_docks();
-        let kept = dock::set_fixed(
-            &fixed,
-            self.cfg.dock_size,
-            self.cfg.dock_extend,
-            &self.cfg.bar,
-            self.cfg.launcher.blur,
-        );
+        let kept = dock::set_fixed(&fixed, self.dock_look());
         if kept && !self.classic {
             // The docks always shown keep their band from the windows: work areas changed.
-            self.apply_monitors(monitor::enumerate());
+            self.apply_monitors(self.monitors_now());
         }
         self.dock_mon = match self.cfg.dock_visible {
             DockVisible::Off => self.dock_target(),
             _ => None,
         };
         match self.dock_mon.and_then(|m| self.mons.get(m)) {
-            Some(mon) => dock::show(
-                &mon.key,
-                mon.work,
-                mon.dpi,
-                self.cfg.dock_size,
-                self.cfg.dock_extend,
-                &self.cfg.bar,
-                self.cfg.launcher.blur,
-            ),
+            Some(mon) => dock::show(&mon.key, mon.work, mon.dpi, self.dock_look()),
             None => dock::hide(),
         }
         if self.dock_mon.is_some() || !fixed.is_empty() {
@@ -269,12 +272,24 @@ impl App {
         }
         // Nothing else wakes the loop when a wait ends: a timer does, while one runs.
         let waiting = (self.dock_hint.is_some() && !numbers)
-            || self.dock_empty.is_some_and(|(_, t)| t.elapsed() < DOCK_EMPTY_DELAY);
+            || self.dock_empty.is_some_and(|(_, t)| t.elapsed() < DOCK_EMPTY_DELAY)
+            || self.dock_edge.is_some_and(|(_, t)| t.elapsed() < DOCK_EDGE_DELAY);
         if !waiting {
             stop_timer(&mut self.dock_timer);
         } else if self.dock_timer == 0 {
             // SAFETY: a thread timer without callback; it only wakes the loop.
             self.dock_timer = unsafe { SetTimer(None, 0, 50, None) };
+        }
+    }
+
+    /// How the docks look (`dock:...`).
+    fn dock_look(&self) -> dock::Look<'_> {
+        dock::Look {
+            side: self.cfg.dock_side,
+            icon: self.cfg.dock_size,
+            extend: self.cfg.dock_extend,
+            bar: &self.cfg.bar,
+            blur: self.cfg.launcher.blur,
         }
     }
 
@@ -306,8 +321,27 @@ impl App {
             .collect()
     }
 
+    /// The monitor whose edge the mouse calls the dock from: it touches the edge the dock is at.
+    /// With another monitor past it, the mouse does not stop there: it must rest by the edge a
+    /// moment (never at the bottom: the cursor goes through).
+    fn dock_called(&mut self, (x, y): (i32, i32)) -> Option<usize> {
+        let since = self.dock_edge.take();
+        let rects: Vec<Rect> = self.mons.iter().map(|m| m.rect).collect();
+        let (m, far, shared) = edge_distance(&rects, self.cfg.dock_side, (x, y))?;
+        if !shared {
+            return (far == 0).then_some(m);
+        }
+        let near = (DOCK_EDGE * self.mons[m].dpi as f32 / 96.0) as i32;
+        if self.cfg.dock_side == DockSide::Bottom || far >= near {
+            return None;
+        }
+        let since = since.filter(|s| s.0 == m).map_or_else(Instant::now, |s| s.1);
+        self.dock_edge = Some((m, since));
+        (since.elapsed() >= DOCK_EDGE_DELAY).then_some(m)
+    }
+
     /// The monitor the dock belongs on: the focused one while its numbers show, the one whose
-    /// bottom edge the mouse touches (unless a window is fullscreen there), the one it is on
+    /// edge calls it (`dock_called`; unless a window is fullscreen there), the one it is on
     /// while the mouse stays over it, or the focused one when no window of its workspace has
     /// covered the dock's place for a moment; the view's while it is open. While a window is
     /// moved or resized, only the last rule but one holds, with the window where it is now.
@@ -332,16 +366,13 @@ impl App {
             return focused;
         }
         let (x, y) = win::cursor_pos();
+        let edge = self.dock_called((x, y));
         let active = |m: usize| self.wm.monitors.get(m).map(|ms| ms.active_ws);
         let fullscreen = |m: usize| {
             active(m)
                 .and_then(|ws| self.wm.workspaces.get(&ws))
                 .is_some_and(|w| w.fullscreen.is_some())
         };
-        // (Not the bottom of a monitor with another one below: the cursor goes through.)
-        let edge = self.mons.iter().position(|m| {
-            m.rect.contains(x, y) && y >= m.rect.bottom() - 1 && !self.mons.iter().any(|o| o.rect.contains(x, y + 1))
-        });
         // (Not while dragging: the mouse there carries a window, it does not call the dock.)
         if let Some(m) = edge.filter(|&m| !fullscreen(m) && dragged.is_none()) {
             return Some(m);
@@ -361,13 +392,7 @@ impl App {
         };
         let ws = active(m)?;
         let mon = self.mons.get(m)?;
-        let spot = dock::spot(
-            mon.work,
-            mon.dpi,
-            self.cfg.dock_size,
-            self.cfg.bar.margin,
-            self.cfg.dock_extend,
-        );
+        let spot = dock::spot(mon.work, mon.dpi, self.dock_look());
         // A window where it goes (its frame as laid out, or as dragged: wherever it is carried)
         // leaves it no room.
         let covered = self.wm.windows.iter().any(|(id, s)| {
@@ -671,9 +696,11 @@ impl App {
                 empty: !self.wm.windows.values().any(|s| s.ws == *ws),
             })
             .collect();
+        let cover = self.cover(mon);
+        let (left, right) = dock::ends(&mon.key, cover);
         Some(overview::Model {
             monitor: m,
-            area: self.cover(mon),
+            area: Rect::from_ltrb(left, cover.y, right, cover.bottom()),
             content: area,
             dpi: mon.dpi,
             active: ms.channel.iter().position(|x| *x == ms.active_ws).unwrap_or(0),
@@ -976,5 +1003,19 @@ mod tests {
         assert!(!web.is(&ids(&["Brave"]), Some("brave")));
         assert!(web.is(&ids(&["Brave._crx_x", "Brave.outlook.cloud.microsoft_/mail/"]), None));
         assert_eq!(exe_of(r#""C:\Apps\Code.exe""#).as_deref(), Some("code"));
+    }
+
+    #[test]
+    fn dock_edges() {
+        // Two monitors side by side, the right one lower.
+        let mons = [Rect::new(0, 0, 1920, 1080), Rect::new(1920, 200, 1920, 1080)];
+        let at = |side, x, y| edge_distance(&mons, side, (x, y));
+        assert_eq!(at(DockSide::Left, 0, 500), Some((0, 0, false)));
+        assert_eq!(at(DockSide::Left, 1923, 500), Some((1, 3, true)));
+        assert_eq!(at(DockSide::Right, 1919, 500), Some((0, 0, true)));
+        // Above the right monitor, nothing is past the left one's edge.
+        assert_eq!(at(DockSide::Right, 1919, 100), Some((0, 0, false)));
+        assert_eq!(at(DockSide::Bottom, 500, 1079), Some((0, 0, false)));
+        assert_eq!(at(DockSide::Bottom, 5000, 0), None);
     }
 }

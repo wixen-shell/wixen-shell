@@ -9,7 +9,7 @@ use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, DWRITE_FONT_WEIGH
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::BarConfig;
-use wixen_core::geom::Rect;
+use wixen_core::geom::{Direction, Rect};
 
 use crate::sys::win32;
 use crate::ui::gfx::{self, Canvas, Surface};
@@ -30,9 +30,32 @@ thread_local! {
 
 const CLASS: windows::core::PCWSTR = w!("WixenLabel");
 
-/// Show `text` centred on screen x `at.0`, its top at `at.1` (its bottom with `above`), kept
-/// inside `area`. `blur`: on acrylic, so more see-through.
-pub fn show(text: &str, at: (i32, i32), above: bool, area: Rect, bar: &BarConfig, blur: bool, dpi: u32) {
+/// Where a popup goes: from the screen point (`x`, `y`) on, `toward` that way, centred on the
+/// point across it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Anchor {
+    pub x: i32,
+    pub y: i32,
+    pub toward: Direction,
+}
+
+impl Anchor {
+    /// A `w` × `h` popup there, kept inside `area` across that way.
+    pub fn place(self, w: i32, h: i32, area: Rect) -> Rect {
+        let x = (self.x - w / 2).clamp(area.x, (area.right() - w).max(area.x));
+        let y = (self.y - h / 2).clamp(area.y, (area.bottom() - h).max(area.y));
+        let (x, y) = match self.toward {
+            Direction::Up => (x, self.y - h),
+            Direction::Down => (x, self.y),
+            Direction::Left => (self.x - w, y),
+            Direction::Right => (self.x, y),
+        };
+        Rect::new(x, y, w, h)
+    }
+}
+
+/// Show `text` at `at`, kept inside `area`. `blur`: on acrylic, so more see-through.
+pub fn show(text: &str, at: Anchor, area: Rect, bar: &BarConfig, blur: bool, dpi: u32) {
     let text = text.replace('\r', "");
     let text = text.trim();
     if text.is_empty() {
@@ -68,13 +91,12 @@ pub fn show(text: &str, at: (i32, i32), above: bool, area: Rect, bar: &BarConfig
             (m.width + 20.0 * ds).ceil() as i32,
             (m.height + 10.0 * ds).ceil() as i32,
         );
-        let x = (at.0 - w / 2).clamp(area.x, (area.right() - w).max(area.x));
-        let top = if above { at.1 - h } else { at.1 };
+        let r = at.place(w, h, area);
         let restyle = (st.background, st.color, st.blur) != (bar.background, bar.text, blur);
         st.text = text.to_string();
         st.size = (w, h);
         (st.background, st.color, st.blur) = (bar.background, bar.text, blur);
-        Some((st.hwnd, restyle, x, top, w, h))
+        Some((st.hwnd, restyle, r.x, r.y, w, h))
     });
     let Some((h, restyle, x, top, w, ht)) = place else {
         return;

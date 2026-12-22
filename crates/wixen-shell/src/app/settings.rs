@@ -94,7 +94,7 @@ impl App {
         }
         if self.bars_allowed && self.bars.configure(&self.cfg.bar, &self.mons) {
             // The bars reserve screen space: work areas changed.
-            self.apply_monitors(monitor::enumerate());
+            self.apply_monitors(self.monitors_now());
         }
         if !first {
             self.apply_added_rules(&added_rules);
@@ -225,7 +225,7 @@ impl App {
         self.check_theme();
         if self.bars_allowed && self.bars.configure(&self.cfg.bar, &self.mons) {
             // The bars reserve screen space: work areas changed.
-            self.apply_monitors(monitor::enumerate());
+            self.apply_monitors(self.monitors_now());
         }
         self.last_session_save = Instant::now();
         self.startup();
@@ -292,7 +292,7 @@ impl App {
         crate::sys::theme::apply(&mut self.cfg, &theme);
         notify::set_style(&self.cfg.bar);
         if self.bars_allowed && self.cfg.bar.enabled && self.bars.configure(&self.cfg.bar, &self.mons) {
-            self.apply_monitors(monitor::enumerate());
+            self.apply_monitors(self.monitors_now());
         }
         // Border colours (no fade: everything changes at once).
         self.borders.fades.clear();

@@ -2,6 +2,7 @@
 
 use crate::sys::win32::dwm_set;
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_BORDER_COLOR, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE,
 };
@@ -685,6 +686,25 @@ fn min_max_info(w: Win) -> Option<MINMAXINFO> {
         )
     };
     (ok.0 != 0).then_some(mmi)
+}
+
+/// The lowest of the windows moved with the mouse, or their image while an animation plays (0:
+/// none): the dock and the bar stay right below it.
+static CARRIED: AtomicIsize = AtomicIsize::new(0);
+
+pub fn set_carried(w: Option<Win>) {
+    CARRIED.store(w.map_or(0, |w| w.0), Ordering::Relaxed);
+}
+
+/// What the dock and the bar go right below, always on top.
+pub fn panels_after() -> HWND {
+    let w = Win(CARRIED.load(Ordering::Relaxed));
+    // (Below a window no longer always-on-top, they would not be either.)
+    if w.0 != 0 && w.is_visible() && w.ex_style().contains(WS_EX_TOPMOST) {
+        w.hwnd()
+    } else {
+        HWND_TOPMOST
+    }
 }
 
 /// Make `w` always-on-top (or not), without activating it. `async_pos`: posted to the window's

@@ -16,7 +16,7 @@ use windows::Win32::System::Registry::{
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, IsWindowVisible, LoadCursorW, RegisterClassExW, SendMessageTimeoutW, SetWindowPos, HWND_BROADCAST,
-    HWND_TOPMOST, IDC_ARROW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_SHOWWINDOW, WM_SETTINGCHANGE, WNDCLASSEXW, WNDPROC,
+    IDC_ARROW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_SHOWWINDOW, WM_SETTINGCHANGE, WNDCLASSEXW, WNDPROC,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
@@ -155,7 +155,7 @@ pub fn create_tool_popup(class: PCWSTR, title: PCWSTR) -> Option<HWND> {
     }
 }
 
-/// Show popup `h` at `x`, `y` (`w` × `ht`), always on top and inactive. Shown from hidden, it
+/// Show popup `h` at `x`, `y` (`w` × `ht`), always on top (but under a window being moved) and inactive. Shown from hidden, it
 /// stays cloaked until its first frame is painted: no empty backdrop flashes before the content.
 pub fn show_topmost(h: HWND, x: i32, y: i32, w: i32, ht: i32) {
     // SAFETY: plain window calls on a window of this thread.
@@ -164,7 +164,8 @@ pub fn show_topmost(h: HWND, x: i32, y: i32, w: i32, ht: i32) {
         if hidden {
             dwm_set(h, DWMWA_CLOAK, &1u32);
         }
-        let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, w, ht, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        let after = crate::sys::win::panels_after();
+        let _ = SetWindowPos(h, Some(after), x, y, w, ht, SWP_SHOWWINDOW | SWP_NOACTIVATE);
         if hidden {
             let _ = InvalidateRect(Some(h), None, false);
             let _ = UpdateWindow(h);

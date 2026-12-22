@@ -5,6 +5,9 @@ use windows::Win32::Graphics::Gdi::{
     ENUM_CURRENT_SETTINGS, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+};
 use wixen_core::geom::Rect;
 use wixen_core::wm::MonitorArea;
 
@@ -30,6 +33,19 @@ pub fn areas(monitors: &[Monitor]) -> Vec<MonitorArea> {
         .iter()
         .map(|m| MonitorArea::new(m.key.clone(), m.work, m.rect))
         .collect()
+}
+
+/// The rectangle around all the monitors.
+pub fn everything() -> Rect {
+    // SAFETY: plain system queries.
+    unsafe {
+        Rect::new(
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        )
+    }
 }
 
 pub fn enumerate() -> Vec<Monitor> {

@@ -1,4 +1,5 @@
-//! The windows of a dock application, above its hovered icon: one card per window with its title
+//! The windows of a dock application, above its hovered icon (beside it with the dock on a side
+//! of the screen): one card per window with its title
 //! and a live thumbnail (its last picture while minimized, else its application's icon). A click
 //! goes to that window, its close button (on the hovered card) or a middle click closes it
 //! ([`drain`]). The cards fade in and out (their content: the acrylic backdrop cannot fade), stay
@@ -33,11 +34,12 @@ use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::BarConfig;
-use wixen_core::geom::Rect;
+use wixen_core::geom::{Direction, Rect};
 
 use crate::sys::win::Win;
 use crate::sys::win32;
 use crate::ui::gfx::{self, Canvas, Surface};
+use crate::ui::label::Anchor;
 
 const CLASS: PCWSTR = w!("WixenPeek");
 const TIMER_HIDE: usize = 1;
@@ -131,7 +133,7 @@ struct State {
     shown: bool,
     /// Where it was asked for: the dock application, the point, the area, the look.
     app: String,
-    at: (i32, i32),
+    at: Anchor,
     area: Rect,
     bar: BarConfig,
     blur: bool,
@@ -362,19 +364,13 @@ fn card_at(st: &State, x: i32, y: i32) -> Option<(usize, bool)> {
     Some((i, (cx..cx + CLOSE).contains(&x) && (cy..cy + CLOSE).contains(&y)))
 }
 
-/// `n` cards at `s` pixels per DIP, centred above `at` (their bottom there), inside `area`
-/// sideways.
-fn frame(n: usize, s: f32, at: (i32, i32), area: Rect) -> Rect {
+/// `n` cards at `s` pixels per DIP, at `at`, inside `area`.
+fn frame(n: usize, s: f32, at: Anchor, area: Rect) -> Rect {
     let (w, h) = (
         (card_left(n) * s).round() as i32,
         ((PAD * 2.0 + TITLE_H + THUMB_H) * s).round() as i32,
     );
-    Rect::new(
-        (at.0 - w / 2).clamp(area.x, (area.right() - w).max(area.x)),
-        at.1 - h,
-        w,
-        h,
-    )
+    at.place(w, h, area)
 }
 
 /// Card `i`'s picture (client pixels at `s` per DIP): its window's thumbnail (source `src`
@@ -560,26 +556,16 @@ fn release(st: &mut State) {
     }
 }
 
-/// Show the cards of dock application `app`'s `windows` centred on screen x `at.0`, their
-/// bottom at `at.1`, kept inside `area`; or keep them if they are already shown. Not while the
+/// Show the cards of dock application `app`'s `windows` at `at`, kept inside `area`; or keep them if they are already shown. Not while the
 /// view is open: the hovered icons leave it as it is.
-pub fn show(app: &str, windows: &[u64], at: (i32, i32), area: Rect, bar: &BarConfig, blur: bool, dpi: u32) {
+pub fn show(app: &str, windows: &[u64], at: Anchor, area: Rect, bar: &BarConfig, blur: bool, dpi: u32) {
     open(app, windows, at, area, bar, blur, dpi, None, Entry::Cards);
 }
 
 /// The icon was clicked: the view of `app`'s `windows` over `area`, flying from their cards
 /// above the icon, with "+" if `plus`. It takes the focus (Escape, a click elsewhere).
 #[allow(clippy::too_many_arguments)]
-pub fn expand(
-    app: &str,
-    windows: &[u64],
-    at: (i32, i32),
-    area: Rect,
-    bar: &BarConfig,
-    blur: bool,
-    dpi: u32,
-    plus: bool,
-) {
+pub fn expand(app: &str, windows: &[u64], at: Anchor, area: Rect, bar: &BarConfig, blur: bool, dpi: u32, plus: bool) {
     // (The view open: it slides to that application, as with the wheel.)
     if view_app().is_some() {
         view_to(app);
@@ -595,7 +581,11 @@ pub fn toggle_view(app: &str, windows: &[u64], area: Rect, bar: &BarConfig, blur
         dismiss(true);
         return;
     }
-    let at = (area.x + area.w / 2, area.bottom());
+    let at = Anchor {
+        x: area.x + area.w / 2,
+        y: area.bottom(),
+        toward: Direction::Up,
+    };
     open(app, windows, at, area, bar, blur, dpi, Some(plus), Entry::Slide(0));
 }
 
@@ -656,7 +646,7 @@ fn slide_to(pick: impl FnOnce(&str) -> Option<(String, i32)>) {
 fn open(
     app: &str,
     windows: &[u64],
-    at: (i32, i32),
+    at: Anchor,
     area: Rect,
     bar: &BarConfig,
     blur: bool,
@@ -727,7 +717,12 @@ fn open(
         let ds = dpi as f32 / 96.0;
         let plus = view == Some(true);
         // shortcut: as many cards as fit in the work area; past that, a scroll would be needed.
-        let fit = (((area.w as f32 / ds - PAD) / (CARD_W + PAD)).floor() as usize).max(1);
+        let wide = match at.toward {
+            Direction::Up | Direction::Down => area.w,
+            Direction::Right => area.right() - at.x,
+            Direction::Left => at.x - area.x,
+        };
+        let fit = (((wide as f32 / ds - PAD) / (CARD_W + PAD)).floor() as usize).max(1);
         let windows: Vec<u64> = windows.iter().copied().take(fit).collect();
         if st.shown && st.app == app && st.windows == windows && st.expanded == view.is_some() && st.plus == plus {
             return None;
@@ -776,11 +771,11 @@ fn open(
         let r = if view.is_some() {
             // Over the whole monitor (the bar and its margins darkened too), laid out in the work area.
             let screen = monitor_of(area);
-            // Centred between the top and the dock, which shows over the bottom of the area.
+            // Centred in what the dock leaves of the area, over which it shows.
             // shortcut: the dock's band is kept even where it does not show (classic taskbar).
-            let h = (area.h - crate::ui::dock::band()).max(area.h / 2);
-            let (pics, plus_at) = view_layout(&st.srcs, plus, VIEW_SCALE, ds, area.w as f32, h as f32);
-            let (ox, oy) = ((area.x - screen.x) as f32, (area.y - screen.y) as f32);
+            let room = crate::ui::dock::room(area);
+            let (pics, plus_at) = view_layout(&st.srcs, plus, VIEW_SCALE, ds, room.w as f32, room.h as f32);
+            let (ox, oy) = ((room.x - screen.x) as f32, (room.y - screen.y) as f32);
             let pics: Vec<D2D_RECT_F> = pics.into_iter().map(|r| shift(r, ox, oy)).collect();
             let plus_at = plus_at.map(|r| shift(r, ox, oy));
             // From the cards above the icon (opened again for another application: in place).
@@ -1352,8 +1347,14 @@ mod tests {
         assert!(cx > card_left(1) && cx + CLOSE < card_left(1) + CARD_W);
         assert!(cy >= PAD && cy + CLOSE <= PAD + TITLE_H);
         // Kept inside the area.
-        let d = frame(2, 1.0, (100, 1000), Rect::new(0, 0, 1920, 1080));
+        let at = |x, y, toward| Anchor { x, y, toward };
+        let d = frame(2, 1.0, at(100, 1000, Direction::Up), Rect::new(0, 0, 1920, 1080));
         assert_eq!((d.x, d.bottom()), (0, 1000));
+        // Beside a dock on the left, on the right.
+        let l = frame(2, 1.0, at(80, 540, Direction::Right), Rect::new(0, 0, 1920, 1080));
+        assert_eq!((l.x, l.y + l.h / 2), (80, 540));
+        let r = frame(2, 1.0, at(1840, 1070, Direction::Left), Rect::new(0, 0, 1920, 1080));
+        assert_eq!((r.right(), r.bottom()), (1840, 1080));
     }
 
     fn overlap(a: D2D_RECT_F, b: D2D_RECT_F) -> bool {

@@ -22,6 +22,14 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   hover, and the buttons stay in place while the applications not pinned scroll. The default
   configuration has two: the workspaces view and the launcher. Documented in docs/configuration.md
   (en, fr).
+- **Dock on a side**: `dock:position = left` or `right` puts the dock in a column on that side
+  of the screen (`bottom`, the default: as before), the names and the windows of its icons
+  beside it. Detached, it is the gaps away from the edge, in line with the bar's sides, and
+  extended it goes from the top to the bottom of the windows; the bar and the workspaces view
+  keep the whole width of the screen. It fades in and out as a whole
+  instead of sliding, and where another monitor is past that edge, the mouse calls it by resting
+  there a moment (150 ms). Documented in the default configuration and docs/configuration.md
+  (en, fr).
 - **Dock always visible**: `dock:always_visible = primary` keeps the dock shown on the main
   monitor, `all` on each monitor (`off`, the default: it comes and goes as before). Its place
   is then kept free of windows, as the bar's: the windows stop the gaps above it. It goes out
@@ -81,6 +89,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **Windows moved over the bar and the dock**: a window or a workspace moved with the mouse now
+  passes over them from the start until it is dropped. A tiled window passed under them for a
+  second, then over them; a floating one, a workspace always under them.
 - **Browser tabs dragged out**: a tab could no longer be dragged out of a tiled
   Brave, Chrome or Edge window (nor a one-tab window dropped on another one): the new window
   was tiled at once, and its move cancelled as a title-bar drag. It now follows the mouse, and

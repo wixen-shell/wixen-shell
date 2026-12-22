@@ -56,7 +56,7 @@ you fill as you like.
 **The launcher.** Press `Win` and type: applications, open windows, calculations, web
 searches. It learns what you use most.
 
-**The dock and the overview.** Your favorite applications at the bottom of the screen, and
+**The dock and the overview.** Your favorite applications at the bottom or on a side of the screen, and
 `Win+Space` to see all your workspaces at a glance and drag windows between them.
 
 **Wallpapers.** Windows Spotlight's pictures, at your own pace: move on to the next one

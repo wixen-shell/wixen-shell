@@ -14,7 +14,7 @@ use wixen_core::geom::Rect;
 
 use super::{wait_vblank, ThumbOverlay};
 use crate::sys::veil;
-use crate::sys::win::{close_window, enum_windows, is_shell_class, Win};
+use crate::sys::win::{close_window, enum_windows, is_shell_class, set_carried, Win};
 
 pub struct Move {
     pub win: Win,
@@ -110,6 +110,7 @@ fn lerp_alpha(a: u8, b: u8, e: f64) -> u8 {
 const CLOSE_HOLD: Duration = Duration::from_millis(2000);
 
 pub struct Animator {
+    /// One per monitor, then a transparent one over them all, for the windows `carried`.
     overlays: Vec<ThumbOverlay>,
     scenes: Vec<Vec<(Win, Rect)>>,
     items: HashMap<Win, Item>,
@@ -117,6 +118,8 @@ pub struct Animator {
     /// Windows dragged by the user (one, or a whole workspace): drawn at their real, current
     /// position every frame.
     pub live: Vec<Win>,
+    /// The live windows are being moved (not resized): shown above the dock and the bar too.
+    pub carried: bool,
     /// Where the live windows were drawn when grabbed: they morph from there to their real rect
     /// over one animation (shrink on grab), while following the cursor.
     pub live_from: Option<(HashMap<Win, Rect>, Instant)>,
@@ -198,6 +201,7 @@ impl Animator {
             items: HashMap::new(),
             spec,
             live: Vec::new(),
+            carried: false,
             live_from: None,
             live_asked: HashMap::new(),
             keep_live: false,
@@ -225,11 +229,45 @@ impl Animator {
         self.overlays.clear();
         // Before the overlays: one failing to be created leaves fewer overlays than scenes,
         // never the reverse (scenes are indexed by overlay).
-        self.scenes = vec![Vec::new(); areas.len()];
+        self.scenes = vec![Vec::new(); areas.len() + 1];
         for r in areas {
-            self.overlays.push(ThumbOverlay::new(*r)?);
+            self.overlays.push(ThumbOverlay::new(*r, false)?);
         }
+        // (All of the screens: the dock and the bar are out of `areas`.)
+        self.overlays
+            .push(ThumbOverlay::new(crate::sys::monitor::everything(), true)?);
         Ok(())
+    }
+
+    /// Overlay `i` is the one of the `carried` windows, above the dock and the bar.
+    fn is_top(&self, i: usize) -> bool {
+        i + 1 == self.scenes.len()
+    }
+
+    /// The live windows are dropped (or no longer resized).
+    pub fn let_go(&mut self) {
+        self.live.clear();
+        self.live_from = None;
+        self.live_asked.clear();
+        self.carried = false;
+        // (The overlays under it draw them too.)
+        let top = self.scenes.len() - 1;
+        self.scenes[top].clear();
+        if let Some(ov) = self.overlays.get_mut(top) {
+            ov.hide();
+            ov.end();
+        }
+    }
+
+    /// The dock and the bar back above the overlays, but under the windows carried.
+    fn raise_panels(&mut self) {
+        let top = self.scenes.len() - 1;
+        if let Some(ov) = self.overlays.get_mut(top).filter(|o| o.is_visible()) {
+            ov.raise();
+            set_carried(Some(ov.hwnd()));
+        }
+        crate::ui::dock::raise();
+        crate::ui::bar::raise();
     }
 
     pub fn overlay_wins(&self) -> Vec<Win> {
@@ -307,8 +345,7 @@ impl Animator {
             }
             self.scenes[i] = scene;
         }
-        crate::ui::dock::raise();
-        crate::ui::bar::raise();
+        self.raise_panels();
     }
 
     /// Leave manual mode; the overlay stays a moment (apps repaint at their final size).
@@ -492,11 +529,16 @@ impl Animator {
         let mut newly_shown = false;
         for i in 0..self.overlays.len() {
             let area = self.overlays[i].area();
-            let (scene, moving) = self.scene(area, &scan.z_order, hidden, now);
-            let affected = self.overlays[i].is_visible()
-                || moving
-                || scan.hidden_rects.iter().any(|r| r.intersects(&area))
-                || scan.real_rects.iter().any(|r| r.intersects(&area));
+            let (mut scene, moving) = self.scene(area, &scan.z_order, hidden, now);
+            let affected = if self.is_top(i) {
+                scene.retain(|(w, _)| self.carried && self.live.contains(w));
+                self.overlays[i].is_visible() || any_shown && !scene.is_empty()
+            } else {
+                self.overlays[i].is_visible()
+                    || moving
+                    || scan.hidden_rects.iter().any(|r| r.intersects(&area))
+                    || scan.real_rects.iter().any(|r| r.intersects(&area))
+            };
             if affected {
                 newly_shown |= self.show_scene(i, &scene, now)?;
                 any_shown = true;
@@ -504,8 +546,7 @@ impl Animator {
             self.scenes[i] = scene;
         }
         // The dock is not in the scenes: it stays above them, from the first frame.
-        crate::ui::dock::raise();
-        crate::ui::bar::raise();
+        self.raise_panels();
         Ok(PreparedOverlays { any_shown, newly_shown })
     }
 
@@ -766,8 +807,7 @@ impl Animator {
                 ov.raise();
             }
         }
-        crate::ui::dock::raise();
-        crate::ui::bar::raise();
+        self.raise_panels();
     }
 
     /// One more frame on screen: unveil the windows whose overlay has been shown long enough.

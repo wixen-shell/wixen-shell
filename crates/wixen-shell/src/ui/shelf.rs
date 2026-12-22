@@ -312,9 +312,9 @@ fn show(i: usize, windows: &[u64], area: Rect, dpi: u32, bar: &BarConfig, align:
             sh.thumbs.push(t);
             srcs.push(src);
         }
-        // Between the top and the dock, as the dock's view (centred there), at `align`.
-        let h = (area.h - crate::ui::dock::band()).max(area.h / 2);
-        let (pics, _) = peek::view_layout(&srcs, false, SCALE, s, area.w as f32, h as f32);
+        // In what the dock leaves of the area, as the dock's view (centred there), at `align`.
+        let room = crate::ui::dock::room(area);
+        let (pics, _) = peek::view_layout(&srcs, false, SCALE, s, room.w as f32, room.h as f32);
         let bound = pics
             .iter()
             .map(|&p| card(p, s))
@@ -331,13 +331,13 @@ fn show(i: usize, windows: &[u64], area: Rect, dpi: u32, bar: &BarConfig, align:
         let y = match align {
             VAlign::Top => (EDGE * s).round(),
             VAlign::Center => by,
-            VAlign::Bottom => (h as f32 - height - EDGE * s).round().max(0.0),
+            VAlign::Bottom => (room.h as f32 - height - EDGE * s).round().max(0.0),
         };
         sh.pics = pics
             .into_iter()
             .map(|p| gfx::rect(p.left - bx, p.top - by, p.right - bx, p.bottom - by))
             .collect();
-        sh.pos = (area.x + bx as i32, area.y + y as i32);
+        sh.pos = (room.x + bx as i32, room.y + y as i32);
         sh.size = ((bound.right - bx).ceil() as i32, height.ceil() as i32);
         (sh.area, sh.dpi, sh.bar, sh.align) = (area, dpi, bar.clone(), align);
         if !sh.shown {

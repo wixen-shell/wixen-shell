@@ -1714,8 +1714,12 @@ fn label_under(h: HWND, tip: Option<String>, span: (i32, i32)) {
         return crate::ui::label::hide();
     };
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(h) }.max(96);
-    let top = rect.bottom() + (6 * dpi / 96) as i32;
-    crate::ui::label::show(&tip, ((span.0 + span.1) / 2, top), false, rect, &cfg, false, dpi);
+    let at = crate::ui::label::Anchor {
+        x: (span.0 + span.1) / 2,
+        y: rect.bottom() + (6 * dpi / 96) as i32,
+        toward: wixen_core::geom::Direction::Down,
+    };
+    crate::ui::label::show(&tip, at, rect, &cfg, false, dpi);
 }
 
 /// The mouse is (not) `over` the tray accordion of bar `h`: cancel or start its folding.
@@ -1992,12 +1996,13 @@ pub fn steady(h: HWND) -> bool {
 }
 
 pub fn raise() {
+    let after = crate::sys::win::panels_after();
     for h in APPBARS.lock().unwrap().iter() {
         // SAFETY: plain window call on our own window; a hidden bar stays hidden.
         unsafe {
             let _ = SetWindowPos(
                 HWND(*h as *mut _),
-                Some(HWND_TOPMOST),
+                Some(after),
                 0,
                 0,
                 0,
@@ -2033,7 +2038,8 @@ unsafe fn set_appbar_pos(h: HWND, r: Rect) -> Rect {
     abd.rc.bottom = abd.rc.top + r.h + m;
     SHAppBarMessage(ABM_SETPOS, &mut abd);
     let got = Rect::from_ltrb(abd.rc.left + side, abd.rc.top + m, abd.rc.right - side, abd.rc.bottom);
-    let _ = SetWindowPos(h, Some(HWND_TOPMOST), got.x, got.y, got.w, got.h, SWP_NOACTIVATE);
+    let after = crate::sys::win::panels_after();
+    let _ = SetWindowPos(h, Some(after), got.x, got.y, got.w, got.h, SWP_NOACTIVATE);
     // 2 = rounded, 1 = square.
     win32::dwm_set(
         h,
@@ -3175,9 +3181,13 @@ impl Bars {
         let wanted: Vec<(String, Rect)> = mons.iter().map(|m| (m.key.clone(), m.rect)).collect();
         let current: Vec<(String, Rect)> = self.bars.iter().map(|(k, r, _)| (k.clone(), *r)).collect();
         let height_changed = BARS.with(|b| b.borrow().values().any(|x| x.rect.h != cfg.height));
-        // The visible bar on monitor `m`: work area extents (minus side taskbars), on the top edge.
+        // The visible bar on monitor `m`: work area extents (minus side taskbars, but over a dock
+        // on a side), on the top edge.
         let (top, side) = cfg.margin;
-        let place = |m: &Monitor| Rect::new(m.work.x + side, m.rect.y + top, m.work.w - 2 * side, cfg.height);
+        let place = |m: &Monitor| {
+            let (l, r) = crate::ui::dock::ends(&m.key, m.work);
+            Rect::new(l + side, m.rect.y + top, r - l - 2 * side, cfg.height)
+        };
         if wanted == current && !height_changed && !margin_changed {
             // Same monitors: follow the work area's left/right edges (taskbar moved / resized).
             let mut moved = false;

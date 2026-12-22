@@ -29,7 +29,7 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::actions::{self, Action, WsTarget};
 use wixen_core::anim::{AnimSpec, AnimStyle};
-use wixen_core::config::{Config, Corners, DockVisible, RuleEffect, WinInfo, WindowRule, WsAnimStyle};
+use wixen_core::config::{Config, Corners, DockSide, DockVisible, RuleEffect, WinInfo, WindowRule, WsAnimStyle};
 use wixen_core::geom::Rect;
 use wixen_core::keys::MouseAction;
 use wixen_core::wm::{AddPlace, Effects, Placement, Slide, Wm};
@@ -230,7 +230,10 @@ struct App {
     dock_hint: Option<Instant>,
     /// Workspace of the focused monitor leaving the dock's place free, and since when.
     dock_empty: Option<(wixen_core::wm::WsId, Instant)>,
-    /// Wakes the loop while the dock waits (numbers, a free workspace settling).
+    /// Monitor whose edge the mouse rests on, with another monitor past it, and since when.
+    dock_edge: Option<(usize, Instant)>,
+    /// Wakes the loop while the dock waits (numbers, a free workspace settling, the mouse at an
+    /// edge).
     dock_timer: usize,
     /// Application just opened from the dock (its dock id, its exe name if known), when, and its
     /// windows then: a single-instance application activating its existing window instead is
@@ -570,6 +573,7 @@ impl App {
             dock_mon: None,
             dock_hint: None,
             dock_empty: None,
+            dock_edge: None,
             dock_timer: 0,
             dock_launch: None,
             self_activated: None,

@@ -183,10 +183,17 @@ impl App {
     /// The window dragged by its own title bar or border moved or changed size: Windows moves it
     /// at its size, the layout follows as with the mouse binds.
     pub(super) fn on_drag_motion(&mut self, w: Win) {
-        let Some(mut d) = self.drag.filter(|_| !self.is_floating(w)) else {
-            return;
-        };
+        let Some(mut d) = self.drag else { return };
         let (id, cur) = (w.id(), w.frame_rect());
+        if self.is_floating(w) {
+            // Windows does it all; above the dock and the bar too.
+            if d.mode == DragMode::Pending && native_mode(d.start, cur) == DragMode::Move {
+                d.mode = DragMode::Move;
+                self.drag = Some(d);
+                self.hold_on_top();
+            }
+            return;
+        }
         if d.mode == DragMode::Pending {
             d.mode = native_mode(d.start, cur);
             self.drag = Some(d);
@@ -230,6 +237,7 @@ impl App {
             d.mode = DragMode::Move;
         }
         self.anim.live = vec![w];
+        self.anim.carried = true;
         let fx = self.wm.begin_move(w.id());
         self.handle(fx);
         self.hold_on_top();
@@ -354,6 +362,7 @@ impl App {
             let moves: Vec<Move> = wins.iter().map(|(w, r)| Move::new(*w, w.window_rect(), *r)).collect();
             self.anim.spec = self.cfg.move_anim;
             self.anim.live = grabbed;
+            self.anim.carried = true;
             self.anim.live_from = Some((moves.iter().map(|m| (m.win, m.from)).collect(), Instant::now()));
             self.anim.live_asked = wins.iter().copied().collect();
             let small = wins.clone();
@@ -362,10 +371,6 @@ impl App {
                 .start(moves, &HashSet::new(), || win::set_window_rects(&small, true))
             {
                 warn!("animation failed: {e:#}");
-            }
-            // (An overlay already shown stays where it was: back above the windows just held.)
-            if self.anim.active() {
-                self.anim.raise();
             }
             // A fullscreen window keeps its monitor (a browser): its image follows the cursor.
             if self.anim.live.iter().any(|w| w.has_fullscreen_style()) {
@@ -380,6 +385,8 @@ impl App {
                 since: Instant::now(),
                 checked: false,
             });
+            // (An overlay already shown stays where it was: back above the windows just held.)
+            self.hold_on_top();
             crate::ui::grab::show(IDC_SIZEALL);
             return;
         }
@@ -429,9 +436,12 @@ impl App {
                     let (from, to) = (w.window_rect(), w.window_rect_for(small));
                     self.anim.spec = self.cfg.move_anim;
                     self.anim.live = vec![w];
+                    self.anim.carried = true;
                     self.anim.live_from = Some((HashMap::from([(w, from)]), Instant::now()));
                     self.anim.live_asked = HashMap::from([(w, to)]);
                     let shrink = vec![Move::new(w, from, to)];
+                    // Now, still at its place: later, it would show for a frame over its image.
+                    self.hold(w);
                     if let Err(e) = self
                         .anim
                         .start(shrink, &HashSet::new(), || win::set_window_rects(&[(w, to)], true))
@@ -696,9 +706,7 @@ impl App {
         self.drop_held();
         self.drop_preview.hide();
         self.anim.manual_end();
-        self.anim.live.clear();
-        self.anim.live_from = None;
-        self.anim.live_asked.clear();
+        self.anim.let_go();
     }
 
     pub(super) fn on_mouse_up(&mut self, (x, y): (i32, i32)) {
@@ -709,9 +717,7 @@ impl App {
             crate::ui::grab::hide();
             self.anim.manual_end();
             crate::ui::bar::set_held(false);
-            self.anim.live.clear();
-            self.anim.live_from = None;
-            self.anim.live_asked.clear();
+            self.anim.let_go();
             self.drop_held();
             // Dropped on another monitor: the two shown workspaces swap. Either way the windows
             // glide from where the cursor left them to their slot (back home on the same monitor).

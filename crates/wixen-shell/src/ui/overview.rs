@@ -55,8 +55,8 @@ pub struct WsModel {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
     pub monitor: usize,
-    /// What the overview covers: the monitor's work area (and a floating bar's gap). The bar, the
-    /// taskbar and their panels stay on screen, above it.
+    /// What the overview covers: the monitor's work area (a floating bar's gap and the band of a
+    /// dock on a side too). The bar, the dock, the taskbar and their panels stay above it.
     pub area: Rect,
     /// What each miniature shows: the work area.
     pub content: Rect,
@@ -463,7 +463,8 @@ pub fn open(model: Model, style: Style) {
         // Painted now, not at the next turn of the loop: no frame without the miniatures' backdrop.
         let _ = UpdateWindow(h);
         crate::sys::win::focus_window(Win::from_hwnd(h));
-        // A floating bar's gap is covered: the bar stays above.
+        // A floating bar's gap and a side dock's band are covered: both stay above.
+        crate::ui::dock::raise();
         crate::ui::bar::raise();
     }
     tracing::debug!(
@@ -797,6 +798,8 @@ fn layout_cards(st: &mut State) {
     let new = !st.model.workspaces.iter().any(|w| w.empty);
     let n = st.model.workspaces.len() + new as usize;
     let (rects, cols) = grid(st.model.content, n, s);
+    // In the middle of the screen, a dock on a side or not.
+    let dx = st.model.area.center().0 - st.model.content.center().0;
     st.cols = cols;
     st.cards = st
         .model
@@ -805,7 +808,10 @@ fn layout_cards(st: &mut State) {
         .map(|w| w.id)
         .chain(new.then_some(NEW))
         .zip(rects)
-        .map(|(ws, rect)| Card { ws, rect })
+        .map(|(ws, rect)| Card {
+            ws,
+            rect: rect.translate(dx, 0),
+        })
         .collect();
     st.sel = st.sel.min(st.cards.len().saturating_sub(1));
 }

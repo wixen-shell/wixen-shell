@@ -64,6 +64,8 @@ pub struct ThumbOverlay {
     hwnd: HWND,
     /// Screen rect covered by the overlay.
     area: Rect,
+    /// No wallpaper nor black behind the windows: what is under the overlay shows.
+    clear: bool,
     bg: Option<isize>,
     thumbs: Vec<Thumb>,
     wins: Vec<(Win, Option<Win>)>,
@@ -82,11 +84,12 @@ fn props(dest: Rect, opacity: u8) -> DWM_THUMBNAIL_PROPERTIES {
 }
 
 impl ThumbOverlay {
-    pub fn new(area: Rect) -> Result<Self> {
+    pub fn new(area: Rect, clear: bool) -> Result<Self> {
         register_class();
+        let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
         let hwnd = unsafe {
             CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+                if clear { ex | WS_EX_NOREDIRECTIONBITMAP } else { ex },
                 CLASS,
                 w!("Wixen-Shell overlay"),
                 WS_POPUP,
@@ -108,6 +111,7 @@ impl ThumbOverlay {
         Ok(Self {
             hwnd,
             area,
+            clear,
             bg: None,
             thumbs: Vec::new(),
             wins: Vec::new(),
@@ -132,14 +136,14 @@ impl ThumbOverlay {
             .enumerate()
             .map(|(i, (w, _))| (*w, veils.get(i).copied().flatten()))
             .collect();
-        if list == self.wins && self.bg.is_some() {
+        if list == self.wins && (self.bg.is_some() || self.clear) {
             return Ok(());
         }
         let old_thumbs = std::mem::take(&mut self.thumbs);
         let old_bg = self.bg.take();
         self.wins = list;
         unsafe {
-            if let Ok(progman) = FindWindowW(w!("Progman"), None) {
+            if let (Ok(progman), false) = (FindWindowW(w!("Progman"), None), self.clear) {
                 if let Ok(id) = DwmRegisterThumbnail(self.hwnd, progman) {
                     let pr = Win::from_hwnd(progman).window_rect();
                     let src = self.area.translate(-pr.x, -pr.y);

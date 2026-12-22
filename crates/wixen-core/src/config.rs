@@ -96,12 +96,20 @@ pub enum VAlign {
 /// `dock:always_visible`: where the dock stays shown, its place kept free of windows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DockVisible {
-    /// Shown while no window covers its place, or with the mouse on the bottom edge.
+    /// Shown while no window covers its place, or with the mouse on the screen edge it is at.
     Off,
     /// On the main monitor only.
     Primary,
     /// On every monitor.
     All,
+}
+
+/// `dock:position`: the screen edge the dock is at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockSide {
+    Bottom,
+    Left,
+    Right,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -604,7 +612,9 @@ pub struct Config {
     pub wallpaper: WallpaperConfig,
     /// `dock:size`: icon size of the dock (pixels at 100 % scaling).
     pub dock_size: u32,
-    /// `dock:extend`: the dock takes the monitor's width (always with the panels attached).
+    /// `dock:position = bottom | left | right`.
+    pub dock_side: DockSide,
+    /// `dock:extend`: the dock takes the whole screen edge (always with the panels attached).
     pub dock_extend: bool,
     /// `dock:always_visible = off | primary | all`.
     pub dock_visible: DockVisible,
@@ -682,6 +692,7 @@ impl Default for Config {
             wallpaper: WallpaperConfig::default(),
             dock_size: 40,
             dock_extend: false,
+            dock_side: DockSide::Bottom,
             dock_visible: DockVisible::Off,
             dock_per_monitor: false,
             dock_pinned_windows: false,
@@ -1198,6 +1209,12 @@ impl Parser<'_> {
     fn set_dock(&mut self, key: &str, name: &str, v: &str) -> bool {
         match name {
             "size" => self.cfg.dock_size = int!(self, key, v).clamp(16, 128) as u32,
+            "position" => match v.trim() {
+                "bottom" => self.cfg.dock_side = DockSide::Bottom,
+                "left" => self.cfg.dock_side = DockSide::Left,
+                "right" => self.cfg.dock_side = DockSide::Right,
+                other => self.error(format!("{key}: expected bottom, left or right, got '{other}'")),
+            },
             "extend" => self.cfg.dock_extend = boolean!(self, key, v),
             "always_visible" => match v.trim() {
                 "off" => self.cfg.dock_visible = DockVisible::Off,
@@ -2073,6 +2090,9 @@ mod tests {
         assert_eq!(b.config.dock_buttons[1].icon, MenuIcon::File("C:\\t.exe".into()));
         assert_eq!(b.diags.len(), 1);
         assert_eq!(p("dock:always_visible = yes\n").diags.len(), 1);
+        assert_eq!(p("").config.dock_side, DockSide::Bottom);
+        assert_eq!(p("dock:position = left\n").config.dock_side, DockSide::Left);
+        assert_eq!(p("dock:position = top\n").diags.len(), 1);
         // Removed options.
         assert_eq!(
             p("bar:margin = 6 10\ngeneral:gaps_in = 5\ngeneral:gaps_out = 10\n")

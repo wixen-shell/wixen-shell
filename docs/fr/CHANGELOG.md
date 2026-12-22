@@ -24,6 +24,13 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   d'accent), son libellé s'affiche au survol, et les boutons restent en place pendant que les
   applications non épinglées défilent. La configuration par défaut en a deux : la vue des espaces
   et le lanceur. Documenté dans docs/configuration.md (en, fr).
+- **Dock sur un côté** : `dock:position = left` ou `right` place le dock en colonne sur ce côté
+  de l'écran (`bottom`, par défaut : comme avant), les noms et les fenêtres de ses icônes à côté
+  de lui. Détaché, il est à `gaps` du bord, aligné sur les côtés de la barre, et étendu il va du
+  haut au bas des fenêtres ; la barre et la vue des espaces gardent toute la largeur de l'écran.
+  Il apparaît et disparaît en fondu, d'un bloc, au lieu de glisser, et
+  là où un autre moniteur prolonge ce bord, la souris l'appelle en y restant un instant (150 ms).
+  Documenté dans la configuration par défaut et docs/configuration.md (en, fr).
 - **Dock toujours visible** : `dock:always_visible = primary` garde le dock affiché sur le
   moniteur principal, `all` sur chaque moniteur (`off`, par défaut : il apparaît et disparaît
   comme avant). Sa place est alors gardée libre de fenêtres, comme celle de la barre : les
@@ -91,6 +98,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Fenêtres déplacées sur la barre et le dock** : une fenêtre ou un espace déplacé à la souris
+  passe désormais par-dessus, dès la prise et jusqu'au lâcher. Une fenêtre tuilée passait dessous
+  pendant une seconde, puis dessus ; une flottante, ou un espace, toujours dessous.
 - **Onglets de navigateur détachés** : un onglet ne pouvait plus être sorti d'une fenêtre
   tuilée de Brave, Chrome ou Edge (ni une fenêtre à un onglet déposée sur une autre) : la
   nouvelle fenêtre était tuilée aussitôt, et son déplacement annulé comme celui d'une barre de

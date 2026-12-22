@@ -291,6 +291,8 @@ impl App {
     pub(super) fn on_anim_end(&mut self) {
         // (Ended early: by another animation, a workspace switch...)
         self.activate_after_shuffle();
+        // A window still held: itself above the dock and the bar, its image is gone.
+        self.raise_held();
         // Asked to minimize (posted SC_MINIMIZE), a window can ignore it (Teams, now and then):
         // still shown, it would come back once its pop-out is over. Minimized for good then.
         for w in std::mem::take(&mut self.minimize_sent) {
