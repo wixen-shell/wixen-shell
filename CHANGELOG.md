@@ -26,10 +26,10 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   of the screen (`bottom`, the default: as before), the names and the windows of its icons
   beside it. Detached, it is the gaps away from the edge, in line with the bar's sides, and
   extended it goes from the top to the bottom of the windows; the bar and the workspaces view
-  keep the whole width of the screen. It fades in and out as a whole
-  instead of sliding, and where another monitor is past that edge, the mouse calls it by resting
-  there a moment (150 ms). Documented in the default configuration and docs/configuration.md
-  (en, fr).
+  keep the whole width of the screen, and the launcher stays in its middle. It fades in and out
+  as a whole instead of sliding, and where another monitor is past that edge, the mouse calls it
+  by resting there a moment (150 ms). Documented in the default configuration and
+  docs/configuration.md (en, fr).
 - **Dock always visible**: `dock:always_visible = primary` keeps the dock shown on the main
   monitor, `all` on each monitor (`off`, the default: it comes and goes as before). Its place
   is then kept free of windows, as the bar's: the windows stop the gaps above it. It goes out

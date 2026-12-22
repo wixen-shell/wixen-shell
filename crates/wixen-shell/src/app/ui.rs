@@ -144,7 +144,7 @@ impl App {
         launcher::open(launcher::OpenCtx {
             initial,
             windows,
-            work: mon.work,
+            work: dock::widen(&mon.key, mon.work),
             dpi: mon.dpi,
             bar: self.cfg.bar.clone(),
             cfg: self.cfg.launcher.clone(),
@@ -696,11 +696,9 @@ impl App {
                 empty: !self.wm.windows.values().any(|s| s.ws == *ws),
             })
             .collect();
-        let cover = self.cover(mon);
-        let (left, right) = dock::ends(&mon.key, cover);
         Some(overview::Model {
             monitor: m,
-            area: Rect::from_ltrb(left, cover.y, right, cover.bottom()),
+            area: dock::widen(&mon.key, self.cover(mon)),
             content: area,
             dpi: mon.dpi,
             active: ms.channel.iter().position(|x| *x == ms.active_ws).unwrap_or(0),
@@ -930,7 +928,8 @@ impl App {
     fn show_notes(&self, title: &str, notes: &[crate::release::Note], close: &str, actions: &[&str]) {
         let m = self.wm.focused_monitor.min(self.mons.len().saturating_sub(1));
         if let Some(mon) = self.mons.get(m) {
-            crate::ui::notes::open(title, notes, close, actions, mon.work, mon.dpi, &self.cfg.bar);
+            let work = dock::widen(&mon.key, mon.work);
+            crate::ui::notes::open(title, notes, close, actions, work, mon.dpi, &self.cfg.bar);
         }
     }
 

@@ -3185,8 +3185,8 @@ impl Bars {
         // on a side), on the top edge.
         let (top, side) = cfg.margin;
         let place = |m: &Monitor| {
-            let (l, r) = crate::ui::dock::ends(&m.key, m.work);
-            Rect::new(l + side, m.rect.y + top, r - l - 2 * side, cfg.height)
+            let a = crate::ui::dock::widen(&m.key, m.work);
+            Rect::new(a.x + side, m.rect.y + top, a.w - 2 * side, cfg.height)
         };
         if wanted == current && !height_changed && !margin_changed {
             // Same monitors: follow the work area's left/right edges (taskbar moved / resized).

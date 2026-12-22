@@ -27,9 +27,10 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Dock sur un côté** : `dock:position = left` ou `right` place le dock en colonne sur ce côté
   de l'écran (`bottom`, par défaut : comme avant), les noms et les fenêtres de ses icônes à côté
   de lui. Détaché, il est à `gaps` du bord, aligné sur les côtés de la barre, et étendu il va du
-  haut au bas des fenêtres ; la barre et la vue des espaces gardent toute la largeur de l'écran.
-  Il apparaît et disparaît en fondu, d'un bloc, au lieu de glisser, et
-  là où un autre moniteur prolonge ce bord, la souris l'appelle en y restant un instant (150 ms).
+  haut au bas des fenêtres ; la barre et la vue des espaces gardent toute la largeur de l'écran,
+  et le lanceur reste en son milieu. Il apparaît et disparaît en fondu, d'un bloc, au lieu de
+  glisser, et là où un autre moniteur prolonge ce bord, la souris l'appelle en y restant un
+  instant (150 ms).
   Documenté dans la configuration par défaut et docs/configuration.md (en, fr).
 - **Dock toujours visible** : `dock:always_visible = primary` garde le dock affiché sur le
   moniteur principal, `all` sur chaque moniteur (`off`, par défaut : il apparaît et disparaît

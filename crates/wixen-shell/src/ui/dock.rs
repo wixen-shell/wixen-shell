@@ -986,17 +986,18 @@ pub fn set_fixed(places: &[Fixed], look: Look) -> bool {
     changed
 }
 
-/// Left and right ends of the work area `work` of monitor `key`, with the band a dock always
-/// shown keeps on a side: the bar and the overview go over it.
-pub fn ends(key: &str, work: Rect) -> (i32, i32) {
+/// `area` (the work area of monitor `key`) with the band a dock always shown keeps on a side: the
+/// bar and the overview go over it, the launcher is centered on it.
+pub fn widen(key: &str, area: Rect) -> Rect {
     ST.with(|s| {
         s.borrow()
             .iter()
             .filter(|st| st.key == key)
             .filter_map(|st| st.fixed)
             .filter(|r| r.side != DockSide::Bottom)
-            .fold((work.x, work.right()), |(l, r), band| {
-                (l.min(band.got.x), r.max(band.got.right()))
+            .fold(area, |a, band| {
+                let (left, right) = (a.x.min(band.got.x), a.right().max(band.got.right()));
+                Rect::from_ltrb(left, a.y, right, a.bottom())
             })
     })
 }
