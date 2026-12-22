@@ -44,8 +44,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 - **`dim_behind_floating`** (`decoration` section): while a floating (or pinned) window has the
   focus, the tiled windows of its monitor are darkened (by `dim_strength`), until a tiled window
-  gets the focus again; they stay so when the focus goes to another monitor from it. On by default; `dim_strength` goes from 0.2 to 0.5 in the default
-  configuration.
+  gets the focus again; they stay so when the focus goes to another monitor from it. A dialog
+  ("Save as", properties...) counts as the window it belongs to: over a tiled window, it darkens
+  nothing. On by default; `dim_strength` goes from 0.2 to 0.5 in the default configuration.
 - **Dimming fades**: the veils of `dim_inactive` and `dim_behind_floating` fade in and out
   (as quickly as the focused window's border) instead of showing and going at once; when windows
   animate (a floating window restored), once they have landed. The veils of windows leaving the

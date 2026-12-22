@@ -50,8 +50,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **`dim_behind_floating`** (section `decoration`) : tant qu'une fenêtre flottante (ou épinglée)
   a le focus, les fenêtres tuilées de son écran sont assombries (de `dim_strength`), jusqu'à ce
   qu'une fenêtre tuilée reprenne le focus ; elles le restent quand le focus passe d'elle à un
-  autre écran. Activé par défaut ; `dim_strength` passe de 0.2 à 0.5
-  dans la configuration par défaut.
+  autre écran. Une boîte de dialogue (« Enregistrer sous », propriétés...) compte comme la
+  fenêtre à laquelle elle appartient : au-dessus d'une fenêtre tuilée, elle n'assombrit rien.
+  Activé par défaut ; `dim_strength` passe de 0.2 à 0.5 dans la configuration par défaut.
 - **Assombrissement en fondu** : les voiles de `dim_inactive` et `dim_behind_floating`
   apparaissent et disparaissent en fondu (aussi vite que la bordure de la fenêtre active) au lieu
   d'apparaître et de partir d'un coup ; quand des fenêtres s'animent (une fenêtre flottante

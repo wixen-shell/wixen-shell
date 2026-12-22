@@ -129,6 +129,7 @@ impl App {
     /// Monitors whose tiles dim behind a floating (or pinned) window
     /// (`decoration:dim_behind_floating`): those whose last focused window is one, still shown
     /// there (its workspace without a fullscreen window), the focus on it or gone elsewhere since.
+    /// A dialog counts as the window it belongs to: over a tiled one, nothing dims.
     fn floating_focus_monitors(&mut self) -> Vec<usize> {
         let monitor_of = |id| {
             self.wm
@@ -137,7 +138,12 @@ impl App {
                 .and_then(|st| self.wm.workspaces.get(&st.ws))
                 .map(|ws| ws.monitor)
         };
-        if let Some((id, m)) = self.wm.focused.and_then(|id| Some((id, monitor_of(id)?))) {
+        let owner = |id| Win::from_id(id).owner().map(Win::id);
+        let focused = self
+            .wm
+            .focused
+            .map(|id| dialog_root(id, owner, |id| self.wm.is_managed(id)));
+        if let Some((id, m)) = focused.and_then(|id| Some((id, monitor_of(id)?))) {
             self.last_focus.insert(m, id);
         }
         self.last_focus
@@ -147,6 +153,8 @@ impl App {
                 let ws = self.wm.workspaces.get(&st.ws)?;
                 (ws.monitor == m
                     && st.floating
+                    // (A dialog whose owner is not managed.)
+                    && owner(*id).is_none()
                     && !st.minimized
                     && ws.fullscreen.is_none()
                     && self.wm.is_ws_visible(st.ws))
@@ -324,5 +332,33 @@ impl App {
         }
         self.borders.focus = focused;
         self.refresh_dims();
+    }
+}
+
+/// The window at the top of `id`'s owners among the managed ones: itself if it is no dialog.
+fn dialog_root(id: u64, owner: impl Fn(u64) -> Option<u64>, managed: impl Fn(u64) -> bool) -> u64 {
+    std::iter::successors(Some(id), |id| owner(*id))
+        .filter(|id| managed(*id))
+        .last()
+        .unwrap_or(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dialog_counts_as_its_top_managed_owner() {
+        // 4 (dialog) -> 3 (not managed) -> 2 (application window); 6 -> 5 (not managed).
+        let owner = |id| match id {
+            4 => Some(3),
+            3 => Some(2),
+            6 => Some(5),
+            _ => None,
+        };
+        let root = |id| dialog_root(id, owner, |id| id != 3 && id != 5);
+        assert_eq!(root(4), 2);
+        assert_eq!(root(2), 2);
+        assert_eq!(root(6), 6);
     }
 }
