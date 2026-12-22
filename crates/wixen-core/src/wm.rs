@@ -382,6 +382,13 @@ impl Wm {
         self.windows.contains_key(&w)
     }
 
+    /// Managed, on a workspace shown and not minimized.
+    pub fn is_shown(&self, w: WinId) -> bool {
+        self.windows
+            .get(&w)
+            .is_some_and(|s| !s.minimized && self.is_ws_visible(s.ws))
+    }
+
     /// Monitor with the largest overlap with `r` (focused monitor if none).
     pub fn monitor_at(&self, r: Rect) -> usize {
         self.monitors
@@ -1783,6 +1790,20 @@ fn fit_in(r: Rect, area: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_is_shown_on_a_shown_workspace_and_not_minimized() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::new(100, 100, 400, 300), AddPlace::Focused);
+        wm.add_window(2, false, Rect::new(100, 100, 400, 300), AddPlace::Focused);
+        wm.on_focus(1);
+        assert!(wm.is_shown(1) && wm.is_shown(2));
+        d(&mut wm, "movetoworkspacesilent", "2");
+        assert!(!wm.is_shown(1), "on a hidden workspace");
+        wm.set_minimized(2, true);
+        assert!(!wm.is_shown(2), "minimized");
+        assert!(!wm.is_shown(3), "not managed (or closed)");
+    }
 
     #[test]
     fn shown_pinned_windows_come_to_the_monitor_asked() {

@@ -360,14 +360,6 @@ impl App {
             .contains(&RuleEffect::Maximize)
     }
 
-    /// `w` has a `focusonactivate` rule: activating itself, it is followed to its workspace.
-    pub(super) fn follows_activation(&self, w: Win) -> bool {
-        let floating = self.wm.windows.get(&w.id()).is_some_and(|s| s.floating);
-        self.cfg
-            .rules_for(&RuleSubject::of(w).info(floating))
-            .contains(&RuleEffect::FocusOnActivate)
-    }
-
     /// `should_manage`, for a window that just showed up: not while a mouse button is held, as
     /// a browser tab pulled out makes a new window that must follow the cursor, not be tiled:
     /// `on_new_dragged` takes it in lifted, or else `consider_later` once the button is released.
@@ -435,10 +427,10 @@ impl App {
         let effects = self.cfg.rules_for(&subject.info(floating));
         let RuleSubject { class, title, wclass } = subject;
         let new_window = place == AddPlace::Focused;
-        // The application opened from the dock opens a new window after activating an existing
-        // one: not a single instance, nothing to follow.
-        if let Some((_, id, _)) = self
-            .dock_follow
+        // The application opens a new window after activating an existing one: nothing to follow
+        // nor to point at (and, opened from the dock, it is not a single instance).
+        if let Some((_, Some(id), _)) = self
+            .self_activated
             .take_if(|(f, ..)| new_window && f.exe_stem().eq_ignore_ascii_case(&w.exe_stem()))
         {
             dock::set_single(&id, false);

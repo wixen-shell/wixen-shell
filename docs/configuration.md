@@ -74,7 +74,7 @@ The options of the `wixen` section you are most likely to touch:
 | `breeze_theme_cursor` | `auto` | `light`, `dark`, or `auto` (follows Windows' light or dark mode). |
 | `pointer_blur` | `true` | A motion blur for the mouse pointer: fading copies of it along its path while it moves fast, and when Wixen-Shell moves it (`warp_cursor`) (after the [Pointer Afterimage Motion Blur](https://github.com/sidlikesgrapess/CursorMotionBlur) Windhawk mod, Unlicense). Paused while a fullscreen application is in front. |
 | `pointer_blur_sensitivity` | `medium` | How slow a movement still shows the blur: `low` (fast movements only), `medium` or `high` (slower movements too). |
-| `urgent_popup` | `bottom_right` | Where a hidden window asking for attention shows its thumbnail, or `none`. |
+| `urgent_popup` | `bottom_right` | Where a hidden window asking for attention shows its thumbnail (click it to go there), or `none`: a window that flashes, or that an application activates on a workspace not shown (the browser window in which a link opens). |
 | `minimized_previews` | `top` | Where an empty workspace shows the pictures of its minimized windows: `top`, `center` or `bottom`. |
 
 ## The bar
@@ -253,14 +253,7 @@ windowrule = pin, class:^(Taskmgr)$
 Matchers: `class` (the executable's name without `.exe`), `title`, `wclass` (the Win32 window
 class), `floating`. Effects: `float`, `tile`, `size W H`, `move X Y`, `center` (floating and
 pinned windows only), `fullscreen`, `focus`, `pin`, `maximize` (its maximize button is the
-application's, not the focus mode), `focusonactivate` (when it activates itself, as a browser
-does when another application opens a link in it, Wixen-Shell follows it to its workspace:
-`wixen:focus_on_activate` for these windows only). To find a window's class and title, run
-`wxm windows`.
-
-```ini
-windowrule = focusonactivate, class:^(firefox|chrome|msedge|brave)$
-```
+application's, not the focus mode). To find a window's class and title, run `wxm windows`.
 
 ## The launcher
 

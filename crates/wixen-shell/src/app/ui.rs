@@ -585,15 +585,23 @@ impl App {
 
     // ── Windows asking for attention ─────────────────────────────────────────────────────────
 
-    /// `w` flashes to ask for attention: marked in the bar until it gets the focus and, when it
-    /// cannot be seen (another workspace, minimized), shown in a corner of the focused monitor.
+    /// `w` flashes to ask for attention.
     pub(super) fn on_flash(&mut self, w: Win, managed: bool) {
         // (Windows sends it again at each blink.)
         if self.urgent.contains(&w) || win::foreground() == Some(w) || !(managed || w.is_app_window()) {
             return;
         }
+        self.ask_attention(w);
+    }
+
+    /// `w` is marked in the bar until it gets the focus and, when it cannot be seen (another
+    /// workspace, minimized), shown in a corner of the focused monitor.
+    pub(super) fn ask_attention(&mut self, w: Win) {
         debug!("{:?} '{}' asks for attention", w, w.title());
-        self.urgent.push(w);
+        // (Marked already: another link, its popup is shown again.)
+        if !self.urgent.contains(&w) {
+            self.urgent.push(w);
+        }
         let hidden = w.is_minimized()
             || self
                 .wm

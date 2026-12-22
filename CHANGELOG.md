@@ -10,6 +10,12 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **Links opened on another workspace**: when an application activates a window on a workspace
+  not shown (a link opened in a browser), that window now asks for attention, as a flashing one:
+  marked in the bar, its thumbnail in a corner (`wixen:urgent_popup`), a click on it or
+  `focusurgent` (`Win+U`) goes there. The workspace shown stays the same. Not when Windows
+  activates it by itself (after a close, a minimize) nor when its application then opens a new
+  window. Documented in the default configuration and docs/configuration.md (en, fr).
 - **Dock buttons**: `dock:button = Label, icon, dispatcher[, args]` adds a button at the end of
   the dock, past a separator, that runs a dispatcher of the keybinds on the dock's monitor; its
   icon is a Segoe Fluent Icons code or a file (a glyph in the accent colour), its label shows on
@@ -29,12 +35,6 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   screen's width they scroll with the wheel, fading out where they are cut, and the one that
   gets the focus or asks for attention comes into sight. Documented in the default
   configuration and docs/configuration.md (en, fr).
-- **`focusonactivate` window rule**: a window it matches that activates itself is followed to
-  its workspace, as with `wixen:focus_on_activate` but for these windows only. With
-  `windowrule = focusonactivate, class:^(firefox|chrome|msedge|brave)$`, a link opened from
-  another application takes you to the browser window that shows it, even on another workspace.
-  The default configuration has this rule for Firefox, Chrome, Edge, Brave, Vivaldi and Opera.
-  Documented in the default configuration and docs/configuration.md (en, fr).
 - **Wallpapers from GitHub**: `wallpaper:source = github` takes the new pictures from wallpaper
   banks on GitHub, picked at random among the JPEG and PNG files of the repositories listed in
   `wallpaper:github` (`owner/repo` or `owner/repo/folder`, separated by commas; `dharmx/walls` in

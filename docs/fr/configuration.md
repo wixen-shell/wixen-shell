@@ -75,7 +75,7 @@ Les options de la section `wixen` que vous changerez le plus probablement :
 | `breeze_theme_cursor` | `auto` | `light` (clair), `dark` (sombre), ou `auto` (suit le mode clair ou sombre de Windows). |
 | `pointer_blur` | `true` | Un flou de mouvement pour le pointeur : des copies de lui qui s'estompent le long de son trajet quand il va vite, et quand Wixen-Shell le déplace (`warp_cursor`) (d'après le mod Windhawk [Pointer Afterimage Motion Blur](https://github.com/sidlikesgrapess/CursorMotionBlur), Unlicense). En pause quand une application plein écran est au premier plan. |
 | `pointer_blur_sensitivity` | `medium` | À partir de quelle vitesse le flou apparaît : `low` (mouvements rapides seulement), `medium` ou `high` (mouvements plus lents aussi). |
-| `urgent_popup` | `bottom_right` | Où une fenêtre cachée qui demande l'attention montre sa miniature, ou `none`. |
+| `urgent_popup` | `bottom_right` | Où une fenêtre cachée qui demande l'attention montre sa miniature (un clic y mène), ou `none` : une fenêtre qui clignote, ou qu'une application active sur un espace qui n'est pas affiché (la fenêtre du navigateur où s'ouvre un lien). |
 | `minimized_previews` | `top` | Où un espace vide montre les images de ses fenêtres réduites : `top`, `center` ou `bottom`. |
 
 ## La barre
@@ -260,14 +260,8 @@ windowrule = pin, class:^(Taskmgr)$
 Critères : `class` (le nom de l'exécutable sans `.exe`), `title`, `wclass` (la classe de
 fenêtre Win32), `floating`. Effets : `float`, `tile`, `size L H`, `move X Y`, `center`
 (fenêtres flottantes et épinglées seulement), `fullscreen`, `focus`, `pin`, `maximize` (son
-bouton agrandir est celui de l'application, pas le mode focus), `focusonactivate` (quand elle
-s'active d'elle-même, comme un navigateur dans lequel une autre application ouvre un lien,
-Wixen-Shell la suit sur son espace : `wixen:focus_on_activate` pour ces fenêtres seulement).
-Pour connaître la classe et le titre d'une fenêtre, lancez `wxm windows`.
-
-```ini
-windowrule = focusonactivate, class:^(firefox|chrome|msedge|brave)$
-```
+bouton agrandir est celui de l'application, pas le mode focus). Pour connaître la classe et le titre d'une fenêtre,
+lancez `wxm windows`.
 
 ## Le lanceur
 

@@ -236,11 +236,12 @@ struct App {
     /// windows then: a single-instance application activating its existing window instead is
     /// followed to its workspace (and the dock learns it: no "+" in its view).
     dock_launch: Option<(String, Option<String>, Instant, Vec<u64>)>,
-    /// The existing window that application activated (its dock id, when): followed only if no
-    /// new window of it comes meanwhile (`check_dock_follow`), as Brave activates its last
-    /// window before opening the new one.
-    dock_follow: Option<(Win, String, Instant)>,
-    dock_follow_timer: usize,
+    /// A window on a hidden workspace that activated itself, and when: if no new window of its
+    /// application comes meanwhile (`check_self_activated`), as Brave activates its last window
+    /// before opening the new one, it is followed (its application was opened from the dock: its
+    /// dock id) or asks for attention (None: a link opened in a browser).
+    self_activated: Option<(Win, Option<String>, Instant)>,
+    self_activated_timer: usize,
     /// When a keyboard shortcut (`exec`, `dock N`; or wxm's `exec`) last launched something:
     /// the next new tiled window splits the tile under the mouse (see `manage`). Not for a
     /// click on the dock or the launcher: the mouse is on them.
@@ -254,7 +255,8 @@ struct App {
     /// opens their processes: at most once a second, not at every focus change).
     unmanaged_min: Vec<(u64, String)>,
     unmanaged_min_at: Option<Instant>,
-    /// Windows asking for attention (flashing), oldest first, until they get the focus.
+    /// Windows asking for attention (flashing, or see `self_activated`), oldest first, until they
+    /// get the focus.
     urgent: Vec<Win>,
     /// The action button of the notes window shown, if it has one.
     /// What the notes window's action buttons do, in order.
@@ -570,8 +572,8 @@ impl App {
             dock_empty: None,
             dock_timer: 0,
             dock_launch: None,
-            dock_follow: None,
-            dock_follow_timer: 0,
+            self_activated: None,
+            self_activated_timer: 0,
             key_launch: None,
             refocus_cursor: false,
             dock_running: None,

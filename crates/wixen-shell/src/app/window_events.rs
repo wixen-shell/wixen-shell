@@ -24,7 +24,7 @@ impl App {
         if self.watch_taskbar(ev, w, managed) {
             return;
         }
-        if matches!(ev, EVENT_SYSTEM_FOREGROUND | EVENT_OBJECT_DESTROY) {
+        if ev == EVENT_OBJECT_DESTROY {
             self.clear_urgent(w);
         }
         match ev {
@@ -578,7 +578,14 @@ impl App {
             .windows
             .get(&id)
             .is_some_and(|state| !self.wm.is_ws_visible(state.ws));
+        // (Read before `track_activation` updates them.)
+        let previous = self.last_fg;
+        let silent = self.silent_new.contains(&w);
         let user_choice = self.track_activation(w);
+        let refused = managed && hidden_ws && !user_choice;
+        if !refused {
+            self.clear_urgent(w);
+        }
         if let Some(monitor) = self.just_emptied_monitor(w, managed, user_choice) {
             debug!(
                 "ignoring activation of {:?} on another monitor: monitor {monitor} was just emptied",
@@ -586,9 +593,23 @@ impl App {
             );
             self.wm.focused_monitor = monitor;
             win::focus_desktop();
-        } else if managed && hidden_ws && !user_choice {
+        } else if refused {
             // Stay on this workspace (even if it is empty) and give focus back to what is shown.
-            debug!("ignoring activation of hidden {:?} (not from the taskbar / Alt+Tab)", w);
+            // The window active before is still shown: an application activated `w` (a link opened
+            // in a browser), not Windows after a close, a minimize or a launcher hiding.
+            let asked = previous
+                .is_some_and(|p| self.wm.is_shown(p.id()) && p.is_visible() && !p.is_minimized() && !p.is_cloaked());
+            // A third window in front by now: a late event, after a quick workspace switch. (The
+            // one active before can be back in front already: a link clicked in Teams.)
+            let front = win::foreground();
+            let late = front.is_some_and(|f| f != w && Some(f) != previous);
+            debug!(
+                "ignoring activation of hidden {w:?} (not from the taskbar / Alt+Tab): \
+                 asked={asked} silent={silent} in front={front:?}"
+            );
+            if asked && !late && !silent && self.self_activated.is_none() {
+                self.await_new_window(w, None);
+            }
             self.focus_shown_window();
         } else if managed && !user_choice && self.minimize_sent.contains(&w) {
             // Being minimized by us, it activates itself in passing (Teams): the focus stays on the
@@ -650,33 +671,48 @@ impl App {
         // A window sent to another workspace by a `silent` rule activates itself on open.
         let was_silent = self.silent_new.remove(&w);
         // It brought back a window it had: single instance, or about to open a new window (Brave).
-        // Not followed yet: only if no new window comes (`check_dock_follow`).
+        // Not followed yet: only if no new window comes (`check_self_activated`).
         if let Some((id, _, _, before)) = &from_dock {
             if before.contains(&w.id()) {
-                self.dock_follow = Some((w, id.clone(), Instant::now()));
-                if self.dock_follow_timer == 0 {
-                    self.dock_follow_timer = unsafe { SetTimer(None, 0, 50, None) };
-                }
+                self.await_new_window(w, Some(id.clone()));
                 return false;
             }
         }
-        !was_silent && (from_shell || from_dock.is_some() || self.cfg.focus_on_activate || self.follows_activation(w))
+        !was_silent && (from_shell || from_dock.is_some() || self.cfg.focus_on_activate)
     }
 
-    /// The existing window the application opened from the dock activated, with no new window of
-    /// it since: a single instance, followed to its workspace (and the dock learns it: no "+" in
-    /// its view).
-    pub(super) fn check_dock_follow(&mut self) {
-        let Some((w, id, at)) = self.dock_follow.clone() else {
-            return stop_timer(&mut self.dock_follow_timer);
+    /// `w` activated itself: `check_self_activated` decides once a new window had time to come.
+    fn await_new_window(&mut self, w: Win, dock_id: Option<String>) {
+        self.self_activated = Some((w, dock_id, Instant::now()));
+        if self.self_activated_timer == 0 {
+            // SAFETY: a thread timer of the main loop, killed by `stop_timer`.
+            self.self_activated_timer = unsafe { SetTimer(None, 0, 50, None) };
+        }
+    }
+
+    /// A window activated itself, with no new window of its application since. Opened from the
+    /// dock: a single instance, followed to its workspace (and the dock learns it: no "+" in its
+    /// view). Else it asks for attention, unless its workspace got shown meanwhile.
+    pub(super) fn check_self_activated(&mut self) {
+        let Some((w, dock_id, at)) = self.self_activated.clone() else {
+            return stop_timer(&mut self.self_activated_timer);
         };
         if at.elapsed() < Duration::from_millis(600) {
             return;
         }
-        self.dock_follow = None;
-        stop_timer(&mut self.dock_follow_timer);
-        dock::set_single(&id, true);
-        self.focus_urgent(Some(w));
+        self.self_activated = None;
+        stop_timer(&mut self.self_activated_timer);
+        if let Some(id) = dock_id {
+            dock::set_single(&id, true);
+            self.focus_urgent(Some(w));
+        } else if self
+            .wm
+            .windows
+            .get(&w.id())
+            .is_some_and(|s| !self.wm.is_ws_visible(s.ws))
+        {
+            self.ask_attention(w);
+        }
     }
 
     /// The last window of a monitor just closed: Windows activates one on another monitor. With

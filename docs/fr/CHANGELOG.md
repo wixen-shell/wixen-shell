@@ -11,6 +11,13 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **Liens ouverts sur un autre espace** : quand une application active une fenêtre d'un espace
+  qui n'est pas affiché (un lien ouvert dans un navigateur), cette fenêtre demande désormais
+  l'attention, comme une fenêtre qui clignote : marquée dans la barre, sa miniature dans un coin
+  (`wixen:urgent_popup`), un clic dessus ou `focusurgent` (`Win+U`) y mène. L'espace affiché
+  reste le même. Pas quand Windows l'active de lui-même (après une fermeture, une réduction), ni
+  quand son application ouvre ensuite une nouvelle fenêtre. Documenté dans la configuration par
+  défaut et docs/configuration.md (en, fr).
 - **Boutons du dock** : `dock:button = Libellé, icône, dispatcher[, arguments]` ajoute un bouton
   au bout du dock, derrière un séparateur, qui lance un dispatcher des raccourcis sur le moniteur
   du dock ; son icône est un code Segoe Fluent Icons ou un fichier (un glyphe en couleur
@@ -33,13 +40,6 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   de la largeur de l'écran, elles défilent à la molette, en fondu là où elles sont coupées, et
   celle qui prend le focus ou demande l'attention vient en vue. Documenté dans la configuration
   par défaut et docs/configuration.md (en, fr).
-- **Règle de fenêtre `focusonactivate`** : une fenêtre qu'elle désigne et qui s'active
-  d'elle-même est suivie sur son espace, comme avec `wixen:focus_on_activate` mais pour ces
-  fenêtres seulement. Avec `windowrule = focusonactivate, class:^(firefox|chrome|msedge|brave)$`,
-  un lien ouvert depuis une autre application mène à la fenêtre du navigateur qui l'affiche,
-  même sur un autre espace. La configuration par défaut a cette règle pour Firefox, Chrome,
-  Edge, Brave, Vivaldi et Opera. Documentée dans la configuration par défaut et
-  docs/configuration.md (en, fr).
 - **Fonds d'écran depuis GitHub** : `wallpaper:source = github` prend les nouvelles images dans
   des banques de fonds d'écran sur GitHub, tirées au hasard parmi les fichiers JPEG et PNG des
   dépôts listés dans `wallpaper:github` (`owner/repo` ou `owner/repo/dossier`, séparés par des
