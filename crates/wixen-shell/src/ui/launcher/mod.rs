@@ -161,7 +161,7 @@ fn history_path() -> std::path::PathBuf {
     crate::conf::default_path().with_file_name("launcher-history.tsv")
 }
 
-fn mix(a: u32, b: u32, t: f32) -> u32 {
+pub(crate) fn mix(a: u32, b: u32, t: f32) -> u32 {
     let ch = |s: u32| {
         let (x, y) = (((a >> s) & 0xFF) as f32, ((b >> s) & 0xFF) as f32);
         ((x + (y - x) * t).round() as u32) << s

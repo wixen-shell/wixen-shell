@@ -71,6 +71,8 @@ pub enum Cmd {
     SimDragStart(usize),
     /// Test only: like EVENT_SYSTEM_MOVESIZEEND on test window N.
     SimDragEnd(usize),
+    /// Test only: open the layout guide.
+    SimGuide,
     /// The veil thread hid this new window as it showed (`sys::veil`).
     Veiled(Win),
     /// A newer version, or an update that failed (`update`).
@@ -86,6 +88,8 @@ enum NotesAction {
     Install(crate::update::Update),
     /// Accept the screen-sharing request.
     AcceptShare,
+    /// Open the layout guide.
+    Guide,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,6 +272,9 @@ struct App {
     /// The action button of the notes window shown, if it has one.
     /// What the notes window's action buttons do, in order.
     notes_action: Vec<NotesAction>,
+    /// The layout guide opens once the notes window is closed (after an update from a version
+    /// without it).
+    guide_next: bool,
 
     // ── Monitors and session ──
     monitor_watch: monitors::MonitorWatch,
@@ -426,7 +433,10 @@ pub fn run(opts: Opts) -> Result<()> {
     }
     match launch {
         crate::release::Launch::First => app.show_welcome(true),
-        crate::release::Launch::Updated { from } => app.show_whats_new(from.as_deref(), true),
+        crate::release::Launch::Updated { from } => {
+            app.show_whats_new(from.as_deref(), true);
+            app.guide_next = crate::release::without_guide(from.as_deref());
+        }
         crate::release::Launch::Same => {}
     }
     app.run_loop(&rx);
@@ -590,6 +600,7 @@ impl App {
             unmanaged_min_at: None,
             urgent: Vec::new(),
             notes_action: Vec::new(),
+            guide_next: false,
             monitor_watch: monitors::MonitorWatch::new(mons.clone()),
             mons,
             last_session_save: Instant::now(),

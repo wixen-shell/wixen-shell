@@ -118,7 +118,8 @@ touch the windows of a program running as administrator; with this option, Wixen
 manage all of them. What it launches for you still runs with normal rights, and you can change
 your mind later from the tray icon.
 
-Once installed, a Welcome window shows you the essential shortcuts.
+Once installed, a Welcome window shows you the essential shortcuts, and its **Customize the
+layout** button opens a guide to lay out the bar and the dock.
 
 To uninstall: Windows Settings > Apps > Installed apps.
 
@@ -139,8 +140,8 @@ To uninstall: Windows Settings > Apps > Installed apps.
 `Win+K` finds any shortcut, including your own. If you need plain Windows for a moment,
 `Win+Escape` pauses Wixen-Shell and brings you back; `Win+M` quits it.
 
-The tray icon gives you the rest: open or reload the configuration, the log, start with
-Windows, What's new.
+The tray icon gives you the rest: the layout guide, open or reload the configuration, the log,
+start with Windows, What's new.
 
 ## Configuration
 

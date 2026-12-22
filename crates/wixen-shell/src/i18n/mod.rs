@@ -9,7 +9,7 @@ mod fr;
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use wixen_core::config::Language;
+use wixen_core::config::{DockSide, DockVisible, Language};
 use wixen_core::wm::NoticeKind;
 
 const ENGLISH: u8 = 0;
@@ -157,6 +157,22 @@ pub struct Texts {
     /// (version) The last line: version, licence, repository.
     pub about_footer: fn(&str) -> String,
     pub lets_go: &'static str,
+
+    // ── Layout guide (`ui::guide`) ──
+    /// The tray menu item, and the welcome's button.
+    pub guide: &'static str,
+    pub guide_title: &'static str,
+    /// Its rows, and the options of each.
+    pub guide_rows: [&'static str; 5],
+    pub guide_options: [&'static [&'static str]; 5],
+    /// The dock always visible, with one monitor.
+    pub guide_yes: &'static str,
+    /// Why the dock's length, or its applications by monitor, cannot be chosen.
+    pub guide_attached: &'static str,
+    pub guide_one_dock: &'static str,
+    /// Under the picture: when the dock shows (several monitors).
+    pub guide_caption: fn(DockSide, DockVisible, bool) -> String,
+    pub apply: &'static str,
 
     // ── Launcher: Wixen-Shell commands ──
     pub toggle_floating: &'static str,

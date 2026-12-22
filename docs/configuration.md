@@ -361,6 +361,12 @@ on GitHub. If it is newer, a window shows its changes: **Install** downloads the
 silently and starts the new version; **Later** asks again next time. Without a network, nothing
 shows. You can also run a newer setup over the installed version yourself.
 
+**Layout guide.** *Customize the layout*, in the tray menu and the Welcome window, shows the bar
+and the dock on a small picture of the screen as you choose `general:panels_detached` and `dock`'s
+`position`, `extend`, `always_visible` and `per_monitor`. **Apply** sets the options you changed
+in your configuration, in place, and leaves the rest of the file as it is. After an update from
+0.4.0 or earlier, it also shows once the What's new window is closed.
+
 **Update or replace my config.** After an update, the What's new window (also in the tray menu)
 shows what changed. When a version changes the default configuration, it offers two buttons.
 **Replace my config** puts the new default in place. **Update my config** brings its changes

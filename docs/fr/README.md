@@ -123,7 +123,8 @@ programme ordinaire de toucher aux fenêtres d'un programme lancé en administra
 option, Wixen-Shell peut toutes les gérer. Ce qu'il lance pour vous garde des droits normaux,
 et vous pourrez changer d'avis plus tard depuis l'icône de la zone de notification.
 
-Une fois installé, une fenêtre de bienvenue vous montre les raccourcis essentiels.
+Une fois installé, une fenêtre de bienvenue vous montre les raccourcis essentiels, et son bouton
+**Personnaliser la disposition** ouvre un guide pour agencer la barre et le dock.
 
 Pour désinstaller : Paramètres Windows > Applications > Applications installées.
 
@@ -144,8 +145,8 @@ Pour désinstaller : Paramètres Windows > Applications > Applications installé
 `Win+K` retrouve n'importe quel raccourci, y compris les vôtres. Besoin du Windows classique un
 instant ? `Win+Échap` met Wixen-Shell en pause et vous y ramène ; `Win+M` le quitte.
 
-L'icône de la zone de notification donne accès au reste : ouvrir ou recharger la
-configuration, le journal, le démarrage avec Windows, les nouveautés.
+L'icône de la zone de notification donne accès au reste : le guide de disposition, ouvrir ou
+recharger la configuration, le journal, le démarrage avec Windows, les nouveautés.
 
 ## Configuration
 

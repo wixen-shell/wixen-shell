@@ -11,6 +11,14 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **Guide de disposition** : une fenêtre pour agencer la barre et le dock, avec un petit schéma
+  de l'écran qui suit chaque choix : détachés ou collés aux bords, position et longueur du dock,
+  dock toujours visible ou non, et applications non épinglées sur le dock de chaque écran. Rien
+  ne change avant *Appliquer*, qui règle ces options dans votre configuration et laisse le reste
+  du fichier tel quel, commentaires compris. Il est proposé par la fenêtre de bienvenue, s'affiche
+  une fois la fenêtre Nouveautés fermée après une mise à jour depuis la 0.4.0 ou une version
+  antérieure, et se trouve dans le menu de l'icône de la zone de notification (*Personnaliser la
+  disposition*). Il s'utilise aussi au clavier (flèches, Entrée, Échap).
 - **Espaces pleins** : les fenêtres tuilées ne se chevauchent plus quand leurs tailles minimales
   ne laissent plus de place pour une de plus. Une fenêtre qui ne tient pas là où elle devait
   aller (sous la souris, à côté de la fenêtre active) est tuilée là où il y a de la place. S'il

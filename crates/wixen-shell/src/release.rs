@@ -62,6 +62,11 @@ fn classify(saved: Option<&str>, config_exists: bool) -> Launch {
     }
 }
 
+/// Was version `from` (None: before 0.1.0) before the layout guide (`ui::guide`), added after 0.4.0?
+pub fn without_guide(from: Option<&str>) -> bool {
+    from.is_none_or(|f| !newer(f, "0.4.0"))
+}
+
 /// One block of a changelog (`CHANGELOG.md`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Note {
@@ -266,6 +271,7 @@ on two lines.
         assert!(newer("1.0", "0.9.9"));
         assert!(!newer("0.1.0", "0.1.0"));
         assert!(!newer("0.1.0", "0.1.1"));
+        assert!(without_guide(None) && without_guide(Some("0.4.0")) && !without_guide(Some("0.4.1")));
     }
 
     #[test]

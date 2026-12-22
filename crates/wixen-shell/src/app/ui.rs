@@ -941,8 +941,40 @@ impl App {
         } else {
             (tr().about_title, tr().close)
         };
-        self.show_notes(title, &notes, close, &[]);
-        self.notes_action = Vec::new();
+        self.show_notes(title, &notes, close, &[tr().guide]);
+        self.notes_action = vec![super::NotesAction::Guide];
+    }
+
+    /// The layout guide, on the focused monitor.
+    pub(super) fn show_guide(&mut self) {
+        use crate::ui::guide;
+        crate::ui::notes::close();
+        let m = self.wm.focused_monitor.min(self.mons.len().saturating_sub(1));
+        if let Some(mon) = self.mons.get(m) {
+            let work = dock::widen(&mon.key, mon.work);
+            let choice = guide::Choice::of(&self.cfg);
+            guide::open(choice, self.mons.len() > 1, work, mon.dpi, &self.cfg.bar);
+        }
+    }
+
+    /// What was chosen in the layout guide: written in the configuration, then loaded.
+    pub(super) fn apply_guide(&mut self, choice: crate::ui::guide::Choice) {
+        let options = choice.changes(&crate::ui::guide::Choice::of(&self.cfg));
+        // (No configuration file in a test run.)
+        let Some(path) = self.config_path.clone().filter(|_| !options.is_empty()) else {
+            return;
+        };
+        match conf::set_options(&path, &options) {
+            Ok(()) => {
+                info!("layout guide: {options:?}");
+                self.load_config(false);
+            }
+            Err(e) => {
+                warn!("layout guide: cannot write the configuration: {e}");
+                let msg = (tr().config_not_updated)(&e.to_string());
+                notify::show(&[msg], notify::Kind::Error, self.banner_area(), 8);
+            }
+        }
     }
 
     fn show_notes(&self, title: &str, notes: &[crate::release::Note], close: &str, actions: &[&str]) {
@@ -976,6 +1008,7 @@ impl App {
             tray::TrayCmd::WhatsNew => self.show_whats_new(None, false),
             tray::TrayCmd::CheckUpdates => crate::update::check_now(),
             tray::TrayCmd::Welcome => self.show_welcome(false),
+            tray::TrayCmd::Guide => self.show_guide(),
             tray::TrayCmd::Quit => self.exit = true,
         }
     }

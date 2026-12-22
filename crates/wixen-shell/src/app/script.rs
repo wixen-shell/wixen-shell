@@ -93,6 +93,10 @@ pub(super) fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Se
                     info!("script: {item}");
                     testwin::launcher(rest.trim() != "hide");
                 }
+                "guide" => {
+                    info!("script: {item}");
+                    send(Cmd::SimGuide);
+                }
                 "spawnwin" => {
                     info!("script: {item}");
                     testwin::spawn_one();

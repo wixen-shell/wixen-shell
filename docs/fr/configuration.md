@@ -372,6 +372,13 @@ ses changements : **Installer** télécharge le setup, le lance en silence et d�
 version ; **Plus tard** la propose à nouveau la fois suivante. Sans réseau, rien ne s'affiche.
 Vous pouvez aussi lancer vous-même un setup plus récent par-dessus la version installée.
 
+**Guide de disposition.** *Personnaliser la disposition*, dans le menu de l'icône et la fenêtre de
+bienvenue, montre la barre et le dock sur un petit schéma de l'écran pendant que vous choisissez
+`general:panels_detached` et, pour `dock`, `position`, `extend`, `always_visible` et
+`per_monitor`. **Appliquer** règle les options modifiées dans votre configuration, à leur place, et
+laisse le reste du fichier tel quel. Après une mise à jour depuis la 0.4.0 ou une version
+antérieure, il s'affiche aussi une fois la fenêtre Nouveautés fermée.
+
 **Mettre à jour ou remplacer ma config.** Après une mise à jour, la fenêtre Nouveautés (aussi
 dans le menu de l'icône) montre ce qui a changé. Quand une version modifie la configuration par
 défaut, elle propose deux boutons. **Remplacer ma config** met la nouvelle en place. **Mettre à

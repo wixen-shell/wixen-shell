@@ -824,6 +824,69 @@ fn strip_comment(raw: &str) -> String {
     out
 }
 
+/// `text` (a configuration file) with option `key` (`section:name`) set to `value`, the rest, its
+/// comments included, left as it is: in place where it is set last, else at the end of its section,
+/// else at the end of the file (also when a file loaded by a later `source` could set it again).
+pub fn set_option(text: &str, key: &str, value: &str) -> String {
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let section = key.split_once(':').map_or("", |(s, _)| s);
+    let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
+    let mut sections: Vec<String> = Vec::new();
+    // The line that sets the option, and the one that closes its section: the last ones.
+    let (mut set, mut end) = (None, None);
+    for (i, raw) in lines.iter().enumerate() {
+        let line = strip_comment(raw.trim_start_matches('\u{feff}'));
+        let line = line.trim();
+        if line == "}" {
+            if sections.len() == 1 && sections[0] == section {
+                end = Some(i);
+            }
+            sections.pop();
+        } else if let Some(name) = line.strip_suffix('{').filter(|n| !n.contains('=')) {
+            sections.push(name.trim().to_string());
+        } else if let Some((k, _)) = line.split_once('=') {
+            sections.push(k.trim().to_string());
+            let full = sections.join(":");
+            sections.pop();
+            if full == key {
+                set = Some(i);
+            } else if full == "source" {
+                (set, end) = (None, None);
+            }
+        }
+    }
+    if let Some(i) = set {
+        let raw = &lines[i];
+        // The value goes from the `=` to the comment, whose column is kept if it can be.
+        let start = raw.find('=').map_or(raw.len(), |e| e + 1);
+        let old = &raw[start..];
+        let lead = old.len() - old.trim_start_matches([' ', '\t']).len();
+        let body = old.find('#').unwrap_or(old.trim_end_matches(['\r', '\n']).len());
+        let pad = if old[body..].starts_with('#') {
+            body.saturating_sub(lead + value.len()).max(1)
+        } else {
+            0
+        };
+        lines[i] = format!(
+            "{}{value}{}{}",
+            &raw[..start + lead.min(body)],
+            " ".repeat(pad),
+            &old[body..]
+        );
+    } else if let Some(i) = end {
+        let indent = lines[i].len() - lines[i].trim_start().len();
+        let name = &key[section.len() + 1..];
+        let line = format!("{}    {name} = {value}{eol}", &lines[i][..indent]);
+        lines.insert(i, line);
+    } else {
+        if lines.last().is_some_and(|l| !l.ends_with('\n')) {
+            lines.push(eol.to_string());
+        }
+        lines.push(format!("{key} = {value}{eol}"));
+    }
+    lines.concat()
+}
+
 fn parse_bool(v: &str) -> Option<bool> {
     match v.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "yes" | "on" => Some(true),
@@ -2455,6 +2518,60 @@ windowrule = size 50% 600, class:^a$
         assert_eq!(added[0].effect, RuleEffect::Pin);
         assert_eq!(added[1].effect, RuleEffect::Center);
         assert!(before.config.rules_added_since(&before.config).is_empty());
+    }
+
+    #[test]
+    fn set_option_keeps_the_rest() {
+        // In place, its comment too, at the same column.
+        let text = "dock {\n    size = 32\n    position = bottom   # an edge\n    extend=false\n}\n";
+        let left = set_option(text, "dock:position", "left");
+        assert_eq!(left, text.replace("bottom   #", "left     #"));
+        assert_eq!(
+            set_option(text, "dock:extend", "true"),
+            text.replace("extend=false", "extend=true")
+        );
+        assert_eq!(set_option(&left, "dock:position", "bottom"), text);
+        // Not there: at the end of its section, else of the file (line endings kept).
+        assert_eq!(
+            set_option("dock {\r\n    size = 32\r\n}\r\nbar {\r\n}", "dock:position", "left"),
+            "dock {\r\n    size = 32\r\n    position = left\r\n}\r\nbar {\r\n}"
+        );
+        assert_eq!(
+            set_option("# mine", "dock:position", "left"),
+            "# mine\ndock:position = left\n"
+        );
+        // The last one counts; a section of the same name in another one does not.
+        let twice = "dock:position = left\ndock {\n position = right\n}\nbar {\n dock {\n position = x\n }\n}\n";
+        assert_eq!(
+            set_option(twice, "dock:position", "bottom"),
+            twice.replace("right", "bottom")
+        );
+        // A file loaded later could set it again.
+        let sourced = "dock:position = left\nsource = extra.conf\n";
+        let set = set_option(sourced, "dock:position", "right");
+        assert_eq!(set, format!("{sourced}dock:position = right\n"));
+        assert_eq!(
+            set_option(&set, "dock:position", "left"),
+            format!("{sourced}dock:position = left\n")
+        );
+        // The default configuration: every option of the layout guide, read back.
+        let mut text = default_config(true, true);
+        let lines = text.lines().count();
+        for (key, value) in [
+            ("general:panels_detached", "false"),
+            ("dock:position", "right"),
+            ("dock:extend", "true"),
+            ("dock:always_visible", "primary"),
+            ("dock:per_monitor", "true"),
+        ] {
+            text = set_option(&text, key, value);
+        }
+        let r = p(&text);
+        assert!(r.diags.is_empty(), "{:?}", r.diags);
+        let c = r.config;
+        assert_eq!((c.panels_detached, c.dock_side), (false, DockSide::Right));
+        assert_eq!((c.dock_visible, c.dock_per_monitor), (DockVisible::Primary, true));
+        assert_eq!(text.lines().count(), lines);
     }
 
     #[test]

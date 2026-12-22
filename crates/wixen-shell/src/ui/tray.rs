@@ -27,6 +27,7 @@ pub enum TrayCmd {
     WhatsNew,
     CheckUpdates,
     Welcome,
+    Guide,
     Quit,
 }
 
@@ -41,6 +42,7 @@ const ID_WHATS_NEW: usize = 7;
 const ID_WELCOME: usize = 8;
 const ID_CHECK_UPDATES: usize = 9;
 const ID_STOP_SHARE: usize = 10;
+const ID_GUIDE: usize = 11;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 /// Classic Windows mode on (the menu item is checked).
@@ -91,6 +93,7 @@ unsafe fn show_menu(h: HWND) {
     item(ID_WHATS_NEW, t.whats_new, MF_ENABLED);
     item(ID_CHECK_UPDATES, t.check_updates, MF_ENABLED);
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+    item(ID_GUIDE, t.guide, MF_ENABLED);
     item(ID_RELOAD, t.reload_config, MF_ENABLED);
     item(ID_CONFIG, t.open_config, MF_ENABLED);
     item(ID_LOG, t.open_log, MF_ENABLED);
@@ -142,6 +145,7 @@ unsafe fn show_menu(h: HWND) {
         ID_WHATS_NEW => push(TrayCmd::WhatsNew),
         ID_CHECK_UPDATES => push(TrayCmd::CheckUpdates),
         ID_WELCOME => push(TrayCmd::Welcome),
+        ID_GUIDE => push(TrayCmd::Guide),
         ID_STOP_SHARE => crate::sys::share::stop(),
         _ => {}
     }

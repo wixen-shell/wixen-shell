@@ -2,6 +2,7 @@
 
 use super::Texts;
 use wixen_core::actions::{Action, MonTarget, WallpaperCmd, WsTarget};
+use wixen_core::config::{DockSide, DockVisible};
 use wixen_core::geom::Direction;
 use wixen_core::wm::NoticeKind;
 
@@ -123,6 +124,48 @@ pub static TEXTS: Texts = Texts {
     },
     about_footer: |v| format!("Wixen-Shell {v} · GPL-3.0-or-later · github.com/wixen-shell/wixen-shell"),
     lets_go: "C'est parti",
+
+    guide: "Personnaliser la disposition",
+    guide_title: "Disposition de la barre et du dock",
+    guide_rows: [
+        "Barre et dock",
+        "Position du dock",
+        "Longueur du dock",
+        "Dock toujours visible",
+        "Applications non épinglées",
+    ],
+    guide_options: [
+        &["Détachés", "Collés aux bords"],
+        &["Gauche", "Bas", "Droite"],
+        &["Ajustée", "Tout le bord"],
+        &["Non", "Écran principal", "Tous"],
+        &["Toutes", "Celles de l'écran"],
+    ],
+    guide_yes: "Oui",
+    guide_attached: "Tout le bord quand ils y sont collés",
+    guide_one_dock: "Toutes : il n'y a qu'un seul dock",
+    guide_caption: |side, visible, several| {
+        let edge = match side {
+            DockSide::Left => "gauche",
+            DockSide::Bottom => "bas",
+            DockSide::Right => "droit",
+        };
+        match visible {
+            DockVisible::Off => format!(
+                "Le dock apparaît par-dessus les fenêtres (en pointillés) avec la souris sur le bord {edge} de l'écran, \
+                ou quand aucune fenêtre ne couvre sa place."
+            ),
+            DockVisible::Primary if several => format!(
+                "Le dock reste affiché sur le bord {edge} de l'écran principal, sa place gardée libre de fenêtres. Les \
+                autres écrans n'en ont pas."
+            ),
+            _ if several => {
+                format!("Le dock reste affiché sur le bord {edge} de chaque écran, sa place gardée libre de fenêtres.")
+            }
+            _ => format!("Le dock reste affiché sur le bord {edge} de l'écran, sa place gardée libre de fenêtres."),
+        }
+    },
+    apply: "Appliquer",
 
     toggle_floating: "Basculer flottant / tuilé",
     fullscreen: "Plein écran",

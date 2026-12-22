@@ -2,6 +2,7 @@
 
 use super::Texts;
 use wixen_core::actions::{Action, MonTarget, WallpaperCmd, WsTarget};
+use wixen_core::config::{DockSide, DockVisible};
 use wixen_core::geom::Direction;
 use wixen_core::wm::NoticeKind;
 
@@ -119,6 +120,48 @@ pub static TEXTS: Texts = Texts {
     },
     about_footer: |v| format!("Wixen-Shell {v} · GPL-3.0-or-later · github.com/wixen-shell/wixen-shell"),
     lets_go: "Let's go",
+
+    guide: "Customize the layout",
+    guide_title: "Layout of the bar and the dock",
+    guide_rows: [
+        "Bar and dock",
+        "Dock position",
+        "Dock length",
+        "Dock always visible",
+        "Applications not pinned",
+    ],
+    guide_options: [
+        &["Detached", "Attached to the edges"],
+        &["Left", "Bottom", "Right"],
+        &["Fitted", "Whole edge"],
+        &["No", "Main monitor", "All"],
+        &["All", "The monitor's own"],
+    ],
+    guide_yes: "Yes",
+    guide_attached: "The whole edge when attached to it",
+    guide_one_dock: "All: there is a single dock",
+    guide_caption: |side, visible, several| {
+        let edge = match side {
+            DockSide::Left => "left",
+            DockSide::Bottom => "bottom",
+            DockSide::Right => "right",
+        };
+        match visible {
+            DockVisible::Off => format!(
+                "The dock shows over the windows (dashed) with the mouse on the {edge} edge of the screen, or when no \
+                window covers its place."
+            ),
+            DockVisible::Primary if several => format!(
+                "The dock stays on the {edge} edge of the main monitor, its place kept free of windows. The other \
+                monitors have none."
+            ),
+            _ if several => {
+                format!("The dock stays on the {edge} edge of each monitor, its place kept free of windows.")
+            }
+            _ => format!("The dock stays on the {edge} edge of the screen, its place kept free of windows."),
+        }
+    },
+    apply: "Apply",
 
     toggle_floating: "Toggle floating / tiled",
     fullscreen: "Fullscreen",

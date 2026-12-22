@@ -32,6 +32,7 @@ impl App {
         dock::release_graphics();
         crate::ui::shelf::release_graphics();
         crate::ui::notes::close();
+        crate::ui::guide::close();
         veil::stop();
         recovery::restore_all();
         // Now, not by the thread-local destructors at exit: that call to Explorer deadlocks.
@@ -78,6 +79,7 @@ impl App {
                     Some(NotesAction::UpdateConfig) => self.refresh_config(true),
                     Some(NotesAction::Install(u)) => self.install_update(&u),
                     Some(NotesAction::AcceptShare) => crate::sys::share::answer(true),
+                    Some(NotesAction::Guide) => self.show_guide(),
                     None => {}
                 }
             }
@@ -85,6 +87,13 @@ impl App {
             if matches!(self.notes_action[..], [NotesAction::AcceptShare]) && !crate::ui::notes::is_open() {
                 self.notes_action.clear();
                 crate::sys::share::answer(false);
+            }
+            if self.guide_next && !crate::ui::notes::is_open() {
+                self.guide_next = false;
+                self.show_guide();
+            }
+            if let Some(c) = crate::ui::guide::take() {
+                self.apply_guide(c);
             }
             for l in launcher::drain() {
                 self.on_launch(l);
@@ -532,6 +541,7 @@ impl App {
             Cmd::Veiled(w) => self.on_veiled(w),
             Cmd::Update(e) => self.on_update(e),
             Cmd::Share(e) => self.on_share(e),
+            Cmd::SimGuide => self.show_guide(),
             Cmd::SimDragStart(i) => {
                 if let Some(w) = self.test_window(i) {
                     self.on_event(EVENT_SYSTEM_MOVESIZESTART, w);

@@ -155,6 +155,13 @@ fn update_with_default_at(path: &Path, t: windows::Win32::Foundation::SYSTEMTIME
     Ok((backup, conflicts))
 }
 
+/// Set `options` (`section:name`, value) in configuration `path`, the rest of the file kept as it is.
+pub fn set_options(path: &Path, options: &[(&str, &str)]) -> std::io::Result<()> {
+    let text = std::fs::read_to_string(path)?;
+    let new = options.iter().fold(text, |t, (k, v)| config::set_option(&t, k, v));
+    write_atomic(path, new)
+}
+
 /// `s` with LF line endings and a last one: CRLF against LF would make every line differ.
 fn lf(s: &str) -> String {
     let mut s = s.replace("\r\n", "\n");

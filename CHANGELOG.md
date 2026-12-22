@@ -10,6 +10,13 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **Layout guide**: a window to lay out the bar and the dock, with a small picture of the screen
+  that follows each choice: detached or attached to the edges, the dock's position and length,
+  whether it is always visible, and the applications not pinned on each monitor's dock. Nothing
+  changes before *Apply*, which sets those options in your configuration and leaves the rest of
+  the file, comments included, as it is. It is offered by the Welcome window, shown once What's new
+  is closed after an update from 0.4.0 or earlier, and in the tray icon's menu (*Customize the
+  layout*). It works with the keyboard too (arrows, Enter, Escape).
 - **Full workspaces**: tiled windows no longer overlap when their minimum sizes leave no room for
   one more. A window that does not fit where it should go (under the mouse, beside the active
   one) is tiled where there is room. With none left, `wixen:overflow` decides: `float` (the
