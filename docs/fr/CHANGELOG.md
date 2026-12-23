@@ -7,6 +7,14 @@ attention.
 
 English: [CHANGELOG.md](../../CHANGELOG.md).
 
+## [Unreleased]
+
+### Corrigé
+
+- **Focus après la réduction d'une fenêtre flottante ou épinglée** : la fenêtre flottante juste en
+  dessous prend le focus. Il allait à une fenêtre tuilée, parfois sur un autre écran : celle que
+  Windows active pendant l'animation, ou la dernière à avoir eu le focus.
+
 ## [0.5.0] - 2026-12-22
 
 ### Ajouté

@@ -6,6 +6,14 @@ What changes from one version of Wixen-Shell to the next. Versions follow
 
 French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
+## [Unreleased]
+
+### Fixed
+
+- **Focus after minimizing a floating or pinned window**: the floating window right below it takes
+  the focus. It went to a tiled window, sometimes on another monitor: the one Windows activates
+  during the animation, or the last one focused before.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

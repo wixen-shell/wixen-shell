@@ -972,10 +972,16 @@ impl Wm {
                     f.minimized.insert(0, w);
                 }
             }
-            // A minimized window cannot keep the focus (focusing it would restore it): the next
-            // window of its workspace takes it, or nothing.
+            // A minimized window cannot keep the focus (focusing it would restore it): the
+            // floating window right below a floating one takes it (not under a fullscreen window),
+            // else the last window focused on its workspace, or nothing.
             if self.focused == Some(w) {
-                self.focused = self.mru_on(st.ws, false, Some(w));
+                let below = self
+                    .workspaces
+                    .get(&st.ws)
+                    .filter(|x| st.floating && x.fullscreen.is_none())
+                    .and_then(|x| x.floating.last().copied());
+                self.focused = below.or_else(|| self.mru_on(st.ws, false, Some(w)));
                 fx.focus = self.focused;
             }
         } else {
@@ -2592,6 +2598,36 @@ mod tests {
         wm.on_focus(2);
         let fx = wm.set_minimized(2, true);
         assert_eq!(fx.focus, Some(1));
+    }
+
+    #[test]
+    fn minimizing_a_floating_window_focuses_the_one_below() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        for w in [2, 3, 4] {
+            wm.add_window(w, true, Rect::new(10, 10, 300, 200), AddPlace::Focused);
+        }
+        // The tile was focused after 2 and 3: they still show above it, 3 on top.
+        for w in [2, 3, 1, 4] {
+            wm.on_focus(w);
+        }
+        assert_eq!(wm.set_minimized(4, true).focus, Some(3));
+        assert_eq!(wm.set_minimized(3, true).focus, Some(2));
+        assert_eq!(wm.set_minimized(2, true).focus, Some(1));
+        // A tile minimized: the last window focused, as before.
+        wm.set_minimized(2, false);
+        wm.add_window(5, false, Rect::default(), AddPlace::Focused);
+        for w in [2, 1, 5] {
+            wm.on_focus(w);
+        }
+        assert_eq!(wm.set_minimized(5, true).focus, Some(1));
+        // Under a fullscreen window, the floating ones do not show.
+        wm.set_minimized(3, false);
+        wm.set_fullscreen(1, true);
+        for w in [1, 3] {
+            wm.on_focus(w);
+        }
+        assert_eq!(wm.set_minimized(3, true).focus, Some(1));
     }
 
     #[test]

@@ -583,6 +583,19 @@ impl App {
         let silent = self.silent_new.contains(&w);
         let user_choice = self.track_activation(w);
         let refused = managed && hidden_ws && !user_choice;
+        // The focused window was just minimized and a floating one takes the focus at the end of the
+        // animation: Windows activates another meanwhile, sometimes on another monitor.
+        let minimized = previous
+            .and_then(|p| self.wm.windows.get(&p.id()))
+            .is_some_and(|s| s.minimized);
+        if let Some(next) = self
+            .stacking
+            .focus_after
+            .filter(|next| managed && !user_choice && minimized && *next != w)
+        {
+            debug!("ignoring activation of {w:?} after a minimize: the focus goes to {next:?}");
+            return;
+        }
         if !refused {
             self.clear_urgent(w);
         }
