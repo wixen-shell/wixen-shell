@@ -274,6 +274,7 @@ impl App {
             color: self.cfg.active_border.unwrap_or(self.cfg.bar.accent),
             thickness: self.cfg.active_border_size * dpi / 96,
             radius: radius * dpi / 96,
+            glow: self.cfg.active_border_glow * dpi / 96,
         };
         Some((window, style))
     }

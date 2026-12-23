@@ -16,13 +16,25 @@ use wixen_core::geom::Rect;
 use super::pointer_blur::Canvas;
 use crate::sys::win::Win;
 
-/// Colour (0xRRGGBB), thickness and inner corner radius, in physical pixels.
+/// Colour (0xRRGGBB), thickness, inner corner radius and width of the glow around it (0: none),
+/// in physical pixels.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Style {
     pub color: u32,
     pub thickness: i32,
     pub radius: i32,
+    pub glow: i32,
 }
+
+impl Style {
+    /// How far the picture goes past the window's frame.
+    fn margin(&self) -> i32 {
+        self.thickness + self.glow
+    }
+}
+
+/// Opacity of the glow against the ring; it fades to 0 at its outer edge.
+const GLOW: f64 = 0.6;
 
 /// How long the ring takes to fade in on a new window.
 const FADE: Duration = Duration::from_millis(120);
@@ -128,8 +140,8 @@ impl Ring {
         if self.shown == Some((frame, alpha, style)) {
             return;
         }
-        let t = style.thickness;
-        let (x, y, w, h) = (frame.x - t, frame.y - t, frame.w + 2 * t, frame.h + 2 * t);
+        let m = style.margin();
+        let (x, y, w, h) = (frame.x - m, frame.y - m, frame.w + 2 * m, frame.h + 2 * m);
         if w > 16384 || h > 16384 {
             return;
         }
@@ -236,21 +248,31 @@ fn rounded_rect_distance(px: f64, py: f64, w: f64, h: f64, r: f64) -> f64 {
 }
 
 /// Ring coverage (0 to 1) of the pixel at (`x`, `y`) of a `w` x `h` picture: inside the outer
-/// rounded rect (radius + thickness), outside the inner one (the window's frame).
+/// rounded rect (radius + thickness), outside the inner one (the window's frame); past the outer
+/// one, the glow.
 fn coverage(x: i32, y: i32, w: i32, h: i32, s: Style) -> f64 {
     let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
-    let t = s.thickness as f64;
-    let r = s.radius as f64;
-    let outer = rounded_rect_distance(px, py, w as f64, h as f64, r + t);
-    let inner = rounded_rect_distance(px - t, py - t, w as f64 - 2.0 * t, h as f64 - 2.0 * t, r);
-    ((0.5 - outer).clamp(0.0, 1.0) - (0.5 - inner).clamp(0.0, 1.0)).max(0.0)
+    // Distance to the picture's rect shrunk by `d` on each side.
+    let distance = |d: i32, r: i32| {
+        let d = d as f64;
+        rounded_rect_distance(px - d, py - d, w as f64 - 2.0 * d, h as f64 - 2.0 * d, r as f64)
+    };
+    let outer = distance(s.glow, s.radius + s.thickness);
+    let inner = distance(s.margin(), s.radius);
+    let within = (0.5 - outer).clamp(0.0, 1.0);
+    let ring = (within - (0.5 - inner).clamp(0.0, 1.0)).max(0.0);
+    if s.glow == 0 {
+        return ring;
+    }
+    let fall = (1.0 - outer.max(0.0) / s.glow as f64).max(0.0);
+    ring + (1.0 - within) * GLOW * fall * fall
 }
 
 /// The pixels of a `w` x `h` ring (x, y, premultiplied BGRA), the transparent ones left out:
 /// only its band is computed.
 fn ring_pixels(w: i32, h: i32, s: Style, mut put: impl FnMut(i32, i32, u32)) {
-    let corner = s.thickness + s.radius + 1;
-    let band = s.thickness + 1;
+    let corner = s.margin() + s.radius + 1;
+    let band = s.margin() + 1;
     for y in 0..h {
         let edge_row = y < corner || y >= h - corner;
         for x in 0..w {
@@ -296,6 +318,7 @@ mod tests {
             color: 0xFF0000,
             thickness: 3,
             radius: 8,
+            glow: 0,
         };
         let (w, h) = (100, 60);
         // The middle of each side: solid ring, then the window.
@@ -309,5 +332,21 @@ mod tests {
         paint(&mut px, w as usize, w, h, s);
         assert_eq!(px[(30 * w + 1) as usize], 0xFFFF_0000);
         assert_eq!(px[(30 * w + 50) as usize], 0);
+    }
+
+    #[test]
+    fn glow_fades_outwards_and_stays_out_of_the_window() {
+        let s = Style {
+            color: 0xFF0000,
+            thickness: 3,
+            radius: 8,
+            glow: 10,
+        };
+        let (w, h) = (120, 80);
+        let row: Vec<f64> = (0..20).map(|x| coverage(x, 40, w, h, s)).collect();
+        assert!(row[0] > 0.0 && row[0] < 0.01);
+        assert!(row[..11].windows(2).all(|p| p[0] < p[1]));
+        assert_eq!(row[10..13], [1.0; 3]);
+        assert!(row[13..].iter().all(|a| *a == 0.0));
     }
 }

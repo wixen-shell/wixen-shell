@@ -548,6 +548,9 @@ pub struct Config {
     /// `general:active_border_accent = dark | normal | light`: the focused window's border in the
     /// accent shade one step darker, as is, or one step lighter (-1, 0, 1) of Windows' palette.
     pub active_border_accent: i32,
+    /// `general:active_border_glow`: width of the glow around Wixen-Shell's thicker border
+    /// (pixels at 100 % scaling, 0: none).
+    pub active_border_glow: i32,
     /// 0xRRGGBB.
     pub active_border: Option<u32>,
     pub inactive_border: Option<u32>,
@@ -671,6 +674,7 @@ impl Default for Config {
             panels_detached: true,
             active_border_size: 3,
             active_border_accent: 0,
+            active_border_glow: 0,
             active_border: None,
             inactive_border: None,
             corners: None,
@@ -1124,6 +1128,7 @@ impl Parser<'_> {
                 "light" => self.cfg.active_border_accent = 1,
                 other => self.error(format!("{key}: expected dark, normal or light, got '{other}'")),
             },
+            "active_border_glow" => self.cfg.active_border_glow = int!(self, key, v).clamp(0, 60),
             _ => return false,
         }
         true
@@ -2272,6 +2277,8 @@ mod tests {
         assert_eq!(p("general:active_border = 99").config.active_border_size, 20);
         assert_eq!(p("general:active_border_accent = light").config.active_border_accent, 1);
         assert_eq!(p("general:active_border_accent = bright").diags.len(), 1);
+        assert_eq!(r.config.active_border_glow, 0);
+        assert_eq!(p("general:active_border_glow = 99").config.active_border_glow, 60);
         assert!(!p("wixen {\n warp_cursor = false\n}\n").config.warp_cursor);
         assert!(r.config.update_check);
         assert!(!p("wixen {\n update_check = false\n}\n").config.update_check);

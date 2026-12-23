@@ -10,6 +10,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **`active_border_glow`** (`general` section, 0 to 60, default 0: none): a glow of that width
+  around the focused window's border, in the same colour, fading outwards (with `active_border`
+  above 1).
 - **Focus mode on a floating or pinned window** (`Win+F`, or its maximize button): it takes the
   whole workspace, as a tiled window alone there, and stays floating; no other window is minimized.
   Moved, it gets its former size back; resized, it keeps the new one; `Win+F` again puts it back as

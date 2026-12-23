@@ -11,6 +11,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **`active_border_glow`** (section `general`, 0 à 60, 0 par défaut : aucun) : un halo de cette
+  largeur autour de la bordure de la fenêtre active, dans la même couleur, qui s'estompe vers
+  l'extérieur (avec `active_border` au-dessus de 1).
 - **Mode focus sur une fenêtre flottante ou épinglée** (`Win+F`, ou son bouton agrandir) : elle
   occupe tout l'espace de travail, comme une fenêtre tuilée qui y serait seule, et reste flottante ;
   aucune autre fenêtre n'est réduite. Déplacée, elle retrouve sa taille d'avant ; redimensionnée,
