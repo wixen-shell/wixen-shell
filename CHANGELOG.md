@@ -16,6 +16,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **White square during animations**: a small white square no longer shows at the top left of the
   main monitor while the workspace changes. It was the hidden window of an application (made with
   Tauri, for instance): Windows never shows it, as nothing is drawn in it, but the animation did.
+- **White square behind a window being moved**: it no longer shows where the window was grabbed. It
+  was the pointer's motion blur (`wixen:pointer_blur`), drawn in the animation although it had gone
+  meanwhile; so could be a tooltip or a menu closing during an animation.
 
 ## [0.5.0] - 2026-12-22
 

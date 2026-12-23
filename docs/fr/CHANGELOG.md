@@ -18,6 +18,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   l'écran principal pendant le changement d'espace de travail. C'était la fenêtre cachée d'une
   application (faite avec Tauri, par exemple) : Windows ne l'affiche jamais, car rien n'y est
   dessiné, mais l'animation le faisait.
+- **Carré blanc derrière une fenêtre déplacée** : il n'apparaît plus là où la fenêtre a été saisie.
+  C'était le flou du pointeur (`wixen:pointer_blur`), dessiné dans l'animation alors qu'il avait
+  disparu entre-temps ; une infobulle ou un menu fermé pendant une animation pouvait l'être aussi.
 
 ## [0.5.0] - 2026-12-22
 

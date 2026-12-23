@@ -793,7 +793,8 @@ impl Animator {
         } else {
             match self.items.get(&w) {
                 Some(it) => it.at_on(t, area),
-                None => (r, 255),
+                // (Hidden meanwhile, its thumbnail would be a white placeholder.)
+                None => (r, if w.is_visible() { 255 } else { 0 }),
             }
         }
     }
@@ -899,6 +900,19 @@ mod tests {
         let mut z = vec![w(1), w(2), w(3), w(4), w(5)];
         restack(&mut z, &[w(5), w(2), w(4), w(9)]);
         assert_eq!(z, vec![w(1), w(5), w(3), w(2), w(4)]);
+    }
+
+    #[test]
+    fn a_still_window_that_hides_is_no_longer_drawn() {
+        // (Off-screen.)
+        let r = Rect::new(-30000, -30000, 300, 200);
+        let anim = Animator::new(&[r], AnimSpec::default()).unwrap();
+        let mut shown = ThumbOverlay::new(r, false).unwrap();
+        let w = shown.hwnd();
+        shown.show();
+        assert_eq!(anim.drawn_at(w, r, Instant::now(), r), (r, 255));
+        shown.hide();
+        assert_eq!(anim.drawn_at(w, r, Instant::now(), r), (r, 0));
     }
 
     #[test]
