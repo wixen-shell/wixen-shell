@@ -22,7 +22,7 @@ struct State {
     text: String,
     background: u32,
     color: u32,
-    blur: bool,
+    blur: Option<f32>,
     fade: Fade,
 }
 
@@ -58,8 +58,9 @@ impl Anchor {
     }
 }
 
-/// Show `text` at `at`, kept inside `area`. `blur`: on acrylic, so more see-through.
-pub fn show(text: &str, at: Anchor, area: Rect, bar: &BarConfig, blur: bool, dpi: u32) {
+/// Show `text` at `at`, kept inside `area`. `blur`: on acrylic, under its
+/// background of that opacity.
+pub fn show(text: &str, at: Anchor, area: Rect, bar: &BarConfig, blur: Option<f32>, dpi: u32) {
     let text = text.replace('\r', "");
     let text = text.trim();
     if text.is_empty() {
@@ -80,7 +81,7 @@ pub fn show(text: &str, at: Anchor, area: Rect, bar: &BarConfig, blur: bool, dpi
                 text: String::new(),
                 background: 0,
                 color: 0,
-                blur: false,
+                blur: None,
                 fade: Fade::default(),
             })
         });
@@ -108,7 +109,7 @@ pub fn show(text: &str, at: Anchor, area: Rect, bar: &BarConfig, blur: bool, dpi
         return;
     };
     if restyle {
-        crate::ui::launcher::style_window(h, bar, blur);
+        crate::ui::launcher::style_window(h, bar, blur.is_some());
     }
     // (From one icon to the next it is already shown: its name changes at once.)
     let fade = fade.open(h, TIMER_FADE, fade::OPEN_MS, || {
@@ -163,7 +164,7 @@ fn paint() {
         let ok = unsafe {
             rt.BeginDraw();
             rt.Clear(Some(&gfx::color(0, 0.0)));
-            let opacity = if st.blur { 0.72 } else { 0.98 };
+            let opacity = st.blur.unwrap_or(0.98);
             p.fill(gfx::rect(0.0, 0.0, w, h), 0.0, st.background, opacity);
             if let Some((layout, m)) = p.layout(&st.text, g, w) {
                 let at = (((w - m.width) / 2.0).round(), ((h - m.height) / 2.0).round());

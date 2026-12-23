@@ -17,6 +17,10 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   elle garde la nouvelle ; un nouveau `Win+F` la remet comme elle était. Elle reste agrandie une
   fois réduite puis restaurée, sur un autre espace de travail et après un redémarrage de
   Wixen-Shell. Une fenêtre non redimensionnable (une boîte de dialogue) est laissée telle quelle.
+- **`launcher:opacity` et `dock:opacity`** (0 à 1, 0.72 par défaut) : l'opacité de la couleur posée
+  sur leur fond acrylique ; plus elle est basse, plus on voit au travers. Celle du dock vaut aussi
+  pour ses noms et ses miniatures. Documenté dans la configuration par défaut et
+  docs/configuration.md (en, fr).
 
 ### Modifié
 
@@ -26,6 +30,11 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Dock qui clignote quand il est collé aux bords** (`panels_detached = false`) : son fond
+  acrylique ne devient plus gris uni par endroits, puis de nouveau translucide, au gré de la souris,
+  des fenêtres et des espaces de travail. Windows le prenait pour une fenêtre opaque, à cause de ses
+  coins carrés, et ne dessinait rien dessous : il utilise désormais un autre acrylique de Windows,
+  sans ce défaut. Détaché, le dock garde aussi son acrylique une fois son menu ouvert.
 - **Fenêtre flottante quittant le plein écran** : elle retrouve toujours sa taille. Elle pouvait
   être prise pour une fenêtre refusant sa place, et garder la taille de l'écran.
 - **Focus après la réduction d'une fenêtre flottante ou épinglée** : la fenêtre flottante juste en

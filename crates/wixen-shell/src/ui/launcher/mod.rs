@@ -169,13 +169,17 @@ pub(crate) fn mix(a: u32, b: u32, t: f32) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
+/// The bar's background, and so the popups', is a dark one.
+pub(crate) fn is_dark(bar: &BarConfig) -> bool {
+    let c = bar.background;
+    let luminance = 0.2126 * ((c >> 16) & 0xFF) as f32 + 0.7152 * ((c >> 8) & 0xFF) as f32 + 0.0722 * (c & 0xFF) as f32;
+    luminance < 128.0
+}
+
 /// Acrylic backdrop, rounded corners, dark title colours, a subtle border (also used by the
 /// bar's panels).
 pub(crate) fn style_window(h: HWND, bar: &BarConfig, blur: bool) {
-    let luminance =
-        |c: u32| 0.2126 * ((c >> 16) & 0xFF) as f32 + 0.7152 * ((c >> 8) & 0xFF) as f32 + 0.0722 * (c & 0xFF) as f32;
-    let dark: u32 = (luminance(bar.background) < 128.0) as u32;
-    win32::dwm_set(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark);
+    win32::dwm_set(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &(is_dark(bar) as u32));
     // 2 = rounded corners.
     win32::dwm_set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &2u32);
     let border = mix(bar.background, bar.text, 0.18);
@@ -957,7 +961,7 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
     rt.Clear(Some(&gfx::color(0, 0.0)));
     // Background: tinted over the acrylic, or solid.
     let background = gfx::rect(0.0, 0.0, frame.width, st.size.1 as f32);
-    let opacity = if st.ctx.cfg.blur { 0.72 } else { 0.98 };
+    let opacity = if st.ctx.cfg.blur { st.ctx.cfg.opacity } else { 0.98 };
     frame.canvas.fill(background, 0.0, colors.background, opacity);
 
     let text: String = st.text.iter().collect();

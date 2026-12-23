@@ -15,6 +15,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   Moved, it gets its former size back; resized, it keeps the new one; `Win+F` again puts it back as
   it was. It stays enlarged when minimized and restored, on another workspace and after a restart
   of Wixen-Shell. A window that cannot be resized (a dialog) is left as it is.
+- **`launcher:opacity` and `dock:opacity`** (0 to 1, 0.72 by default): how opaque the colour over
+  their acrylic background is, the lower the more shows through. The dock's applies to its names and
+  thumbnails too. Documented in the default configuration and docs/configuration.md (en, fr).
 
 ### Changed
 
@@ -23,6 +26,11 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **Dock flickering when attached to the edges** (`panels_detached = false`): its acrylic background
+  no longer turns plain grey and back, in places, as the mouse, the windows or the workspaces move.
+  Windows took it for an opaque window, with its square corners, and drew nothing under it: it is now
+  on another acrylic of Windows, without that defect. Detached, the dock also keeps its acrylic once
+  its menu was opened.
 - **Floating window leaving fullscreen**: it always gets its size back. It could be taken for a
   window refusing its place, and keep the size of the screen.
 - **Focus after minimizing a floating or pinned window**: the floating window right below it takes

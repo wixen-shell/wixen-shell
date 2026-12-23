@@ -1723,7 +1723,7 @@ fn label_under(h: HWND, tip: Option<String>, span: (i32, i32)) {
         y: rect.bottom() + (6 * dpi / 96) as i32,
         toward: wixen_core::geom::Direction::Down,
     };
-    crate::ui::label::show(&tip, at, rect, &cfg, false, dpi);
+    crate::ui::label::show(&tip, at, rect, &cfg, None, dpi);
 }
 
 /// The mouse is (not) `over` the tray accordion of bar `h`: cancel or start its folding.

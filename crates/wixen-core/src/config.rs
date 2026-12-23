@@ -453,6 +453,8 @@ pub struct LauncherConfig {
     pub entries: Vec<(String, String)>,
     /// Translucent (acrylic) background.
     pub blur: bool,
+    /// Opacity (0..1) of the colour over it.
+    pub opacity: f32,
 }
 
 impl Default for LauncherConfig {
@@ -461,6 +463,7 @@ impl Default for LauncherConfig {
             max_results: 8,
             entries: Vec::new(),
             blur: true,
+            opacity: 0.72,
         }
     }
 }
@@ -639,6 +642,8 @@ pub struct Config {
     pub dock_pinned_windows: bool,
     /// `dock:blur`: translucent (acrylic) background of the dock, its names and its thumbnails.
     pub dock_blur: bool,
+    /// `dock:opacity` (0..1): of the colour over that background.
+    pub dock_opacity: f32,
     /// `dock:button`: the buttons at the end of the dock, in order.
     pub dock_buttons: Vec<DockButton>,
     /// `wixen:drag_size`: size of a tiled window while dragged with the mouse bind.
@@ -713,6 +718,7 @@ impl Default for Config {
             dock_per_monitor: false,
             dock_pinned_windows: false,
             dock_blur: true,
+            dock_opacity: 0.72,
             dock_buttons: Vec::new(),
             binds: Vec::new(),
             mouse_binds: Vec::new(),
@@ -955,6 +961,19 @@ macro_rules! boolean {
     };
 }
 
+/// `$v` as a number between 0 and 1; otherwise like [`int`].
+macro_rules! fraction {
+    ($parser:expr, $key:expr, $v:expr) => {
+        match $v.trim().parse() {
+            Ok(n) if (0.0..=1.0).contains(&n) => n,
+            _ => {
+                $parser.error(format!("{}: expected a number between 0 and 1, got '{}'", $key, $v));
+                return true;
+            }
+        }
+    };
+}
+
 /// The words of a list value (`a b c` or `a, b, c`).
 fn words(v: &str) -> impl Iterator<Item = &str> {
     v.split(|c: char| c == ',' || c.is_whitespace())
@@ -1121,10 +1140,7 @@ impl Parser<'_> {
                 });
             }
             "dim_inactive" => self.cfg.dim_inactive = boolean!(self, key, v),
-            "dim_strength" => match v.trim().parse::<f64>() {
-                Ok(strength) if (0.0..=1.0).contains(&strength) => self.cfg.dim_strength = strength,
-                _ => self.error(format!("{key}: expected a number between 0 and 1, got '{v}'")),
-            },
+            "dim_strength" => self.cfg.dim_strength = fraction!(self, key, v),
             "dim_behind_floating" => self.cfg.dim_behind_floating = boolean!(self, key, v),
             _ => return false,
         }
@@ -1311,6 +1327,7 @@ impl Parser<'_> {
             "per_monitor" => self.cfg.dock_per_monitor = boolean!(self, key, v),
             "pinned_windows" => self.cfg.dock_pinned_windows = boolean!(self, key, v),
             "blur" => self.cfg.dock_blur = boolean!(self, key, v),
+            "opacity" => self.cfg.dock_opacity = fraction!(self, key, v),
             "button" => {
                 let p: Vec<&str> = v.splitn(4, ',').map(str::trim).collect();
                 let button = match p[..] {
@@ -1338,6 +1355,7 @@ impl Parser<'_> {
         match name {
             "max_results" => self.cfg.launcher.max_results = int!(self, key, v).clamp(3, 20) as usize,
             "blur" => self.cfg.launcher.blur = boolean!(self, key, v),
+            "opacity" => self.cfg.launcher.opacity = fraction!(self, key, v),
             "entry" => match v.split_once(',') {
                 Some((title, command)) if !title.trim().is_empty() && !command.trim().is_empty() => {
                     let entry = (title.trim().to_string(), command.trim().to_string());
@@ -2174,6 +2192,13 @@ mod tests {
         // The dock's background and the launcher's are set apart.
         let solid = p("dock:blur = false\n").config;
         assert!(!solid.dock_blur && solid.launcher.blur && dock.config.dock_blur);
+        let faint = p("dock:opacity = 0.4\nlauncher:opacity = 1\n");
+        assert!(faint.diags.is_empty());
+        assert_eq!((faint.config.dock_opacity, faint.config.launcher.opacity), (0.4, 1.0));
+        for bad in ["1.2", "-0.1", "nan", "50%"] {
+            let r = p(&format!("dock:opacity = {bad}\n"));
+            assert_eq!((r.diags.len(), r.config.dock_opacity), (1, 0.72), "{bad}");
+        }
         let b = p("dock {\n button = Workspaces, E7C4, overview\n button = Term, C:\\t.exe, exec, wt.exe -w 0\n button = Bad, E7C4\n}\n");
         assert_eq!(b.config.dock_buttons.len(), 2);
         assert_eq!(b.config.dock_buttons[0].icon, MenuIcon::Glyph('\u{E7C4}'));

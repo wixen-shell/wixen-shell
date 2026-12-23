@@ -136,7 +136,7 @@ struct State {
     at: Anchor,
     area: Rect,
     bar: BarConfig,
-    blur: bool,
+    blur: Option<f32>,
     dpi: u32,
     /// The view over the work area (until hidden), with its "+" or not; the window styled for it
     /// (transparent) or for the cards (their backdrop).
@@ -558,14 +558,23 @@ fn release(st: &mut State) {
 
 /// Show the cards of dock application `app`'s `windows` at `at`, kept inside `area`; or keep them if they are already shown. Not while the
 /// view is open: the hovered icons leave it as it is.
-pub fn show(app: &str, windows: &[u64], at: Anchor, area: Rect, bar: &BarConfig, blur: bool, dpi: u32) {
+pub fn show(app: &str, windows: &[u64], at: Anchor, area: Rect, bar: &BarConfig, blur: Option<f32>, dpi: u32) {
     open(app, windows, at, area, bar, blur, dpi, None, Entry::Cards);
 }
 
 /// The icon was clicked: the view of `app`'s `windows` over `area`, flying from their cards
 /// above the icon, with "+" if `plus`. It takes the focus (Escape, a click elsewhere).
 #[allow(clippy::too_many_arguments)]
-pub fn expand(app: &str, windows: &[u64], at: Anchor, area: Rect, bar: &BarConfig, blur: bool, dpi: u32, plus: bool) {
+pub fn expand(
+    app: &str,
+    windows: &[u64],
+    at: Anchor,
+    area: Rect,
+    bar: &BarConfig,
+    blur: Option<f32>,
+    dpi: u32,
+    plus: bool,
+) {
     // (The view open: it slides to that application, as with the wheel.)
     if view_app().is_some() {
         view_to(app);
@@ -576,7 +585,7 @@ pub fn expand(app: &str, windows: &[u64], at: Anchor, area: Rect, bar: &BarConfi
 
 /// `appview`: the view of `app`'s `windows` over `area` (rising into place), with "+" if
 /// `plus`; or, open, close it.
-pub fn toggle_view(app: &str, windows: &[u64], area: Rect, bar: &BarConfig, blur: bool, dpi: u32, plus: bool) {
+pub fn toggle_view(app: &str, windows: &[u64], area: Rect, bar: &BarConfig, blur: Option<f32>, dpi: u32, plus: bool) {
     if with(|st| st.expanded && st.shown) == Some(true) {
         dismiss(true);
         return;
@@ -649,7 +658,7 @@ fn open(
     at: Anchor,
     area: Rect,
     bar: &BarConfig,
-    blur: bool,
+    blur: Option<f32>,
     dpi: u32,
     view: Option<bool>,
     entry: Entry,
@@ -704,7 +713,7 @@ fn open(
                 closed: None,
             })
         });
-        crate::ui::launcher::style_window(h, bar, blur);
+        crate::ui::launcher::style_window(h, bar, blur.is_some());
         crate::ui::fade::set_layered(h, true);
     }
     let placed = with(|st| {
@@ -844,7 +853,7 @@ fn open(
     if restyle {
         match view {
             Some(_) => style_view(h),
-            None => crate::ui::launcher::style_window(h, bar, blur),
+            None => crate::ui::launcher::style_window(h, bar, blur.is_some()),
         }
     }
     // SAFETY: plain window calls on our own windows.
@@ -1097,7 +1106,7 @@ fn paint() {
         let p = Canvas::new(rt.clone(), &g.dw);
         let s = g.scale;
         let c = &st.bar;
-        let opacity = if st.blur { 0.72 } else { 0.98 };
+        let opacity = st.blur.unwrap_or(0.98);
         let whole = gfx::rect(0.0, 0.0, size.0 as f32, size.1 as f32);
         // SAFETY: drawing calls between BeginDraw and EndDraw on a live target.
         let ok = unsafe {

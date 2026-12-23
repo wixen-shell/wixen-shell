@@ -204,6 +204,50 @@ pub fn set_backdrop(h: HWND, blur: bool) {
     }
 }
 
+/// The acrylic of a window with square corners, or none (`on`), instead of [`set_backdrop`]'s: DWM
+/// takes a square window on that one for opaque at times and draws nothing under it, which leaves
+/// its acrylic a plain grey, here and there, as what is around is drawn again.
+/// shortcut: undocumented user32 export (Windows 10 1803+), the acrylic of the shell's own
+/// windows; where it is missing, the window is opaque.
+pub fn set_square_acrylic(h: HWND, on: bool, dark: bool) {
+    use windows::Win32::System::LibraryLoader::GetProcAddress;
+    #[repr(C)]
+    struct Policy {
+        state: u32,
+        flags: u32,
+        tint: u32,
+        animation: u32,
+    }
+    #[repr(C)]
+    struct Data {
+        attribute: u32,
+        policy: *mut Policy,
+        size: usize,
+    }
+    let mut policy = Policy {
+        // 4 = ACCENT_ENABLE_ACRYLICBLURBEHIND, 0 = none.
+        state: if on { 4 } else { 0 },
+        flags: 0,
+        // (AABBGGRR; measured: with it, greys show as on the acrylic of `set_backdrop`.)
+        tint: if dark { 0x8E4F_4F4F } else { 0x8EE0_E0E0 },
+        animation: 0,
+    };
+    let mut data = Data {
+        // WCA_ACCENT_POLICY
+        attribute: 19,
+        policy: &mut policy,
+        size: std::mem::size_of::<Policy>(),
+    };
+    // SAFETY: the export has had this signature since Windows 7; `data` and `policy` outlive the call.
+    unsafe {
+        let user32 = GetModuleHandleW(w!("user32.dll")).ok();
+        if let Some(f) = user32.and_then(|m| GetProcAddress(m, windows::core::s!("SetWindowCompositionAttribute"))) {
+            let set: unsafe extern "system" fn(HWND, *mut Data) -> i32 = std::mem::transmute(f);
+            set(h, &mut data);
+        }
+    }
+}
+
 /// Set the DWM attribute `attr` of `h` to `value` (dark mode, corners, border colour, backdrop).
 pub fn dwm_set<T>(h: HWND, attr: DWMWINDOWATTRIBUTE, value: &T) {
     // SAFETY: the pointer and size describe `value`, which outlives the call.

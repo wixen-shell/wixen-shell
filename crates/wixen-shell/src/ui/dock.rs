@@ -340,7 +340,8 @@ pub struct Look<'a> {
     pub extend: bool,
     pub per_monitor: bool,
     pub bar: &'a BarConfig,
-    pub blur: bool,
+    /// On acrylic, under its background of that opacity.
+    pub blur: Option<f32>,
 }
 
 /// The band a dock always shown keeps at its monitor's edge (an appbar, as the bar).
@@ -379,7 +380,7 @@ struct State {
     icon: u32,
     /// The bar's look, and its margin: the dock's too (`margins`).
     bar: BarConfig,
-    blur: bool,
+    blur: Option<f32>,
     /// All along its edge of the work area (`dock:extend`).
     extend: bool,
     /// Its other applications are those of its monitor (`dock:per_monitor`).
@@ -779,8 +780,11 @@ fn create(key: &str, work: Rect, dpi: u32, look: Look) -> Option<HWND> {
 
 /// The dock's look: the launcher's, with square corners when attached to the screen edge.
 fn style(h: HWND, look: Look) {
-    crate::ui::launcher::style_window(h, look.bar, look.blur);
-    if look.bar.margin == (0, 0) {
+    use crate::ui::launcher::{is_dark, style_window};
+    let (square, blur) = (look.bar.margin == (0, 0), look.blur.is_some());
+    win32::set_square_acrylic(h, square && blur, is_dark(look.bar));
+    style_window(h, look.bar, blur && !square);
+    if square {
         win32::dwm_set(h, windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE, &1u32);
     }
     // (For its [`opacity`].)
@@ -1869,6 +1873,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        // Its menu gave it the focus, then took it back: still drawn as active (`draw_active`).
+        WM_NCACTIVATE => DefWindowProcW(h, msg, WPARAM(1), LPARAM(-1)),
         // Clicking the dock leaves the focus where it is.
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_TIMER if wp.0 == TIMER_ANIM => {
@@ -2052,7 +2058,7 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
         gfx::rect(0.0, 0.0, st.size.0 as f32, st.size.1 as f32),
         0.0,
         c.background,
-        if st.blur { 0.72 } else { 0.98 },
+        st.blur.unwrap_or(0.98),
     );
     let pins = pins();
     // While an icon is dragged, the others make room where it would land.
