@@ -13,6 +13,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Focus after minimizing a floating or pinned window**: the floating window right below it takes
   the focus. It went to a tiled window, sometimes on another monitor: the one Windows activates
   during the animation, or the last one focused before.
+- **White square during animations**: a small white square no longer shows at the top left of the
+  main monitor while the workspace changes. It was the hidden window of an application (made with
+  Tauri, for instance): Windows never shows it, as nothing is drawn in it, but the animation did.
 
 ## [0.5.0] - 2026-12-22
 

@@ -83,6 +83,20 @@ fn props(dest: Rect, opacity: u8) -> DWM_THUMBNAIL_PROPERTIES {
     }
 }
 
+/// Nothing was ever drawn in `w` (`id`: its thumbnail): a layered window Windows does not show, such
+/// as the one Tauri and winit applications get their events with. Its thumbnail would be a white
+/// placeholder, of its own size. (Minimized, a window has not the size of its thumbnail either.)
+fn never_painted(id: isize, w: Win) -> bool {
+    if !w.ex_style().contains(WS_EX_LAYERED)
+        || w.is_minimized()
+        || unsafe { GetLayeredWindowAttributes(w.hwnd(), None, None, None) }.is_ok()
+    {
+        return false;
+    }
+    let r = w.window_rect();
+    unsafe { DwmQueryThumbnailSourceSize(id) }.is_ok_and(|s| (s.cx, s.cy) != (r.w, r.h))
+}
+
 impl ThumbOverlay {
     pub fn new(area: Rect, clear: bool) -> Result<Self> {
         register_class();
@@ -166,6 +180,10 @@ impl ThumbOverlay {
             }
             for (i, (w, _)) in scene.iter().enumerate() {
                 let id = match DwmRegisterThumbnail(self.hwnd, w.hwnd()) {
+                    Ok(id) if never_painted(id, *w) => {
+                        let _ = DwmUnregisterThumbnail(id);
+                        0
+                    }
                     Ok(id) => {
                         if tracing::enabled!(tracing::Level::TRACE) {
                             if let Ok(sz) = DwmQueryThumbnailSourceSize(id) {
@@ -309,5 +327,35 @@ impl Drop for ThumbOverlay {
         unsafe {
             let _ = DestroyWindow(self.hwnd);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compositor::ghost;
+
+    #[test]
+    fn a_window_never_painted_is_not_drawn() {
+        // (Off-screen.)
+        let r = Rect::new(-30000, -30000, 300, 200);
+        let mut ov = ThumbOverlay::new(r, false).unwrap();
+        ov.show();
+        // Queried right after it is painted, as when a window closes.
+        let painted = ghost::capture(ov.hwnd(), r, r.x, r.y).unwrap();
+        let blank = unsafe {
+            let ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            let style = WS_POPUP | WS_VISIBLE;
+            CreateWindowExW(ex, CLASS, None, style, r.x, r.y, 16, 16, None, None, None, None)
+        }
+        .unwrap();
+        let scene = [(painted, r), (Win::from_hwnd(blank), Rect::new(r.x, r.y, 16, 16))];
+        ov.begin(&scene, &[]).unwrap();
+        let drawn: Vec<bool> = ov.thumbs.iter().map(|t| t.id != 0).collect();
+        unsafe {
+            let _ = DestroyWindow(painted.hwnd());
+            let _ = DestroyWindow(blank);
+        }
+        assert_eq!(drawn, [true, false]);
     }
 }

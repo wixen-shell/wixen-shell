@@ -14,6 +14,10 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Focus après la réduction d'une fenêtre flottante ou épinglée** : la fenêtre flottante juste en
   dessous prend le focus. Il allait à une fenêtre tuilée, parfois sur un autre écran : celle que
   Windows active pendant l'animation, ou la dernière à avoir eu le focus.
+- **Carré blanc pendant les animations** : un petit carré blanc n'apparaît plus en haut à gauche de
+  l'écran principal pendant le changement d'espace de travail. C'était la fenêtre cachée d'une
+  application (faite avec Tauri, par exemple) : Windows ne l'affiche jamais, car rien n'y est
+  dessiné, mais l'animation le faisait.
 
 ## [0.5.0] - 2026-12-22
 
