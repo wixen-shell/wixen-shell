@@ -667,6 +667,12 @@ impl App {
     fn is_floating(&self, w: Win) -> bool {
         self.wm.windows.get(&w.id()).is_some_and(|s| s.floating)
     }
+
+    /// Floating window `w` has no sizing border (a dialog): not resizable by hand in Windows
+    /// either, it would refuse the size and spring back.
+    fn is_fixed_size(&self, w: Win) -> bool {
+        self.is_floating(w) && !w.style().contains(WS_THICKFRAME)
+    }
 }
 
 /// Shell surfaces through which the user picks a window: taskbar (and its thumbnails), Alt+Tab,

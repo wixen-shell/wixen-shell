@@ -300,7 +300,19 @@ impl App {
         }
         let end = w.frame_rect();
         let mut fx = match native {
-            Some(_) if self.is_floating(w) => self.wm.drop_floating(w.id(), end),
+            Some(d) if self.is_floating(w) => {
+                // Enlarged by `focus`: moved, it gets its size back; resized, it keeps the new
+                // one. (Only clicked, or Esc: still enlarged.)
+                let frame = match native_mode(d.last, end) {
+                    DragMode::Move => self.wm.unzoom_held(w.id(), end, win::cursor_pos()).unwrap_or(end),
+                    DragMode::Resize => {
+                        self.wm.set_float_rect(w.id(), end);
+                        end
+                    }
+                    DragMode::Pending => end,
+                };
+                self.wm.drop_floating(w.id(), frame)
+            }
             Some(d) if d.mode == DragMode::Move => {
                 // (Esc: Windows put it back where it was; `last` is still its slot.)
                 let cancelled = (end.x - d.last.x).abs() <= 2 && (end.y - d.last.y).abs() <= 2;
@@ -391,9 +403,7 @@ impl App {
             return;
         }
         let Some(w) = self.hover_target(x, y) else { return };
-        // A floating window with no sizing border (a dialog) is not resizable by hand in Windows
-        // either: it would refuse the size and spring back at the end.
-        if act == MouseAction::Resize && self.is_floating(w) && !w.style().contains(WS_THICKFRAME) {
+        if act == MouseAction::Resize && self.is_fixed_size(w) {
             debug!("bindm resize on {:?}: no sizing border, ignored", w);
             return;
         }
@@ -426,28 +436,10 @@ impl App {
                     let (mw, mh) = self.wm.min_size(id).unwrap_or((0, 0));
                     let dw = self.cfg.drag_size.0.resolve(wk.w).max(mw).clamp(MIN_W, f.w.max(MIN_W));
                     let dh = self.cfg.drag_size.1.resolve(wk.h).max(mh).clamp(MIN_H, f.h.max(MIN_H));
-                    let (rx, ry) = (
-                        (x - f.x) as f64 / f.w.max(1) as f64,
-                        (y - f.y) as f64 / f.h.max(1) as f64,
-                    );
-                    let small = Rect::new(x - (rx * dw as f64) as i32, y - (ry * dh as f64) as i32, dw, dh);
+                    let small = f.resized_at((dw, dh), (x, y));
                     d.start = small;
                     d.last = small;
-                    let (from, to) = (w.window_rect(), w.window_rect_for(small));
-                    self.anim.spec = self.cfg.move_anim;
-                    self.anim.live = vec![w];
-                    self.anim.carried = true;
-                    self.anim.live_from = Some((HashMap::from([(w, from)]), Instant::now()));
-                    self.anim.live_asked = HashMap::from([(w, to)]);
-                    let shrink = vec![Move::new(w, from, to)];
-                    // Now, still at its place: later, it would show for a frame over its image.
-                    self.hold(w);
-                    if let Err(e) = self
-                        .anim
-                        .start(shrink, &HashSet::new(), || win::set_window_rects(&[(w, to)], true))
-                    {
-                        warn!("animation failed: {e:#}");
-                    }
+                    self.shrink_held(w, small);
                     // A fullscreen window keeps its monitor (a browser): its image follows the cursor.
                     if fullscreen {
                         self.anim.keep();
@@ -477,6 +469,25 @@ impl App {
             _ if d.edges.0 == d.edges.1 => IDC_SIZENWSE,
             _ => IDC_SIZENESW,
         });
+    }
+
+    /// `w`, held by the mouse to be moved, shrinks from where it is to `small`.
+    fn shrink_held(&mut self, w: Win, small: Rect) {
+        let (from, to) = (w.window_rect(), w.window_rect_for(small));
+        self.anim.spec = self.cfg.move_anim;
+        self.anim.live = vec![w];
+        self.anim.carried = true;
+        self.anim.live_from = Some((HashMap::from([(w, from)]), Instant::now()));
+        self.anim.live_asked = HashMap::from([(w, to)]);
+        let shrink = vec![Move::new(w, from, to)];
+        // Now, still at its place: later, it would show for a frame over its image.
+        self.hold(w);
+        if let Err(e) = self
+            .anim
+            .start(shrink, &HashSet::new(), || win::set_window_rects(&[(w, to)], true))
+        {
+            warn!("animation failed: {e:#}");
+        }
     }
 
     /// The unmanaged windows `owners` own (mstsc's connection bar), parked while their workspace
@@ -618,6 +629,18 @@ impl App {
             // (Windows' own drags only.)
             DragMode::Pending => {}
             DragMode::Move => {
+                // Enlarged by `focus`: back to its size before as soon as it moves (more than a
+                // click does).
+                if self.wm.is_zoomed(id) {
+                    if dx.abs() <= 3 && dy.abs() <= 3 {
+                        return;
+                    }
+                    if let Some(small) = self.wm.unzoom_held(id, d.start, d.grab) {
+                        d.start = small;
+                        self.shrink_held(w, small);
+                        self.hold_on_top();
+                    }
+                }
                 let nf = d.start.translate(dx, dy);
                 let wr = w.window_rect_for(nf);
                 win::move_windows(&[(w, wr.x, wr.y)]);

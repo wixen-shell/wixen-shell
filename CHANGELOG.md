@@ -8,8 +8,23 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Focus mode on a floating or pinned window** (`Win+F`, or its maximize button): it takes the
+  whole workspace, as a tiled window alone there, and stays floating; no other window is minimized.
+  Moved, it gets its former size back; resized, it keeps the new one; `Win+F` again puts it back as
+  it was. It stays enlarged when minimized and restored, on another workspace and after a restart
+  of Wixen-Shell. A window that cannot be resized (a dialog) is left as it is.
+
+### Changed
+
+- With a floating window focused, `focus` no longer ends the focus mode of the tiled windows: it
+  acts on the floating one. The bar's `layout` module still toggles the mode of the tiled windows.
+
 ### Fixed
 
+- **Floating window leaving fullscreen**: it always gets its size back. It could be taken for a
+  window refusing its place, and keep the size of the screen.
 - **Focus after minimizing a floating or pinned window**: the floating window right below it takes
   the focus. It went to a tiled window, sometimes on another monitor: the one Windows activates
   during the animation, or the last one focused before.

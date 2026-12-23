@@ -229,7 +229,7 @@ A dispatcher is an action. The same ones work in key binds, bar menus, the launc
 | `movefocus l\|r\|u\|d`, `movewindow DIR`, `swapwindow DIR` | Focus, move, swap in a direction. |
 | `resizeactive DX DY` | Resize the focused window. |
 | `togglefloating`, `pin`, `togglepinned` | Float, pin (on every workspace of its monitor), minimize / bring back the pinned windows. |
-| `focus`, `fullscreen`, `togglesplit` | Focus mode, fullscreen, split direction. |
+| `focus`, `fullscreen`, `togglesplit` | Focus mode (a floating or pinned window is only enlarged to the whole workspace, until it is moved or resized), fullscreen, split direction. |
 | `cyclenext [prev]`, `cyclefloating [prev]` | Next window, turn the pile of floating windows. |
 | `workspace +1\|-1\|e+1\|e-1` | Next / previous workspace (`e`: existing ones only). |
 | `movetoworkspace +1\|-1`, `movetoworkspacesilent ...` | Send the window to another workspace (and follow it, or not). |

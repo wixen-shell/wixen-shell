@@ -686,6 +686,9 @@ impl App {
                 let rect = e.rect.zip(work).map(|(r, k)| r.translate(k.x, k.y));
                 self.wm
                     .restore_window(w.id(), floating, e.pinned, e.pin_floated, e.waiting, rect);
+                if let Some(s) = self.wm.windows.get_mut(&w.id()) {
+                    s.zoomed = e.zoomed && floating;
+                }
             }
             if minimized {
                 let _ = self.wm.set_minimized(w.id(), true);

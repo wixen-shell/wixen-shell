@@ -9,8 +9,25 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ## [Unreleased]
 
+### Ajouté
+
+- **Mode focus sur une fenêtre flottante ou épinglée** (`Win+F`, ou son bouton agrandir) : elle
+  occupe tout l'espace de travail, comme une fenêtre tuilée qui y serait seule, et reste flottante ;
+  aucune autre fenêtre n'est réduite. Déplacée, elle retrouve sa taille d'avant ; redimensionnée,
+  elle garde la nouvelle ; un nouveau `Win+F` la remet comme elle était. Elle reste agrandie une
+  fois réduite puis restaurée, sur un autre espace de travail et après un redémarrage de
+  Wixen-Shell. Une fenêtre non redimensionnable (une boîte de dialogue) est laissée telle quelle.
+
+### Modifié
+
+- Quand une fenêtre flottante a le focus, `focus` ne met plus fin au mode focus des fenêtres
+  tuilées : il agit sur la flottante. Le module `layout` de la barre bascule toujours le mode des
+  fenêtres tuilées.
+
 ### Corrigé
 
+- **Fenêtre flottante quittant le plein écran** : elle retrouve toujours sa taille. Elle pouvait
+  être prise pour une fenêtre refusant sa place, et garder la taille de l'écran.
 - **Focus après la réduction d'une fenêtre flottante ou épinglée** : la fenêtre flottante juste en
   dessous prend le focus. Il allait à une fenêtre tuilée, parfois sur un autre écran : celle que
   Windows active pendant l'animation, ou la dernière à avoir eu le focus.

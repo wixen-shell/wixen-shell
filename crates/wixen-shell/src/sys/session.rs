@@ -3,9 +3,9 @@
 //! they were, instead of all landing on the first workspaces.
 //!
 //! Each window: its monitor, workspace and rank there, tiled or floating (waiting for room or
-//! not), pinned, its floating frame and the invisible borders it had shown. Each workspace: the shape of its tiling, its
-//! fullscreen window and its `focus` mode. Each monitor: the workspace it shows. Each snapshot
-//! (`savesnapshot`): the workspaces it shows.
+//! not), pinned, enlarged by `focus` or not, its floating frame and the invisible borders it had
+//! shown. Each workspace: the shape of its tiling, its fullscreen window and its `focus` mode.
+//! Each monitor: the workspace it shows. Each snapshot (`savesnapshot`): the workspaces it shows.
 //!
 //! Saved on exit and every few seconds (in case Wixen-Shell is killed), in
 //! `%APPDATA%\Wixen-Shell\session.json`. A window is recognised by its handle and process.
@@ -32,6 +32,7 @@ pub struct Entry {
     pub pinned: bool,
     pub pin_floated: bool,
     pub waiting: bool,
+    pub zoomed: bool,
     /// Floating frame, relative to its monitor's work area.
     pub rect: Option<Rect>,
     pub borders: Option<Insets>,
@@ -149,6 +150,7 @@ pub fn capture(wm: &Wm) -> Value {
                     "pinned": s.pinned,
                     "pin_floated": s.pin_floated,
                     "waiting": s.waiting,
+                    "zoomed": s.zoomed,
                     "minimized": s.minimized,
                     "rect": [r.x, r.y, r.w, r.h],
                     "borders": w.known_borders().map(|b| [b.l, b.t, b.r, b.b]),
@@ -197,6 +199,7 @@ pub fn parse(v: &Value) -> Session {
                 pinned: w["pinned"].as_bool().unwrap_or(false),
                 pin_floated: w["pin_floated"].as_bool().unwrap_or(false),
                 waiting: w["waiting"].as_bool().unwrap_or(false),
+                zoomed: w["zoomed"].as_bool().unwrap_or(false),
                 rect: ints::<4>(&w["rect"])
                     .map(|[x, y, w, h]| Rect::new(x, y, w, h))
                     .filter(|r| r.w > 0 && r.h > 0),
@@ -272,6 +275,7 @@ mod tests {
         wm.add_window(4, true, Rect::new(2000, 10, 300, 200), on(1, 1));
         wm.toggle_pin(4);
         wm.windows.get_mut(&4).unwrap().waiting = true;
+        wm.windows.get_mut(&4).unwrap().zoomed = true;
         wm.monitors[0].active_ws = wm.monitors[0].channel[1];
         wm.workspaces.get_mut(&wm.monitors[0].channel[0]).unwrap().fullscreen = Some(2);
         wm.focused_monitor = 1;
@@ -287,6 +291,7 @@ mod tests {
         let four = &s.windows[&4];
         assert_eq!((four.floating, four.pinned, four.waiting), (Some(true), true, true));
         assert!(!s.windows[&1].waiting);
+        assert!(four.zoomed && !s.windows[&1].zoomed);
         assert_eq!(four.rect, Some(Rect::new(80, 10, 300, 200)));
         assert_eq!(s.windows[&1].floating, Some(false));
         assert!(s.active.contains(&("left".to_string(), 2)));

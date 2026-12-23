@@ -59,7 +59,8 @@ pub enum Action {
     /// The focused window covers its whole monitor (bar included).
     Fullscreen,
     /// `focus`: the focused window's workspace keeps one tile, the focused window; the other
-    /// tiles are minimized, and one restored takes its place. Again: off, they come back.
+    /// tiles are minimized, and one restored takes its place. Again: off, they come back. A
+    /// floating window is only enlarged to that place, until it is moved or resized.
     Focus,
     ToggleSplit,
     ResizeActive(i32, i32),

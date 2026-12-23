@@ -138,6 +138,13 @@ impl Rect {
             self.h,
         )
     }
+    /// `w` x `h`, the point (x, y) staying at the same relative spot (a window held there by the
+    /// mouse, which changes size).
+    pub fn resized_at(&self, (w, h): (i32, i32), (x, y): (i32, i32)) -> Rect {
+        let rx = (x - self.x) as f64 / self.w.max(1) as f64;
+        let ry = (y - self.y) as f64 / self.h.max(1) as f64;
+        Rect::new(x - (rx * w as f64) as i32, y - (ry * h as f64) as i32, w, h)
+    }
     /// At most `w` x `h`, centered where it was.
     pub fn at_most(&self, w: i32, h: i32) -> Rect {
         let (nw, nh) = (self.w.min(w), self.h.min(h));
@@ -220,6 +227,13 @@ mod tests {
             Rect::new(500, 0, 500, 500).scale_around(c, 0.8),
             Rect::new(500, 50, 400, 400)
         );
+    }
+
+    #[test]
+    fn resized_at_keeps_the_held_point() {
+        // Held at 3/4 of its width, 1/10 of its height.
+        let r = Rect::new(100, 0, 1000, 500).resized_at((400, 200), (850, 50));
+        assert_eq!(r, Rect::new(550, 30, 400, 200));
     }
 
     #[test]

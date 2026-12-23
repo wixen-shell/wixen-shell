@@ -167,14 +167,19 @@ impl App {
                     } => (monitor, Action::DeleteSnapshot(n)),
                     bar::BarEvent::Snapshot { monitor, n, .. } => (monitor, Action::Snapshot(n)),
                     bar::BarEvent::Layout { monitor } => {
-                        // On that monitor's workspace: its tile last focused.
+                        // On that monitor's workspace: its tile last focused (a floating window
+                        // would only be enlarged).
                         if let Some(ws) = self.wm.monitors.get(monitor).map(|m| m.active_ws) {
+                            let tile_there = |s: &wixen_core::wm::WindowState| s.ws == ws && !s.floating;
                             if !self
                                 .wm
                                 .focused
-                                .is_some_and(|f| self.wm.windows.get(&f).is_some_and(|s| s.ws == ws))
+                                .is_some_and(|f| self.wm.windows.get(&f).is_some_and(tile_there))
                             {
-                                self.wm.focused = self.wm.mru_on(ws, true, None);
+                                let Some(tile) = self.wm.mru_on(ws, true, None) else {
+                                    continue;
+                                };
+                                self.wm.focused = Some(tile);
                             }
                         }
                         (monitor, Action::Focus)
@@ -613,6 +618,11 @@ impl App {
         }
         if a == Action::TogglePinned {
             self.toggle_pinned();
+            return;
+        }
+        let fixed = |f: u64| self.is_fixed_size(Win::from_id(f)) && !self.wm.is_zoomed(f);
+        if a == Action::Focus && self.wm.focused.is_some_and(fixed) {
+            debug!("focus on a floating window with no sizing border: ignored");
             return;
         }
         let mut fx = Effects::default();

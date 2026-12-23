@@ -235,7 +235,7 @@ lanceur (`:`) et `wxm dispatch` :
 | `movefocus l\|r\|u\|d`, `movewindow DIR`, `swapwindow DIR` | Focus, déplacement, échange dans une direction. |
 | `resizeactive DX DY` | Redimensionne la fenêtre active. |
 | `togglefloating`, `pin`, `togglepinned` | Flottante, épinglée (sur tous les espaces de son écran), réduire / ramener les fenêtres épinglées. |
-| `focus`, `fullscreen`, `togglesplit` | Mode focus, plein écran, sens de découpe. |
+| `focus`, `fullscreen`, `togglesplit` | Mode focus (une fenêtre flottante ou épinglée est seulement agrandie à tout l'espace de travail, jusqu'à ce qu'elle soit déplacée ou redimensionnée), plein écran, sens de découpe. |
 | `cyclenext [prev]`, `cyclefloating [prev]` | Fenêtre suivante, faire tourner la pile des fenêtres flottantes. |
 | `workspace +1\|-1\|e+1\|e-1` | Espace de travail suivant / précédent (`e` : seulement ceux qui existent). |
 | `movetoworkspace +1\|-1`, `movetoworkspacesilent ...` | Envoie la fenêtre vers un autre espace (et la suit, ou non). |

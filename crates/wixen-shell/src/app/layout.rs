@@ -456,6 +456,9 @@ impl App {
                 to = next;
             }
             self.float_asked.insert(w, to);
+        } else {
+            // (Not at its own frame: fullscreen, enlarged by `focus`. Back there, asked anew.)
+            self.float_asked.remove(&w);
         }
         if opening {
             // New window: pop in at its slot (or appear there directly).

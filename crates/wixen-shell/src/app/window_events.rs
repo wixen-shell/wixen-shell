@@ -168,8 +168,10 @@ impl App {
             let Some(s) = self.wm.windows.get(&w.id()) else {
                 continue;
             };
-            // Shown at its floating frame (not fullscreen, not on a hidden workspace).
+            // Shown at its floating frame (not fullscreen, not enlarged by `focus`, not on a
+            // hidden workspace).
             let plain = s.floating
+                && !s.zoomed
                 && !s.minimized
                 && self.wm.is_ws_visible(s.ws)
                 && self
@@ -444,13 +446,14 @@ impl App {
         }
         // A floating window stays where Windows restores it: its float place may be approximate
         // (managed while minimized), and moving it now would animate, delaying its raise. Not
-        // when its workspace is on another monitor now (a pinned one followed the focus).
+        // when its workspace is on another monitor now (a pinned one followed the focus), nor
+        // enlarged by `focus` (it still is).
         let r = w.frame_rect();
         let home = self
             .win_monitor(w)
             .and_then(|m| self.wm.monitors.get(m))
             .map(|m| m.full);
-        if self.is_floating(w) && home.is_some_and(|m| m.intersects(&r)) {
+        if self.is_floating(w) && !self.wm.is_zoomed(w.id()) && home.is_some_and(|m| m.intersects(&r)) {
             self.wm.set_float_rect(w.id(), r);
         }
         // Restored by Windows (taskbar, Alt+Tab), it shows at its place before this event: a
@@ -771,8 +774,12 @@ impl App {
             self.lift_owned(&[w]);
         }
         let frame = w.frame_rect();
-        // (Told late, Windows already moved it a little: a tiled one started at its slot.)
-        let slot = self.wm.last_rect(w.id()).filter(|_| !self.is_floating(w));
+        // (Told late, Windows already moved it a little: a tiled one started at its slot, one
+        // enlarged by `focus` too.)
+        let slot = self
+            .wm
+            .last_rect(w.id())
+            .filter(|_| !self.is_floating(w) || self.wm.is_zoomed(w.id()));
         let last = slot.map_or(frame, |s| {
             self.within_max(w, w.window_rect_for(s)).inset(w.invisible_borders())
         });
@@ -828,8 +835,8 @@ impl App {
     }
 
     /// The title-bar maximize button of `w` (or Windows maximizing it): the `focus` mode, a toggle,
-    /// so that the same button brings the other windows back. With a `maximize` rule, the
-    /// application's own button.
+    /// so that the same button brings the other windows back (a floating one is enlarged). With a
+    /// `maximize` rule, the application's own button.
     pub(super) fn toggle_maximized(&mut self, w: Win) {
         let id = w.id();
         if self.wm.is_managed(id) && self.keeps_maximize(w) && w.is_maximized() {

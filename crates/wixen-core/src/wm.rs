@@ -61,8 +61,24 @@ pub struct WindowState {
     pub centered: bool,
     /// Floating because its workspace has no room for it: tiled again once there is some.
     pub waiting: bool,
+    /// `focus` on a floating window: it takes the place of a tile alone on its workspace, still
+    /// floating, until it is moved or resized. `float_rect` stays its frame before.
+    pub zoomed: bool,
     /// When it was tiled, or began waiting for room (a counter): the last tile in is the first one out.
     arrived: u64,
+}
+
+impl WindowState {
+    /// Its frame, floating on a monitor of work area `work`.
+    fn float_frame(&self, work: Rect, gaps: Gaps) -> Rect {
+        if self.zoomed {
+            work.shrink(gaps.outer)
+        } else if self.centered {
+            self.float_rect.centered_in(work)
+        } else {
+            self.float_rect
+        }
+    }
 }
 
 /// What `Wm::settle` (or the user) did with a window for lack of room, to tell the user.
@@ -697,6 +713,7 @@ impl Wm {
             let s = self.windows.get_mut(&w).unwrap();
             s.floating = false;
             s.waiting = false;
+            s.zoomed = false;
             self.note_arrival(w);
             self.notice(w, ws, NoticeKind::Tiled);
         }
@@ -794,6 +811,7 @@ impl Wm {
         self.detach(w);
         let s = self.windows.get_mut(&w).unwrap();
         s.floating = floating;
+        s.zoomed = false;
         if let Some(r) = last.filter(|_| floating) {
             s.float_rect = r.scale_center(0.85);
         }
@@ -875,6 +893,7 @@ impl Wm {
                 pin_floated: false,
                 centered: false,
                 waiting: false,
+                zoomed: false,
                 arrived: 0,
             },
         );
@@ -1117,13 +1136,27 @@ impl Wm {
         self.workspaces.get_mut(&ws).unwrap().focus = Some(FocusMode { minimized, saved });
     }
 
-    /// Floating window moved/resized by the user.
+    /// Floating window moved/resized by the user (no longer enlarged by `focus`).
     pub fn set_float_rect(&mut self, w: WinId, r: Rect) {
         if let Some(s) = self.windows.get_mut(&w) {
             if s.floating {
                 s.float_rect = r;
+                s.zoomed = false;
             }
         }
+    }
+
+    pub fn is_zoomed(&self, w: WinId) -> bool {
+        self.windows.get(&w).is_some_and(|s| s.zoomed)
+    }
+
+    /// `w`, enlarged by `focus` and shown at `frame`, is moved with the mouse, held at `at`: back
+    /// to its size before, under the mouse. Returns its new frame (None: not enlarged).
+    pub fn unzoom_held(&mut self, w: WinId, frame: Rect, at: (i32, i32)) -> Option<Rect> {
+        let s = self.windows.get(&w).filter(|s| s.zoomed)?;
+        let r = frame.resized_at((s.float_rect.w, s.float_rect.h), at);
+        self.set_float_rect(w, r);
+        Some(r)
     }
 
     /// Show `ws` on its monitor (records the slide direction). Returns true if anything changed.
@@ -1479,6 +1512,7 @@ impl Wm {
         if let Some(m) = self.monitor_in_dir(from, dir) {
             let target = self.monitors[m].active_ws;
             self.move_window_to_ws(w, target);
+            self.windows.get_mut(&w).unwrap().zoomed = false;
             self.focused_monitor = m;
             self.gc_ws(st.ws);
             fx.focus = Some(w);
@@ -1529,7 +1563,15 @@ impl Wm {
             }
             Action::Focus => {
                 let Some(w) = focused else { return fx };
-                let (ws, floating) = (self.windows[&w].ws, self.windows[&w].floating);
+                let st = self.windows.get_mut(&w).unwrap();
+                // A floating window: enlarged, or as it was before; the others are left alone.
+                if st.floating {
+                    st.zoomed = !st.zoomed;
+                    fx.relayout = true;
+                    fx.focus = Some(w);
+                    return fx;
+                }
+                let ws = st.ws;
                 match self.workspaces.get_mut(&ws).unwrap().focus.take() {
                     // Off: the windows it minimized come back, in the tiling as it was (without the
                     // tiles gone since, with those that came).
@@ -1565,7 +1607,7 @@ impl Wm {
                         self.recheck.insert(ws);
                         self.opened = None;
                     }
-                    None if !floating => {
+                    None => {
                         let wsr = self.workspaces.get_mut(&ws).unwrap();
                         wsr.focus = Some(FocusMode {
                             minimized: Vec::new(),
@@ -1573,7 +1615,6 @@ impl Wm {
                         });
                         self.focus_take(w);
                     }
-                    None => return fx,
                 }
                 fx.relayout = true;
                 fx.focus = Some(w);
@@ -1586,9 +1627,12 @@ impl Wm {
             }
             Action::ResizeActive(dx, dy) => {
                 let Some(w) = focused else { return fx };
+                let shown = self.last_rects.get(&w).copied();
                 let st = self.windows.get_mut(&w).unwrap();
                 if st.floating {
-                    let r = st.float_rect;
+                    // (Enlarged by `focus`: from there.)
+                    let r = shown.filter(|_| st.zoomed).unwrap_or(st.float_rect);
+                    st.zoomed = false;
                     st.float_rect = Rect::new(
                         r.x,
                         r.y,
@@ -1722,7 +1766,7 @@ impl Wm {
                 if s.centered {
                     s.float_rect = s.float_rect.centered_in(work);
                 }
-                vis.push((*f, s.float_rect));
+                vis.push((*f, s.float_frame(work, gaps)));
             }
             if let Some(fw) = ws.fullscreen {
                 if let Some(e) = vis.iter_mut().find(|(w, _)| *w == fw) {
@@ -1753,17 +1797,11 @@ impl Wm {
         };
         let mut tree = wsr.tree.clone();
         let mut v = tree.layout_min(m.work, self.gaps, &min_of(&self.min_sizes));
-        v.extend(wsr.floating.iter().map(|f| {
-            let s = &self.windows[f];
-            (
-                *f,
-                if s.centered {
-                    s.float_rect.centered_in(m.work)
-                } else {
-                    s.float_rect
-                },
-            )
-        }));
+        v.extend(
+            wsr.floating
+                .iter()
+                .map(|f| (*f, self.windows[f].float_frame(m.work, self.gaps))),
+        );
         if let Some(fw) = wsr.fullscreen {
             if let Some(i) = v.iter().position(|(w, _)| *w == fw) {
                 let (w, _) = v.remove(i);
@@ -2012,12 +2050,13 @@ impl Wm {
         }
     }
 
-    /// A floating window was moved/resized to `r`; follow it to another monitor if needed.
+    /// A floating window was moved/resized to `r`; follow it to another monitor if needed. Still
+    /// enlarged by `focus`, it was only clicked.
     pub fn drop_floating(&mut self, w: WinId, r: Rect) -> Effects {
         let Some(st) = self.windows.get(&w).cloned() else {
             return Effects::default();
         };
-        if !st.floating {
+        if !st.floating || st.zoomed {
             return Effects::default();
         }
         self.windows.get_mut(&w).unwrap().float_rect = r;
@@ -2931,6 +2970,103 @@ mod tests {
         wm.add_window(3, false, Rect::default(), AddPlace::Focused);
         wm.set_minimized(2, false);
         assert_eq!(wm.workspaces[&1].tree.len(), 2);
+    }
+
+    /// 1 tiled, 2 floating at `FLOAT` and enlarged by `focus`, the work area with 10 px gaps.
+    fn zoomed_float() -> Wm {
+        let mut wm = two_monitors();
+        wm.gaps.outer = 10;
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(2, true, FLOAT, AddPlace::Focused);
+        wm.on_focus(2);
+        wm.placements();
+        d(&mut wm, "focus", "");
+        wm
+    }
+    const FLOAT: Rect = Rect {
+        x: 300,
+        y: 200,
+        w: 600,
+        h: 400,
+    };
+    const ZOOM: Rect = Rect {
+        x: 10,
+        y: 10,
+        w: 1900,
+        h: 1060,
+    };
+
+    #[test]
+    fn focus_enlarges_a_floating_window_only() {
+        let mut wm = zoomed_float();
+        let p = wm.placements();
+        // The place of a tile alone, the tile left as it is, nothing minimized.
+        assert_eq!((vis(&p, 1), vis(&p, 2)), (Some(ZOOM), Some(ZOOM)));
+        assert_eq!(wm.ws_layout(1), vec![(1, ZOOM), (2, ZOOM)]);
+        assert!(wm.windows[&2].floating && !wm.windows[&1].minimized);
+        assert!(wm.workspaces[&1].focus.is_none());
+        assert_eq!(wm.take_requests(), (vec![], vec![]));
+        // Minimized and back, pinned and on another workspace: still so.
+        wm.set_minimized(2, true);
+        wm.set_minimized(2, false);
+        wm.on_focus(2);
+        d(&mut wm, "pin", "");
+        d(&mut wm, "workspace", "+1");
+        assert_eq!(vis(&wm.placements(), 2), Some(ZOOM));
+        // Again: as it was.
+        wm.on_focus(2);
+        d(&mut wm, "focus", "");
+        assert_eq!(vis(&wm.placements(), 2), Some(FLOAT));
+    }
+
+    #[test]
+    fn focus_on_a_floating_window_leaves_the_mode_of_the_tiles() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(2, false, Rect::default(), AddPlace::Focused);
+        wm.on_focus(2);
+        d(&mut wm, "focus", "");
+        wm.add_window(3, true, FLOAT, AddPlace::Focused);
+        wm.on_focus(3);
+        d(&mut wm, "focus", "");
+        assert!(wm.windows[&3].zoomed && wm.windows[&1].minimized);
+        assert!(wm.workspaces[&1].focus.is_some());
+    }
+
+    #[test]
+    fn enlarged_floating_window_moved_gets_its_size_back() {
+        // With the mouse: under it, at the same relative spot.
+        let mut wm = zoomed_float();
+        let held = wm.unzoom_held(2, ZOOM, (960, 10)).unwrap();
+        assert_eq!(held, Rect::new(660, 10, 600, 400));
+        assert_eq!(wm.unzoom_held(2, held, (960, 10)), None);
+        wm.drop_floating(2, held.translate(0, 50));
+        assert_eq!(vis(&wm.placements(), 2), Some(held.translate(0, 50)));
+        // To another monitor.
+        let mut wm = zoomed_float();
+        d(&mut wm, "movewindow", "r");
+        assert_eq!(vis(&wm.placements(), 2), Some(FLOAT.translate(1920, 0)));
+        // Only clicked: nothing changes.
+        let mut wm = zoomed_float();
+        assert!(!wm.drop_floating(2, ZOOM).relayout);
+        assert_eq!(vis(&wm.placements(), 2), Some(ZOOM));
+    }
+
+    #[test]
+    fn enlarged_floating_window_resized_keeps_that_size() {
+        let mut wm = zoomed_float();
+        wm.placements();
+        d(&mut wm, "resizeactive", "-100 -50");
+        let r = Rect::new(10, 10, 1800, 1010);
+        assert_eq!((vis(&wm.placements(), 2), wm.is_zoomed(2)), (Some(r), false));
+        let mut wm = zoomed_float();
+        let r = Rect::new(10, 10, 1200, 1060);
+        wm.set_float_rect(2, r);
+        assert_eq!((vis(&wm.placements(), 2), wm.is_zoomed(2)), (Some(r), false));
+        // Tiled, then floating again: no longer enlarged.
+        let mut wm = zoomed_float();
+        d(&mut wm, "togglefloating", "");
+        assert!(!wm.windows[&2].floating && !wm.is_zoomed(2));
     }
 
     #[test]
