@@ -234,8 +234,7 @@ impl App {
             // their fade would be over, unseen, when it goes.
             if self.dimmer.fading() && !self.anim.active() {
                 self.dimmer.tick();
-                // The animation's images of the veils fade with them.
-                self.anim.veils = self.dimmer.veils();
+                self.share_veils();
             }
             // The overview follows the workspaces (windows opened, closed, moved meanwhile).
             if let Some(m) = overview::monitor() {

@@ -51,7 +51,7 @@ impl App {
             (Some(d), _) => d.wins.iter().map(|(w, _)| *w).collect(),
             (_, Some(d)) if d.mode == DragMode::Move => {
                 let floating = self.is_floating(d.win);
-                // (A floating one has no image of its own above the overlay: once it is over.)
+                // (A floating one is always-on-top already: once it is over.)
                 if floating && playing || !floating && !self.wm.is_lifted(d.win.id()) {
                     return;
                 }

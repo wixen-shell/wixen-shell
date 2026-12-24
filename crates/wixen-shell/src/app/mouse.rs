@@ -190,6 +190,7 @@ impl App {
             if d.mode == DragMode::Pending && native_mode(d.start, cur) == DragMode::Move {
                 d.mode = DragMode::Move;
                 self.drag = Some(d);
+                self.carry_floating(w);
                 self.hold_on_top();
             }
             return;
@@ -448,6 +449,7 @@ impl App {
                     fx.merge(self.wm.begin_move(id));
                 } else {
                     self.drag = Some(d);
+                    self.carry_floating(w);
                 }
             }
             MouseAction::Resize => {
@@ -469,6 +471,14 @@ impl App {
             _ if d.edges.0 == d.edges.1 => IDC_SIZENWSE,
             _ => IDC_SIZENESW,
         });
+    }
+
+    /// Floating window `w` starts being moved with the mouse: it comes along to a workspace shown
+    /// meanwhile, drawn under the cursor during the slide.
+    fn carry_floating(&mut self, w: Win) {
+        self.wm.held = Some(w.id());
+        self.anim.live = vec![w];
+        self.anim.carried = true;
     }
 
     /// `w`, held by the mouse to be moved, shrinks from where it is to `small`.
@@ -724,6 +734,7 @@ impl App {
                 win::clip_cursor(None);
             }
         }
+        self.wm.held = None;
         crate::ui::grab::hide();
         crate::ui::bar::set_held(false);
         self.drop_held();

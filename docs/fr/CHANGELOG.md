@@ -7,6 +7,34 @@ attention.
 
 English: [CHANGELOG.md](../../CHANGELOG.md).
 
+## [Unreleased]
+
+### Ajouté
+
+- **`dim_floating_min_size`** (section `decoration`, 0 à 100, 25 par défaut) : `dim_behind_floating`
+  n'assombrit plus rien derrière une fenêtre flottante qui occupe moins de ce pourcentage de son
+  écran, comme un appel Teams réduit, laissé là pendant que vous travaillez dans une autre fenêtre.
+  0 pour le comportement d'avant.
+- **`dim_floating_strength`** (section `decoration`, 0 à 1, 0.25 par défaut) : de combien
+  `dim_behind_floating` assombrit. `dim_strength` ne vaut plus que pour `dim_inactive` : si vous
+  l'aviez modifié, donnez-lui la même valeur pour garder le même rendu derrière les fenêtres
+  flottantes.
+
+### Modifié
+
+- **`dim_behind_floating`** : un seul voile sur tout l'écran, fond d'écran compris, sous la barre,
+  le dock et les fenêtres flottantes, au lieu d'un sur chaque fenêtre tuilée. Il ne bouge pas
+  pendant que les espaces de travail glissent dessous.
+- `dim_blur` et `dim_blur_size` ne valent que pour `dim_behind_floating` : les fenêtres assombries
+  par `dim_inactive` ne sont plus floutées.
+
+### Corrigé
+
+- **Fenêtre flottante tenue à la souris pendant que son écran change d'espace de travail** : elle
+  suit et garde le focus, comme une fenêtre tuilée. Elle était rangée avec son ancien espace
+  pendant que la souris la ramenait : elle clignotait et pouvait finir loin du curseur, même sur un
+  autre écran. `dim_behind_floating` assombrit donc aussi l'espace où elle arrive.
+
 ## [0.6.0] - 2026-12-24
 
 ### Ajouté

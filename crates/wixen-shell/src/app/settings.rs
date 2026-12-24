@@ -185,6 +185,7 @@ impl App {
         }
         self.anim.finish_now();
         self.drag = None;
+        self.wm.held = None;
         crate::ui::grab::hide();
         self.drop_preview.hide();
         launcher::hide_now();

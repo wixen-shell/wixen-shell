@@ -6,6 +6,33 @@ What changes from one version of Wixen-Shell to the next. Versions follow
 
 French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
+## [Unreleased]
+
+### Added
+
+- **`dim_floating_min_size`** (`decoration` section, 0 to 100, default 25): `dim_behind_floating`
+  no longer dims anything behind a floating window that takes less than that percentage of its
+  monitor, such as a Teams call made small, left there while you work in another window. 0 for the
+  former behaviour.
+- **`dim_floating_strength`** (`decoration` section, 0 to 1, default 0.25): how much
+  `dim_behind_floating` darkens. `dim_strength` is now only for `dim_inactive`: if you changed it,
+  give this one the same value to keep the look behind floating windows.
+
+### Changed
+
+- **`dim_behind_floating`**: a single veil over the whole monitor, wallpaper included, under the
+  bar, the dock and the floating windows, instead of one on each tiled window. It stays still while
+  the workspaces slide under it.
+- `dim_blur` and `dim_blur_size` only apply to `dim_behind_floating`: the windows darkened by
+  `dim_inactive` are no longer blurred.
+
+### Fixed
+
+- **Floating window held with the mouse while its monitor shows another workspace**: it comes along
+  and keeps the focus, as a tiled one does. It was put away with its former workspace while the
+  mouse kept bringing it back: it flickered, and could end up far from the cursor, even on another
+  monitor. `dim_behind_floating` now dims the workspace it arrives on too.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added

@@ -157,7 +157,7 @@ impl App {
             .filter(|(_, at)| now.duration_since(**at) >= FLOAT_SETTLE)
             .map(|(w, _)| *w)
             .collect();
-        let mut relayout = false;
+        let (mut relayout, mut followed) = (false, false);
         for w in settled {
             self.float_moved.remove(&w);
             let Some(s) = self.wm.windows.get(&w.id()) else {
@@ -189,12 +189,16 @@ impl App {
             );
             self.float_asked.insert(w, real);
             relayout |= self.follow_floating(w) != frame;
+            followed = true;
         }
         if relayout {
             self.handle(Effects {
                 relayout: true,
                 ..Default::default()
             });
+        } else if followed {
+            // (Its size decides whether it dims what is behind it.)
+            self.refresh_dims();
         }
     }
 

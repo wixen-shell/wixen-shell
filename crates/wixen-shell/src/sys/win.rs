@@ -259,8 +259,15 @@ impl Win {
                 .unwrap_or_else(|| self.measured_borders());
         }
         let b = self.measured_borders();
-        shown.insert(self.id(), b);
-        b
+        // (Read while it moves, its two rects can be those of different places: placed with that,
+        // it would go off by as much.)
+        match shown.get(&self.id()) {
+            Some(known) if !plausible(b) => *known,
+            _ => {
+                shown.insert(self.id(), b);
+                b
+            }
+        }
     }
 
     /// Its invisible borders as last measured shown (saved with the session).
@@ -510,6 +517,11 @@ pub fn focus_window(w: Win) {
     }
 }
 
+/// `b` can be invisible borders: they are a few pixels thick, at any scaling.
+fn plausible(b: Insets) -> bool {
+    [b.l, b.t, b.r, b.b].iter().all(|v| v.abs() <= 64)
+}
+
 /// Press and release virtual key `vk` (injected input).
 pub fn tap_key(vk: u16) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -553,6 +565,13 @@ pub fn set_border_color(w: Win, c: BorderColor) {
 /// 0 = system default, 1 = square, 2 = round, 3 = small round (DWM_WINDOW_CORNER_PREFERENCE).
 pub fn set_corner_preference(w: Win, pref: u32) {
     dwm_set(w.hwnd(), DWMWA_WINDOW_CORNER_PREFERENCE, &pref);
+}
+
+/// Over a whole monitor, Explorer would take `w`, one of our windows, for a fullscreen application,
+/// and put its taskbar under the windows: not this one.
+pub fn never_fullscreen(w: Win) {
+    let yes = windows::Win32::Foundation::HANDLE(1 as _);
+    let _ = unsafe { SetPropW(w.hwnd(), windows::core::w!("NonRudeHWND"), Some(yes)) };
 }
 
 /// Turn Windows' own open/close/minimize animations of `w` off (Wixen-Shell animates instead).
@@ -911,5 +930,13 @@ mod tests {
         assert_eq!(caption_button_in(1761, 1907, 1815, true), HTMAXBUTTON);
         assert_eq!(caption_button_in(1761, 1907, 1900, true), HTCLOSE);
         assert_eq!(caption_button_in(1761, 1907, 1790, false), HTCLOSE);
+    }
+
+    #[test]
+    fn borders_read_while_the_window_moves() {
+        let b = |l, r| Insets { l, t: 0, r, b: 7 };
+        assert!(plausible(b(7, 7)));
+        // Its window rect on screen, its frame still parked.
+        assert!(!plausible(b(1739, -1725)));
     }
 }

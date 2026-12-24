@@ -126,10 +126,11 @@ impl App {
         });
     }
 
-    /// Monitors whose tiles dim behind a floating (or pinned) window
+    /// Monitors that dim behind a floating (or pinned) window
     /// (`decoration:dim_behind_floating`): those whose last focused window is one, still shown
     /// there (its workspace without a fullscreen window), the focus on it or gone elsewhere since.
-    /// A dialog counts as the window it belongs to: over a tiled one, nothing dims.
+    /// A dialog counts as the window it belongs to: over a tiled one, nothing dims. Nor behind a
+    /// small window (`decoration:dim_floating_min_size`).
     fn floating_focus_monitors(&mut self) -> Vec<usize> {
         let monitor_of = |id| {
             self.wm
@@ -157,53 +158,83 @@ impl App {
                     && owner(*id).is_none()
                     && !st.minimized
                     && ws.fullscreen.is_none()
-                    && self.wm.is_ws_visible(st.ws))
+                    && self.wm.is_ws_visible(st.ws)
+                    // (`zoomed`: over the whole workspace, not at its floating frame.)
+                    && (st.zoomed
+                        || takes(st.float_rect, self.wm.monitors.get(m)?.full, self.cfg.dim_floating_min_size)))
                 .then_some(m)
             })
             .collect()
     }
 
-    /// `id` is a tiled window shown on `monitor`.
-    fn tiled_on(&self, id: u64, monitor: usize) -> bool {
+    /// `id` is a tiled window of `monitor`, on any of its workspaces.
+    fn tile_of(&self, id: u64, monitor: usize) -> bool {
         self.wm.windows.get(&id).is_some_and(|st| {
-            !st.floating
-                && !st.minimized
-                && self.wm.is_ws_visible(st.ws)
-                && self.wm.workspaces.get(&st.ws).is_some_and(|ws| ws.monitor == monitor)
+            !st.floating && !st.minimized && self.wm.workspaces.get(&st.ws).is_some_and(|ws| ws.monitor == monitor)
         })
     }
 
-    /// Visible managed windows to darken: the inactive ones (`decoration:dim_inactive`), the
-    /// tiles behind a floating window (`decoration:dim_behind_floating`).
+    /// `id` is a tiled window shown on `monitor`.
+    fn tiled_on(&self, id: u64, monitor: usize) -> bool {
+        self.tile_of(id, monitor) && self.wm.windows.get(&id).is_some_and(|st| self.wm.is_ws_visible(st.ws))
+    }
+
+    /// Veil the monitors that dim behind a floating window (`decoration:dim_behind_floating`), if
+    /// they show tiles, and the other inactive windows (`decoration:dim_inactive`).
     pub(super) fn refresh_dims(&mut self) {
-        let inactive = self.cfg.dim_inactive;
-        let behind = if self.cfg.dim_behind_floating {
+        let look = |strength: f64, blur| dim::VeilLook {
+            dark: (strength * 255.0).round() as u8,
+            blur,
+        };
+        let inactive = look(self.cfg.dim_strength, 0);
+        let blur = if self.cfg.dim_blur { self.cfg.dim_blur_size } else { 0 };
+        let floating = look(self.cfg.dim_floating_strength, blur);
+        let mut behind = if self.cfg.dim_behind_floating && floating != dim::VeilLook::default() {
             self.floating_focus_monitors()
         } else {
             Vec::new()
         };
-        let look = dim::VeilLook {
-            dark: (self.cfg.dim_strength * 255.0).round() as u8,
-            blur: if self.cfg.dim_blur { self.cfg.dim_blur_size } else { 0 },
-        };
-        let seen = look.dark > 0 || look.blur > 0;
-        let targets: Vec<(Win, Rect, u32)> = if (inactive || !behind.is_empty()) && seen {
-            self.wm
-                .windows
-                .iter()
-                .filter(|(id, st)| {
-                    (inactive && Some(**id) != self.wm.focused && !st.minimized && self.wm.is_ws_visible(st.ws))
-                        || behind.iter().any(|m| self.tiled_on(**id, *m))
+        behind.retain(|m| self.wm.windows.keys().any(|id| self.tiled_on(*id, *m)));
+        let held = |w: Win| self.drag.is_some_and(|drag| drag.win == w);
+        let mut targets: Vec<dim::Target> = Vec::new();
+        if !behind.is_empty() {
+            let order = win::enum_windows();
+            targets.extend(behind.iter().filter_map(|&m| {
+                Some(dim::Target {
+                    on: dim::On::Monitor(m),
+                    // The tiles of its hidden workspaces too: they slide under it in a switch.
+                    above: *order.iter().find(|w| self.tile_of(w.id(), m) && !held(**w))?,
+                    rect: self.wm.monitors.get(m)?.full,
+                    corners: 1,
+                    look: floating,
                 })
-                .filter_map(|(id, _)| {
-                    let window = Win::from_id(*id);
-                    Some((window, self.wm.last_rect(*id)?, self.corner_preference(window)))
-                })
-                .filter(|(window, _, _)| self.drag.is_none_or(|drag| drag.win != *window))
-                .collect()
-        } else {
-            Vec::new()
-        };
+            }));
+        }
+        if self.cfg.dim_inactive && inactive.dark > 0 {
+            targets.extend(
+                self.wm
+                    .windows
+                    .iter()
+                    .filter(|(id, st)| {
+                        Some(**id) != self.wm.focused
+                            && !st.minimized
+                            && self.wm.is_ws_visible(st.ws)
+                            // (Dark already.)
+                            && !behind.iter().any(|m| self.tiled_on(**id, *m))
+                    })
+                    .filter_map(|(id, _)| {
+                        let window = Win::from_id(*id);
+                        Some(dim::Target {
+                            on: dim::On::Window(window),
+                            above: window,
+                            rect: self.wm.last_rect(*id)?,
+                            corners: self.corner_preference(window),
+                            look: inactive,
+                        })
+                    })
+                    .filter(|t| !held(t.above)),
+            );
+        }
         // A window of a workspace just hidden is still on screen until the switch parks it: its
         // veil, left there to fade, would darken the new workspace.
         let wm = &self.wm;
@@ -212,8 +243,24 @@ impl App {
                 .get(&w.id())
                 .is_some_and(|st| !st.minimized && wm.is_ws_visible(st.ws))
         };
-        self.dimmer.update(&targets, look, shown);
-        self.anim.veils = self.dimmer.veils();
+        self.dimmer.update(&targets, shown);
+        self.share_veils();
+    }
+
+    /// Give the animations the veils as they are now, to draw them.
+    pub(super) fn share_veils(&mut self) {
+        self.anim.veils.clear();
+        self.anim.monitor_veils.clear();
+        for (on, veil, opacity) in self.dimmer.veils() {
+            match on {
+                dim::On::Window(w) => {
+                    self.anim.veils.insert(w, (veil, opacity));
+                }
+                dim::On::Monitor(_) => {
+                    self.anim.monitor_veils.insert(veil, opacity);
+                }
+            }
+        }
     }
 
     /// Border colour and corner shape from the config.
@@ -343,6 +390,11 @@ impl App {
     }
 }
 
+/// `rect` takes at least `percent` % of `monitor`.
+fn takes(rect: Rect, monitor: Rect, percent: i32) -> bool {
+    rect.area() * 100 >= monitor.area() * percent as i64
+}
+
 /// The window at the top of `id`'s owners among the managed ones: itself if it is no dialog.
 fn dialog_root(id: u64, owner: impl Fn(u64) -> Option<u64>, managed: impl Fn(u64) -> bool) -> u64 {
     std::iter::successors(Some(id), |id| owner(*id))
@@ -354,6 +406,16 @@ fn dialog_root(id: u64, owner: impl Fn(u64) -> Option<u64>, managed: impl Fn(u64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_small_floating_window_dims_nothing() {
+        let monitor = Rect::new(-1920, 0, 1920, 1080);
+        // A Teams call made small, then a window of a fifth of the monitor.
+        let (call, window) = (Rect::new(-236, 652, 206, 314), Rect::new(-1000, 100, 800, 540));
+        assert!(!takes(call, monitor, 10));
+        assert!(takes(window, monitor, 10) && !takes(window, monitor, 25));
+        assert!(takes(call, monitor, 0));
+    }
 
     #[test]
     fn a_dialog_counts_as_its_top_managed_owner() {

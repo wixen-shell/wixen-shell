@@ -136,6 +136,9 @@ pub struct Animator {
     /// Dim veils (`decoration:dim_inactive`): target window -> (its veil window, drawn above it,
     /// the veil's opacity now: DWM thumbnails ignore a layered window's own alpha).
     pub veils: HashMap<Win, (Win, u8)>,
+    /// Veils over a whole monitor (`decoration:dim_behind_floating`), drawn as the windows they are,
+    /// at their place among the others: veil window -> its opacity now.
+    pub monitor_veils: HashMap<Win, u8>,
     /// Manual (live) mode: rects are set directly (resize drag) and the overlay stays up.
     manual: bool,
     /// When manual mode ended: keep showing a moment so the apps repaint at their final size.
@@ -211,6 +214,7 @@ impl Animator {
             hold: Vec::new(),
             hold_until: None,
             veils: HashMap::new(),
+            monitor_veils: HashMap::new(),
             manual: false,
             manual_release: None,
             active: false,
@@ -261,6 +265,13 @@ impl Animator {
 
     /// The live windows are dropped (or no longer resized).
     pub fn let_go(&mut self) {
+        // (Dropped during an animation that does not move them: still there until its end, not
+        // back where they were when it started.)
+        for (w, r) in self.scenes.iter_mut().flatten() {
+            if self.live.contains(w) {
+                *r = w.window_rect();
+            }
+        }
         self.live.clear();
         self.live_from = None;
         self.live_asked.clear();
@@ -519,7 +530,8 @@ impl Animator {
                     // while one slides: its picture would stay where it was (or blank, just
                     // uncloaked) while the bar moves.
                     let bar = class == "WixenBar" && crate::ui::bar::drawn() && crate::ui::bar::steady(w.hwnd());
-                    (!is_shell_class(&class) || bar) && !crate::ui::preview::is_preview(&class)
+                    (!is_shell_class(&class) || bar || self.monitor_veils.contains_key(w))
+                        && !crate::ui::preview::is_preview(&class)
                 }
             })
             .collect();
@@ -604,7 +616,7 @@ impl Animator {
         let alphas: Vec<(u8, u8)> = scene
             .iter()
             .map(|(w, _)| {
-                let alpha = self.items.get(w).map(|it| it.at(now).1).unwrap_or(255);
+                let alpha = self.items.get(w).map_or(self.still_opacity(*w), |it| it.at(now).1);
                 (alpha, self.veil_opacity(*w, alpha))
             })
             .collect();
@@ -624,6 +636,11 @@ impl Animator {
             });
         }
         Ok(newly_shown)
+    }
+
+    /// Opacity of `w`, not animated.
+    fn still_opacity(&self, w: Win) -> u8 {
+        self.monitor_veils.get(&w).copied().unwrap_or(255)
     }
 
     /// Opacity of `w`'s veil image, `w`'s own at `alpha`.
@@ -803,7 +820,7 @@ impl Animator {
             match self.items.get(&w) {
                 Some(it) => it.at_on(t, area),
                 // (Hidden meanwhile, its thumbnail would be a white placeholder.)
-                None => (r, if w.is_visible() { 255 } else { 0 }),
+                None => (r, if w.is_visible() { self.still_opacity(w) } else { 0 }),
             }
         }
     }

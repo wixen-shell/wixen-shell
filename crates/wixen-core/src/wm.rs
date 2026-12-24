@@ -201,6 +201,9 @@ pub struct Wm {
     notices: Vec<Notice>,
     /// Tiled window currently lifted out of its layout by a mouse move: (window, ws, tree before).
     lift: Option<(WinId, WsId, Dwindle)>,
+    /// Floating window being moved with the mouse: like the lifted one, it goes along when its
+    /// monitor shows another workspace, and keeps the focus.
+    pub held: Option<WinId>,
     next_ws: WsId,
     /// Windows the `focus` mode minimized / restored (already so here), for the platform to
     /// carry out: `take_requests`.
@@ -261,6 +264,7 @@ impl Wm {
             arrivals: 0,
             notices: Vec::new(),
             lift: None,
+            held: None,
             next_ws: 1,
             to_minimize: Vec::new(),
             to_restore: Vec::new(),
@@ -1187,11 +1191,13 @@ impl Wm {
         });
         self.monitors[m].active_ws = ws;
         self.prev_ws = Some(old);
-        // Pinned windows of this monitor come along to the workspace now shown.
+        // Pinned windows of this monitor come along to the workspace now shown, as does the
+        // floating one held with the mouse.
         let pinned: Vec<WinId> = self
             .windows
             .iter()
-            .filter(|(_, s)| s.pinned && s.ws != ws && self.workspaces.get(&s.ws).is_some_and(|x| x.monitor == m))
+            .filter(|(w, s)| s.pinned || s.floating && self.held == Some(**w))
+            .filter(|(_, s)| s.ws != ws && self.workspaces.get(&s.ws).is_some_and(|x| x.monitor == m))
             .map(|(w, _)| *w)
             .collect();
         for w in pinned {
@@ -1356,6 +1362,7 @@ impl Wm {
             .lift
             .as_ref()
             .map(|l| l.0)
+            .or(self.held)
             .filter(|l| self.windows.get(l).is_some_and(|s| s.ws == id));
         self.focused = held.or_else(|| self.mru_on(id, false, None));
         fx.focus = self.focused;
@@ -2073,7 +2080,8 @@ impl Wm {
         self.windows.get_mut(&w).unwrap().float_rect = r;
         let m = self.monitor_at(r);
         let target_ws = self.monitors[m].active_ws;
-        if target_ws != st.ws {
+        let moved = target_ws != st.ws;
+        if moved {
             self.detach(w);
             self.windows.get_mut(&w).unwrap().ws = target_ws;
             self.attach(w);
@@ -2082,6 +2090,8 @@ impl Wm {
         }
         Effects {
             relayout: true,
+            // (Another workspace shown there meanwhile took it.)
+            focus: moved.then_some(w),
             ..Default::default()
         }
     }
@@ -3273,6 +3283,39 @@ mod tests {
         d(&mut wm, "workspace", "1");
         wm.end_move(1, 0, 0, true);
         assert!(vis(&wm.placements(), 1).is_some());
+    }
+
+    #[test]
+    fn a_held_floating_window_follows_a_workspace_switch() {
+        let mut wm = two_monitors();
+        for w in 1..=2 {
+            wm.add_window(w, w == 2, Rect::new(10, 10, 400, 300), AddPlace::ByRect);
+            wm.on_focus(w);
+        }
+        let first = wm.current_ws();
+        // To an empty workspace, then back to the tiles: it comes along and keeps the focus.
+        wm.held = Some(2);
+        for n in ["2", "1"] {
+            assert_eq!(d(&mut wm, "workspace", n).focus, Some(2));
+            assert_eq!(wm.windows[&2].ws, wm.current_ws());
+            assert!(vis(&wm.placements(), 2).is_some());
+        }
+        assert_eq!(wm.current_ws(), first);
+        // Let go: it stays behind.
+        wm.held = None;
+        d(&mut wm, "workspace", "2");
+        assert_eq!(wm.windows[&2].ws, first);
+    }
+
+    #[test]
+    fn a_floating_window_dropped_on_another_monitor_takes_the_focus() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::new(2000, 10, 400, 300), AddPlace::ByRect);
+        wm.add_window(2, true, Rect::new(10, 10, 400, 300), AddPlace::ByRect);
+        wm.on_focus(1);
+        assert_eq!(wm.drop_floating(2, Rect::new(2100, 10, 400, 300)).focus, Some(2));
+        // (Dropped where it was: nothing to give back.)
+        assert_eq!(wm.drop_floating(2, Rect::new(2200, 10, 400, 300)).focus, None);
     }
 
     #[test]

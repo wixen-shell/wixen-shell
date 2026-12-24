@@ -121,11 +121,8 @@ impl ThumbOverlay {
         // Layered (needed for the click-through) but fully opaque.
         unsafe {
             let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
-            // Over a whole monitor, Explorer would take it for a fullscreen application, and put its
-            // taskbar under the windows.
-            let yes = windows::Win32::Foundation::HANDLE(1 as _);
-            let _ = SetPropW(hwnd, w!("NonRudeHWND"), Some(yes));
         }
+        crate::sys::win::never_fullscreen(Win::from_hwnd(hwnd));
         Ok(Self {
             hwnd,
             area,

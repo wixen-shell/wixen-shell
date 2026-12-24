@@ -617,13 +617,18 @@ pub struct Config {
     /// `decoration:dim_inactive` / `dim_strength` (0..1).
     pub dim_inactive: bool,
     pub dim_strength: f64,
-    /// `decoration:dim_blur` / `dim_blur_size` (0..100, pixels at 100 % scaling): the darkened
-    /// windows are blurred too.
+    /// `decoration:dim_blur` / `dim_blur_size` (0..100, pixels at 100 % scaling): what
+    /// `dim_behind_floating` darkens is blurred too.
     pub dim_blur: bool,
     pub dim_blur_size: i32,
     /// `decoration:dim_behind_floating`: while a floating (or pinned) window has the focus, the
-    /// tiled windows of its monitor are darkened (by `dim_strength`).
+    /// tiled windows of its monitor, and what is around them, are darkened, by
+    /// `dim_floating_strength` (0..1).
     pub dim_behind_floating: bool,
+    pub dim_floating_strength: f64,
+    /// `decoration:dim_floating_min_size` (0..100, percent of its monitor): a floating window
+    /// smaller than that darkens nothing.
+    pub dim_floating_min_size: i32,
     pub ws_style: WsAnimStyle,
     pub preserve_split: bool,
     pub split_width_multiplier: f64,
@@ -747,6 +752,8 @@ impl Default for Config {
             dim_blur: true,
             dim_blur_size: 3,
             dim_behind_floating: true,
+            dim_floating_strength: 0.25,
+            dim_floating_min_size: 25,
             ws_style: WsAnimStyle::Slide,
             preserve_split: true,
             split_width_multiplier: 1.0,
@@ -1219,6 +1226,8 @@ impl Parser<'_> {
             "dim_blur" => self.cfg.dim_blur = boolean!(self, key, v),
             "dim_blur_size" => self.cfg.dim_blur_size = int!(self, key, v).clamp(0, 100),
             "dim_behind_floating" => self.cfg.dim_behind_floating = boolean!(self, key, v),
+            "dim_floating_strength" => self.cfg.dim_floating_strength = fraction!(self, key, v),
+            "dim_floating_min_size" => self.cfg.dim_floating_min_size = int!(self, key, v).clamp(0, 100),
             _ => return false,
         }
         true
@@ -2138,8 +2147,12 @@ mod tests {
 
     #[test]
     fn behind_floating() {
-        let r = p("decoration {\n dim_behind_floating = false\n}\n");
+        let r = p("decoration {\n dim_behind_floating = false\n dim_floating_min_size = 40\n dim_floating_strength = 0.6\n}\n");
         assert!(!r.config.dim_behind_floating);
+        assert_eq!(r.config.dim_floating_min_size, 40);
+        // (Its own strength: that of `dim_inactive` stays as it is.)
+        assert_eq!(r.config.dim_floating_strength, 0.6);
+        assert_eq!(r.config.dim_strength, Config::default().dim_strength);
         assert!(r.diags.is_empty(), "{:?}", r.diags);
     }
 
