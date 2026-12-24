@@ -699,6 +699,9 @@ pub struct Config {
     /// `dock:pinned_windows`: the windows pinned to every workspace (`pin`) count on the dock
     /// (its marks, the applications not pinned, the windows shown above an icon).
     pub dock_pinned_windows: bool,
+    /// `general:panels_light_factor` (0..1): in Windows' light mode, what the opacities of the panels
+    /// below 1 are multiplied by.
+    pub panels_light_factor: f32,
     /// The dock's background (`dock:blur`, `dock:blur_size`, `dock:opacity`).
     pub dock_glass: Glass,
     /// The workspaces view's (`overview:blur`, `overview:blur_size`, `overview:opacity`).
@@ -779,6 +782,7 @@ impl Default for Config {
             dock_visible: DockVisible::Off,
             dock_per_monitor: false,
             dock_pinned_windows: false,
+            panels_light_factor: 0.8,
             dock_glass: Glass::default(),
             overview_glass: Glass::default(),
             dock_buttons: Vec::new(),
@@ -1184,6 +1188,7 @@ impl Parser<'_> {
             "panels_blur" => self.cfg.bar.panels.blur = boolean!(self, key, v),
             "panels_blur_size" => self.cfg.bar.panels.blur_size = int!(self, key, v).clamp(0, 100),
             "panels_opacity" => self.cfg.bar.panels.opacity = fraction!(self, key, v),
+            "panels_light_factor" => self.cfg.panels_light_factor = fraction!(self, key, v),
             // Removed: Windows' border always shows (still accepted, so that older configs load).
             "border" => {}
             "active_border" => self.cfg.active_border_size = int!(self, key, v).clamp(0, 20),

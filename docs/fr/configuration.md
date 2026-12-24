@@ -49,7 +49,7 @@ source = ~/wixen/binds.conf         # inclut un autre fichier (relatif à celui-
 
 | Section | Ce qu'elle règle |
 |---|---|
-| `general` | `gaps` (10 par défaut) : espace avec les bords de l'écran et entre les fenêtres (la moitié de chaque côté d'une fenêtre) ; `panels_detached` (true par défaut) : la barre et le dock flottent à distance des bords de l'écran, coins arrondis (la barre à la moitié de `gaps` du haut et à `gaps` des côtés, le dock à la moitié de `gaps` du bas, ou à `gaps` de son côté), false : collés aux bords, coins carrés ; `panels_blur` (true par défaut), `panels_blur_size` (0 à 100, 16 par défaut) et `panels_opacity` (0 à 1, 0.85 par défaut) : le [fond des panneaux](#fond-des-panneaux) ; `active_border` (3 par défaut) : comment se distingue la fenêtre active, toutes les fenêtres gardant la bordure 1 px de Windows dans la couleur inactive : 0 rien d'autre, 1 cette bordure dans la couleur d'accent, au-dessus de 1 cette bordure aussi et une bordure de cette épaisseur dessinée autour d'elle par Wixen-Shell dans la couleur d'accent, avec ses coins arrondis (les deux apparaissent en fondu rapide sur la fenêtre suivante) ; `active_border_accent` (`dark`, `normal` : par défaut, `light`) sa nuance de la couleur d'accent ; `active_border_glow` (0 à 60, 0 par défaut : aucun) la largeur d'un halo autour de la fenêtre active, dans la même couleur, quelle que soit la valeur de `active_border`. |
+| `general` | `gaps` (10 par défaut) : espace avec les bords de l'écran et entre les fenêtres (la moitié de chaque côté d'une fenêtre) ; `panels_detached` (true par défaut) : la barre et le dock flottent à distance des bords de l'écran, coins arrondis (la barre à la moitié de `gaps` du haut et à `gaps` des côtés, le dock à la moitié de `gaps` du bas, ou à `gaps` de son côté), false : collés aux bords, coins carrés ; `panels_blur` (true par défaut), `panels_blur_size` (0 à 100, 16 par défaut), `panels_opacity` (0 à 1, 0.85 par défaut) et `panels_light_factor` (0 à 1, 0.8 par défaut) : le [fond des panneaux](#fond-des-panneaux) ; `active_border` (3 par défaut) : comment se distingue la fenêtre active, toutes les fenêtres gardant la bordure 1 px de Windows dans la couleur inactive : 0 rien d'autre, 1 cette bordure dans la couleur d'accent, au-dessus de 1 cette bordure aussi et une bordure de cette épaisseur dessinée autour d'elle par Wixen-Shell dans la couleur d'accent, avec ses coins arrondis (les deux apparaissent en fondu rapide sur la fenêtre suivante) ; `active_border_accent` (`dark`, `normal` : par défaut, `light`) sa nuance de la couleur d'accent ; `active_border_glow` (0 à 60, 0 par défaut : aucun) la largeur d'un halo autour de la fenêtre active, dans la même couleur, quelle que soit la valeur de `active_border`. |
 | `decoration` | Coins arrondis, assombrissement des fenêtres sans le focus, fenêtres tuilées assombries derrière une fenêtre flottante qui a le focus ; `dim_blur` (true par défaut) : les fenêtres assombries sont aussi floutées, de `dim_blur_size` (0 à 100, 3 par défaut, en pixels à 100 %), quelle que soit la valeur de `dim_strength` (même 0). |
 | `animations` | Animations actives ou non, courbes `bezier`, lignes `animation` (durée, courbe, style) pour les fenêtres et les espaces de travail. |
 | `dwindle` | La disposition en mosaïque : garder le sens de découpe, proportion de la découpe. |
@@ -83,7 +83,7 @@ Les options de la section `wixen` que vous changerez le plus probablement :
 
 ## Fond des panneaux
 
-Ce qui est derrière un panneau se voit au travers de sa couleur, flouté ou non. Trois options le
+Ce qui est derrière un panneau se voit au travers de sa couleur, flouté ou non. Ces options le
 règlent pour tout ce que Wixen-Shell dessine : la barre, le dock, le lanceur, la vue des espaces, et
 ce qui n'a pas de réglage propre (les panneaux de la barre, les étiquettes, les miniatures du dock,
 les fenêtres de bienvenue et de disposition).
@@ -93,6 +93,7 @@ les fenêtres de bienvenue et de disposition).
 | `panels_blur` | `true` | Floute ce qui est derrière. `false` : on le voit net (une opacité plus haute garde alors le texte lisible). |
 | `panels_blur_size` | `16` | La force du flou, de 0 (aucun) à 100, en pixels à 100 %. |
 | `panels_opacity` | `0.85` | L'opacité de la couleur du panneau : de 0 (aucune) à 1 (opaque, rien ne se voit au travers). |
+| `panels_light_factor` | `0.8` | En mode clair de Windows, ce par quoi toute opacité autre que 1 est multipliée, celles des sections ci-dessous aussi (0 à 1 ; 1 : comme en mode sombre). Une couleur claire cache davantage ce qui est derrière elle qu'une couleur sombre. |
 
 Les sections `bar`, `dock`, `launcher` et `overview` acceptent `blur`, `blur_size` et `opacity`,
 chacun à la place du réglage général (la configuration par défaut donne au dock `blur_size = 8` et

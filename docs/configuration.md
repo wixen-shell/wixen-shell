@@ -48,7 +48,7 @@ source = ~/wixen/binds.conf         # include another file (relative to this one
 
 | Section | What it sets |
 |---|---|
-| `general` | `gaps` (default 10): to the screen edges and between windows (half of it on each side of a window); `panels_detached` (default true): the bar and the dock float off the screen edges with rounded corners (the bar half the gaps from the top and the gaps from the sides, the dock half the gaps from the bottom, or the gaps from its side), false: attached to them, square; `panels_blur` (default true), `panels_blur_size` (0 to 100, default 16) and `panels_opacity` (0 to 1, default 0.85): the [background of the panels](#background-of-the-panels); `active_border` (default 3): how the focused window shows, every window keeping Windows' 1 px border in the inactive colour: 0 nothing else, 1 that border in the accent colour, above 1 that border too and a border that thick drawn around it by Wixen-Shell in the accent colour, with its rounded corners (both fade in quickly on the next window); `active_border_accent` (`dark`, `normal`: the default, `light`) its shade of the accent colour; `active_border_glow` (0 to 60, default 0: none) the width of a glow around the focused window, in the same colour, whatever `active_border` is. |
+| `general` | `gaps` (default 10): to the screen edges and between windows (half of it on each side of a window); `panels_detached` (default true): the bar and the dock float off the screen edges with rounded corners (the bar half the gaps from the top and the gaps from the sides, the dock half the gaps from the bottom, or the gaps from its side), false: attached to them, square; `panels_blur` (default true), `panels_blur_size` (0 to 100, default 16), `panels_opacity` (0 to 1, default 0.85) and `panels_light_factor` (0 to 1, default 0.8): the [background of the panels](#background-of-the-panels); `active_border` (default 3): how the focused window shows, every window keeping Windows' 1 px border in the inactive colour: 0 nothing else, 1 that border in the accent colour, above 1 that border too and a border that thick drawn around it by Wixen-Shell in the accent colour, with its rounded corners (both fade in quickly on the next window); `active_border_accent` (`dark`, `normal`: the default, `light`) its shade of the accent colour; `active_border_glow` (0 to 60, default 0: none) the width of a glow around the focused window, in the same colour, whatever `active_border` is. |
 | `decoration` | Rounded corners, dimming of the windows without the focus, tiles dimmed behind a focused floating window; `dim_blur` (default true): the dimmed windows are blurred too, by `dim_blur_size` (0 to 100, default 3, pixels at 100 % scaling), whatever `dim_strength` is (even 0). |
 | `animations` | Animations on or off, `bezier` curves, `animation` lines (duration, curve, style) for windows and workspaces. |
 | `dwindle` | The tiling layout: keep the split direction, split ratio. |
@@ -82,7 +82,7 @@ The options of the `wixen` section you are most likely to touch:
 
 ## Background of the panels
 
-What is behind a panel shows through its colour, blurred or not. Three options set it for
+What is behind a panel shows through its colour, blurred or not. These options set it for
 everything Wixen-Shell draws: the bar, the dock, the launcher, the workspaces view, and what has no
 setting of its own (the bar's panels, the labels, the dock's thumbnails, the Welcome and layout
 windows).
@@ -92,6 +92,7 @@ windows).
 | `panels_blur` | `true` | Blur what is behind. `false`: it shows sharp (a higher opacity then keeps the text readable). |
 | `panels_blur_size` | `16` | How blurred, 0 (not at all) to 100, in pixels at 100 % scaling. |
 | `panels_opacity` | `0.85` | Opacity of the panel's colour: 0 (none) to 1 (opaque, nothing shows through). |
+| `panels_light_factor` | `0.8` | In Windows' light mode, what every opacity but 1 is multiplied by, those of the sections below too (0 to 1; 1: the same as in dark mode). A light colour hides more of what is behind it than a dark one. |
 
 The `bar`, `dock`, `launcher` and `overview` sections take `blur`, `blur_size` and `opacity`, each in
 place of the general one (the default configuration gives the dock `blur_size = 8` and

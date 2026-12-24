@@ -6,7 +6,7 @@ use std::ffi::c_void;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY};
-use wixen_core::config::{BarConfig, Config};
+use wixen_core::config::{BarConfig, Config, Glass};
 
 use crate::sys::win32::get_dword;
 
@@ -92,7 +92,7 @@ pub fn apply_bar(bar: &mut BarConfig, s: &Source) {
     if s.light {
         bar.background = if s.accent_taskbar { s.palette[1] } else { 0xEEEEEE };
         bar.text = 0x1A1A1A;
-        bar.dim = 0x6E6E6E;
+        bar.dim = 0x4A4A4A;
         bar.warning = 0xC42B1C;
     } else {
         bar.background = if s.accent_taskbar { s.palette[5] } else { 0x1C1C1C };
@@ -103,10 +103,61 @@ pub fn apply_bar(bar: &mut BarConfig, s: &Source) {
     bar.accent = accent;
 }
 
-/// All the colours of `cfg` from Windows.
-pub fn apply(cfg: &mut Config, s: &Source) {
+/// All the colours of `cfg` from Windows, and how opaque its panels are, from `set`: the
+/// configuration as written.
+pub fn apply(cfg: &mut Config, set: &Config, s: &Source) {
     apply_bar(&mut cfg.bar, s);
     // The palette goes from light to dark, the accent itself in the middle.
     cfg.active_border = Some(s.palette[(3 - cfg.active_border_accent.clamp(-1, 1)) as usize]);
     cfg.inactive_border = Some(if s.light { 0xAAAAAA } else { 0x595959 });
+    // (A light colour hides more of what is behind it. Opaque stays opaque.)
+    let shown = |mut g: Glass| {
+        if s.light && g.opacity < 1.0 {
+            g.opacity *= set.panels_light_factor;
+        }
+        g
+    };
+    cfg.bar.panels = shown(set.bar.panels);
+    cfg.bar.glass = shown(set.bar.glass);
+    cfg.launcher.glass = shown(set.launcher.glass);
+    cfg.dock_glass = shown(set.dock_glass);
+    cfg.overview_glass = shown(set.overview_glass);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_light_mode_lowers_the_opacities_and_the_dark_one_gives_them_back() {
+        let text = "general {\n panels_opacity = 0.5\n panels_light_factor = 0.8\n}\n\
+                    dock:opacity = 0.25\nbar:opacity = 1\n";
+        let parsed = wixen_core::config::parse(text, "test.conf".as_ref(), &|_| unreachable!());
+        assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+        let set = parsed.config;
+        let of = |c: &Config| {
+            [
+                c.bar.panels,
+                c.launcher.glass,
+                c.overview_glass,
+                c.dock_glass,
+                c.bar.glass,
+            ]
+            .map(|g| g.opacity)
+        };
+        let mut cfg = set.clone();
+        for (light, opacities) in [
+            (true, [0.4, 0.4, 0.4, 0.2, 1.0]),
+            // (Another accent colour: not lowered twice.)
+            (true, [0.4, 0.4, 0.4, 0.2, 1.0]),
+            (false, [0.5, 0.5, 0.5, 0.25, 1.0]),
+        ] {
+            let s = Source {
+                light,
+                ..Default::default()
+            };
+            apply(&mut cfg, &set, &s);
+            assert_eq!(of(&cfg), opacities);
+        }
+    }
 }

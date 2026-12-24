@@ -28,6 +28,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   configuration par défaut). Le flou est désormais celui de Wixen-Shell, et non plus l'acrylique de
   Windows, dont la force est fixe : il se règle, et suit en direct ce qui bouge derrière,
   animations comprises.
+- **`panels_light_factor`** (section `general`, 0 à 1, 0.8 par défaut) : en mode clair de Windows,
+  les opacités des panneaux, leurs surcharges comprises, sont multipliées par lui, pour qu'on voie
+  au travers aussi bien qu'en mode sombre. Une opacité de 1 reste opaque.
 - **`dim_blur`** (section `decoration`, true par défaut) et `dim_blur_size` (0 à 100, 3 par
   défaut) : les fenêtres assombries par `dim_inactive` ou `dim_behind_floating` sont aussi floutées.
 
@@ -35,6 +38,7 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 - La barre laisse voir ce qui est derrière elle, comme les autres panneaux : `bar:opacity = 1` pour
   une barre opaque, comme avant.
+- En mode clair de Windows, le texte secondaire (la date, par exemple) est plus foncé, plus lisible.
 - `launcher:blur = false` et `dock:blur = false` ne les rendent plus opaques : on voit net ce qui est
   derrière. Ajoutez `opacity = 1` pour retrouver l'aspect d'avant. Les étiquettes et les miniatures
   du dock, et la vue des espaces, ne suivent plus ces deux sections, mais `general` et `overview`.

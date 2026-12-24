@@ -22,7 +22,7 @@ impl App {
         let theme = crate::sys::theme::read();
         self.theme = theme;
         let mut cfg = loaded.parsed.config.clone();
-        crate::sys::theme::apply(&mut cfg, &theme);
+        crate::sys::theme::apply(&mut cfg, &loaded.parsed.config, &theme);
         // The banner looks like the bar (font, colours).
         notify::set_style(&cfg.bar);
         i18n::set_language(cfg.language);
@@ -303,7 +303,9 @@ impl App {
         }
         info!("Windows colours changed: {theme:?}");
         self.theme = theme;
-        crate::sys::theme::apply(&mut self.cfg, &theme);
+        if let Some(loaded) = &self.loaded {
+            crate::sys::theme::apply(&mut self.cfg, &loaded.parsed.config, &theme);
+        }
         notify::set_style(&self.cfg.bar);
         if self.bars_allowed && self.cfg.bar.enabled && self.bars.configure(&self.cfg.bar, &self.mons) {
             self.apply_monitors(self.monitors_now());

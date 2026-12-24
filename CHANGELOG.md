@@ -25,6 +25,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   `blur_size` and `opacity` of their own (8 and 0.6 for the dock in the default configuration). The
   blur is now Wixen-Shell's, no longer Windows' acrylic, whose strength is fixed: it can be set,
   and follows live what moves behind, animations included.
+- **`panels_light_factor`** (`general` section, 0 to 1, default 0.8): in Windows' light mode, the
+  opacities of the panels, their own ones included, are multiplied by it, for what is behind to show
+  through as well as in dark mode. An opacity of 1 stays opaque.
 - **`dim_blur`** (`decoration` section, default true) and `dim_blur_size` (0 to 100, default 3):
   the windows darkened by `dim_inactive` or `dim_behind_floating` are blurred too.
 
@@ -32,6 +35,7 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 - The bar shows what is behind it, as the other panels do: `bar:opacity = 1` for an opaque one, as
   before.
+- In Windows' light mode, the secondary text (the date, for instance) is darker, easier to read.
 - `launcher:blur = false` and `dock:blur = false` no longer make them opaque: what is behind shows
   sharp. Add `opacity = 1` for the former look. The dock's labels and thumbnails, and the workspaces
   view, no longer follow these two sections, but `general` and `overview`.
