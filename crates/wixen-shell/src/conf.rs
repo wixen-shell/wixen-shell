@@ -48,16 +48,30 @@ pub fn default_text() -> String {
     }
 }
 
+/// A new, empty file at `path`, in place of what is there. A link there is not followed: as
+/// administrator, one made by a normal process could lead to a protected file.
+pub fn create_new(path: &Path) -> std::io::Result<std::fs::File> {
+    let _ = std::fs::remove_file(path);
+    std::fs::File::create_new(path)
+}
+
 /// Write `data` to a temporary file next to `path`, flush it to disk, then rename it over `path`:
 /// a crash or a power loss leaves the old file or the new one, never a truncated one.
+/// No link is followed (`create_new`).
 pub fn write_atomic(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("tmp");
-    let mut f = std::fs::File::create(&tmp)?;
+    let mut f = create_new(&tmp)?;
     f.write_all(data.as_ref())?;
     f.sync_all()?;
     drop(f);
     std::fs::rename(&tmp, path)
+}
+
+/// The file configuration `path` is, which may be a link (to a dotfiles folder): read and written
+/// there, so that the link stays.
+fn real(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.into())
 }
 
 /// Replace configuration `path` with the default one, after copying it next to it as
@@ -86,7 +100,7 @@ fn back_up(path: &Path, t: windows::Win32::Foundation::SYSTEMTIME) -> std::io::R
     if backup.exists() {
         return Err(std::io::ErrorKind::AlreadyExists.into());
     }
-    std::fs::copy(path, &backup)?;
+    write_atomic(&backup, std::fs::read(path)?)?;
     Ok(backup)
 }
 
@@ -100,7 +114,7 @@ fn base_path(path: &Path) -> PathBuf {
 /// Write the default configuration to `path`, and keep it as its base.
 fn write_default(path: &Path) -> std::io::Result<()> {
     let text = default_text();
-    write_atomic(path, &text)?;
+    write_atomic(&real(path), &text)?;
     write_atomic(&base_path(path), &text)
 }
 
@@ -142,7 +156,8 @@ pub fn update_with_default(path: &Path) -> std::io::Result<(PathBuf, usize)> {
 
 fn update_with_default_at(path: &Path, t: windows::Win32::Foundation::SYSTEMTIME) -> std::io::Result<(PathBuf, usize)> {
     let base = std::fs::read_to_string(base_path(path))?;
-    let mine = std::fs::read_to_string(path)?;
+    let file = real(path);
+    let mine = std::fs::read_to_string(&file)?;
     let new = default_text();
     let (merged, conflicts) = merge(&base, &mine, &new, crate::release::VERSION);
     let backup = back_up(path, t)?;
@@ -152,16 +167,17 @@ fn update_with_default_at(path: &Path, t: windows::Win32::Foundation::SYSTEMTIME
     } else {
         merged
     };
-    write_atomic(path, merged)?;
+    write_atomic(&file, merged)?;
     write_atomic(&base_path(path), new)?;
     Ok((backup, conflicts))
 }
 
 /// Set `options` (`section:name`, value) in configuration `path`, the rest of the file kept as it is.
 pub fn set_options(path: &Path, options: &[(&str, &str)]) -> std::io::Result<()> {
-    let text = std::fs::read_to_string(path)?;
+    let file = real(path);
+    let text = std::fs::read_to_string(&file)?;
     let new = options.iter().fold(text, |t, (k, v)| config::set_option(&t, k, v));
-    write_atomic(path, new)
+    write_atomic(&file, new)
 }
 
 /// `s` with LF line endings and a last one: CRLF against LF would make every line differ.
@@ -412,6 +428,32 @@ mod tests {
         super::write_atomic(&p, "new").unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
         assert!(!p.with_extension("tmp").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn links_only_lead_to_the_configuration() {
+        use std::os::windows::fs::symlink_file;
+        let dir = std::env::temp_dir().join(format!("wixen-links-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (p, dotfile, other) = (dir.join("wixen-shell.conf"), dir.join("dotfile"), dir.join("other"));
+        std::fs::write(&dotfile, "wixen:share_fps = 20\n").unwrap();
+        std::fs::write(&other, "mine").unwrap();
+        // (Needs Windows' developer mode, or an administrator.)
+        if symlink_file(&dotfile, &p).is_ok() {
+            super::set_options(&p, &[("wixen:share_fps", "25")]).unwrap();
+            assert!(p.is_symlink());
+            assert_eq!(std::fs::read_to_string(&dotfile).unwrap(), "wixen:share_fps = 25\n");
+            super::write_default(&p).unwrap();
+            assert!(p.is_symlink());
+            assert_eq!(std::fs::read_to_string(&dotfile).unwrap(), super::default_text());
+            // A link in place of the temporary file is not followed.
+            let saved = dir.join("x.saved");
+            symlink_file(&other, saved.with_extension("tmp")).unwrap();
+            super::write_atomic(&saved, "new").unwrap();
+            assert_eq!(std::fs::read_to_string(&other).unwrap(), "mine");
+            assert_eq!(std::fs::read_to_string(&saved).unwrap(), "new");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

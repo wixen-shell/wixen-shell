@@ -88,13 +88,12 @@ fn init_logging() {
     }
     let file = (!duplicate)
         .then(|| {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .append(relay)
-                .truncate(!relay)
-                .open(&path)
-                .ok()
+            if relay {
+                std::fs::OpenOptions::new().create(true).append(true).open(&path)
+            } else {
+                conf::create_new(&path)
+            }
+            .ok()
         })
         .flatten()
         .map(|f| {

@@ -1,6 +1,7 @@
 //! Network status for the bar's `network` module: Ethernet / Wi-Fi (signal), Internet access,
 //! VPN. Sampled every few seconds on a background thread (the adapter list takes a moment).
 
+use std::net::Ipv4Addr;
 use std::sync::{Mutex, Once};
 use std::time::Duration;
 
@@ -62,19 +63,20 @@ pub fn refresh_now() {
         });
 }
 
-/// First IPv4 unicast address of an adapter.
-unsafe fn ipv4(a: &IP_ADAPTER_ADDRESSES_LH) -> Option<String> {
+/// The IPv4 unicast addresses of an adapter and their prefix lengths.
+unsafe fn ipv4s(a: &IP_ADAPTER_ADDRESSES_LH) -> Vec<(Ipv4Addr, u8)> {
     use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+    let mut out = Vec::new();
     let mut u = a.FirstUnicastAddress;
     while let Some(ua) = u.as_ref() {
         let sa = ua.Address.lpSockaddr;
         if !sa.is_null() && (*sa).sa_family == AF_INET {
             let b = (*(sa as *const SOCKADDR_IN)).sin_addr.S_un.S_un_b;
-            return Some(format!("{}.{}.{}.{}", b.s_b1, b.s_b2, b.s_b3, b.s_b4));
+            out.push((Ipv4Addr::new(b.s_b1, b.s_b2, b.s_b3, b.s_b4), ua.OnLinkPrefixLength));
         }
         u = ua.Next;
     }
-    None
+    out
 }
 
 /// Start sampling (once).
@@ -157,9 +159,8 @@ unsafe fn each_adapter(buf: &[u64], mut f: impl FnMut(&IP_ADAPTER_ADDRESSES_LH))
 /// IPv4 address and prefix length of each connected adapter whose network Windows counts as
 /// private or domain, never public: where screen sharing announces itself and listens. COM
 /// must be initialised on the calling thread.
-pub fn private_nets() -> Vec<(std::net::Ipv4Addr, u8)> {
+pub fn private_nets() -> Vec<(Ipv4Addr, u8)> {
     use windows::Win32::Networking::NetworkListManager::NLM_NETWORK_CATEGORY_PUBLIC;
-    use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
     let mut ids = Vec::new();
     // SAFETY: COM calls on objects we hold; the adapter list is read while its buffer lives.
     unsafe {
@@ -187,20 +188,8 @@ pub fn private_nets() -> Vec<(std::net::Ipv4Addr, u8)> {
         each_adapter(&adapters(), |a| {
             let name = a.AdapterName.to_string().unwrap_or_default();
             let id = windows::core::GUID::try_from(name.trim_matches(['{', '}'])).ok();
-            if a.OperStatus != IfOperStatusUp || !id.is_some_and(|id| ids.contains(&id)) {
-                return;
-            }
-            let mut u = a.FirstUnicastAddress;
-            while let Some(ua) = u.as_ref() {
-                let sa = ua.Address.lpSockaddr;
-                if !sa.is_null() && (*sa).sa_family == AF_INET {
-                    let b = (*(sa as *const SOCKADDR_IN)).sin_addr.S_un.S_un_b;
-                    out.push((
-                        std::net::Ipv4Addr::new(b.s_b1, b.s_b2, b.s_b3, b.s_b4),
-                        ua.OnLinkPrefixLength,
-                    ));
-                }
-                u = ua.Next;
+            if a.OperStatus == IfOperStatusUp && id.is_some_and(|id| ids.contains(&id)) {
+                out.extend(ipv4s(a));
             }
         });
         out
@@ -209,18 +198,11 @@ pub fn private_nets() -> Vec<(std::net::Ipv4Addr, u8)> {
 
 unsafe fn sample(nlm: Option<&INetworkListManager>) -> NetState {
     let mut st = NetState::default();
-    let buf = adapters();
     // The physical link carrying the default route (lowest metric): (metric, link, name, ip).
     let mut best: Option<(u32, Link, String, String)> = None;
-    let mut p = if buf.is_empty() {
-        std::ptr::null()
-    } else {
-        buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH
-    };
-    while let Some(a) = p.as_ref() {
-        p = a.Next;
+    each_adapter(&adapters(), |a| {
         if a.OperStatus != IfOperStatusUp {
-            continue;
+            return;
         }
         let desc = a.Description.to_string().unwrap_or_default();
         if is_vpn(&desc) {
@@ -228,21 +210,22 @@ unsafe fn sample(nlm: Option<&INetworkListManager>) -> NetState {
                 st.vpn = true;
                 st.vpn_name = a.FriendlyName.to_string().unwrap_or(desc);
             }
-            continue;
+            return;
         }
         if a.FirstGatewayAddress.is_null() {
-            continue;
+            return;
         }
         let link = match a.IfType {
             IF_TYPE_ETHERNET => Link::Ethernet,
             IF_TYPE_WIFI => Link::Wifi(100),
-            _ => continue,
+            _ => return,
         };
         if best.as_ref().is_none_or(|b| a.Ipv4Metric < b.0) {
             let name = a.FriendlyName.to_string().unwrap_or_default();
-            best = Some((a.Ipv4Metric, link, name, ipv4(a).unwrap_or_default()));
+            let ip = ipv4s(a).first().map(|(ip, _)| ip.to_string()).unwrap_or_default();
+            best = Some((a.Ipv4Metric, link, name, ip));
         }
-    }
+    });
     if let Some((_, link, name, ip)) = best {
         st.link = link;
         st.name = name;

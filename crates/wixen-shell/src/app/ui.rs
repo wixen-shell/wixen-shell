@@ -918,6 +918,13 @@ impl App {
                 self.show_notes(tr().share_request_title, &notes, tr().decline, &[tr().accept]);
                 self.notes_action = vec![super::NotesAction::AcceptShare];
             }
+            // Its window goes: Accept would do nothing.
+            crate::sys::share::Event::Expired => {
+                if matches!(self.notes_action[..], [super::NotesAction::AcceptShare]) {
+                    self.notes_action.clear();
+                    crate::ui::notes::close();
+                }
+            }
             crate::sys::share::Event::Notice(msg) => {
                 let area = self.mons[self.wm.focused_monitor.min(self.mons.len() - 1)].work;
                 notify::show(&[msg], notify::Kind::Info, area, 5);
@@ -1063,11 +1070,14 @@ impl App {
                 let on = !tray::autostart_enabled();
                 match tray::set_autostart(on) {
                     Ok(()) => {
-                        let area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
                         let msg = if on { tr().autostart_on } else { tr().autostart_off };
-                        notify::show(&[msg.into()], notify::Kind::Info, area, 3);
+                        notify::show(&[msg.into()], notify::Kind::Info, self.banner_area(), 3);
                     }
-                    Err(e) => warn!("autostart: {e:#}"),
+                    Err(e) => {
+                        warn!("autostart: {e:#}");
+                        let msg = (tr().autostart_failed)(&format!("{e:#}"));
+                        notify::show(&[msg], notify::Kind::Error, self.banner_area(), 8);
+                    }
                 }
             }
             tray::TrayCmd::ToggleClassic => self.toggle_classic(),

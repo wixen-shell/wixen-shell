@@ -5,6 +5,7 @@
 //! to the config, and set with SetSystemCursor: for the session only, never in the user's profile.
 //! SPI_SETCURSORS puts the user's own pointers back (on exit, and on the next start after a kill).
 
+use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -251,7 +252,9 @@ fn pointer_size() -> u32 {
 }
 
 fn set_cursor(file: &Path, data: &[u8], id: SYSTEM_CURSOR_ID) -> Result<()> {
-    std::fs::write(file, data).with_context(|| file.display().to_string())?;
+    crate::conf::create_new(file)
+        .and_then(|mut f| f.write_all(data))
+        .with_context(|| file.display().to_string())?;
     unsafe {
         let cur = LoadCursorFromFileW(&HSTRING::from(file.as_os_str()))?;
         // SetSystemCursor takes the cursor (and destroys it).

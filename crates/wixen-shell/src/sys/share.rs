@@ -59,6 +59,8 @@ pub struct Peer {
 pub enum Event {
     /// Someone asks to share their screen here: answer with [`answer`].
     Request(Peer),
+    /// The request got no answer in time: it is declined.
+    Expired,
     /// The sharing state changed (for the bar), with this to tell the user.
     Notice(String),
 }
@@ -474,7 +476,11 @@ fn incoming(mut s: TcpStream, ip: Ipv4Addr) -> Result<()> {
         name: name.clone(),
         pc,
     }));
-    let ok = rx.recv_timeout(ANSWER_WAIT).unwrap_or(false);
+    let ok = rx.recv_timeout(ANSWER_WAIT).unwrap_or_else(|_| {
+        // (Before another request can come: `ANSWER` is still taken.)
+        notify(Event::Expired);
+        false
+    });
     if let Ok(mut a) = ANSWER.lock() {
         a.take();
     }

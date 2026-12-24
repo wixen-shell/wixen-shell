@@ -24,6 +24,11 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   is kept, and a banner tells it. The default one took its place, key binds and rules included.
 - **`wxm`**: a program connected to Wixen-Shell without asking anything no longer blocks the
   commands of the others.
+- **Screen sharing request** left without an answer for a minute: its window closes. It stayed, its
+  Accept button doing nothing any more.
+- **Start with Windows** in the tray menu: a banner tells when it could not be changed.
+- **Configuration that is a link** (to a dotfiles folder): the layout guide and the updates of the
+  configuration write the file it leads to, instead of putting a separate one in its place.
 - **Update and Start with Windows**: an update keeps the choice made in the tray menu. It went back
   to the one ticked when the setup was last run by hand: a start turned off came back.
 - **Wallpaper**: when no new picture can be had (no network, `source = favorites` without a
@@ -35,6 +40,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Wixen-Shell as administrator**: the downloaded update, and the file that creates the logon task,
   are written in its installation folder instead of the temporary folder, where a program without
   administrator rights could replace them just before they were used, and so get these rights.
+- What Wixen-Shell writes in your user folder (its settings, its log, the mouse pointers, the
+  wallpapers) no longer follows links: such a program could make one that led these writes, made as
+  administrator, to a protected file.
 
 ## [0.6.1] - 2026-12-24
 

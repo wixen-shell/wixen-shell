@@ -80,8 +80,8 @@ lire, le modifier et le partager.
 
 **Windows tel que vous l'avez laissé.** Quand Wixen-Shell s'arrête, même après un plantage, il
 remet en place tout ce qu'il a modifié : la position de vos fenêtres, la barre des tâches, Snap,
-les icônes du bureau, la couleur d'accent, les curseurs et le fond d'écran. S'il est tué net,
-son prochain démarrage termine le travail.
+les icônes du bureau, la couleur d'accent et les curseurs. Seul le fond d'écran reste le dernier
+affiché. S'il est tué net, son prochain démarrage termine le travail.
 
 **Une désinstallation propre.** Le désinstalleur arrête d'abord Wixen-Shell, qui remet vos
 fenêtres en place, puis retire son démarrage avec Windows et son entrée dans le `PATH`. Seule

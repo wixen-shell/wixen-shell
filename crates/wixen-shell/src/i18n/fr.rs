@@ -30,6 +30,7 @@ pub static TEXTS: Texts = Texts {
     active_again: "Wixen-Shell actif",
     autostart_on: "Wixen-Shell : démarrera avec Windows",
     autostart_off: "Wixen-Shell : démarrage automatique désactivé",
+    autostart_failed: |e| format!("Wixen-Shell : impossible de changer le démarrage automatique ({e})"),
     monitors_changed: |n, added, removed| {
         format!(
             "Wixen-Shell : {} ({}, {})",

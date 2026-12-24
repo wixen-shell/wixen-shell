@@ -76,8 +76,9 @@ source code is in this repository, for anyone to read, change and share.
 [docs/development.md](docs/development.md) shows how to build it yourself.
 
 **Windows as you left it.** When Wixen-Shell stops, even after a crash, it puts back everything
-it changed: where your windows were, the taskbar, Snap, the desktop icons, the accent colour,
-the cursors and the wallpaper. If it is killed outright, its next start finishes the job.
+it changed: where your windows were, the taskbar, Snap, the desktop icons, the accent colour and
+the cursors. Only the wallpaper stays the last one shown. If it is killed outright, its next start
+finishes the job.
 
 **A clean uninstall.** The uninstaller first stops Wixen-Shell, which puts your windows back,
 then removes its start with Windows and its place in the `PATH`. Only your configuration, in

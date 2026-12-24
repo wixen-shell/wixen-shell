@@ -79,6 +79,8 @@ pub struct Texts {
     pub active_again: &'static str,
     pub autostart_on: &'static str,
     pub autostart_off: &'static str,
+    /// (error)
+    pub autostart_failed: fn(&str) -> String,
     /// (monitors, added, removed)
     pub monitors_changed: fn(usize, usize, usize) -> String,
     /// What was done with a window for lack of room (its application, its workspace's number).

@@ -444,7 +444,9 @@ fn set_favorite(p: &mut Picture, on: bool) {
         folder(true).join(format!("{}.jpg", p.id)),
     );
     let ok = if on {
-        std::fs::copy(&cache, &fav).is_ok()
+        std::fs::read(&cache)
+            .and_then(|data| crate::conf::write_atomic(&fav, data))
+            .is_ok()
     } else if cache.exists() {
         std::fs::remove_file(&fav).is_ok() || !fav.exists()
     } else {
@@ -604,19 +606,36 @@ fn set_lock_screen(path: &Path) -> windows::core::Result<()> {
     LockScreen::SetImageFileAsync(&file)?.join()
 }
 
-/// Download `url` to `to` (through a `.part` file).
+/// Download `url` to `to` (at once, when all of it is there).
 fn download(url: &str, to: &Path) -> bool {
-    use windows::Win32::System::Com::Urlmon::URLDownloadToFileW;
-    let part = to.with_extension("part");
-    let (u, f) = (HSTRING::from(url), HSTRING::from(part.as_os_str()));
-    // SAFETY: plain call; the strings outlive it.
-    let ok = unsafe { URLDownloadToFileW(None, PCWSTR(u.as_ptr()), PCWSTR(f.as_ptr()), 0, None) }.is_ok();
-    let ok = ok && std::fs::rename(&part, to).is_ok();
-    if !ok {
-        let _ = std::fs::remove_file(&part);
-        tracing::warn!("wallpaper: cannot download {url}");
+    let done = fetch(url).and_then(|data| Ok(crate::conf::write_atomic(to, data)?));
+    if let Err(e) = &done {
+        tracing::warn!("wallpaper: cannot download {url}: {e}");
     }
-    ok
+    done.is_ok()
+}
+
+/// What `url` holds.
+fn fetch(url: &str) -> windows::core::Result<Vec<u8>> {
+    use windows::Win32::System::Com::Urlmon::URLOpenBlockingStreamW;
+    let mut stream = None;
+    let mut data = Vec::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    // SAFETY: `stream` and `n` outlive the calls, `buf` is ours, its size passed with it.
+    unsafe {
+        URLOpenBlockingStreamW(None, &HSTRING::from(url), &mut stream, 0, None)?;
+        let stream = stream.ok_or_else(windows::core::Error::empty)?;
+        loop {
+            let mut n = 0u32;
+            stream
+                .Read(buf.as_mut_ptr().cast(), buf.len() as u32, Some(&mut n))
+                .ok()?;
+            if n == 0 {
+                return Ok(data);
+            }
+            data.extend_from_slice(&buf[..n as usize]);
+        }
+    }
 }
 
 /// Windows' locale ("fr-FR") and its country ("FR").

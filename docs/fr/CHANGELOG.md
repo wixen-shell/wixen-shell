@@ -28,6 +28,12 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   compris.
 - **`wxm`** : un programme connecté à Wixen-Shell sans rien demander ne bloque plus les commandes
   des autres.
+- **Demande de partage d'écran** restée une minute sans réponse : sa fenêtre se ferme. Elle restait
+  là, son bouton Accepter sans effet.
+- **Démarrer avec Windows** dans le menu de l'icône : un bandeau signale quand le changement a échoué.
+- **Configuration qui est un lien** (vers un dossier de dotfiles) : le guide de disposition et les
+  mises à jour de la configuration écrivent dans le fichier vers lequel il mène, au lieu de mettre un
+  fichier séparé à sa place.
 - **Mise à jour et démarrage avec Windows** : une mise à jour garde le choix fait dans le menu de
   l'icône. Elle revenait à celui coché la dernière fois que le setup avait été lancé à la main : un
   démarrage désactivé revenait.
@@ -41,6 +47,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   démarrage sont écrits dans son dossier d'installation, et non plus dans le dossier temporaire, où
   un programme sans droits administrateur pouvait les remplacer juste avant leur utilisation, et
   obtenir ainsi ces droits.
+- Ce que Wixen-Shell écrit dans votre dossier utilisateur (ses réglages, son journal, les pointeurs
+  de souris, les fonds d'écran) ne suit plus les liens : un tel programme pouvait en créer un qui
+  menait ces écritures, faites en administrateur, vers un fichier protégé.
 
 ## [0.6.1] - 2026-12-24
 
