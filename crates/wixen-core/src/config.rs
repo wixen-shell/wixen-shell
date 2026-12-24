@@ -643,6 +643,8 @@ pub struct Config {
     pub warp_cursor: bool,
     /// `wixen:update_check`: look for a new version on GitHub once a day.
     pub update_check: bool,
+    /// `wixen:share`: found by the other Wixen-Shells of the network, to receive their screens.
+    pub share: bool,
     /// `wixen:share_fps`: pictures per second a screen share sends at most (1 to 30).
     pub share_fps: u32,
     /// `wixen:breeze_cursor`: KDE's Breeze mouse pointers instead of Windows' own.
@@ -766,6 +768,7 @@ impl Default for Config {
             pin_minimized_follow_monitor: true,
             warp_cursor: true,
             update_check: true,
+            share: true,
             share_fps: 15,
             breeze_cursor: true,
             breeze_accent_cursor: true,
@@ -1273,6 +1276,7 @@ impl Parser<'_> {
             "follow_mouse" => self.cfg.follow_mouse = boolean!(self, key, v),
             "warp_cursor" => self.cfg.warp_cursor = boolean!(self, key, v),
             "update_check" => self.cfg.update_check = boolean!(self, key, v),
+            "share" => self.cfg.share = boolean!(self, key, v),
             "share_fps" => self.cfg.share_fps = int!(self, key, v).clamp(1, 30) as u32,
             "breeze_cursor" => self.cfg.breeze_cursor = boolean!(self, key, v),
             "pointer_blur" => self.cfg.pointer_blur = boolean!(self, key, v),
@@ -2419,6 +2423,8 @@ mod tests {
         assert!(!p("wixen {\n warp_cursor = false\n}\n").config.warp_cursor);
         assert!(r.config.update_check);
         assert!(!p("wixen {\n update_check = false\n}\n").config.update_check);
+        assert!(r.config.share);
+        assert!(!p("wixen {\n share = false\n}\n").config.share);
         assert_eq!(r.config.share_fps, 15);
         assert_eq!(p("wixen {\n share_fps = 20\n}\n").config.share_fps, 20);
         assert_eq!(p("wixen {\n share_fps = 0\n}\n").config.share_fps, 1);

@@ -14,7 +14,7 @@ use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -84,6 +84,29 @@ fn notify(e: Event) {
     }
 }
 
+/// `wixen:share`: announced and listening only while it is on.
+static ENABLED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_enabled(on: bool) {
+    if ENABLED.swap(on, Ordering::SeqCst) && !on {
+        stop();
+        // Wakes `listen` up, for it to close the port.
+        let _ = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, PORT).into(), Duration::from_millis(200));
+    }
+}
+
+/// Run `f` whenever sharing is on (it returns once it is off), until it fails.
+fn while_enabled(f: impl Fn() -> std::io::Result<()>) {
+    loop {
+        while !ENABLED.load(Ordering::SeqCst) {
+            std::thread::sleep(ANNOUNCE_EVERY);
+        }
+        if let Err(e) = f() {
+            return warn!("screen sharing: port {PORT} not available ({e})");
+        }
+    }
+}
+
 /// Announce this Wixen-Shell and listen for requests (once), events going to `f`.
 pub fn start(f: impl Fn(Event) + Send + Sync + 'static) {
     if NOTIFY.set(Box::new(f)).is_err() {
@@ -92,10 +115,14 @@ pub fn start(f: impl Fn(Event) + Send + Sync + 'static) {
     let id = RandomState::new().build_hasher().finish();
     let _ = std::thread::Builder::new()
         .name("wixen-share-find".into())
-        .spawn(move || discover(id));
+        .spawn(move || {
+            // SAFETY: COM for the network list (`private_nets`), this thread's whole life.
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            while_enabled(|| discover(id));
+        });
     let _ = std::thread::Builder::new()
         .name("wixen-share-listen".into())
-        .spawn(listen);
+        .spawn(|| while_enabled(listen));
 }
 
 /// The Wixen-Shells heard of lately, by name.
@@ -350,20 +377,15 @@ fn parse_announce(b: &[u8], id: u64, ip: Ipv4Addr) -> Option<Peer> {
     (!name.is_empty() && name.len() <= MAX_NAME && pc.len() <= MAX_NAME).then_some(Peer { ip, name, pc })
 }
 
-fn discover(id: u64) {
-    // SAFETY: COM for the network list (`private_nets`), this thread's whole life.
-    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    let sock = match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PORT)) {
-        Ok(s) => s,
-        Err(e) => return warn!("screen sharing: no discovery ({e})"),
-    };
+fn discover(id: u64) -> std::io::Result<()> {
+    let sock = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PORT))?;
     let _ = sock.set_broadcast(true);
     let _ = sock.set_read_timeout(Some(Duration::from_secs(1)));
     let pc = std::env::var("COMPUTERNAME").unwrap_or_default();
     let mut nets = Vec::new();
     let mut next = Instant::now();
     let mut buf = [0u8; 1024];
-    loop {
+    while ENABLED.load(Ordering::SeqCst) {
         let me = crate::sys::user::info().map(|i| format!("{ANNOUNCE}\n{id:x}\n{}\n{pc}", i.name));
         if Instant::now() >= next {
             next = Instant::now() + ANNOUNCE_EVERY;
@@ -396,16 +418,17 @@ fn discover(id: u64) {
             let _ = sock.send_to(me.as_bytes(), from);
         }
     }
+    Ok(())
 }
 
 // ── Receiving ────────────────────────────────────────────────────────────────────────────────
 
-fn listen() {
-    let l = match TcpListener::bind((Ipv4Addr::UNSPECIFIED, PORT)) {
-        Ok(l) => l,
-        Err(e) => return warn!("screen sharing: cannot listen ({e})"),
-    };
+fn listen() -> std::io::Result<()> {
+    let l = TcpListener::bind((Ipv4Addr::UNSPECIFIED, PORT))?;
     for s in l.incoming().flatten() {
+        if !ENABLED.load(Ordering::SeqCst) {
+            break;
+        }
         let (Ok(SocketAddr::V4(local)), Ok(SocketAddr::V4(from))) = (s.local_addr(), s.peer_addr()) else {
             continue;
         };
@@ -426,6 +449,7 @@ fn listen() {
                 }
             });
     }
+    Ok(())
 }
 
 fn incoming(mut s: TcpStream, ip: Ipv4Addr) -> Result<()> {

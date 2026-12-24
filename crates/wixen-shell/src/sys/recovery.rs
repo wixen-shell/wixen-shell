@@ -2,91 +2,18 @@
 //! restored on exit, Ctrl+C, panic, and (after a hard kill) on the next start.
 
 use std::collections::{BTreeSet, HashMap};
-use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
 
 use windows::core::{w, BOOL};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
-use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, ShowWindowAsync, SystemParametersInfoW, SPI_GETACTIVEWINDOWTRACKING, SPI_GETWINARRANGING,
-    SPI_SETACTIVEWINDOWTRACKING, SPI_SETWINARRANGING, SW_HIDE, SW_SHOWNA, SYSTEM_PARAMETERS_INFO_ACTION,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-};
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, ShowWindowAsync, SW_HIDE, SW_SHOWNA};
 use wixen_core::geom::Rect;
 
 use crate::sys::monitor::Monitor;
 use crate::sys::win::{enum_windows, set_window_rects, Win};
 
 static PARKED: Mutex<Option<HashMap<Win, Rect>>> = Mutex::new(None);
-/// Original "window arranging" (Snap) setting to put back, if we changed it.
-static SNAP_ORIG: Mutex<Option<bool>> = Mutex::new(None);
-
-fn set_spi(set: SYSTEM_PARAMETERS_INFO_ACTION, on: bool) {
-    unsafe {
-        let _ = SystemParametersInfoW(
-            set,
-            0,
-            Some(on as usize as *mut c_void),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        );
-    }
-}
-
-/// Turn off the boolean system parameter `get` / `set` for this session (not persisted) if it is
-/// on, remembering that in `orig`. True when it was turned off.
-fn disable_spi(
-    get: SYSTEM_PARAMETERS_INFO_ACTION,
-    set: SYSTEM_PARAMETERS_INFO_ACTION,
-    orig: &Mutex<Option<bool>>,
-) -> bool {
-    let mut cur = BOOL(0);
-    let ok = unsafe {
-        SystemParametersInfoW(
-            get,
-            0,
-            Some(&mut cur as *mut _ as *mut c_void),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-    }
-    .is_ok();
-    let mut orig = orig.lock().unwrap_or_else(PoisonError::into_inner);
-    if ok && cur.as_bool() && orig.is_none() {
-        *orig = Some(true);
-        set_spi(set, false);
-        return true;
-    }
-    false
-}
-
-/// Put back the system parameter `set` that [`disable_spi`] turned off.
-fn restore_spi(set: SYSTEM_PARAMETERS_INFO_ACTION, orig: &Mutex<Option<bool>>) {
-    let orig = orig.lock().unwrap_or_else(PoisonError::into_inner).take();
-    if let Some(on) = orig {
-        set_spi(set, on);
-    }
-}
-
-/// Turn off Windows Snap for this session (not persisted), remembering the old value.
-pub fn disable_snap() {
-    if disable_spi(SPI_GETWINARRANGING, SPI_SETWINARRANGING, &SNAP_ORIG) {
-        tracing::info!("Windows Snap disabled while Wixen-Shell runs");
-    }
-}
-
-/// Original Windows "activate window on hover" setting, if we changed it.
-static TRACKING_ORIG: Mutex<Option<bool>> = Mutex::new(None);
-
-/// Turn off Windows' own focus-follows-mouse for this session (Wixen-Shell does it faster).
-pub fn disable_focus_tracking() {
-    if disable_spi(SPI_GETACTIVEWINDOWTRACKING, SPI_SETACTIVEWINDOWTRACKING, &TRACKING_ORIG) {
-        tracing::info!("Windows focus tracking disabled while Wixen-Shell runs");
-    }
-}
-
-pub fn restore_focus_tracking() {
-    restore_spi(SPI_SETACTIVEWINDOWTRACKING, &TRACKING_ORIG);
-}
 
 /// Floating windows we made always-on-top (cleared on exit or crash).
 static TOPMOST: Mutex<BTreeSet<Win>> = Mutex::new(BTreeSet::new());
@@ -188,10 +115,6 @@ fn restore_decorations() {
     }
 }
 
-pub fn restore_snap() {
-    restore_spi(SPI_SETWINARRANGING, &SNAP_ORIG);
-}
-
 /// Explorer's desktop icons: its `SysListView32`, under Progman or, on some builds, a WorkerW.
 fn desktop_icons() -> Option<HWND> {
     for class in [w!("Progman"), w!("WorkerW")] {
@@ -242,7 +165,7 @@ pub fn unpark(w: Win) {
     }
 }
 
-/// Put every parked window back where it was before being parked, and restore Snap.
+/// Put every parked window back where it was before being parked, and restore Windows' settings.
 pub fn restore_all() {
     // The windows first: the calls below wait for Explorer, which may hang.
     let parked = PARKED
@@ -264,10 +187,8 @@ pub fn restore_all() {
     crate::ui::dock::remove_appbars();
     crate::sys::taskbar::restore_where_window_open();
     crate::sys::taskbar::restore_taskbars();
-    restore_snap();
     restore_desktop_icons();
-    restore_focus_tracking();
-    crate::sys::effects::restore();
+    crate::sys::effects::restore_all();
     crate::sys::cursors::restore();
     crate::sys::accent::restore();
     crate::sys::wallpaper::stop();

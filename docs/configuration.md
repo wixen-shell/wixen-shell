@@ -5,7 +5,8 @@
 Everything about Wixen-Shell is set in one file, `%APPDATA%\Wixen-Shell\wixen-shell.conf`. It is
 created at the first start from the default configuration, and the tray icon opens it for you.
 Save it and the change applies at once; a line with a mistake is shown at the top of the screen,
-and the rest still applies.
+and the rest still applies. The file must be in UTF-8: if it cannot be read, the configuration in
+use is kept.
 
 This guide walks through what you can change. For the exhaustive list, the
 [default configuration](../config/wixen-shell.conf) comments every option: it is the reference.
@@ -69,6 +70,7 @@ The options of the `wixen` section you are most likely to touch:
 | `follow_mouse_delay` | `0` | Milliseconds before the hovered window gets the focus (30-50 avoids flicker). |
 | `hide_desktop_icons` | `true` | Hide the desktop icons while Wixen-Shell runs. |
 | `update_check` | `true` | Look for a new version once a day. |
+| `share` | `true` | [Screen sharing](#screen-sharing): be found by the other Wixen-Shells of the network. |
 | `auto_accent_color` | `true` | Windows' accent colour taken from the wallpaper. |
 | `accent_title_bars` | `true` | The accent colour on title bars. |
 | `breeze_cursor` | `true` | KDE's Breeze mouse pointers instead of Windows' own. |
@@ -332,6 +334,9 @@ Only on networks Windows counts as private or domain, never public ones: Wixen-S
 its user and listens there only, on port 52770 (TCP and UDP; the installer allows it through the
 Windows firewall for those networks). Your screen goes to the person you picked alone, after they
 accept, but it is not encrypted, and the names shown are those each Wixen-Shell announces.
+
+`wixen:share = false` turns this off: your computer no longer announces itself, the port is closed,
+and nobody can ask to share a screen with you. You can still share yours by typing an IP address.
 
 ## Default key binds
 

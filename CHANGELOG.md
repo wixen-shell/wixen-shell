@@ -8,8 +8,22 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ## [Unreleased]
 
+### Added
+
+- **`share`** (`wixen` section, default true): `false` turns screen sharing off, at once: this
+  computer no longer announces itself on the network, its port is closed, and nobody can ask to
+  share a screen with it.
+
 ### Fixed
 
+- **Snap** is back when Wixen-Shell stops. It stayed off until the next sign-in.
+- **Wixen-Shell killed outright**: its next start also puts back Snap, Windows' focus tracking, the
+  minimize animation, the window shadows and the contents of dragged windows, as it did for the
+  taskbar's settings. They stayed changed until the next sign-in.
+- **Configuration that cannot be read** (not in UTF-8, or locked by another program): the one in use
+  is kept, and a banner tells it. The default one took its place, key binds and rules included.
+- **`wxm`**: a program connected to Wixen-Shell without asking anything no longer blocks the
+  commands of the others.
 - **Update and Start with Windows**: an update keeps the choice made in the tray menu. It went back
   to the one ticked when the setup was last run by hand: a start turned off came back.
 - **Wallpaper**: when no new picture can be had (no network, `source = favorites` without a

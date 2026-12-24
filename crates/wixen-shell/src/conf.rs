@@ -1,9 +1,11 @@
 //! Loading `wixen-shell.conf` from disk and watching it for changes.
 
+use std::cell::Cell;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use wixen_core::config::{self, Parsed};
+use wixen_core::config::{self, Config, Parsed};
 
 /// `%APPDATA%\Wixen-Shell\wixen-shell.conf`
 pub fn default_path() -> PathBuf {
@@ -258,10 +260,19 @@ fn mtime(p: &Path) -> Option<SystemTime> {
 }
 
 /// Load `path` (writing the default config there first if it does not exist),
-/// or the built-in default when `path` is None.
-pub fn load(path: Option<&Path>) -> Loaded {
-    let read = |p: &Path| std::fs::read_to_string(p);
-    let parsed = match path {
+/// or the built-in default when `path` is None. `last`, on a reload: the configuration in use, kept
+/// if a file cannot be read (locked, not in UTF-8), rather than losing its binds and rules.
+pub fn load(path: Option<&Path>, last: Option<&Config>) -> Loaded {
+    let unreadable = Cell::new(false);
+    let read = |p: &Path| {
+        std::fs::read_to_string(p).inspect_err(|e| {
+            // (Missing: a mistake in a `source`, told as such.)
+            if e.kind() != ErrorKind::NotFound {
+                unreadable.set(true);
+            }
+        })
+    };
+    let mut parsed = match path {
         None => config::parse(&default_text(), Path::new("<built-in>"), &read),
         Some(p) => {
             if !p.exists() {
@@ -273,16 +284,18 @@ pub fn load(path: Option<&Path>) -> Loaded {
                     Err(e) => tracing::warn!("cannot create {}: {e}", p.display()),
                 }
             }
-            match std::fs::read_to_string(p) {
+            match read(p) {
                 Ok(text) => config::parse(&text, p, &read),
                 Err(e) => {
+                    unreadable.set(true);
+                    let kept = last.map_or("using built-in defaults", |_| "keeping the one in use");
                     let mut parsed = config::parse(&default_text(), Path::new("<built-in>"), &read);
                     parsed.diags.insert(
                         0,
                         config::Diag {
                             file: p.to_path_buf(),
                             line: 0,
-                            msg: format!("cannot read config ({e}), using built-in defaults"),
+                            msg: format!("cannot read config ({e}), {kept}"),
                         },
                     );
                     parsed.files = vec![p.to_path_buf()];
@@ -291,6 +304,9 @@ pub fn load(path: Option<&Path>) -> Loaded {
             }
         }
     };
+    if let Some(last) = last.filter(|_| unreadable.get()) {
+        parsed.config = last.clone();
+    }
     let stamps = parsed
         .files
         .iter()
@@ -309,6 +325,8 @@ impl Loaded {
 
 #[cfg(test)]
 mod tests {
+    use super::Config;
+
     #[test]
     fn replace_with_default_keeps_a_copy() {
         let dir = std::env::temp_dir().join(format!("wixen-replace-{}", std::process::id()));
@@ -360,6 +378,29 @@ mod tests {
         assert_eq!(n, 1);
         assert!(out.contains("    height = 40\n    # ") && out.contains("    # font = X\n"));
         assert!(!out.contains("|||") && !out.contains("==="));
+    }
+
+    #[test]
+    fn an_unreadable_file_keeps_the_configuration_in_use() {
+        let dir = std::env::temp_dir().join(format!("wixen-unreadable-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (p, sourced) = (dir.join("wixen-shell.conf"), dir.join("more.conf"));
+        let fps = |last: Option<&Config>| {
+            let l = super::load(Some(&p), last);
+            (l.parsed.config.share_fps, l.parsed.diags.len())
+        };
+        std::fs::write(&p, "wixen:share_fps = 20\n").unwrap();
+        let last = super::load(Some(&p), None).parsed.config;
+        assert_eq!(last.share_fps, 20);
+        // An accent in ANSI: not UTF-8. At the start, only the defaults are left.
+        std::fs::write(&p, b"# \xe9t\xe9\nwixen:share_fps = 25\n").unwrap();
+        assert_eq!((fps(Some(&last)), fps(None)), ((20, 1), (15, 1)));
+        // The same in a file it reads; a missing one is only an error.
+        std::fs::write(&p, "wixen:share_fps = 25\nsource = more.conf\n").unwrap();
+        assert_eq!(fps(Some(&last)), (25, 1));
+        std::fs::write(&sourced, b"# \xe9t\xe9\n").unwrap();
+        assert_eq!((fps(Some(&last)), fps(None)), ((20, 1), (25, 1)));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

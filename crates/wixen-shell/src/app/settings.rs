@@ -2,11 +2,13 @@
 
 use super::ui::exec;
 use super::*;
+use crate::sys::effects;
 
 impl App {
     /// (Re)load the config file and apply it. `first`: startup (runs `exec-once`).
     pub(super) fn load_config(&mut self, first: bool) {
-        let loaded = conf::load(self.config_path.as_deref());
+        let last = self.loaded.as_ref().map(|l| &l.parsed.config);
+        let loaded = conf::load(self.config_path.as_deref(), last);
         let errors: Vec<String> = loaded.parsed.diags.iter().map(|d| d.to_string()).collect();
         for e in &errors {
             warn!("config: {e}");
@@ -27,6 +29,7 @@ impl App {
         notify::set_style(&cfg.bar);
         i18n::set_language(cfg.language);
         crate::update::set_enabled(cfg.update_check);
+        crate::sys::share::set_enabled(cfg.share);
         let t = tr();
         if !errors.is_empty() {
             let mut lines: Vec<String> = vec![(t.config_errors)(errors.len())];
@@ -69,8 +72,8 @@ impl App {
             recovery::recover_shell_cloaks();
         }
         if first && !self.only_test {
-            // Taskbar settings left changed by a Wixen-Shell that was killed.
-            crate::sys::effects::recover();
+            // Settings left changed by a Wixen-Shell that was killed.
+            effects::recover();
             taskbar::recover();
             crate::sys::cursors::recover();
             crate::sys::accent::recover();
@@ -121,8 +124,8 @@ impl App {
     }
 
     /// The Windows settings Wixen-Shell changes while it runs (taskbar, Snap, focus tracking,
-    /// effects), from `cfg`. `effects`: the Windows effects too (once: they do not depend on it).
-    pub(super) fn apply_system(&self, cfg: &Config, effects: bool) {
+    /// effects), from `cfg`. `all`: the Windows effects too (once: they do not depend on it).
+    pub(super) fn apply_system(&self, cfg: &Config, all: bool) {
         if self.only_test {
             return;
         }
@@ -135,22 +138,22 @@ impl App {
             notify::show(&lines, notify::Kind::Error, area, 10);
         }
         if cfg.follow_mouse && cfg.disable_windows_focus_tracking {
-            recovery::disable_focus_tracking();
+            effects::change(effects::FOCUS_TRACKING);
         } else {
-            recovery::restore_focus_tracking();
+            effects::restore(effects::FOCUS_TRACKING);
         }
         if cfg.disable_windows_snap {
-            recovery::disable_snap();
+            effects::change(effects::SNAP);
         } else {
-            recovery::restore_snap();
+            effects::restore(effects::SNAP);
         }
         if cfg.hide_desktop_icons {
             recovery::hide_desktop_icons();
         } else {
             recovery::restore_desktop_icons();
         }
-        if effects {
-            crate::sys::effects::apply();
+        if all {
+            effects::change(effects::EFFECTS);
         }
         crate::sys::accent::apply(cfg);
         if cfg.breeze_cursor {

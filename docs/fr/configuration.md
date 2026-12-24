@@ -6,6 +6,7 @@ Tout Wixen-Shell se règle dans un seul fichier, `%APPDATA%\Wixen-Shell\wixen-sh
 créé au premier démarrage à partir de la configuration par défaut, et l'icône de la zone de
 notification l'ouvre pour vous. Enregistrez-le et le changement s'applique aussitôt ; une ligne
 qui contient une erreur s'affiche en haut de l'écran, et le reste s'applique quand même.
+Le fichier doit être en UTF-8 : s'il ne peut pas être lu, la configuration en cours est gardée.
 
 Ce guide fait le tour de ce que vous pouvez changer. Pour la liste exhaustive, la
 [configuration par défaut](../../config/wixen-shell.conf) commente chaque option (en anglais) :
@@ -70,6 +71,7 @@ Les options de la section `wixen` que vous changerez le plus probablement :
 | `follow_mouse_delay` | `0` | Millisecondes avant que la fenêtre survolée prenne le focus (30-50 évite le scintillement). |
 | `hide_desktop_icons` | `true` | Masque les icônes du bureau pendant que Wixen-Shell tourne. |
 | `update_check` | `true` | Cherche une nouvelle version une fois par jour. |
+| `share` | `true` | [Partage d'écran](#partage-décran) : être repéré par les autres Wixen-Shell du réseau. |
 | `auto_accent_color` | `true` | Couleur d'accent de Windows tirée du fond d'écran. |
 | `accent_title_bars` | `true` | La couleur d'accent sur les barres de titre. |
 | `breeze_cursor` | `true` | Les pointeurs de souris Breeze de KDE à la place de ceux de Windows. |
@@ -342,6 +344,10 @@ Wixen-Shell n'annonce son utilisateur et n'écoute que là, sur le port 52770 (T
 l'installateur l'autorise dans le pare-feu Windows pour ces réseaux). Votre écran ne part que vers
 la personne choisie, une fois qu'elle a accepté, mais il n'est pas chiffré, et les noms affichés
 sont ceux que chaque Wixen-Shell annonce.
+
+`wixen:share = false` coupe tout cela : votre ordinateur ne s'annonce plus, le port est fermé, et
+personne ne peut demander à vous partager un écran. Vous pouvez toujours partager le vôtre en tapant
+une adresse IP.
 
 ## Raccourcis par défaut
 

@@ -9,8 +9,25 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ## [Unreleased]
 
+### Ajouté
+
+- **`share`** (section `wixen`, true par défaut) : `false` coupe le partage d'écran, aussitôt : cet
+  ordinateur ne s'annonce plus sur le réseau, son port est fermé, et personne ne peut demander à lui
+  partager un écran.
+
 ### Corrigé
 
+- **Snap** revient quand Wixen-Shell s'arrête. Il restait coupé jusqu'à la prochaine ouverture de
+  session.
+- **Wixen-Shell tué net** : son prochain démarrage remet aussi Snap, le suivi du focus de Windows,
+  l'animation de réduction, les ombres des fenêtres et le contenu des fenêtres déplacées, comme il
+  le faisait pour les réglages de la barre des tâches. Ils restaient modifiés jusqu'à la prochaine
+  ouverture de session.
+- **Configuration illisible** (pas en UTF-8, ou verrouillée par un autre programme) : celle en cours
+  est gardée, et un bandeau le signale. Celle par défaut prenait sa place, raccourcis et règles
+  compris.
+- **`wxm`** : un programme connecté à Wixen-Shell sans rien demander ne bloque plus les commandes
+  des autres.
 - **Mise à jour et démarrage avec Windows** : une mise à jour garde le choix fait dans le menu de
   l'icône. Elle revenait à celui coché la dernière fois que le setup avait été lancé à la main : un
   démarrage désactivé revenait.

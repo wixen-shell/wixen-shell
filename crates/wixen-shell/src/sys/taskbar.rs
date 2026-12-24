@@ -318,7 +318,7 @@ pub fn restore_taskbars() {
 }
 
 /// Current (MMTaskbarEnabled, MMTaskbarMode).
-pub fn where_window_open_status() -> (Option<u32>, Option<u32>) {
+fn where_window_open_status() -> (Option<u32>, Option<u32>) {
     (get_dword(ADVANCED, MM_ENABLED), get_dword(ADVANCED, MM_MODE))
 }
 

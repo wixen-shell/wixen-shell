@@ -11,7 +11,7 @@ mod sys;
 mod ui;
 mod update;
 
-use sys::{autostart, taskbar, win};
+use sys::autostart;
 
 use anyhow::{bail, Result};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
@@ -127,11 +127,6 @@ fn main() -> Result<()> {
         // must not recreate the session's log.
         return dev::flashbench::cli(&std::env::args().skip(2).collect::<Vec<_>>());
     }
-    if std::env::args().nth(1).as_deref() == Some("probe-cloak") {
-        // Diagnostic: shell cloak + thumbnails (flash-free animations). Before the logging: it
-        // must not recreate the session's log.
-        return dev::probe_cloak::cli(&std::env::args().skip(2).collect::<Vec<_>>());
-    }
     init_logging();
     // The language of Windows until the config says otherwise.
     i18n::set_language(wixen_core::config::Language::Auto);
@@ -142,37 +137,6 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if matches!(args.first().map(String::as_str), Some("-h" | "--help" | "help")) {
         println!("{USAGE}");
-        return Ok(());
-    }
-    if args.first().map(String::as_str) == Some("taskbar-status") {
-        // Diagnostic (read-only): Windows' multi-monitor taskbar setting.
-        let (enabled, mode) = taskbar::where_window_open_status();
-        println!("MMTaskbarEnabled={enabled:?} MMTaskbarMode={mode:?} (2 = taskbar where window is open)");
-        return Ok(());
-    }
-    if args.first().map(String::as_str) == Some("probe-close") {
-        // Diagnostic: which windows report their title-bar X as HTCLOSE (read-only).
-        for w in win::enum_windows().into_iter().filter(|w| w.is_manageable()) {
-            let f = w.frame_rect();
-            let mut hits = 0;
-            let mut codes = std::collections::BTreeSet::new();
-            for dy in (4..48).step_by(4) {
-                for dx in (4..64).step_by(4) {
-                    let (x, y) = (f.right() - dx, f.y + dy);
-                    if win::is_close_button(w, x, y) {
-                        hits += 1;
-                    }
-                    codes.insert(win::hit_test(w, x, y));
-                }
-            }
-            println!(
-                "{:>4} HTCLOSE hits  codes={:?}  {} | {}",
-                hits,
-                codes,
-                w.exe(),
-                w.title().chars().take(50).collect::<String>()
-            );
-        }
         return Ok(());
     }
 

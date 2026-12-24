@@ -579,21 +579,14 @@ pub fn set_transitions_disabled(w: Win, disabled: bool) {
     dwm_set(w.hwnd(), DWMWA_TRANSITIONS_FORCEDISABLED, &BOOL(disabled as i32));
 }
 
-/// Is (x, y) over the title-bar close button of `w`? Asks the window (WM_NCHITTEST) with a short
-/// timeout so a hung application cannot block us.
-/// TODO: File Explorer (XAML title bar) and frameless Electron apps never answer HTCLOSE, so
-/// their X closes without animation — see TODO.md.
-pub fn is_close_button(w: Win, x: i32, y: i32) -> bool {
-    hit_test(w, x, y) == HTCLOSE
-}
-
 pub const HTCAPTION: i64 = 2;
 pub const HTCLOSE: i64 = 20;
 pub const HTMINBUTTON: i64 = 8;
 pub const HTMAXBUTTON: i64 = 9;
 pub const HIT_NO_ANSWER: i64 = -999;
 
-/// WM_NCHITTEST result at (x, y), HIT_NO_ANSWER on timeout.
+/// WM_NCHITTEST result at (x, y), HIT_NO_ANSWER on timeout (short: a hung application cannot
+/// block us).
 pub fn hit_test(w: Win, x: i32, y: i32) -> i64 {
     let lp = ((y as u32 & 0xFFFF) << 16 | (x as u32 & 0xFFFF)) as isize;
     let mut res = 0usize;
