@@ -9,9 +9,11 @@ use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, ShowWindow, ShowWindowAsync, SW_HIDE, SW_SHOW, SW_SHOWNA,
+    FindWindowExW, ShowWindow, ShowWindowAsync, SW_HIDE, SW_SHOWNA, WS_EX_TOPMOST,
 };
+use wixen_core::geom::{Insets, Rect};
 
+use crate::sys::win::Win;
 use crate::sys::win32::{broadcast_tray, get_dword, set_dword};
 
 // ── Taskbars on several monitors ───────────────────────────────────────────────────────────
@@ -105,13 +107,15 @@ pub fn recover() {
 // ── Hiding Windows' taskbar ─────────────────────────────────────────────────────────────────
 // Auto-hide gives the screen space back (official setting, remembered and restored); the taskbar
 // windows are then hidden outright so they never slide in, and hidden again whenever Explorer
-// shows them (restart, display change...). `toggletaskbar` shows it for a moment (tray icons).
+// shows them (restart, display change...). `toggletaskbar` shows it, auto-hide off, until the next one.
 
 /// Hiding is on.
 static HIDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Shown for a moment by `toggletaskbar`.
+/// Shown by `toggletaskbar`.
 static PEEK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Auto-hide state before we turned it on (ABM_GETSTATE).
+/// Explorer is sliding it in or out (`slide`).
+static SLIDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Auto-hide state before we changed it (ABM_GETSTATE).
 static AUTOHIDE_ORIG: Mutex<Option<u32>> = Mutex::new(None);
 
 const ABS_AUTOHIDE: u32 = 1;
@@ -172,19 +176,20 @@ fn set_appbar_state(state: u32) {
 /// Hide the taskbars (and keep them hidden until `restore_taskbars`).
 pub fn hide_taskbars() {
     if let Some(st) = appbar_state() {
-        if st & ABS_AUTOHIDE == 0 {
-            let first = {
-                let mut orig = AUTOHIDE_ORIG.lock().unwrap();
-                let first = orig.is_none();
-                if first {
-                    *orig = Some(st);
-                }
-                first
-            };
+        // (Already on too: `toggle_peek` turns it off.)
+        let first = {
+            let mut orig = AUTOHIDE_ORIG.lock().unwrap();
+            let first = orig.is_none();
             if first {
-                // Saved before changing anything.
-                save_originals();
+                *orig = Some(st);
             }
+            first
+        };
+        if first {
+            // Saved before changing anything.
+            save_originals();
+        }
+        if st & ABS_AUTOHIDE == 0 {
             set_appbar_state(st | ABS_AUTOHIDE);
         }
     }
@@ -199,9 +204,10 @@ pub fn hide_taskbars() {
     }
 }
 
-/// A taskbar window was shown (by Explorer): hide it again, unless the user asked to see it.
+/// A taskbar window was shown (by Explorer): hide it again, unless the user asked to see it (or
+/// `slide` is at it, and will).
 pub fn on_taskbar_shown(h: HWND) {
-    if HIDING.load(std::sync::atomic::Ordering::Relaxed) && !PEEK.load(std::sync::atomic::Ordering::Relaxed) {
+    if HIDING.load(std::sync::atomic::Ordering::Relaxed) && !is_peeking() && !is_sliding() {
         unsafe {
             let _ = ShowWindowAsync(h, SW_HIDE);
         }
@@ -210,33 +216,84 @@ pub fn on_taskbar_shown(h: HWND) {
     }
 }
 
-/// The foreground changed: a taskbar shown with `toggletaskbar` goes away once left.
-pub fn on_foreground(class: &str) {
-    if PEEK.load(std::sync::atomic::Ordering::Relaxed)
-        && !is_taskbar_class(class)
-        // Its own popups: overflow of the notification area, jump lists, tray menus.
-        && !matches!(class, "TopLevelWindowForOverflowXamlIsland" | "NotifyIconOverflowWindow" | "Xaml_WindowedPopupClass" | "#32768")
-    {
-        hide_taskbars();
-    }
+/// The taskbar is shown by `toggletaskbar`.
+pub fn is_peeking() -> bool {
+    PEEK.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// `toggletaskbar`: show the hidden taskbar (to reach the notification area), or hide it again.
-pub fn toggle_peek() {
-    if !HIDING.load(std::sync::atomic::Ordering::Relaxed) {
-        return;
+/// `toggletaskbar`: the hidden taskbar is to show, or to hide again, at the next `slide`. False when
+/// Wixen-Shell does not hide it.
+pub fn toggle_peek() -> bool {
+    let hiding = HIDING.load(std::sync::atomic::Ordering::Relaxed);
+    if hiding {
+        PEEK.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
     }
-    if PEEK.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        hide_taskbars();
-        return;
-    }
-    if let Some(h) = main_taskbar() {
-        unsafe {
-            let _ = ShowWindow(h, SW_SHOW);
+    hiding
+}
+
+/// Explorer slides the taskbar in or out, as `toggle_peek` left it, while a thread waits for it: it
+/// answers once done, up to half a second later.
+pub fn slide() {
+    use std::sync::atomic::Ordering::Relaxed;
+    std::thread::spawn(|| {
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(h) = main_taskbar().filter(|_| HIDING.load(Relaxed)) else {
+            return;
+        };
+        SLIDING.store(true, Relaxed);
+        // (As last asked: `toggletaskbar` may have been pressed again meanwhile.)
+        let show = is_peeking();
+        if show {
+            // Shown first, still retracted: hidden, it would come in at once, and later.
+            unsafe {
+                let _ = ShowWindow(h, SW_SHOWNA);
+            }
         }
-        // An auto-hidden taskbar slides in while it has the focus.
-        crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(h));
+        crate::sys::systray::set_autohide(!show);
+        if !show && !is_peeking() && HIDING.load(Relaxed) {
+            // (Waiting for it: asynchronous, it could come after the next `slide` shows it.)
+            unsafe {
+                let _ = ShowWindow(h, SW_HIDE);
+            }
+        }
+        SLIDING.store(false, Relaxed);
+    });
+}
+
+/// Explorer slides the taskbar: busy, it may not answer meanwhile.
+pub fn is_sliding() -> bool {
+    SLIDING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The taskbar, once `toggletaskbar` shows it and until it has slid out: the animations go below.
+pub fn shown() -> Option<HWND> {
+    let hiding = HIDING.load(std::sync::atomic::Ordering::Relaxed);
+    main_taskbar().filter(|h| {
+        let w = Win::from_hwnd(*h);
+        // (Below a window not always-on-top, they would not be either.)
+        hiding && (is_peeking() || w.is_visible()) && w.ex_style().contains(WS_EX_TOPMOST)
+    })
+}
+
+/// What the taskbar takes of the main monitor `mon` while `toggletaskbar` shows it.
+pub fn band(mon: Rect) -> Insets {
+    main_taskbar()
+        .filter(|_| is_peeking())
+        .map_or(Insets::default(), |h| band_of(Win::from_hwnd(h).window_rect(), mon))
+}
+
+/// What a taskbar at `r`, retracted or not, takes of `mon`. (Nothing more at the top: Windows
+/// refuses auto-hide there, its place is always kept.)
+fn band_of(r: Rect, mon: Rect) -> Insets {
+    let ((x, y), (cx, cy)) = (r.center(), mon.center());
+    let mut band = Insets::default();
+    if r.w < r.h {
+        *(if x < cx { &mut band.l } else { &mut band.r }) = r.w;
+    } else if y > cy {
+        band.b = r.h;
     }
+    band
 }
 
 /// Show the taskbars again and put auto-hide back as it was.
@@ -334,6 +391,20 @@ pub fn restore_where_window_open() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_band_is_at_the_taskbars_edge_shown_or_retracted() {
+        let mon = Rect::new(0, 0, 1920, 1080);
+        let ltrb = |r| {
+            let b = band_of(r, mon);
+            (b.l, b.t, b.r, b.b)
+        };
+        assert_eq!(ltrb(Rect::new(0, 1032, 1920, 48)), (0, 0, 0, 48));
+        assert_eq!(ltrb(Rect::new(0, 1078, 1920, 48)), (0, 0, 0, 48));
+        assert_eq!(ltrb(Rect::new(-60, 0, 62, 1080)), (62, 0, 0, 0));
+        assert_eq!(ltrb(Rect::new(1918, 0, 62, 1080)), (0, 0, 62, 0));
+        assert_eq!(ltrb(Rect::new(0, 0, 1920, 48)), (0, 0, 0, 0));
+    }
 
     #[test]
     fn originals_survive_the_file() {

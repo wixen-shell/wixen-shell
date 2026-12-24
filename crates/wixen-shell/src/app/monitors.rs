@@ -84,9 +84,16 @@ impl App {
     pub(super) fn bands(&self) -> Vec<Insets> {
         let band = |m: &Monitor| {
             let dock = dock::band(&m.key);
+            let taskbar = if m.primary {
+                taskbar::band(m.rect)
+            } else {
+                Insets::default()
+            };
             Insets {
+                l: dock.l + taskbar.l,
                 t: dock.t + self.bars.band(&m.key),
-                ..dock
+                r: dock.r + taskbar.r,
+                b: dock.b + taskbar.b,
             }
         };
         self.mons.iter().map(band).collect()
@@ -109,13 +116,34 @@ impl App {
     /// it then tells every window of the new work areas, one after the other, and ours do not
     /// move meanwhile (a quarter of a second).
     pub(super) fn tell_shell(&mut self) {
-        if self.anim.active() || dock::moving() || !(bar::to_tell() || dock::to_tell()) {
+        if self.anim.active() || dock::moving() || taskbar::is_sliding() || !(bar::to_tell() || dock::to_tell()) {
             return;
         }
         // (First: Windows pushes the windows it finds on a band out of it.)
         dock::give_back();
         bar::tell_shell();
         dock::tell_shell();
+        self.monitor_watch.last_check = Instant::now();
+    }
+
+    /// `toggletaskbar`: Windows' taskbar slides in as the windows glide out of its place, or out as
+    /// they take it back.
+    pub(super) fn toggle_taskbar(&mut self) {
+        let bands = self.bands();
+        if !taskbar::toggle_peek() {
+            return;
+        }
+        self.follow_bands(&bands);
+        // (No dock with it: one always shown gives its place back too.)
+        self.place_docks();
+        self.handle(Effects {
+            relayout: true,
+            ..Default::default()
+        });
+        bar::tell_later();
+        // Last: as the work area shrinks, Windows pushes the windows it still finds there itself.
+        taskbar::slide();
+        // (Until the taskbar has slid, the shell's work area is the old one.)
         self.monitor_watch.last_check = Instant::now();
     }
 

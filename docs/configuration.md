@@ -269,7 +269,7 @@ A dispatcher is an action. The same ones work in key binds, bar menus, the launc
 | `rotateworkspaces +1\|-1`, `focusmonitor DIR` | Shift the shown workspaces one monitor over, focus another monitor. |
 | `savesnapshot N`, `snapshot N`, `deletesnapshot N` | Remember, show again, forget what every monitor shows. |
 | `overview`, `appview`, `dock N`, `focusurgent` | Overview, windows of the focused application, N-th dock application, window asking for attention. |
-| `toggletaskbar`, `toggleclassic`, `reload`, `exit` | Windows taskbar for a moment, classic Windows, reload, quit. |
+| `toggletaskbar`, `toggleclassic`, `reload`, `exit` | Show the Windows taskbar or hide it again (no dock meanwhile), classic Windows, reload, quit. |
 | `wallpaper next\|prev\|favorite\|ban\|info\|pause\|folder` | Next / previous picture, star it, never show it again, learn more, pause the changes, open the folder. |
 
 ## Window rules
@@ -358,7 +358,7 @@ accept, but it is not encrypted, and the names shown are those each Wixen-Shell 
 | `Win+Shift+left drag` | take the shown workspace to another monitor (the two swap) |
 | `Win+left click` / `Win+Shift+left click` | turn the pile of floating windows like a deck of cards |
 | `Win+right click` | minimize the window under the cursor |
-| `Win+B` | show the Windows taskbar for a moment |
+| `Win+B` | show the Windows taskbar, or hide it again |
 | `Win+Escape` | classic Windows (Wixen-Shell paused) and back |
 | `Win+Shift+R` | reload the configuration |
 | `Win+M` | quit Wixen-Shell (every window is put back) |

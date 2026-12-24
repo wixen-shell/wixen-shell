@@ -65,14 +65,9 @@ impl App {
     /// The taskbar is hidden: Explorer shows it again now and then. Returns true when the
     /// event was the taskbar showing itself (fully handled: nothing else to do).
     fn watch_taskbar(&mut self, ev: u32, w: Win, managed: bool) -> bool {
-        if !managed && !self.only_test {
-            if ev == EVENT_OBJECT_SHOW && taskbar::is_taskbar_class(&w.class()) {
-                taskbar::on_taskbar_shown(w.hwnd());
-                return true;
-            }
-            if ev == EVENT_SYSTEM_FOREGROUND {
-                taskbar::on_foreground(&w.class());
-            }
+        if ev == EVENT_OBJECT_SHOW && !managed && !self.only_test && taskbar::is_taskbar_class(&w.class()) {
+            taskbar::on_taskbar_shown(w.hwnd());
+            return true;
         }
         false
     }

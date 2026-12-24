@@ -275,7 +275,7 @@ lanceur (`:`) et `wxm dispatch` :
 | `rotateworkspaces +1\|-1`, `focusmonitor DIR` | Décale les espaces affichés d'un écran, donne le focus à un autre écran. |
 | `savesnapshot N`, `snapshot N`, `deletesnapshot N` | Mémorise, réaffiche, oublie ce qu'affiche chaque écran. |
 | `overview`, `appview`, `dock N`, `focusurgent` | Vue d'ensemble, fenêtres de l'application active, N-ième application du dock, fenêtre qui demande l'attention. |
-| `toggletaskbar`, `toggleclassic`, `reload`, `exit` | Barre des tâches de Windows un instant, Windows classique, rechargement, quitter. |
+| `toggletaskbar`, `toggleclassic`, `reload`, `exit` | Afficher ou cacher la barre des tâches de Windows (sans dock entre-temps), Windows classique, rechargement, quitter. |
 | `wallpaper next\|prev\|favorite\|ban\|info\|pause\|folder` | Image suivante / précédente, la mettre en favori, ne plus l'afficher, en savoir plus, suspendre le changement, ouvrir le dossier. |
 
 ## Règles de fenêtres
@@ -368,7 +368,7 @@ sont ceux que chaque Wixen-Shell annonce.
 | `Win+Maj+glisser gauche` | emmener l'espace affiché sur un autre écran (les deux s'échangent) |
 | `Win+clic gauche` / `Win+Maj+clic gauche` | faire tourner la pile des fenêtres flottantes comme un jeu de cartes |
 | `Win+clic droit` | réduire la fenêtre sous le curseur |
-| `Win+B` | afficher un instant la barre des tâches de Windows |
+| `Win+B` | afficher la barre des tâches de Windows, ou la cacher |
 | `Win+Échap` | Windows classique (Wixen-Shell en pause) et retour |
 | `Win+Maj+R` | recharger la configuration |
 | `Win+M` | quitter Wixen-Shell (chaque fenêtre est remise en place) |

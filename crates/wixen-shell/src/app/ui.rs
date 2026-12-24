@@ -380,9 +380,9 @@ impl App {
     }
 
     /// The docks always shown (`dock:always_visible`): on the main monitor, the one that has the
-    /// focus or each one, out of sight under a fullscreen window.
+    /// focus or each one, out of sight under a fullscreen window. None while Windows' taskbar shows.
     fn fixed_docks(&self) -> Vec<dock::Fixed> {
-        if self.classic || !self.bars_allowed {
+        if self.classic || !self.bars_allowed || taskbar::is_peeking() {
             return Vec::new();
         }
         // The shell is not told of the band of a dock that goes from one monitor to another.
@@ -441,6 +441,7 @@ impl App {
     fn dock_target(&mut self) -> Option<usize> {
         let dragged = self.drag.map(|d| d.win);
         if self.classic
+            || taskbar::is_peeking()
             || overview::is_open()
             || self.ws_drag.is_some()
             // (Without pins it still shows the applications with windows.)

@@ -611,6 +611,16 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 with(|st| apply(st, m, n));
                 crate::ui::bar::refresh_soon();
             }
+            if crate::sys::taskbar::is_sliding() {
+                // Explorer would only answer later, and the windows glide meanwhile.
+                let (mut data, wp) = (data.to_vec(), wp.0);
+                std::thread::spawn(move || {
+                    if let Some(real) = real_taskbar() {
+                        send_data(real, WPARAM(wp), 1, &mut data);
+                    }
+                });
+                return LRESULT(1);
+            }
         }
         return forward(msg, wp, lp);
     }
@@ -649,6 +659,45 @@ fn forward(msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         let _ = SendMessageTimeoutW(real, msg, wp, lp, SMTO_ABORTIFHUNG | SMTO_NORMAL, 3000, Some(&mut res));
     }
     LRESULT(res as isize)
+}
+
+/// Send `data` to Explorer's taskbar `real` (WM_COPYDATA, dwData = `kind`): its answer.
+fn send_data(real: HWND, wp: WPARAM, kind: usize, data: &mut [u8]) -> LRESULT {
+    let cds = COPYDATASTRUCT {
+        dwData: kind,
+        cbData: data.len() as u32,
+        lpData: data.as_mut_ptr() as *mut c_void,
+    };
+    let mut res = 0usize;
+    // SAFETY: `cds` and `data` outlive the call, which waits.
+    unsafe {
+        let _ = SendMessageTimeoutW(
+            real,
+            WM_COPYDATA,
+            wp,
+            LPARAM(&cds as *const _ as isize),
+            SMTO_ABORTIFHUNG | SMTO_NORMAL,
+            3000,
+            Some(&mut res),
+        );
+    }
+    LRESULT(res as isize)
+}
+
+/// Turn the taskbar's auto-hide on or off, for a thread that can wait: Explorer answers once it has
+/// slid out or in. The message SHAppBarMessage(ABM_SETSTATE) sends, straight to Explorer: through
+/// our window, the main thread would wait.
+pub fn set_autohide(on: bool) {
+    let Some(real) = real_taskbar() else { return };
+    let mut data = [0u8; APPBAR_SHARED + 16];
+    let mut put = |at: usize, v: u32| data[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    put(0, APPBAR_DATA as u32);
+    put(4, real.0 as usize as u32);
+    // (lParam, the last field of APPBARDATA.)
+    put(APPBAR_DATA - 8, on as u32);
+    put(APPBAR_MESSAGE, windows::Win32::UI::Shell::ABM_SETSTATE);
+    put(APPBAR_SHARED + 8, unsafe { GetCurrentProcessId() });
+    send_data(real, WPARAM(real.0 as usize), 0, &mut data);
 }
 
 /// Size of the APPBARDATA (32/64-bit neutral form) SHAppBarMessage shares with the taskbar.
@@ -695,21 +744,7 @@ unsafe fn forward_appbar(real: HWND, wp: WPARAM, cds: &COPYDATASTRUCT) -> Option
     }
     let mut copy = payload.to_vec();
     copy[APPBAR_SHARED..APPBAR_SHARED + 8].copy_from_slice(&(theirs.0 as usize as u64).to_le_bytes());
-    let fwd = COPYDATASTRUCT {
-        dwData: 0,
-        cbData: copy.len() as u32,
-        lpData: copy.as_mut_ptr() as *mut c_void,
-    };
-    let mut res = 0usize;
-    let _ = SendMessageTimeoutW(
-        real,
-        WM_COPYDATA,
-        wp,
-        LPARAM(&fwd as *const _ as isize),
-        SMTO_ABORTIFHUNG | SMTO_NORMAL,
-        3000,
-        Some(&mut res),
-    );
+    let res = send_data(real, wp, 0, &mut copy);
     // Explorer's answer back into the caller's block.
     let q = SHLockShared(theirs, explorer);
     if !q.is_null() {
@@ -722,7 +757,7 @@ unsafe fn forward_appbar(real: HWND, wp: WPARAM, cds: &COPYDATASTRUCT) -> Option
         }
     }
     let _ = SHFreeShared(theirs, explorer);
-    Some(LRESULT(res as isize))
+    Some(res)
 }
 
 // ── Taskband (ITaskbarList) ──────────────────────────────────────────────────────────────────

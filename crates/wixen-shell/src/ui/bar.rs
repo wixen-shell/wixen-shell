@@ -2031,10 +2031,12 @@ pub fn drawn() -> bool {
 
 /// What the animation overlays go right below: the bars, first put back above everything, so that
 /// an overlay never covers them, not even for a frame. (Always on top, or they would not be.)
+/// Windows' taskbar, under them, when it shows.
 pub fn overlays_after() -> HWND {
     raise();
     // (The first one raised is the lowest.)
     let first = APPBARS.lock().unwrap().first().map(|h| HWND(*h as *mut _));
+    let first = crate::sys::taskbar::shown().or(first);
     first.filter(|_| !drawn()).unwrap_or(HWND_TOPMOST)
 }
 
@@ -2110,6 +2112,11 @@ unsafe fn set_appbar_pos(h: HWND, r: Rect) -> Rect {
 /// A bar has a new place the shell does not know yet.
 pub fn to_tell() -> bool {
     BARS.with(|b| b.borrow().values().any(|x| x.to_tell))
+}
+
+/// The shell is about to move the appbars around its taskbar: answer it once the animation is over.
+pub fn tell_later() {
+    BARS.with(|b| b.borrow_mut().values_mut().for_each(|x| x.to_tell = true));
 }
 
 /// Keep the space of the bars at their new place (see `App::tell_shell`).

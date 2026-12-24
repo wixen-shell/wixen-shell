@@ -609,7 +609,7 @@ impl App {
             return;
         }
         if a == Action::ToggleTaskbar {
-            taskbar::toggle_peek();
+            self.toggle_taskbar();
             return;
         }
         if a == Action::Minimize {

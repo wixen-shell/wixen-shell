@@ -41,6 +41,10 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   view, no longer follow these two sections, but `general` and `overview`.
 - With a floating window focused, `focus` no longer ends the focus mode of the tiled windows: it
   acts on the floating one. The bar's `layout` module still toggles the mode of the tiled windows.
+- **Windows taskbar** (`Win+B`, `toggletaskbar`): it stays shown until the next `Win+B`, no longer
+  going away as soon as the mouse moves over a window. Meanwhile, the windows leave it its place and
+  the dock does not show, on any monitor. The windows glide as it slides in or out, as when the
+  layout changes, and the animations go under it instead of hiding it for a moment.
 
 ### Fixed
 
@@ -62,6 +66,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **White square behind a window being moved**: it no longer shows where the window was grabbed. It
   was the pointer's motion blur (`wixen:pointer_blur`), drawn in the animation although it had gone
   meanwhile; so could be a tooltip or a menu closing during an animation.
+- **`Win+B` pressed twice to show the Windows taskbar**: once is enough. Wixen-Shell still took it
+  for shown after it had gone.
 
 ## [0.5.0] - 2026-12-22
 

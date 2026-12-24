@@ -45,6 +45,11 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - Quand une fenêtre flottante a le focus, `focus` ne met plus fin au mode focus des fenêtres
   tuilées : il agit sur la flottante. Le module `layout` de la barre bascule toujours le mode des
   fenêtres tuilées.
+- **Barre des tâches de Windows** (`Win+B`, `toggletaskbar`) : elle reste affichée jusqu'au `Win+B`
+  suivant, au lieu de disparaître dès que la souris passe sur une fenêtre. Pendant ce temps, les
+  fenêtres lui laissent sa place et le dock ne s'affiche sur aucun écran. Les fenêtres glissent
+  pendant qu'elle entre ou sort, comme lors d'un changement de disposition, et les animations
+  passent dessous au lieu de la masquer un instant.
 
 ### Corrigé
 
@@ -67,6 +72,8 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Carré blanc derrière une fenêtre déplacée** : il n'apparaît plus là où la fenêtre a été saisie.
   C'était le flou du pointeur (`wixen:pointer_blur`), dessiné dans l'animation alors qu'il avait
   disparu entre-temps ; une infobulle ou un menu fermé pendant une animation pouvait l'être aussi.
+- **`Win+B` à presser deux fois pour afficher la barre des tâches de Windows** : une seule suffit.
+  Wixen-Shell la croyait encore affichée alors qu'elle avait disparu.
 
 ## [0.5.0] - 2026-12-22
 
