@@ -257,7 +257,8 @@ impl ThumbOverlay {
         }
     }
 
-    pub fn show(&mut self) {
+    /// Show it right below window `after` (or `HWND_TOPMOST`).
+    pub fn show(&mut self, after: HWND) {
         if self.visible {
             return;
         }
@@ -265,7 +266,7 @@ impl ThumbOverlay {
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
-                Some(HWND_TOPMOST),
+                Some(after),
                 self.area.x,
                 self.area.y,
                 self.area.w,
@@ -279,11 +280,12 @@ impl ThumbOverlay {
         }
     }
 
-    pub fn raise(&mut self) {
+    /// Put it right below window `after` (or `HWND_TOPMOST`).
+    pub fn raise(&mut self, after: HWND) {
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
-                Some(HWND_TOPMOST),
+                Some(after),
                 0,
                 0,
                 0,
@@ -340,7 +342,7 @@ mod tests {
         // (Off-screen.)
         let r = Rect::new(-30000, -30000, 300, 200);
         let mut ov = ThumbOverlay::new(r, false).unwrap();
-        ov.show();
+        ov.show(HWND_TOPMOST);
         // Queried right after it is painted, as when a window closes.
         let painted = ghost::capture(ov.hwnd(), r, r.x, r.y).unwrap();
         let blank = unsafe {

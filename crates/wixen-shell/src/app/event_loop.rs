@@ -33,6 +33,8 @@ impl App {
         crate::ui::shelf::release_graphics();
         crate::ui::notes::close();
         crate::ui::guide::close();
+        self.dimmer = Default::default();
+        crate::ui::pane::release_graphics();
         veil::stop();
         recovery::restore_all();
         // Now, not by the thread-local destructors at exit: that call to Explorer deadlocks.

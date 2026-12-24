@@ -14,6 +14,7 @@ pub mod launcher;
 pub mod notes;
 pub mod notify;
 pub mod overview;
+pub mod pane;
 pub mod panel;
 pub mod peek;
 pub mod pointer_blur;

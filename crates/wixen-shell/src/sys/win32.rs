@@ -5,19 +5,16 @@ use std::ffi::c_void;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::Graphics::Dwm::{
-    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_CLOAK, DWMWA_SYSTEMBACKDROP_TYPE, DWMWINDOWATTRIBUTE,
-};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK, DWMWINDOWATTRIBUTE};
 use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD,
 };
-use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, IsWindowVisible, LoadCursorW, RegisterClassExW, SendMessageTimeoutW, SetWindowPos,
-    HWND_BROADCAST, IDC_ARROW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_SHOWWINDOW, WM_NCACTIVATE, WM_SETTINGCHANGE,
-    WNDCLASSEXW, WNDPROC, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, IsWindowVisible, LoadCursorW, RegisterClassExW, SendMessageTimeoutW, SetWindowPos, HWND_BROADCAST,
+    IDC_ARROW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_SHOWWINDOW, WM_SETTINGCHANGE, WNDCLASSEXW, WNDPROC,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// Let the next popup menu of `owner` (tray, dock) follow the system's dark mode, as Explorer's
@@ -133,12 +130,13 @@ pub fn register_class(class: PCWSTR, wndproc: WNDPROC) {
 }
 
 /// A hidden, topmost popup without taskbar button (launcher, overview, panels), of a class
-/// registered with [`register_class`]. Positioned and sized when shown.
+/// registered with [`register_class`], drawn by a [`Pane`](crate::ui::pane::Pane). Positioned and
+/// sized when shown.
 pub fn create_tool_popup(class: PCWSTR, title: PCWSTR) -> Option<HWND> {
     // SAFETY: plain window creation; the strings are static and the class is registered.
     unsafe {
         CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP,
             class,
             title,
             WS_POPUP,
@@ -163,7 +161,6 @@ pub fn show_topmost(h: HWND, x: i32, y: i32, w: i32, ht: i32) {
         let hidden = !IsWindowVisible(h).as_bool();
         if hidden {
             dwm_set(h, DWMWA_CLOAK, &1u32);
-            draw_active(h);
         }
         let after = crate::sys::win::panels_after();
         let _ = SetWindowPos(h, Some(after), x, y, w, ht, SWP_SHOWWINDOW | SWP_NOACTIVATE);
@@ -171,79 +168,6 @@ pub fn show_topmost(h: HWND, x: i32, y: i32, w: i32, ht: i32) {
             let _ = InvalidateRect(Some(h), None, false);
             let _ = UpdateWindow(h);
             dwm_set(h, DWMWA_CLOAK, &0u32);
-        }
-    }
-}
-
-/// Have the hidden window `h` drawn as an active one once shown, focus or not: DWM paints the
-/// acrylic of an inactive window a solid grey, and only looks again when it is shown or resized.
-pub fn draw_active(h: HWND) {
-    // SAFETY: a plain message to our own window (-1: no title bar to repaint).
-    unsafe { DefWindowProcW(h, WM_NCACTIVATE, WPARAM(1), LPARAM(-1)) };
-}
-
-/// Behind the window: acrylic (the desktop blurred, `blur`) or nothing. The client area must
-/// then be drawn with premultiplied alpha.
-pub fn set_backdrop(h: HWND, blur: bool) {
-    // 3 = transient window (acrylic), 1 = none.
-    dwm_set(h, DWMWA_SYSTEMBACKDROP_TYPE, &(if blur { 3u32 } else { 1u32 }));
-    // The whole window is "frame", so the backdrop shows through the transparent pixels.
-    let margins = if blur {
-        MARGINS {
-            cxLeftWidth: -1,
-            cxRightWidth: -1,
-            cyTopHeight: -1,
-            cyBottomHeight: -1,
-        }
-    } else {
-        MARGINS::default()
-    };
-    // SAFETY: `margins` outlives the call.
-    unsafe {
-        let _ = DwmExtendFrameIntoClientArea(h, &margins);
-    }
-}
-
-/// The acrylic of a window with square corners, or none (`on`), instead of [`set_backdrop`]'s: DWM
-/// takes a square window on that one for opaque at times and draws nothing under it, which leaves
-/// its acrylic a plain grey, here and there, as what is around is drawn again.
-/// shortcut: undocumented user32 export (Windows 10 1803+), the acrylic of the shell's own
-/// windows; where it is missing, the window is opaque.
-pub fn set_square_acrylic(h: HWND, on: bool, dark: bool) {
-    use windows::Win32::System::LibraryLoader::GetProcAddress;
-    #[repr(C)]
-    struct Policy {
-        state: u32,
-        flags: u32,
-        tint: u32,
-        animation: u32,
-    }
-    #[repr(C)]
-    struct Data {
-        attribute: u32,
-        policy: *mut Policy,
-        size: usize,
-    }
-    let mut policy = Policy {
-        // 4 = ACCENT_ENABLE_ACRYLICBLURBEHIND, 0 = none.
-        state: if on { 4 } else { 0 },
-        flags: 0,
-        // (AABBGGRR; measured: with it, greys show as on the acrylic of `set_backdrop`.)
-        tint: if dark { 0x8E4F_4F4F } else { 0x8EE0_E0E0 },
-        animation: 0,
-    };
-    let mut data = Data {
-        // WCA_ACCENT_POLICY
-        attribute: 19,
-        policy: &mut policy,
-        size: std::mem::size_of::<Policy>(),
-    };
-    // SAFETY: the export has had this signature since Windows 7; `data` and `policy` outlive the call.
-    unsafe {
-        let user32 = GetModuleHandleW(w!("user32.dll")).ok();
-        if let Some(f) = user32.and_then(|m| GetProcAddress(m, windows::core::s!("SetWindowCompositionAttribute"))) {
-            let set: unsafe extern "system" fn(HWND, *mut Data) -> i32 = std::mem::transmute(f);
-            set(h, &mut data);
         }
     }
 }

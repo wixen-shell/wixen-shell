@@ -15,6 +15,7 @@ A copy of it sits next to `wixen-shell.exe` as `wixen-shell.default.conf`.
 
 - [Syntax](#syntax)
 - [Sections](#sections)
+- [Background of the panels](#background-of-the-panels)
 - [The bar](#the-bar)
 - [Bar menus](#bar-menus)
 - [Wallpapers](#wallpapers)
@@ -47,14 +48,15 @@ source = ~/wixen/binds.conf         # include another file (relative to this one
 
 | Section | What it sets |
 |---|---|
-| `general` | `gaps` (default 10): to the screen edges and between windows (half of it on each side of a window); `panels_detached` (default true): the bar and the dock float off the screen edges with rounded corners (the bar half the gaps from the top and the gaps from the sides, the dock half the gaps from the bottom, or the gaps from its side), false: attached to them, square; `active_border` (default 3): how the focused window shows, every window keeping Windows' 1 px border in the inactive colour: 0 nothing else, 1 that border in the accent colour, above 1 that border too and a border that thick drawn around it by Wixen-Shell in the accent colour, with its rounded corners (both fade in quickly on the next window); `active_border_accent` (`dark`, `normal`: the default, `light`) its shade of the accent colour; `active_border_glow` (0 to 60, default 0: none) the width of a glow around the focused window, in the same colour, whatever `active_border` is. |
-| `decoration` | Rounded corners, dimming of the windows without the focus, tiles dimmed behind a focused floating window. |
+| `general` | `gaps` (default 10): to the screen edges and between windows (half of it on each side of a window); `panels_detached` (default true): the bar and the dock float off the screen edges with rounded corners (the bar half the gaps from the top and the gaps from the sides, the dock half the gaps from the bottom, or the gaps from its side), false: attached to them, square; `panels_blur` (default true), `panels_blur_size` (0 to 100, default 16) and `panels_opacity` (0 to 1, default 0.85): the [background of the panels](#background-of-the-panels); `active_border` (default 3): how the focused window shows, every window keeping Windows' 1 px border in the inactive colour: 0 nothing else, 1 that border in the accent colour, above 1 that border too and a border that thick drawn around it by Wixen-Shell in the accent colour, with its rounded corners (both fade in quickly on the next window); `active_border_accent` (`dark`, `normal`: the default, `light`) its shade of the accent colour; `active_border_glow` (0 to 60, default 0: none) the width of a glow around the focused window, in the same colour, whatever `active_border` is. |
+| `decoration` | Rounded corners, dimming of the windows without the focus, tiles dimmed behind a focused floating window; `dim_blur` (default true): the dimmed windows are blurred too, by `dim_blur_size` (0 to 100, default 3, pixels at 100 % scaling), whatever `dim_strength` is (even 0). |
 | `animations` | Animations on or off, `bezier` curves, `animation` lines (duration, curve, style) for windows and workspaces. |
 | `dwindle` | The tiling layout: keep the split direction, split ratio. |
 | `wixen` | Wixen-Shell itself: language, updates, focus and mouse, colours, mouse pointers, desktop icons. |
-| `bar` | Height, font, time and date formats, and the modules it shows. |
-| `launcher` | Number of results (`max_results`); `blur` (default true): a translucent (acrylic) background, the workspaces view's too; `opacity` (0 to 1, default 0.72): of the bar's background colour over that acrylic, lower to see more through it (the launcher only; the strength of the blur itself is set by Windows); your own entries (`entry`). |
-| `dock` | Icon size; `position` (`bottom`, the default, `left` or `right`): the screen edge it is at; on a side it is a column, in line with the bar's sides and with the tops and bottoms of the windows, that fades in and out; `extend` (default false): all along that edge, but the gaps at its ends when detached (always with `panels_detached = false`), the applications (pinned, then the others) at its left and the buttons at its right (at its top and its bottom on a side); `always_visible` (`off`: the default, shown while no window covers its place or with the mouse on its screen edge, where it must rest a moment if another monitor is past it; `primary`: always on the main monitor; `active`: always on the monitor that has the focus, it follows it from one to another a moment later (150 ms), its place with it; `all`: always on each monitor), its place then kept free of windows, out of sight under a fullscreen window; `per_monitor` (default false): a dock shows only the applications not pinned that have a window on its monitor (ignored with `always_visible = primary`); `pinned_windows` (default false): the windows pinned to every workspace (`pin`) count on the dock (marks, applications not pinned, windows shown above an icon); `blur` (default true): a translucent (acrylic) background, for its names and thumbnails too; `opacity` (0 to 1, default 0.72): of the bar's background colour over that acrylic, lower to see more through it; `button = Label, icon, dispatcher[, args]` (one line per button, in order): a button at the end of the dock, past a separator, that runs a dispatcher of the keybinds on the dock's monitor, its icon a Segoe Fluent Icons code (`E71D`) or a file, its label shown on hover (the default configuration has the workspaces view and the launcher). Past the screen's edge, the applications not pinned scroll with the wheel. |
+| `bar` | Height, font, time and date formats, and the modules it shows; its [background](#background-of-the-panels). |
+| `launcher` | Number of results (`max_results`); its [background](#background-of-the-panels); your own entries (`entry`). |
+| `dock` | Icon size; `position` (`bottom`, the default, `left` or `right`): the screen edge it is at; on a side it is a column, in line with the bar's sides and with the tops and bottoms of the windows, that fades in and out; `extend` (default false): all along that edge, but the gaps at its ends when detached (always with `panels_detached = false`), the applications (pinned, then the others) at its left and the buttons at its right (at its top and its bottom on a side); `always_visible` (`off`: the default, shown while no window covers its place or with the mouse on its screen edge, where it must rest a moment if another monitor is past it; `primary`: always on the main monitor; `active`: always on the monitor that has the focus, it follows it from one to another a moment later (150 ms), its place with it; `all`: always on each monitor), its place then kept free of windows, out of sight under a fullscreen window; `per_monitor` (default false): a dock shows only the applications not pinned that have a window on its monitor (ignored with `always_visible = primary`); `pinned_windows` (default false): the windows pinned to every workspace (`pin`) count on the dock (marks, applications not pinned, windows shown above an icon); its [background](#background-of-the-panels); `button = Label, icon, dispatcher[, args]` (one line per button, in order): a button at the end of the dock, past a separator, that runs a dispatcher of the keybinds on the dock's monitor, its icon a Segoe Fluent Icons code (`E71D`) or a file, its label shown on hover (the default configuration has the workspaces view and the launcher). Past the screen's edge, the applications not pinned scroll with the wheel. |
+| `overview` | The workspaces view: its [background](#background-of-the-panels). |
 | `menubar` | The bar's menus. |
 | `wallpaper` | Windows Spotlight or GitHub wallpapers. |
 
@@ -77,6 +79,36 @@ The options of the `wixen` section you are most likely to touch:
 | `urgent_popup` | `bottom_right` | Where a hidden window asking for attention shows its thumbnail (click it to go there), or `none`: a window that flashes, or that an application activates on a workspace not shown (the browser window in which a link opens). |
 | `overflow` | `float` | Where a window opened (or restored) on a workspace with no room left goes, each window keeping its minimum size: `float`, it floats in the middle of the screen until there is room, then it is tiled by itself (`togglefloating` or `pin` keeps it floating for good); `workspace`, on a new workspace right after that one. A window you move there or tile yourself always floats until there is room. Before that, a window that does not fit where it should go is tiled where there is room. A banner tells each case. |
 | `minimized_previews` | `top` | Where an empty workspace shows the pictures of its minimized windows: `top`, `center` or `bottom`. |
+
+## Background of the panels
+
+What is behind a panel shows through its colour, blurred or not. Three options set it for
+everything Wixen-Shell draws: the bar, the dock, the launcher, the workspaces view, and what has no
+setting of its own (the bar's panels, the labels, the dock's thumbnails, the Welcome and layout
+windows).
+
+| In `general` | Default | Effect |
+|---|---|---|
+| `panels_blur` | `true` | Blur what is behind. `false`: it shows sharp (a higher opacity then keeps the text readable). |
+| `panels_blur_size` | `16` | How blurred, 0 (not at all) to 100, in pixels at 100 % scaling. |
+| `panels_opacity` | `0.85` | Opacity of the panel's colour: 0 (none) to 1 (opaque, nothing shows through). |
+
+The `bar`, `dock`, `launcher` and `overview` sections take `blur`, `blur_size` and `opacity`, each in
+place of the general one (the default configuration gives the dock `blur_size = 8` and
+`opacity = 0.6`):
+
+```ini
+general {
+    panels_blur_size = 20
+}
+bar {
+    opacity = 1
+}
+overview {
+    blur_size = 60
+    opacity = 0.3
+}
+```
 
 ## The bar
 

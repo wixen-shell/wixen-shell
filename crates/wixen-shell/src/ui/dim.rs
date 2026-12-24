@@ -1,5 +1,6 @@
 //! `decoration:dim_inactive` / `dim_behind_floating`: a click-through, semi-transparent black veil placed right above
 //! each inactive window in the z-order. (During animations the overlay draws the same effect.)
+//! With `dim_blur`, it also blurs that window.
 
 use std::collections::HashMap;
 use std::sync::Once;
@@ -13,6 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::geom::Rect;
 
 use crate::sys::win::Win;
+use crate::ui::pane::Backdrop;
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
@@ -46,20 +48,49 @@ struct Veil {
     shown: u8,
     start: Option<Instant>,
     rect: Rect,
+    /// What it shows if it blurs: the window under it, blurred and darkened.
+    back: Option<Backdrop>,
 }
 
 #[derive(Default)]
 pub struct Dimmer {
     veils: HashMap<Win, Veil>,
+    look: VeilLook,
+}
+
+/// How dark (0-255) a veil makes its window, and how blurred (pixels at 100 % scaling, 0: not).
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct VeilLook {
+    pub dark: u8,
+    pub blur: i32,
+}
+
+impl VeilLook {
+    /// The opacity of the veil's window, once there: one that blurs hides the window under it, and
+    /// is dark by itself.
+    fn opacity(self) -> u8 {
+        if self.blur > 0 {
+            255
+        } else {
+            self.dark
+        }
+    }
 }
 
 impl Dimmer {
     /// Veil exactly `targets` (window, visible frame, its DWM corner preference: 0 Windows',
-    /// 1 square, 2 round, 3 small round) with opacity `alpha` (0-255), fading in; the other veils
+    /// 1 square, 2 round, 3 small round) with that `look`, fading in; the other veils
     /// fade out, at once if their window is no longer there (closed, minimized, parked, or about
     /// to be: `shown` false, its workspace hidden).
-    pub fn update(&mut self, targets: &[(Win, Rect, u32)], alpha: u8, shown: impl Fn(Win) -> bool) {
+    pub fn update(&mut self, targets: &[(Win, Rect, u32)], look: VeilLook, shown: impl Fn(Win) -> bool) {
         register();
+        if self.look != look {
+            // (The configuration changed: other windows, or other visuals.)
+            if self.look.blur > 0 || look.blur > 0 {
+                self.veils.drain().for_each(|(_, v)| destroy(v));
+            }
+            self.look = look;
+        }
         let keep: Vec<Win> = targets.iter().map(|(w, _, _)| *w).collect();
         let gone: Vec<Win> = self.veils.keys().filter(|w| !keep.contains(w)).copied().collect();
         for w in gone {
@@ -69,13 +100,17 @@ impl Dimmer {
             if there {
                 self.fade(w, 0);
             } else if let Some(v) = self.veils.remove(&w) {
-                destroy(v.h);
+                destroy(v);
             }
         }
         for (w, r, corners) in targets {
             let v = self.veils.entry(*w).or_insert_with(|| unsafe {
+                let mut ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+                if look.blur > 0 {
+                    ex |= WS_EX_NOREDIRECTIONBITMAP;
+                }
                 let h = CreateWindowExW(
-                    WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    ex,
                     w!("WixenDim"),
                     w!("Wixen-Shell dim"),
                     WS_POPUP,
@@ -91,6 +126,8 @@ impl Dimmer {
                 .unwrap_or_default();
                 // (A layered window shows nothing until its opacity is set.)
                 let _ = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA);
+                let back = (look.blur > 0 && !h.is_invalid())
+                    .then(|| Backdrop::new(h).and_then(|b| b.darken(look.dark as f32 / 255.0).map(|_| b)));
                 Veil {
                     h,
                     corners: u32::MAX,
@@ -99,6 +136,7 @@ impl Dimmer {
                     shown: 0,
                     start: None,
                     rect: Rect::default(),
+                    back: back.and_then(|b| b.inspect_err(|e| tracing::warn!("dim: cannot blur: {e}")).ok()),
                 }
             });
             let h = v.h;
@@ -112,6 +150,10 @@ impl Dimmer {
                 crate::sys::win::set_corner_preference(Win::from_hwnd(h), corners);
                 v.corners = corners;
             }
+            if let Some(b) = &mut v.back {
+                // (Again on a monitor of another scaling.)
+                let _ = b.set_blur(look.blur);
+            }
             v.rect = *r;
             unsafe {
                 // Right above the target: "insert after" the window currently above it.
@@ -121,7 +163,7 @@ impl Dimmer {
                 let after = above.unwrap_or(HWND_TOP);
                 let _ = SetWindowPos(h, Some(after), r.x, r.y, r.w, r.h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             }
-            self.fade(*w, alpha);
+            self.fade(*w, look.opacity());
         }
     }
 
@@ -141,10 +183,8 @@ impl Dimmer {
 
     /// Advance the fades (one animation frame); veils faded out are destroyed.
     pub fn tick(&mut self) {
-        self.veils.retain(|_, v| {
-            if v.shown == v.to {
-                return true;
-            }
+        let mut out = Vec::new();
+        for (w, v) in self.veils.iter_mut().filter(|(_, v)| v.shown != v.to) {
             let (progress, done) = super::ring::fade_progress(*v.start.get_or_insert_with(Instant::now));
             v.shown = if done {
                 v.to
@@ -152,14 +192,16 @@ impl Dimmer {
                 (v.from as f64 + (v.to as f64 - v.from as f64) * progress).round() as u8
             };
             if v.shown == 0 && v.to == 0 {
-                destroy(v.h);
-                return false;
+                out.push(*w);
+                continue;
             }
             unsafe {
                 let _ = SetLayeredWindowAttributes(v.h, COLORREF(0), v.shown, LWA_ALPHA);
             }
-            true
-        });
+        }
+        for v in out.iter().filter_map(|w| self.veils.remove(w)) {
+            destroy(v);
+        }
     }
 
     /// target window -> (veil window, its opacity now), for the overlay to draw the veils during
@@ -173,10 +215,12 @@ impl Dimmer {
     }
 }
 
-fn destroy(h: HWND) {
-    if !h.is_invalid() {
+fn destroy(veil: Veil) {
+    // (Before its window.)
+    drop(veil.back);
+    if !veil.h.is_invalid() {
         unsafe {
-            let _ = DestroyWindow(h);
+            let _ = DestroyWindow(veil.h);
         }
     }
 }
@@ -184,7 +228,7 @@ fn destroy(h: HWND) {
 impl Drop for Dimmer {
     fn drop(&mut self) {
         for (_, v) in self.veils.drain() {
-            destroy(v.h);
+            destroy(v);
         }
     }
 }

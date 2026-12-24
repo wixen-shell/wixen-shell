@@ -16,6 +16,7 @@ c'est la référence. Une copie se trouve à côté de `wixen-shell.exe` sous le
 
 - [Syntaxe](#syntaxe)
 - [Sections](#sections)
+- [Fond des panneaux](#fond-des-panneaux)
 - [La barre](#la-barre)
 - [Menus de la barre](#menus-de-la-barre)
 - [Fonds d'écran](#fonds-décran)
@@ -48,14 +49,15 @@ source = ~/wixen/binds.conf         # inclut un autre fichier (relatif à celui-
 
 | Section | Ce qu'elle règle |
 |---|---|
-| `general` | `gaps` (10 par défaut) : espace avec les bords de l'écran et entre les fenêtres (la moitié de chaque côté d'une fenêtre) ; `panels_detached` (true par défaut) : la barre et le dock flottent à distance des bords de l'écran, coins arrondis (la barre à la moitié de `gaps` du haut et à `gaps` des côtés, le dock à la moitié de `gaps` du bas, ou à `gaps` de son côté), false : collés aux bords, coins carrés ; `active_border` (3 par défaut) : comment se distingue la fenêtre active, toutes les fenêtres gardant la bordure 1 px de Windows dans la couleur inactive : 0 rien d'autre, 1 cette bordure dans la couleur d'accent, au-dessus de 1 cette bordure aussi et une bordure de cette épaisseur dessinée autour d'elle par Wixen-Shell dans la couleur d'accent, avec ses coins arrondis (les deux apparaissent en fondu rapide sur la fenêtre suivante) ; `active_border_accent` (`dark`, `normal` : par défaut, `light`) sa nuance de la couleur d'accent ; `active_border_glow` (0 à 60, 0 par défaut : aucun) la largeur d'un halo autour de la fenêtre active, dans la même couleur, quelle que soit la valeur de `active_border`. |
-| `decoration` | Coins arrondis, assombrissement des fenêtres sans le focus, fenêtres tuilées assombries derrière une fenêtre flottante qui a le focus. |
+| `general` | `gaps` (10 par défaut) : espace avec les bords de l'écran et entre les fenêtres (la moitié de chaque côté d'une fenêtre) ; `panels_detached` (true par défaut) : la barre et le dock flottent à distance des bords de l'écran, coins arrondis (la barre à la moitié de `gaps` du haut et à `gaps` des côtés, le dock à la moitié de `gaps` du bas, ou à `gaps` de son côté), false : collés aux bords, coins carrés ; `panels_blur` (true par défaut), `panels_blur_size` (0 à 100, 16 par défaut) et `panels_opacity` (0 à 1, 0.85 par défaut) : le [fond des panneaux](#fond-des-panneaux) ; `active_border` (3 par défaut) : comment se distingue la fenêtre active, toutes les fenêtres gardant la bordure 1 px de Windows dans la couleur inactive : 0 rien d'autre, 1 cette bordure dans la couleur d'accent, au-dessus de 1 cette bordure aussi et une bordure de cette épaisseur dessinée autour d'elle par Wixen-Shell dans la couleur d'accent, avec ses coins arrondis (les deux apparaissent en fondu rapide sur la fenêtre suivante) ; `active_border_accent` (`dark`, `normal` : par défaut, `light`) sa nuance de la couleur d'accent ; `active_border_glow` (0 à 60, 0 par défaut : aucun) la largeur d'un halo autour de la fenêtre active, dans la même couleur, quelle que soit la valeur de `active_border`. |
+| `decoration` | Coins arrondis, assombrissement des fenêtres sans le focus, fenêtres tuilées assombries derrière une fenêtre flottante qui a le focus ; `dim_blur` (true par défaut) : les fenêtres assombries sont aussi floutées, de `dim_blur_size` (0 à 100, 3 par défaut, en pixels à 100 %), quelle que soit la valeur de `dim_strength` (même 0). |
 | `animations` | Animations actives ou non, courbes `bezier`, lignes `animation` (durée, courbe, style) pour les fenêtres et les espaces de travail. |
 | `dwindle` | La disposition en mosaïque : garder le sens de découpe, proportion de la découpe. |
 | `wixen` | Wixen-Shell lui-même : langue, mises à jour, focus et souris, couleurs, pointeurs de la souris, icônes du bureau. |
-| `bar` | Hauteur, police, formats de l'heure et de la date, et les modules affichés. |
-| `launcher` | Nombre de résultats (`max_results`) ; `blur` (true par défaut) : un fond translucide (acrylique), celui de la vue des espaces aussi ; `opacity` (0 à 1, 0.72 par défaut) : celle de la couleur de fond de la barre posée sur cet acrylique, plus basse pour voir davantage au travers (le lanceur seulement ; la force du flou, elle, est fixée par Windows) ; vos propres entrées (`entry`). |
-| `dock` | Taille des icônes ; `position` (`bottom`, par défaut, `left` ou `right`) : le bord de l'écran où il se trouve ; sur un côté, c'est une colonne, alignée sur les côtés de la barre et sur le haut et le bas des fenêtres, qui apparaît et disparaît en fondu ; `extend` (false par défaut) : sur toute la longueur de ce bord, moins `gaps` à ses extrémités en mode détaché (toujours avec `panels_detached = false`), les applications (épinglées, puis les autres) à gauche et les boutons à droite (en haut et en bas sur un côté) ; `always_visible` (`off` : par défaut, affiché quand aucune fenêtre ne couvre sa place ou avec la souris sur son bord d'écran, où elle doit rester un instant si un autre moniteur le prolonge ; `primary` : toujours sur le moniteur principal ; `active` : toujours sur le moniteur qui a le focus, il le suit de l'un à l'autre un instant plus tard (150 ms), et sa place avec lui ; `all` : toujours sur chaque moniteur), sa place étant alors gardée libre de fenêtres, hors de vue sous une fenêtre plein écran ; `per_monitor` (false par défaut) : un dock n'affiche que les applications non épinglées qui ont une fenêtre sur son moniteur (ignoré avec `always_visible = primary`) ; `pinned_windows` (false par défaut) : les fenêtres épinglées sur tous les espaces (`pin`) comptent dans le dock (marques, applications non épinglées, fenêtres affichées au-dessus d'une icône) ; `blur` (true par défaut) : un fond translucide (acrylique), pour ses noms et ses miniatures aussi ; `opacity` (0 à 1, 0.72 par défaut) : celle de la couleur de fond de la barre posée sur cet acrylique, plus basse pour voir davantage au travers ; `button = Libellé, icône, dispatcher[, arguments]` (une ligne par bouton, dans l'ordre) : un bouton au bout du dock, derrière un séparateur, qui lance un dispatcher des raccourcis sur le moniteur du dock, son icône un code Segoe Fluent Icons (`E71D`) ou un fichier, son libellé affiché au survol (la configuration par défaut a la vue des espaces et le lanceur). Au-delà du bord de l'écran, les applications non épinglées défilent à la molette. |
+| `bar` | Hauteur, police, formats de l'heure et de la date, et les modules affichés ; son [fond](#fond-des-panneaux). |
+| `launcher` | Nombre de résultats (`max_results`) ; son [fond](#fond-des-panneaux) ; vos propres entrées (`entry`). |
+| `dock` | Taille des icônes ; `position` (`bottom`, par défaut, `left` ou `right`) : le bord de l'écran où il se trouve ; sur un côté, c'est une colonne, alignée sur les côtés de la barre et sur le haut et le bas des fenêtres, qui apparaît et disparaît en fondu ; `extend` (false par défaut) : sur toute la longueur de ce bord, moins `gaps` à ses extrémités en mode détaché (toujours avec `panels_detached = false`), les applications (épinglées, puis les autres) à gauche et les boutons à droite (en haut et en bas sur un côté) ; `always_visible` (`off` : par défaut, affiché quand aucune fenêtre ne couvre sa place ou avec la souris sur son bord d'écran, où elle doit rester un instant si un autre moniteur le prolonge ; `primary` : toujours sur le moniteur principal ; `active` : toujours sur le moniteur qui a le focus, il le suit de l'un à l'autre un instant plus tard (150 ms), et sa place avec lui ; `all` : toujours sur chaque moniteur), sa place étant alors gardée libre de fenêtres, hors de vue sous une fenêtre plein écran ; `per_monitor` (false par défaut) : un dock n'affiche que les applications non épinglées qui ont une fenêtre sur son moniteur (ignoré avec `always_visible = primary`) ; `pinned_windows` (false par défaut) : les fenêtres épinglées sur tous les espaces (`pin`) comptent dans le dock (marques, applications non épinglées, fenêtres affichées au-dessus d'une icône) ; son [fond](#fond-des-panneaux) ; `button = Libellé, icône, dispatcher[, arguments]` (une ligne par bouton, dans l'ordre) : un bouton au bout du dock, derrière un séparateur, qui lance un dispatcher des raccourcis sur le moniteur du dock, son icône un code Segoe Fluent Icons (`E71D`) ou un fichier, son libellé affiché au survol (la configuration par défaut a la vue des espaces et le lanceur). Au-delà du bord de l'écran, les applications non épinglées défilent à la molette. |
+| `overview` | La vue des espaces : son [fond](#fond-des-panneaux). |
 | `menubar` | Les menus de la barre. |
 | `wallpaper` | Fonds d'écran Windows à la une ou GitHub. |
 
@@ -78,6 +80,36 @@ Les options de la section `wixen` que vous changerez le plus probablement :
 | `urgent_popup` | `bottom_right` | Où une fenêtre cachée qui demande l'attention montre sa miniature (un clic y mène), ou `none` : une fenêtre qui clignote, ou qu'une application active sur un espace qui n'est pas affiché (la fenêtre du navigateur où s'ouvre un lien). |
 | `overflow` | `float` | Où va une fenêtre ouverte (ou restaurée) sur un espace qui n'a plus de place, chaque fenêtre gardant sa taille minimale : `float`, elle flotte au milieu de l'écran tant qu'il n'y a pas de place, puis se tuile d'elle-même (`togglefloating` ou `pin` la garde flottante pour de bon) ; `workspace`, sur un nouvel espace juste après celui-ci. Une fenêtre que vous y déplacez ou tuilez vous-même flotte toujours en attendant de la place. Avant cela, une fenêtre qui ne tient pas là où elle devait aller est tuilée là où il y a de la place. Un bandeau signale chaque cas. |
 | `minimized_previews` | `top` | Où un espace vide montre les images de ses fenêtres réduites : `top`, `center` ou `bottom`. |
+
+## Fond des panneaux
+
+Ce qui est derrière un panneau se voit au travers de sa couleur, flouté ou non. Trois options le
+règlent pour tout ce que Wixen-Shell dessine : la barre, le dock, le lanceur, la vue des espaces, et
+ce qui n'a pas de réglage propre (les panneaux de la barre, les étiquettes, les miniatures du dock,
+les fenêtres de bienvenue et de disposition).
+
+| Dans `general` | Défaut | Effet |
+|---|---|---|
+| `panels_blur` | `true` | Floute ce qui est derrière. `false` : on le voit net (une opacité plus haute garde alors le texte lisible). |
+| `panels_blur_size` | `16` | La force du flou, de 0 (aucun) à 100, en pixels à 100 %. |
+| `panels_opacity` | `0.85` | L'opacité de la couleur du panneau : de 0 (aucune) à 1 (opaque, rien ne se voit au travers). |
+
+Les sections `bar`, `dock`, `launcher` et `overview` acceptent `blur`, `blur_size` et `opacity`,
+chacun à la place du réglage général (la configuration par défaut donne au dock `blur_size = 8` et
+`opacity = 0.6`) :
+
+```ini
+general {
+    panels_blur_size = 20
+}
+bar {
+    opacity = 1
+}
+overview {
+    blur_size = 60
+    opacity = 0.3
+}
+```
 
 ## La barre
 

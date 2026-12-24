@@ -1,7 +1,7 @@
 //! Workspace overview (`overview` dispatcher): every workspace of a monitor side by side as live
 //! miniatures, to show one, focus a window, drag a window to another workspace or close it.
 //!
-//! One popup covering the monitor. Direct2D draws its own content: the (acrylic) backdrop, the
+//! One popup covering the monitor. Direct2D draws its own content: the (translucent) backdrop, the
 //! labels, the card rings, the "new workspace" card. DWM thumbnails, which always sit above a
 //! window's own content (and in the order they were registered), draw the miniatures: the
 //! wallpaper, the windows (live, parked ones included) and the bar of each workspace. The hovered
@@ -24,22 +24,22 @@ use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
 };
 use windows::Win32::Graphics::Dwm::{
-    DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties, DWMWA_BORDER_COLOR,
-    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY,
-    DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
+    DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties, DWM_THUMBNAIL_PROPERTIES,
+    DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, UpdateWindow, PAINTSTRUCT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::anim::AnimSpec;
-use wixen_core::config::BarConfig;
+use wixen_core::config::{BarConfig, Glass};
 use wixen_core::geom::Rect;
 
 use crate::i18n::tr;
 use crate::sys::win::{to_rect, Win};
 use crate::sys::win32;
 use crate::ui::gfx::{self, Canvas, Surface};
+use crate::ui::pane::{self, Look};
 
 // ── What the app gives and gets ──────────────────────────────────────────────────────────────
 
@@ -68,7 +68,7 @@ pub struct Model {
 
 pub struct Style {
     pub bar: BarConfig,
-    pub blur: bool,
+    pub glass: Glass,
     pub spec: AnimSpec,
 }
 
@@ -411,7 +411,6 @@ pub fn open(model: Model, style: Style) {
     init(&model, &style);
     let shown = with(|st| {
         let full = model.area;
-        let restyle = st.style.bar != style.bar || st.style.blur != style.blur || st.size == (0, 0);
         st.style = style;
         st.model = model;
         st.phase = Phase::Open;
@@ -428,9 +427,6 @@ pub fn open(model: Model, style: Style) {
         st.size = (full.w, full.h);
         refresh_desk(st);
         unsafe {
-            if restyle {
-                style_window(st.hwnd, st.style.blur);
-            }
             // Placed (hidden) first: the thumbnails are laid out in its client area.
             let _ = SetWindowPos(
                 st.hwnd,
@@ -450,7 +446,6 @@ pub fn open(model: Model, style: Style) {
     });
     let Some(h) = shown else { return };
     let t_prep = t0.elapsed();
-    win32::draw_active(h);
     unsafe {
         let _ = SetWindowPos(
             h,
@@ -494,7 +489,6 @@ pub fn prewarm(model: Model, style: Style) {
     with(|st| {
         st.size = (model.area.w, model.area.h);
         unsafe {
-            style_window(st.hwnd, st.style.blur);
             let _ = SetWindowPos(
                 st.hwnd,
                 None,
@@ -527,7 +521,7 @@ fn init(model: &Model, style: &Style) {
                 model: model.clone(),
                 style: Style {
                     bar: style.bar.clone(),
-                    blur: style.blur,
+                    glass: style.glass,
                     spec: style.spec,
                 },
                 cards: Vec::new(),
@@ -1548,20 +1542,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 fn create_window() -> Option<HWND> {
     win32::register_class(CLASS, Some(wndproc));
     let h = win32::create_tool_popup(CLASS, w!("Wixen-Shell overview"))?;
+    pane::style_window(h, false);
     // Shown and hidden at once: no Windows fade.
     crate::sys::win::set_transitions_disabled(Win::from_hwnd(h), true);
     Some(h)
-}
-
-/// Dark, borderless; acrylic behind (or a plain backdrop).
-fn style_window(h: HWND, blur: bool) {
-    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
-    win32::dwm_set(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &1u32);
-    // 1 = square corners; 3 = small round ones: square and covering the monitor, DWM may take the
-    // window for opaque and draw nothing under it, which leaves the acrylic a plain grey.
-    win32::dwm_set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &(if blur { 3u32 } else { 1u32 }));
-    win32::dwm_set(h, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE);
-    win32::set_backdrop(h, blur);
 }
 
 // ── Drawing ──────────────────────────────────────────────────────────────────────────────────
@@ -1578,8 +1562,9 @@ fn make_gfx(dw: &IDWriteFactory, font: &str, scale: f32) -> Option<Gfx> {
 
 fn ensure_target(st: &mut State) -> Option<ID2D1RenderTarget> {
     let scale = scale(st);
+    let look = Look::new(&st.style.bar, st.style.glass, true);
     let surface = Surface::ensure(&mut st.gfx, scale, &st.style.bar.font, make_gfx);
-    let (rt, fresh) = surface?.target(st.hwnd, st.size)?;
+    let (rt, fresh) = surface?.target(st.hwnd, st.size, look)?;
     // The desktop bitmap belonged to the old target: captured again.
     if fresh && st.desk.as_ref().is_some_and(|d| d.pixels.is_none()) {
         st.desk = None;
@@ -1605,9 +1590,8 @@ fn paint(st: &mut State, t: Instant) {
     let Some(rt) = ensure_target(st) else { return };
     let desk = desk_bitmap(st, &rt);
     let Some(mut g) = st.gfx.take() else { return };
-    if !unsafe { draw(st, &rt, &g, t, desk.as_ref()) } {
+    if !g.show(unsafe { draw(st, &rt, &g, t, desk.as_ref()) }) {
         // Device lost (sleep, driver update): recreated at the next frame.
-        g.lost();
         st.animating = true;
     }
     st.gfx = Some(g);
@@ -1662,10 +1646,12 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>, t: Instant,
 
     rt.BeginDraw();
     rt.Clear(Some(&gfx::color(0, 0.0)));
-    let background = if st.style.blur { 0.55 } else { 0.97 };
-    frame
-        .canvas
-        .fill(gfx::rect(0.0, 0.0, w, h), 0.0, frame.colors.background, background);
+    frame.canvas.fill(
+        gfx::rect(0.0, 0.0, w, h),
+        0.0,
+        frame.colors.background,
+        st.style.glass.opacity,
+    );
     if frame.area != frame.content {
         // A floating bar's gap, not covered by the zooming card: the wallpaper fades with it.
         draw_wallpaper(&frame, frame.area, gfx::rect(0.0, 0.0, w, h), 0.0, 1.0 - ui_opacity);

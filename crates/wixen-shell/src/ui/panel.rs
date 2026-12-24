@@ -1,4 +1,4 @@
-//! Small panels that open under a bar icon, in Wixen-Shell's style (acrylic, bar colours):
+//! Small panels that open under a bar icon, in Wixen-Shell's style (translucent, bar colours):
 //! network (connection, Internet, VPN, links to Windows' settings), sound (volume slider,
 //! mute, output device), the media mini player (cover, progress, controls) and the user's
 //! (picture, names, role, lock / sleep / sign out / restart / shut down). Windows' own
@@ -29,6 +29,7 @@ use crate::sys::net::Link;
 use crate::sys::win32;
 use crate::ui::fade::{self, Fade};
 use crate::ui::gfx::{self, glyph, Canvas, Surface};
+use crate::ui::pane::{self, Look};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -353,7 +354,7 @@ fn open(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig, dpi:
                 fade: Fade::default(),
             })
         });
-        crate::ui::launcher::style_window(h, bar, true);
+        pane::style_window(h, true);
         fade::set_layered(h, true);
     }
     if kind == Kind::Network {
@@ -367,10 +368,7 @@ fn open(kind: Kind, icon_span: (i32, i32), bar_rect: Rect, bar: &BarConfig, dpi:
         if fg != st.hwnd {
             st.prev_fg = fg;
         }
-        if st.bar != *bar {
-            st.bar = bar.clone();
-            crate::ui::launcher::style_window(st.hwnd, bar, true);
-        }
+        st.bar = bar.clone();
         let scale = dpi as f32 / 96.0;
         st.scale = scale;
         st.kind = Some(kind);
@@ -761,13 +759,13 @@ fn paint() {
             return;
         }
         let surface = Surface::ensure(&mut st.gfx, st.scale, &st.bar.font, make_gfx);
-        let Some((rt, _)) = surface.and_then(|g| g.target(st.hwnd, st.size)) else {
+        let look = Look::new(&st.bar, st.bar.panels, false);
+        let Some((rt, _)) = surface.and_then(|g| g.target(st.hwnd, st.size, look)) else {
             return;
         };
         let Some(mut g) = st.gfx.take() else { return };
-        if !unsafe { draw(st, &rt, &g) } {
+        if !g.show(unsafe { draw(st, &rt, &g) }) {
             // Device lost (sleep, driver update): recreated and drawn again right away.
-            g.lost();
             let _ = unsafe { InvalidateRect(Some(st.hwnd), None, false) };
         }
         st.gfx = Some(g);
@@ -984,7 +982,7 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
     let (w, h) = (st.size.0 as f32, st.size.1 as f32);
     rt.BeginDraw();
     rt.Clear(Some(&gfx::color(0, 0.0)));
-    p.fill(gfx::rect(0.0, 0.0, w, h), 0.0, c.background, 0.74);
+    p.fill(gfx::rect(0.0, 0.0, w, h), 0.0, c.background, c.panels.opacity);
     let mut hits = Vec::new();
     let pad = PAD * s;
     let inner = |y: f32, rh: f32| gfx::rect(pad, y, w - pad, y + rh);

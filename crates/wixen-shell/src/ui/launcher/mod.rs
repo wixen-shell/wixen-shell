@@ -2,7 +2,7 @@
 //! system actions, a calculator and the web (`bind = SUPER, SPACE, launcher`).
 //!
 //! One popup window, created on first use and then shown / hidden, drawn with Direct2D over a
-//! translucent acrylic backdrop. Everything runs on the main thread; what the user picks is
+//! translucent backdrop. Everything runs on the main thread; what the user picks is
 //! queued ([`drain`]) and carried out by the app (workspaces, focus, launching unelevated...).
 
 mod apps;
@@ -16,6 +16,7 @@ use crate::i18n::tr;
 use crate::sys::win32;
 use crate::ui::fade::{self, Fade};
 use crate::ui::gfx::{self, Canvas, Surface};
+use crate::ui::pane::{self, Look};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
@@ -23,9 +24,6 @@ use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap, ID2D1RenderTarget, D2D1_BI
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD,
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_TEXT_RANGE,
-};
-use windows::Win32::Graphics::Dwm::{
-    DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
 };
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
@@ -161,32 +159,6 @@ fn history_path() -> std::path::PathBuf {
     crate::conf::default_path().with_file_name("launcher-history.tsv")
 }
 
-pub(crate) fn mix(a: u32, b: u32, t: f32) -> u32 {
-    let ch = |s: u32| {
-        let (x, y) = (((a >> s) & 0xFF) as f32, ((b >> s) & 0xFF) as f32);
-        ((x + (y - x) * t).round() as u32) << s
-    };
-    ch(16) | ch(8) | ch(0)
-}
-
-/// The bar's background, and so the popups', is a dark one.
-pub(crate) fn is_dark(bar: &BarConfig) -> bool {
-    let c = bar.background;
-    let luminance = 0.2126 * ((c >> 16) & 0xFF) as f32 + 0.7152 * ((c >> 8) & 0xFF) as f32 + 0.0722 * (c & 0xFF) as f32;
-    luminance < 128.0
-}
-
-/// Acrylic backdrop, rounded corners, dark title colours, a subtle border (also used by the
-/// bar's panels).
-pub(crate) fn style_window(h: HWND, bar: &BarConfig, blur: bool) {
-    win32::dwm_set(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &(is_dark(bar) as u32));
-    // 2 = rounded corners.
-    win32::dwm_set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &2u32);
-    let border = mix(bar.background, bar.text, 0.18);
-    win32::dwm_set(h, DWMWA_BORDER_COLOR, &gfx::colorref(border));
-    win32::set_backdrop(h, blur);
-}
-
 fn create_window() -> Option<HWND> {
     win32::register_class(CLASS, Some(wndproc));
     // Icons come from shell items (COM) on this thread.
@@ -195,6 +167,7 @@ fn create_window() -> Option<HWND> {
         windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED)
     };
     let h = win32::create_tool_popup(CLASS, w!("Wixen-Shell launcher"))?;
+    pane::style_window(h, true);
     fade::set_layered(h, true);
     Some(h)
 }
@@ -250,8 +223,7 @@ pub fn open(ctx: OpenCtx) {
     }
     apps::refresh(Duration::from_secs(120));
     let prev = unsafe { GetForegroundWindow() };
-    let restyle = with(|st| {
-        let restyle = st.ctx.bar != ctx.bar || st.ctx.cfg.blur != ctx.cfg.blur || !exists;
+    with(|st| {
         st.text = ctx.initial.chars().collect();
         st.caret = st.text.len();
         st.all_selected = false;
@@ -265,24 +237,19 @@ pub fn open(ctx: OpenCtx) {
         st.caret_on = true;
         st.last_mouse = (i32::MIN, i32::MIN);
         refresh(st);
-        restyle
     });
-    let Some(restyle) = restyle else { return };
-    let Some((h, (x, y), (cw, ch), bar, blur, fade)) = with(|st| {
+    let Some((h, (x, y), (cw, ch), fade)) = with(|st| {
         let (w, hgt) = window_size(st);
         let work = st.ctx.work;
         let x = work.x + (work.w - w) / 2;
         let y = work.y + (work.h as f32 * 0.18) as i32;
         st.pos = (x, y);
         st.size = (w, hgt);
-        (st.hwnd, (x, y), (w, hgt), st.ctx.bar.clone(), st.ctx.cfg.blur, st.fade)
+        (st.hwnd, (x, y), (w, hgt), st.fade)
     }) else {
         return;
     };
     unsafe {
-        if restyle {
-            style_window(h, &bar, blur);
-        }
         let dy = (10.0 * scale()) as i32;
         let fade = fade.open(h, TIMER_FADE, ANIM_MS, || {
             win32::show_topmost(h, x, y + dy, cw, ch);
@@ -916,7 +883,8 @@ fn paint() {
         }
         let scale = st.ctx.dpi as f32 / 96.0;
         let surface = Surface::ensure(&mut st.gfx, scale, &st.ctx.bar.font, make_gfx);
-        let Some((rt, fresh)) = surface.and_then(|g| g.target(st.hwnd, st.size)) else {
+        let look = Look::new(&st.ctx.bar, st.ctx.cfg.glass, false);
+        let Some((rt, fresh)) = surface.and_then(|g| g.target(st.hwnd, st.size, look)) else {
             return;
         };
         if fresh {
@@ -924,10 +892,8 @@ fn paint() {
             st.bitmaps.clear();
         }
         let Some(mut g) = st.gfx.take() else { return };
-        let ok = unsafe { draw(st, &rt, &g) };
-        if !ok {
+        if !g.show(unsafe { draw(st, &rt, &g) }) {
             // Device lost (sleep, driver update): recreated and drawn again right away.
-            g.lost();
             let _ = unsafe { InvalidateRect(Some(st.hwnd), None, false) };
         }
         st.gfx = Some(g);
@@ -959,10 +925,10 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
     };
     rt.BeginDraw();
     rt.Clear(Some(&gfx::color(0, 0.0)));
-    // Background: tinted over the acrylic, or solid.
     let background = gfx::rect(0.0, 0.0, frame.width, st.size.1 as f32);
-    let opacity = if st.ctx.cfg.blur { st.ctx.cfg.opacity } else { 0.98 };
-    frame.canvas.fill(background, 0.0, colors.background, opacity);
+    frame
+        .canvas
+        .fill(background, 0.0, colors.background, st.ctx.cfg.glass.opacity);
 
     let text: String = st.text.iter().collect();
     draw_input(st, &frame, rt, &text);

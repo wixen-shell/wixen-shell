@@ -14,15 +14,14 @@ use wixen_core::geom::{Direction, Rect};
 use crate::sys::win32;
 use crate::ui::fade::{self, Fade};
 use crate::ui::gfx::{self, Canvas, Surface};
+use crate::ui::pane::{self, Look};
 
 struct State {
     hwnd: HWND,
     gfx: Option<Surface<IDWriteTextFormat>>,
     size: (i32, i32),
     text: String,
-    background: u32,
-    color: u32,
-    blur: Option<f32>,
+    bar: BarConfig,
     fade: Fade,
 }
 
@@ -58,9 +57,8 @@ impl Anchor {
     }
 }
 
-/// Show `text` at `at`, kept inside `area`. `blur`: on acrylic, under its
-/// background of that opacity.
-pub fn show(text: &str, at: Anchor, area: Rect, bar: &BarConfig, blur: Option<f32>, dpi: u32) {
+/// Show `text` at `at`, kept inside `area`.
+pub fn show(text: &str, at: Anchor, area: Rect, bar: &BarConfig, dpi: u32) {
     let text = text.replace('\r', "");
     let text = text.trim();
     if text.is_empty() {
@@ -72,6 +70,7 @@ pub fn show(text: &str, at: Anchor, area: Rect, bar: &BarConfig, blur: Option<f3
         let Some(h) = win32::create_tool_popup(CLASS, w!("Wixen-Shell label")) else {
             return;
         };
+        pane::style_window(h, true);
         fade::set_layered(h, true);
         ST.with(|s| {
             *s.borrow_mut() = Some(State {
@@ -79,9 +78,7 @@ pub fn show(text: &str, at: Anchor, area: Rect, bar: &BarConfig, blur: Option<f3
                 gfx: None,
                 size: (0, 0),
                 text: String::new(),
-                background: 0,
-                color: 0,
-                blur: None,
+                bar: bar.clone(),
                 fade: Fade::default(),
             })
         });
@@ -99,18 +96,14 @@ pub fn show(text: &str, at: Anchor, area: Rect, bar: &BarConfig, blur: Option<f3
             (m.height + 10.0 * ds).ceil() as i32,
         );
         let r = at.place(w, h, area);
-        let restyle = (st.background, st.color, st.blur) != (bar.background, bar.text, blur);
         st.text = text.to_string();
         st.size = (w, h);
-        (st.background, st.color, st.blur) = (bar.background, bar.text, blur);
-        Some((st.hwnd, restyle, r.x, r.y, w, h, st.fade))
+        st.bar = bar.clone();
+        Some((st.hwnd, r.x, r.y, w, h, st.fade))
     });
-    let Some((h, restyle, x, top, w, ht, fade)) = place else {
+    let Some((h, x, top, w, ht, fade)) = place else {
         return;
     };
-    if restyle {
-        crate::ui::launcher::style_window(h, bar, blur.is_some());
-    }
     // (From one icon to the next it is already shown: its name changes at once.)
     let fade = fade.open(h, TIMER_FADE, fade::OPEN_MS, || {
         win32::show_topmost(h, x, top, w, ht);
@@ -155,7 +148,8 @@ fn paint() {
         let mut s = s.borrow_mut();
         let Some(st) = s.as_mut() else { return };
         let Some(g) = st.gfx.as_mut() else { return };
-        let Some((rt, _)) = g.target(st.hwnd, st.size) else {
+        let look = Look::new(&st.bar, st.bar.panels, false);
+        let Some((rt, _)) = g.target(st.hwnd, st.size, look) else {
             return;
         };
         let p = Canvas::new(rt.clone(), &g.dw);
@@ -164,18 +158,15 @@ fn paint() {
         let ok = unsafe {
             rt.BeginDraw();
             rt.Clear(Some(&gfx::color(0, 0.0)));
-            let opacity = st.blur.unwrap_or(0.98);
-            p.fill(gfx::rect(0.0, 0.0, w, h), 0.0, st.background, opacity);
+            p.fill(gfx::rect(0.0, 0.0, w, h), 0.0, st.bar.background, st.bar.panels.opacity);
             if let Some((layout, m)) = p.layout(&st.text, g, w) {
                 let at = (((w - m.width) / 2.0).round(), ((h - m.height) / 2.0).round());
-                p.draw_text(&layout, at, st.color, 1.0);
+                p.draw_text(&layout, at, st.bar.text, 1.0);
             }
             rt.EndDraw(None, None).is_ok()
         };
-        if !ok {
-            // Device lost: recreated at the next paint.
-            g.lost();
-        }
+        // (Device lost: recreated at the next paint.)
+        g.show(ok);
     });
 }
 

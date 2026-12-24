@@ -36,12 +36,13 @@ use windows::Win32::UI::Shell::{
     ABN_POSCHANGED, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
-use wixen_core::config::{BarConfig, DockSide, MenuIcon};
+use wixen_core::config::{BarConfig, DockSide, Glass, MenuIcon};
 use wixen_core::geom::{Direction, Insets, Rect};
 
 use crate::sys::win32;
 use crate::ui::gfx::{self, Canvas, Surface};
 use crate::ui::label::Anchor;
+use crate::ui::pane;
 
 const CLASS: PCWSTR = w!("WixenDock");
 const TIMER_ANIM: usize = 1;
@@ -340,8 +341,7 @@ pub struct Look<'a> {
     pub extend: bool,
     pub per_monitor: bool,
     pub bar: &'a BarConfig,
-    /// On acrylic, under its background of that opacity.
-    pub blur: Option<f32>,
+    pub glass: Glass,
 }
 
 /// The band a dock always shown keeps at its monitor's edge (an appbar, as the bar).
@@ -380,7 +380,7 @@ struct State {
     icon: u32,
     /// The bar's look, and its margin: the dock's too (`margins`).
     bar: BarConfig,
-    blur: Option<f32>,
+    glass: Glass,
     /// All along its edge of the work area (`dock:extend`).
     extend: bool,
     /// Its other applications are those of its monitor (`dock:per_monitor`).
@@ -744,7 +744,7 @@ fn create(key: &str, work: Rect, dpi: u32, look: Look) -> Option<HWND> {
             dpi,
             icon: look.icon,
             bar: look.bar.clone(),
-            blur: look.blur,
+            glass: look.glass,
             extend: look.extend,
             per_monitor: look.per_monitor,
             inset: 0,
@@ -778,15 +778,9 @@ fn create(key: &str, work: Rect, dpi: u32, look: Look) -> Option<HWND> {
     Some(h)
 }
 
-/// The dock's look: the launcher's, with square corners when attached to the screen edge.
+/// Square corners when attached to the screen edge.
 fn style(h: HWND, look: Look) {
-    use crate::ui::launcher::{is_dark, style_window};
-    let (square, blur) = (look.bar.margin == (0, 0), look.blur.is_some());
-    win32::set_square_acrylic(h, square && blur, is_dark(look.bar));
-    style_window(h, look.bar, blur && !square);
-    if square {
-        win32::dwm_set(h, windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE, &1u32);
-    }
+    crate::ui::pane::style_window(h, look.bar.margin != (0, 0));
     // (For its [`opacity`].)
     crate::ui::fade::set_layered(h, true);
 }
@@ -796,7 +790,7 @@ fn style(h: HWND, look: Look) {
 fn present(h: HWND, key: &str, work: Rect, area: Rect, dpi: u32, look: Look, come: Option<Motion>) {
     let Some(Some(restyle)) = with(h, |st| {
         let elsewhere = st.area != area || st.dpi != dpi || st.icon != look.icon || st.side != look.side;
-        let restyle = st.bar != *look.bar || st.blur != look.blur || st.extend != look.extend || st.side != look.side;
+        let restyle = st.bar != *look.bar || st.glass != look.glass || st.extend != look.extend || st.side != look.side;
         if st.to == 1.0 && !elsewhere && !restyle {
             st.work = work;
             return None;
@@ -809,7 +803,7 @@ fn present(h: HWND, key: &str, work: Rect, area: Rect, dpi: u32, look: Look, com
         let was = (in_sight(st) > 0.0 && st.key == key && st.side == look.side).then(|| window_rect(st, v));
         st.key = key.to_string();
         (st.work, st.area, st.dpi, st.icon) = (work, area, dpi, look.icon);
-        (st.bar, st.blur, st.extend, st.side) = (look.bar.clone(), look.blur, look.extend, look.side);
+        (st.bar, st.glass, st.extend, st.side) = (look.bar.clone(), look.glass, look.extend, look.side);
         st.per_monitor = look.per_monitor;
         place(st);
         // Elsewhere it appears afresh; otherwise it goes on from where it is.
@@ -1590,19 +1584,19 @@ fn update_label(h: HWND) {
             };
             Some((windows, name, beside(st, i)))
         });
-        Some(what.map(|(windows, name, at)| (windows, name, at, st.work, st.bar.clone(), st.blur, st.dpi)))
+        Some(what.map(|(windows, name, at)| (windows, name, at, st.work, st.bar.clone(), st.dpi)))
     })
     .flatten() else {
         return;
     };
     match what {
-        Some((Some((id, windows)), _, at, work, bar, blur, dpi)) => {
+        Some((Some((id, windows)), _, at, work, bar, dpi)) => {
             crate::ui::label::hide();
-            crate::ui::peek::show(&id, &windows, at, work, &bar, blur, dpi);
+            crate::ui::peek::show(&id, &windows, at, work, &bar, dpi);
         }
-        Some((None, Some(name), at, work, bar, blur, dpi)) => {
+        Some((None, Some(name), at, work, bar, dpi)) => {
             crate::ui::peek::hide_now();
-            crate::ui::label::show(&name, at, work, &bar, blur, dpi);
+            crate::ui::label::show(&name, at, work, &bar, dpi);
         }
         // (The mouse may be on its way to the windows: they stay a moment.)
         _ => {
@@ -1693,13 +1687,13 @@ fn release(h: HWND, x: i32, y: i32) {
                     .get(&id)
                     .map(|r| r.windows.clone())
                     .filter(|w| !pinned && !w.is_empty())?;
-                Some((windows, beside(st, from), st.work, st.bar.clone(), st.blur, st.dpi))
+                Some((windows, beside(st, from), st.work, st.bar.clone(), st.dpi))
             })
             .flatten();
             match view {
-                Some((windows, at, work, bar, blur, dpi)) => {
+                Some((windows, at, work, bar, dpi)) => {
                     crate::ui::label::hide();
-                    crate::ui::peek::expand(&id, &windows, at, work, &bar, blur, dpi, !is_single(&id));
+                    crate::ui::peek::expand(&id, &windows, at, work, &bar, dpi, !is_single(&id));
                 }
                 None => OUT.with(|o| o.borrow_mut().push(DockCmd::Open(id, key))),
             }
@@ -1873,8 +1867,6 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
-        // Its menu gave it the focus, then took it back: still drawn as active (`draw_active`).
-        WM_NCACTIVATE => DefWindowProcW(h, msg, WPARAM(1), LPARAM(-1)),
         // Clicking the dock leaves the focus where it is.
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_TIMER if wp.0 == TIMER_ANIM => {
@@ -2018,7 +2010,8 @@ fn paint(h: HWND) {
                 text: gfx::text_format(dw, font, DWRITE_FONT_WEIGHT_NORMAL, 12.5 * dpi, false)?,
             })
         });
-        let Some((rt, fresh)) = surface.and_then(|g| g.target(st.hwnd, st.size)) else {
+        let look = pane::Look::new(&st.bar, st.glass, st.bar.margin == (0, 0));
+        let Some((rt, fresh)) = surface.and_then(|g| g.target(st.hwnd, st.size, look)) else {
             return;
         };
         if fresh {
@@ -2026,9 +2019,8 @@ fn paint(h: HWND) {
             st.bitmaps.clear();
         }
         let Some(mut g) = st.gfx.take() else { return };
-        if !unsafe { draw(st, &rt, &g) } {
+        if !g.show(unsafe { draw(st, &rt, &g) }) {
             // Device lost (sleep, driver update): recreated and drawn again right away.
-            g.lost();
             let _ = unsafe { InvalidateRect(Some(st.hwnd), None, false) };
         }
         st.gfx = Some(g);
@@ -2058,7 +2050,7 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
         gfx::rect(0.0, 0.0, st.size.0 as f32, st.size.1 as f32),
         0.0,
         c.background,
-        st.blur.unwrap_or(0.98),
+        st.glass.opacity,
     );
     let pins = pins();
     // While an icon is dragged, the others make room where it would land.

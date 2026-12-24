@@ -7,13 +7,11 @@
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, ID2D1SolidColorBrush,
-    D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_IMMEDIATELY, D2D1_RENDER_TARGET_PROPERTIES,
-    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory1, ID2D1RenderTarget, ID2D1SolidColorBrush, D2D1_BITMAP_PROPERTIES,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED,
@@ -24,6 +22,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows_numerics::Vector2;
 
 use crate::sys::win32::wide;
+use crate::ui::pane::{Look, Pane};
 
 /// The icon font of Windows 11 (glyphs of the bar, panels, launcher and overview).
 pub const ICON_FONT: &str = "Segoe Fluent Icons";
@@ -38,6 +37,15 @@ pub fn color(rgb: u32, alpha: f32) -> D2D1_COLOR_F {
     }
 }
 
+/// `a` moved towards `b` by `t` (0 to 1).
+pub fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let ch = |s: u32| {
+        let (x, y) = (((a >> s) & 0xFF) as f32, ((b >> s) & 0xFF) as f32);
+        ((x + (y - x) * t).round() as u32) << s
+    };
+    ch(16) | ch(8) | ch(0)
+}
+
 /// The rectangle between `left`..`right` and `top`..`bottom`.
 pub fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
     D2D_RECT_F {
@@ -48,8 +56,17 @@ pub fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
     }
 }
 
-/// The Direct2D and DirectWrite factories a surface draws with.
-pub fn factories() -> Option<(ID2D1Factory, IDWriteFactory)> {
+thread_local! {
+    /// (One pair: a shape made by a factory draws on the targets of that factory only.)
+    static FACTORIES: Option<(ID2D1Factory1, IDWriteFactory)> = create_factories();
+}
+
+/// The Direct2D and DirectWrite factories everything on this thread is drawn with.
+pub fn factories() -> Option<(ID2D1Factory1, IDWriteFactory)> {
+    FACTORIES.with(Clone::clone)
+}
+
+fn create_factories() -> Option<(ID2D1Factory1, IDWriteFactory)> {
     // SAFETY: factory creation takes no pointers.
     unsafe {
         let d2d = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
@@ -94,57 +111,6 @@ pub fn text_format(
             }
         }
         Some(format)
-    }
-}
-
-/// A render target drawing on window `hwnd`, of `size` pixels. `transparent`: premultiplied
-/// alpha (rounded, translucent windows); otherwise the window is fully painted.
-pub fn hwnd_target(
-    d2d: &ID2D1Factory,
-    hwnd: HWND,
-    size: (i32, i32),
-    transparent: bool,
-) -> Option<ID2D1HwndRenderTarget> {
-    let props = D2D1_RENDER_TARGET_PROPERTIES {
-        r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
-        pixelFormat: D2D1_PIXEL_FORMAT {
-            format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            alphaMode: if transparent {
-                D2D1_ALPHA_MODE_PREMULTIPLIED
-            } else {
-                D2D1_ALPHA_MODE_IGNORE
-            },
-        },
-        // Physical pixels (the process is per-monitor DPI aware).
-        dpiX: 96.0,
-        dpiY: 96.0,
-        ..Default::default()
-    };
-    let window = D2D1_HWND_RENDER_TARGET_PROPERTIES {
-        hwnd,
-        pixelSize: pixel_size(size),
-        presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
-    };
-    // SAFETY: both property structures are fully initialised and outlive the call.
-    unsafe { d2d.CreateHwndRenderTarget(&props, &window).ok() }
-}
-
-/// Resize `target` to `size` pixels if it is not that size already.
-pub fn fit_target(target: &ID2D1HwndRenderTarget, size: (i32, i32)) {
-    let size = pixel_size(size);
-    // SAFETY: plain COM calls on a live render target.
-    unsafe {
-        let current = target.GetPixelSize();
-        if current.width != size.width || current.height != size.height {
-            let _ = target.Resize(&size);
-        }
-    }
-}
-
-fn pixel_size((w, h): (i32, i32)) -> D2D_SIZE_U {
-    D2D_SIZE_U {
-        width: w.max(1) as u32,
-        height: h.max(1) as u32,
     }
 }
 
@@ -199,16 +165,15 @@ pub fn metrics(layout: &IDWriteTextLayout) -> DWRITE_TEXT_METRICS {
     metrics
 }
 
-/// A window's factories, text formats (`F`) and render target: the formats are made again when
-/// the scale or the font changes, the target when the device is lost.
+/// A window's text formats (`F`) and pane: the formats are made again when the scale or the font
+/// changes, the pane when the device is lost.
 pub struct Surface<F> {
-    d2d: ID2D1Factory,
     pub dw: IDWriteFactory,
     /// Screen scaling the formats were made for.
     pub scale: f32,
     font: String,
     formats: F,
-    target: Option<ID2D1HwndRenderTarget>,
+    pane: Option<Pane>,
 }
 
 impl<F> std::ops::Deref for Surface<F> {
@@ -227,35 +192,48 @@ impl<F> Surface<F> {
         make: impl FnOnce(&IDWriteFactory, &str, f32) -> Option<F>,
     ) -> Option<&'a mut Self> {
         if surface.as_ref().is_none_or(|s| s.scale != scale || s.font != font) {
-            *surface = factories().and_then(|(d2d, dw)| {
+            *surface = factories().and_then(|(_, dw)| {
                 let formats = make(&dw, font, scale)?;
                 Some(Surface {
-                    d2d,
                     dw,
                     scale,
                     font: font.to_string(),
                     formats,
-                    target: None,
+                    pane: None,
                 })
             });
         }
         surface.as_mut()
     }
 
-    /// The render target of `hwnd`, `size` pixels, and whether it is new: bitmaps made on the
-    /// previous one must be dropped.
-    pub fn target(&mut self, hwnd: HWND, size: (i32, i32)) -> Option<(ID2D1RenderTarget, bool)> {
-        let fresh = self.target.is_none();
-        match &self.target {
-            None => self.target = hwnd_target(&self.d2d, hwnd, size, true),
-            Some(target) => fit_target(target, size),
+    /// What draws on `hwnd`, `size` pixels with that `look`, and whether it is new: bitmaps made on
+    /// the previous one must be dropped.
+    pub fn target(&mut self, hwnd: HWND, size: (i32, i32), look: Look) -> Option<(ID2D1RenderTarget, bool)> {
+        if self.pane.as_mut().is_some_and(|p| p.fit(size, look).is_err()) {
+            self.lost();
         }
-        Some((self.target.clone()?.into(), fresh))
+        let fresh = self.pane.is_none();
+        if fresh {
+            let pane = Pane::new(hwnd, size, look);
+            self.pane = pane.inspect_err(|e| tracing::warn!("cannot draw a window: {e}")).ok();
+        }
+        Some((self.pane.as_ref()?.rt.clone().into(), fresh))
     }
 
-    /// The device was lost (sleep, driver update): the next `target` makes a new one.
-    pub fn lost(&mut self) {
-        self.target = None;
+    /// Show what was drawn on the target (`drawn`: its `EndDraw` succeeded). Returns false when the
+    /// device was lost (sleep, driver update): the next `target` makes a new one.
+    pub fn show(&mut self, drawn: bool) -> bool {
+        let shown = drawn && self.pane.as_ref().is_some_and(|p| p.present().is_ok());
+        if !shown {
+            self.lost();
+        }
+        shown
+    }
+
+    fn lost(&mut self) {
+        if let Some(pane) = self.pane.take() {
+            pane.lost();
+        }
     }
 }
 

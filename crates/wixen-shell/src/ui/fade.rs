@@ -111,7 +111,7 @@ impl Fade {
 }
 
 /// Make our window `h` layered or not: only a layered one has an opacity ([`set_opacity`]), which
-/// fades all of it, with its acrylic backdrop and its DWM thumbnails.
+/// fades all of it, with its backdrop and its DWM thumbnails.
 pub fn set_layered(h: HWND, on: bool) {
     // SAFETY: plain calls about our own window.
     unsafe {

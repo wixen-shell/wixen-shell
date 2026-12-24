@@ -28,6 +28,7 @@ use wixen_core::geom::Rect;
 use crate::sys::win::Win;
 use crate::sys::win32;
 use crate::ui::gfx::{self, Canvas, Surface};
+use crate::ui::pane;
 use crate::ui::peek::{self, PeekCmd, MIN_THUMB_H, V_TITLE};
 
 const CLASS: PCWSTR = w!("WixenShelf");
@@ -156,7 +157,7 @@ fn create() -> Option<Shelf> {
     // SAFETY: plain window creation; the class is registered.
     let h = unsafe {
         CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
             CLASS,
             w!("Wixen-Shell shelf"),
             WS_POPUP,
@@ -171,7 +172,7 @@ fn create() -> Option<Shelf> {
         )
         .ok()?
     };
-    peek::style_view(h);
+    pane::style_window(h, false);
     let now = Instant::now();
     Some(Shelf {
         hwnd: h,
@@ -412,7 +413,9 @@ fn paint(h: HWND) {
         let a = alpha(sh).0;
         let (size, hover) = (sh.size, sh.hover);
         let Some(g) = sh.gfx.as_mut() else { return };
-        let Some((rt, fresh)) = g.target(h, size) else { return };
+        let Some((rt, fresh)) = g.target(h, size, pane::Look::default()) else {
+            return;
+        };
         if fresh {
             sh.bitmaps.clear();
         }
@@ -448,9 +451,7 @@ fn paint(h: HWND) {
             }
             rt.EndDraw(None, None).is_ok()
         };
-        if !ok {
-            g.lost();
-        }
+        g.show(ok);
     });
 }
 

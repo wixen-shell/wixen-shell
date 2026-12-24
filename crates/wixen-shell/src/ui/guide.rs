@@ -23,8 +23,8 @@ use wixen_core::geom::Rect;
 
 use crate::i18n::tr;
 use crate::sys::win32;
-use crate::ui::gfx::{self, Canvas, Surface};
-use crate::ui::launcher::mix;
+use crate::ui::gfx::{self, mix, Canvas, Surface};
+use crate::ui::pane::{self, Look};
 
 const CLASS: PCWSTR = w!("WixenGuide");
 const TIMER_ANIM: usize = 1;
@@ -431,7 +431,7 @@ pub fn open(choice: Choice, two: bool, work: Rect, dpi: u32, bar: &BarConfig) {
     let Some(h) = win32::create_tool_popup(CLASS, w!("Wixen-Shell")) else {
         return;
     };
-    crate::ui::launcher::style_window(h, bar, true);
+    pane::style_window(h, true);
     let t = tr();
     // With one monitor: yes or no (yes is what the configuration says, if it does), and nothing
     // to choose by monitor.
@@ -677,14 +677,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 
 fn paint() {
     with(|st| {
-        let Some((rt, _)) = st.gfx.as_mut().and_then(|g| g.target(st.hwnd, st.size)) else {
+        let look = Look::new(&st.bar, st.bar.panels, false);
+        let Some((rt, _)) = st.gfx.as_mut().and_then(|g| g.target(st.hwnd, st.size, look)) else {
             return;
         };
         let Some(mut g) = st.gfx.take() else { return };
         // SAFETY: drawing calls on our own render target, on this thread.
-        if !unsafe { draw(st, &rt, &g) } {
+        if !g.show(unsafe { draw(st, &rt, &g) }) {
             // Device lost (sleep, driver update): recreated and drawn again right away.
-            g.lost();
             // SAFETY: our own window.
             let _ = unsafe { InvalidateRect(Some(st.hwnd), None, false) };
         }
@@ -713,7 +713,7 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Surface<Fonts>) -> bool {
     let inner = w - 2.0 * pad;
     rt.BeginDraw();
     rt.Clear(Some(&gfx::color(0, 0.0)));
-    p.fill(gfx::rect(0.0, 0.0, w, h), 0.0, c.background, 0.74);
+    p.fill(gfx::rect(0.0, 0.0, w, h), 0.0, c.background, c.panels.opacity);
     if let Some((title, _)) = p.layout(t.guide_title, &g.title, inner) {
         p.draw_text(&title, (pad, pad), c.text, 1.0);
     }

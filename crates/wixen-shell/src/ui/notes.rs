@@ -1,7 +1,7 @@
 //! A window of notes: the logo and a title, then text blocks ([`Note`]), a button that closes it
 //! and maybe others for actions, which the main loop picks up with [`take_action`]. It shows
 //! the welcome (first start) and what's new (first start of a new version, or the changelog from
-//! the tray menu), in the bar's font and colours, on acrylic, styled like rendered Markdown. Centred on a monitor, always on
+//! the tray menu), in the bar's font and colours, translucent, styled like rendered Markdown. Centred on a monitor, always on
 //! top; it scrolls (wheel, arrows, Page Up / Down) and closes with its button, Escape or Enter,
 //! never on its own: shown at startup, the focus may move away before it is read.
 
@@ -25,6 +25,7 @@ use wixen_core::geom::Rect;
 use crate::release::Note;
 use crate::sys::win32;
 use crate::ui::gfx::{self, Canvas, Surface};
+use crate::ui::pane::{self, Look};
 
 const CLASS: PCWSTR = w!("WixenNotes");
 /// At 96 dpi.
@@ -266,7 +267,7 @@ pub fn open(title: &str, notes: &[Note], close_label: &str, actions: &[&str], wo
     let Some(h) = win32::create_tool_popup(CLASS, w!("Wixen-Shell")) else {
         return;
     };
-    crate::ui::launcher::style_window(h, bar, true);
+    pane::style_window(h, true);
     let s = dpi as f32 / 96.0;
     let mut surface = None;
     let built = Surface::ensure(&mut surface, s, &bar.font, make_fonts).and_then(|g| {
@@ -441,13 +442,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 
 fn paint() {
     with(|st| {
-        let Some((rt, _)) = st.gfx.as_mut().and_then(|g| g.target(st.hwnd, st.size)) else {
+        let look = Look::new(&st.bar, st.bar.panels, false);
+        let Some((rt, _)) = st.gfx.as_mut().and_then(|g| g.target(st.hwnd, st.size, look)) else {
             return;
         };
         let Some(mut g) = st.gfx.take() else { return };
-        if !unsafe { draw(st, &rt, &g) } {
+        if !g.show(unsafe { draw(st, &rt, &g) }) {
             // Device lost (sleep, driver update): recreated and drawn again right away.
-            g.lost();
             let _ = unsafe { InvalidateRect(Some(st.hwnd), None, false) };
         }
         st.gfx = Some(g);
@@ -462,7 +463,7 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Surface<Fonts>) -> bool {
     let pad = PAD * s;
     rt.BeginDraw();
     rt.Clear(Some(&gfx::color(0, 0.0)));
-    p.fill(gfx::rect(0.0, 0.0, w, h), 0.0, c.background, 0.74);
+    p.fill(gfx::rect(0.0, 0.0, w, h), 0.0, c.background, c.panels.opacity);
     if let Some(b) = st.logo.as_ref().and_then(|px| gfx::bitmap(rt, st.logo_size, px)) {
         let side = st.logo_size as f32;
         let at = gfx::rect(pad, pad, pad + side, pad + side);

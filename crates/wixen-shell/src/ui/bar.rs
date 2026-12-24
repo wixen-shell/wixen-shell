@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use crate::sys::win32::{self, wide};
 use crate::ui::gfx::{self, color, glyph, Canvas};
+use crate::ui::pane::{Look, Pane};
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_FORMAT_FLAGS};
@@ -20,8 +21,8 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D_RECT_F, D2D_SIZE_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
-    D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_CAP_STYLE_ROUND, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
+    ID2D1Bitmap, ID2D1Factory, ID2D1RenderTarget, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_CAP_STYLE_ROUND, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
     D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
 use windows::Win32::Graphics::DirectWrite::{
@@ -124,7 +125,7 @@ struct Bar {
     monitor: usize,
     rect: Rect,
     state: BarState,
-    target: Option<ID2D1HwndRenderTarget>,
+    pane: Option<Pane>,
     /// Clickable areas: (x0, x1, what).
     hits: Vec<HitZone>,
     hidden: bool,
@@ -158,6 +159,16 @@ struct Bar {
     to_move: bool,
     /// The shell does not know yet that `rect` is its place (`tell_shell`).
     to_tell: bool,
+}
+
+impl Bar {
+    /// Its pane no longer draws: the next painting makes another.
+    fn lose_pane(&mut self) {
+        self.drawn = None;
+        if let Some(pane) = self.pane.take() {
+            pane.lost();
+        }
+    }
 }
 
 /// Length of the bar's animations.
@@ -1426,15 +1437,21 @@ unsafe fn paint(h: HWND) {
         BARS.with(|b| {
             let mut b = b.borrow_mut();
             let Some(bar) = b.get_mut(&hk) else { return };
-            if bar.target.is_none() {
-                // Opaque: the bar paints every pixel.
-                bar.target = gfx::hwnd_target(&sh.d2d, h, (bar.rect.w, bar.rect.h), false);
+            let look = Look::new(&sh.cfg, sh.cfg.glass, sh.cfg.margin == (0, 0));
+            let size = (bar.rect.w, bar.rect.h);
+            if bar.pane.as_mut().is_some_and(|p| p.fit(size, look).is_err()) {
+                bar.lose_pane();
+            }
+            if bar.pane.is_none() {
+                bar.pane = Pane::new(h, size, look)
+                    .inspect_err(|e| tracing::warn!("bar: cannot draw it: {e}"))
+                    .ok();
                 // Bitmaps belong to the previous target; nothing drawn on this one yet.
                 bar.icons.clear();
                 bar.drawn = None;
             }
-            let Some(target) = bar.target.clone() else { return };
-            let rt: ID2D1RenderTarget = target.clone().into();
+            let Some(pane) = &bar.pane else { return };
+            let rt: ID2D1RenderTarget = pane.rt.clone().into();
             let (wdt, hgt) = (bar.rect.w as f32, bar.rect.h as f32);
             let pad = 12.0;
             // Animations: pills grow / shrink to their new width, the accordion unfolds.
@@ -1534,7 +1551,7 @@ unsafe fn paint(h: HWND) {
             }
             bar.drawn = Some(sig);
             rt.BeginDraw();
-            rt.Clear(Some(&color(sh.cfg.background, 1.0)));
+            rt.Clear(Some(&color(sh.cfg.background, sh.cfg.glass.opacity)));
             // Left edge of a section `w` wide: left, centred, right.
             let place = |i: usize, w: f32| match i {
                 0 => pad,
@@ -1565,11 +1582,11 @@ unsafe fn paint(h: HWND) {
             }
             rt.SetTransform(&translation(0.0));
             bar.hits = hits;
-            if rt.EndDraw(None, None).is_err() {
+            let drawn = rt.EndDraw(None, None).is_ok();
+            if !drawn || bar.pane.as_ref().is_some_and(|p| p.present().is_err()) {
                 // Device lost (sleep, driver update): recreated and drawn again right away,
                 // not at the next tick (the bar would stay blank until then).
-                bar.target = None;
-                bar.drawn = None;
+                bar.lose_pane();
                 let _ = InvalidateRect(Some(h), None, false);
             }
         });
@@ -1723,7 +1740,7 @@ fn label_under(h: HWND, tip: Option<String>, span: (i32, i32)) {
         y: rect.bottom() + (6 * dpi / 96) as i32,
         toward: wixen_core::geom::Direction::Down,
     };
-    crate::ui::label::show(&tip, at, rect, &cfg, None, dpi);
+    crate::ui::label::show(&tip, at, rect, &cfg, dpi);
 }
 
 /// The mouse is (not) `over` the tray accordion of bar `h`: cancel or start its folding.
@@ -2008,6 +2025,19 @@ pub fn set_drawn(on: bool) {
     }
 }
 
+pub fn drawn() -> bool {
+    DRAWN.load(Ordering::Relaxed)
+}
+
+/// What the animation overlays go right below: the bars, first put back above everything, so that
+/// an overlay never covers them, not even for a frame. (Always on top, or they would not be.)
+pub fn overlays_after() -> HWND {
+    raise();
+    // (The first one raised is the lowest.)
+    let first = APPBARS.lock().unwrap().first().map(|h| HWND(*h as *mut _));
+    first.filter(|_| !drawn()).unwrap_or(HWND_TOPMOST)
+}
+
 /// `w` is a bar.
 pub fn is_bar(w: Win) -> bool {
     APPBARS.lock().unwrap().contains(&w.0)
@@ -2026,7 +2056,7 @@ pub fn paint_moved(moved: &[(Win, Rect)]) {
 }
 
 pub fn raise() {
-    if DRAWN.load(Ordering::Relaxed) {
+    if drawn() {
         return;
     }
     let after = crate::sys::win::panels_after();
@@ -2106,21 +2136,13 @@ fn set_rect(h: isize, r: Rect) {
     BARS.with(|b| {
         if let Some(x) = b.borrow_mut().get_mut(&h) {
             x.rect = Rect::new(r.x, r.y, r.w.max(1), r.h.max(1));
-            if let Some(t) = &x.target {
-                gfx::fit_target(t, (x.rect.w, x.rect.h));
-            }
         }
     });
 }
 
 /// Rounded when it floats, square against the screen's edges.
 fn set_corners(h: HWND) {
-    // 2 = rounded, 1 = square.
-    win32::dwm_set(
-        h,
-        windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE,
-        &(if margin() != (0, 0) { 2u32 } else { 1u32 }),
-    );
+    crate::ui::pane::style_window(h, margin() != (0, 0));
 }
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -3191,7 +3213,7 @@ fn make_shared(cfg: &BarConfig) -> Option<Shared> {
             volume_at: Instant::now(),
             normal_off,
             bold_off,
-            d2d,
+            d2d: d2d.into(),
             dw,
         })
     }
@@ -3298,7 +3320,7 @@ impl Bars {
             let r = place(m);
             unsafe {
                 let Ok(h) = CreateWindowExW(
-                    WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                    WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
                     w!("WixenBar"),
                     w!("Wixen-Shell bar"),
                     WS_POPUP,
@@ -3322,7 +3344,7 @@ impl Bars {
                             monitor: i,
                             rect: r,
                             state: BarState::default(),
-                            target: None,
+                            pane: None,
                             hits: Vec::new(),
                             hidden: false,
                             app_fullscreen: false,

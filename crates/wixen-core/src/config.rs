@@ -243,6 +243,54 @@ pub const BAR_MODULES: [&str; 20] = [
     "share",
 ];
 
+/// What shows through a panel: what is behind it, blurred or not, under the panel's colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glass {
+    /// `blur`: what is behind is blurred.
+    pub blur: bool,
+    /// `blur_size` (0..100): how much, in pixels at 100 % scaling (0: not at all).
+    pub blur_size: i32,
+    /// `opacity` (0..1): of the panel's colour over it.
+    pub opacity: f32,
+}
+
+impl Default for Glass {
+    fn default() -> Self {
+        Self {
+            blur: true,
+            blur_size: 16,
+            opacity: 0.85,
+        }
+    }
+}
+
+/// `blur`, `blur_size` and `opacity` given for one panel, in place of the general ones.
+#[derive(Clone, Copy, Default)]
+struct GlassSet {
+    blur: Option<bool>,
+    blur_size: Option<i32>,
+    opacity: Option<f32>,
+}
+
+impl GlassSet {
+    fn over(self, general: Glass) -> Glass {
+        Glass {
+            blur: self.blur.unwrap_or(general.blur),
+            blur_size: self.blur_size.unwrap_or(general.blur_size),
+            opacity: self.opacity.unwrap_or(general.opacity),
+        }
+    }
+}
+
+/// The panels that can have their own [`Glass`] (index in `Parser::glass`).
+#[derive(Clone, Copy)]
+enum Panel {
+    Overview,
+    Dock,
+    Bar,
+    Launcher,
+}
+
 /// The top bar (`bar { ... }`). Colours are 0xRRGGBB.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BarConfig {
@@ -252,6 +300,11 @@ pub struct BarConfig {
     /// gaps with `general:panels_detached` (the bar floats with rounded corners), else none.
     /// The dock takes the same below it and, extended, on its sides.
     pub margin: (i32, i32),
+    /// Its background (`bar:blur`, `bar:blur_size`, `bar:opacity`, else the general ones).
+    pub glass: Glass,
+    /// The background of what has no setting of its own (menus, labels, thumbnails...):
+    /// `general:panels_blur`, `panels_blur_size` and `panels_opacity`.
+    pub panels: Glass,
     pub font: String,
     pub font_size: f32,
     pub background: u32,
@@ -415,6 +468,8 @@ impl Default for BarConfig {
             enabled: true,
             height: 30,
             margin: (5, 10),
+            glass: Glass::default(),
+            panels: Glass::default(),
             font: "Segoe UI Variable Text".into(),
             font_size: 13.0,
             background: 0x1e1e2e,
@@ -451,10 +506,8 @@ pub struct LauncherConfig {
     pub max_results: usize,
     /// `entry = Name, command`: custom entries.
     pub entries: Vec<(String, String)>,
-    /// Translucent (acrylic) background.
-    pub blur: bool,
-    /// Opacity (0..1) of the colour over it.
-    pub opacity: f32,
+    /// Its background (`launcher:blur`, `launcher:blur_size`, `launcher:opacity`).
+    pub glass: Glass,
 }
 
 impl Default for LauncherConfig {
@@ -462,8 +515,7 @@ impl Default for LauncherConfig {
         Self {
             max_results: 8,
             entries: Vec::new(),
-            blur: true,
-            opacity: 0.72,
+            glass: Glass::default(),
         }
     }
 }
@@ -565,6 +617,10 @@ pub struct Config {
     /// `decoration:dim_inactive` / `dim_strength` (0..1).
     pub dim_inactive: bool,
     pub dim_strength: f64,
+    /// `decoration:dim_blur` / `dim_blur_size` (0..100, pixels at 100 % scaling): the darkened
+    /// windows are blurred too.
+    pub dim_blur: bool,
+    pub dim_blur_size: i32,
     /// `decoration:dim_behind_floating`: while a floating (or pinned) window has the focus, the
     /// tiled windows of its monitor are darkened (by `dim_strength`).
     pub dim_behind_floating: bool,
@@ -643,10 +699,10 @@ pub struct Config {
     /// `dock:pinned_windows`: the windows pinned to every workspace (`pin`) count on the dock
     /// (its marks, the applications not pinned, the windows shown above an icon).
     pub dock_pinned_windows: bool,
-    /// `dock:blur`: translucent (acrylic) background of the dock, its names and its thumbnails.
-    pub dock_blur: bool,
-    /// `dock:opacity` (0..1): of the colour over that background.
-    pub dock_opacity: f32,
+    /// The dock's background (`dock:blur`, `dock:blur_size`, `dock:opacity`).
+    pub dock_glass: Glass,
+    /// The workspaces view's (`overview:blur`, `overview:blur_size`, `overview:opacity`).
+    pub overview_glass: Glass,
     /// `dock:button`: the buttons at the end of the dock, in order.
     pub dock_buttons: Vec<DockButton>,
     /// `wixen:drag_size`: size of a tiled window while dragged with the mouse bind.
@@ -685,6 +741,8 @@ impl Default for Config {
             ws_anim: a,
             dim_inactive: false,
             dim_strength: 0.5,
+            dim_blur: true,
+            dim_blur_size: 3,
             dim_behind_floating: true,
             ws_style: WsAnimStyle::Slide,
             preserve_split: true,
@@ -721,8 +779,8 @@ impl Default for Config {
             dock_visible: DockVisible::Off,
             dock_per_monitor: false,
             dock_pinned_windows: false,
-            dock_blur: true,
-            dock_opacity: 0.72,
+            dock_glass: Glass::default(),
+            overview_glass: Glass::default(),
             dock_buttons: Vec::new(),
             binds: Vec::new(),
             mouse_binds: Vec::new(),
@@ -783,6 +841,8 @@ struct Parser<'a> {
     beziers: HashMap<String, CubicBezier>,
     anims: HashMap<String, AnimEntry>,
     animations_enabled: bool,
+    /// By [`Panel`].
+    glass: [GlassSet; 4],
     read: &'a dyn Fn(&Path) -> std::io::Result<String>,
     file: PathBuf,
     line: usize,
@@ -805,6 +865,7 @@ pub fn parse(text: &str, path: &Path, read: &dyn Fn(&Path) -> std::io::Result<St
         beziers,
         anims: HashMap::new(),
         animations_enabled: true,
+        glass: Default::default(),
         submenu_untitled: false,
         read,
         file: path.to_path_buf(),
@@ -1100,6 +1161,7 @@ impl Parser<'_> {
             Some(("bar", name)) => self.set_bar(key, name, v),
             Some(("launcher", name)) => self.set_launcher(key, name, v),
             Some(("dock", name)) => self.set_dock(key, name, v),
+            Some(("overview", name)) => self.set_glass(Panel::Overview, key, name, v),
             Some(("menubar", name)) => self.set_menubar(key, name, v),
             Some(("wallpaper", name)) => self.set_wallpaper(key, name, v),
             Some(_) => false,
@@ -1119,6 +1181,9 @@ impl Parser<'_> {
                 self.cfg.gaps = Gaps { inner: g / 2, outer: g };
             }
             "panels_detached" => self.cfg.panels_detached = boolean!(self, key, v),
+            "panels_blur" => self.cfg.bar.panels.blur = boolean!(self, key, v),
+            "panels_blur_size" => self.cfg.bar.panels.blur_size = int!(self, key, v).clamp(0, 100),
+            "panels_opacity" => self.cfg.bar.panels.opacity = fraction!(self, key, v),
             // Removed: Windows' border always shows (still accepted, so that older configs load).
             "border" => {}
             "active_border" => self.cfg.active_border_size = int!(self, key, v).clamp(0, 20),
@@ -1146,6 +1211,8 @@ impl Parser<'_> {
             }
             "dim_inactive" => self.cfg.dim_inactive = boolean!(self, key, v),
             "dim_strength" => self.cfg.dim_strength = fraction!(self, key, v),
+            "dim_blur" => self.cfg.dim_blur = boolean!(self, key, v),
+            "dim_blur_size" => self.cfg.dim_blur_size = int!(self, key, v).clamp(0, 100),
             "dim_behind_floating" => self.cfg.dim_behind_floating = boolean!(self, key, v),
             _ => return false,
         }
@@ -1293,7 +1360,7 @@ impl Parser<'_> {
                     _ => self.cfg.bar.modules_right = modules,
                 }
             }
-            _ => return false,
+            _ => return self.set_glass(Panel::Bar, key, name, v),
         }
         true
     }
@@ -1331,8 +1398,6 @@ impl Parser<'_> {
             },
             "per_monitor" => self.cfg.dock_per_monitor = boolean!(self, key, v),
             "pinned_windows" => self.cfg.dock_pinned_windows = boolean!(self, key, v),
-            "blur" => self.cfg.dock_blur = boolean!(self, key, v),
-            "opacity" => self.cfg.dock_opacity = fraction!(self, key, v),
             "button" => {
                 let p: Vec<&str> = v.splitn(4, ',').map(str::trim).collect();
                 let button = match p[..] {
@@ -1350,6 +1415,18 @@ impl Parser<'_> {
                     Err(e) => self.error(format!("{key}: {e}")),
                 }
             }
+            _ => return self.set_glass(Panel::Dock, key, name, v),
+        }
+        true
+    }
+
+    /// `blur`, `blur_size` and `opacity` of the section of one panel. Returns false for another option.
+    fn set_glass(&mut self, panel: Panel, key: &str, name: &str, v: &str) -> bool {
+        let i = panel as usize;
+        match name {
+            "blur" => self.glass[i].blur = Some(boolean!(self, key, v)),
+            "blur_size" => self.glass[i].blur_size = Some(int!(self, key, v).clamp(0, 100)),
+            "opacity" => self.glass[i].opacity = Some(fraction!(self, key, v)),
             _ => return false,
         }
         true
@@ -1359,8 +1436,6 @@ impl Parser<'_> {
     fn set_launcher(&mut self, key: &str, name: &str, v: &str) -> bool {
         match name {
             "max_results" => self.cfg.launcher.max_results = int!(self, key, v).clamp(3, 20) as usize,
-            "blur" => self.cfg.launcher.blur = boolean!(self, key, v),
-            "opacity" => self.cfg.launcher.opacity = fraction!(self, key, v),
             "entry" => match v.split_once(',') {
                 Some((title, command)) if !title.trim().is_empty() && !command.trim().is_empty() => {
                     let entry = (title.trim().to_string(), command.trim().to_string());
@@ -1368,7 +1443,7 @@ impl Parser<'_> {
                 }
                 _ => self.error(format!("{key}: expected 'Name, command', got '{v}'")),
             },
-            _ => return false,
+            _ => return self.set_glass(Panel::Launcher, key, name, v),
         }
         true
     }
@@ -1598,7 +1673,7 @@ impl Parser<'_> {
 
     /// A key no setter took.
     fn unknown(&mut self, key: &str) {
-        const SECTIONS: [&str; 10] = [
+        const SECTIONS: [&str; 11] = [
             "general",
             "decoration",
             "animations",
@@ -1607,6 +1682,7 @@ impl Parser<'_> {
             "bar",
             "launcher",
             "dock",
+            "overview",
             "menubar",
             "wallpaper",
         ];
@@ -1910,6 +1986,11 @@ impl Parser<'_> {
             (0, 0)
         };
         self.cfg.dock_extend |= !self.cfg.panels_detached;
+        let glass = |panel: Panel| self.glass[panel as usize].over(self.cfg.bar.panels);
+        self.cfg.overview_glass = glass(Panel::Overview);
+        self.cfg.dock_glass = glass(Panel::Dock);
+        self.cfg.launcher.glass = glass(Panel::Launcher);
+        self.cfg.bar.glass = glass(Panel::Bar);
         // Each menu item shows the key doing the same (once every bind is known: later ones
         // replace earlier ones); a wheel bind is not a key to show.
         fn show_keys(entries: &mut [MenuEntry], binds: &[Bind]) {
@@ -2178,6 +2259,54 @@ mod tests {
     }
 
     #[test]
+    fn panels_take_the_general_background_unless_given_theirs() {
+        let of = |c: &Config| [c.overview_glass, c.dock_glass, c.bar.glass, c.launcher.glass];
+        let base = p("").config;
+        assert_eq!((base.bar.panels, of(&base)), (Glass::default(), [Glass::default(); 4]));
+        // (Whatever the order: the general ones come last here.)
+        let r = p(
+            "dock:blur = false\nbar:opacity = 1\nlauncher:blur_size = 12\noverview {\n opacity = 0.2\n}\n\
+             general {\n panels_opacity = 0.7\n panels_blur_size = 400\n}\n",
+        );
+        assert!(r.diags.is_empty(), "{:?}", r.diags);
+        let general = Glass {
+            blur: true,
+            blur_size: 100,
+            opacity: 0.7,
+        };
+        assert_eq!(r.config.bar.panels, general);
+        assert_eq!(
+            of(&r.config),
+            [
+                Glass {
+                    opacity: 0.2,
+                    ..general
+                },
+                Glass { blur: false, ..general },
+                Glass {
+                    opacity: 1.0,
+                    ..general
+                },
+                Glass {
+                    blur_size: 12,
+                    ..general
+                },
+            ]
+        );
+        for bad in ["1.2", "-0.1", "nan", "50%"] {
+            let r = p(&format!("dock:opacity = {bad}\n"));
+            assert_eq!(
+                (r.diags.len(), r.config.dock_glass.opacity),
+                (1, Glass::default().opacity),
+                "{bad}"
+            );
+        }
+        assert_eq!(p("overview:size = 3\nbar:blurs = true\n").diags.len(), 2);
+        let dim = p("decoration {\n dim_blur = false\n dim_blur_size = 20\n}\n").config;
+        assert_eq!((base.dim_blur, dim.dim_blur, dim.dim_blur_size), (true, false, 20));
+    }
+
+    #[test]
     fn panels_take_their_margins_from_the_gaps() {
         let detached = p("general:gaps = 12\n").config;
         assert_eq!(detached.gaps, Gaps { inner: 6, outer: 12 });
@@ -2194,16 +2323,6 @@ mod tests {
             (DockVisible::All, true)
         );
         assert!(dock.config.dock_pinned_windows && !p("").config.dock_pinned_windows);
-        // The dock's background and the launcher's are set apart.
-        let solid = p("dock:blur = false\n").config;
-        assert!(!solid.dock_blur && solid.launcher.blur && dock.config.dock_blur);
-        let faint = p("dock:opacity = 0.4\nlauncher:opacity = 1\n");
-        assert!(faint.diags.is_empty());
-        assert_eq!((faint.config.dock_opacity, faint.config.launcher.opacity), (0.4, 1.0));
-        for bad in ["1.2", "-0.1", "nan", "50%"] {
-            let r = p(&format!("dock:opacity = {bad}\n"));
-            assert_eq!((r.diags.len(), r.config.dock_opacity), (1, 0.72), "{bad}");
-        }
         let b = p("dock {\n button = Workspaces, E7C4, overview\n button = Term, C:\\t.exe, exec, wt.exe -w 0\n button = Bad, E7C4\n}\n");
         assert_eq!(b.config.dock_buttons.len(), 2);
         assert_eq!(b.config.dock_buttons[0].icon, MenuIcon::Glyph('\u{E7C4}'));

@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use windows::Win32::UI::WindowsAndMessaging::WS_EX_TOPMOST;
+use windows::Win32::UI::WindowsAndMessaging::{HWND_TOPMOST, WS_EX_TOPMOST};
 use wixen_core::anim::AnimSpec;
 use wixen_core::geom::Rect;
 
@@ -278,7 +278,7 @@ impl Animator {
     fn raise_panels(&mut self) {
         let top = self.scenes.len() - 1;
         if let Some(ov) = self.overlays.get_mut(top).filter(|o| o.is_visible()) {
-            ov.raise();
+            ov.raise(HWND_TOPMOST);
             set_carried(Some(ov.hwnd()));
         }
         crate::ui::notify::raise();
@@ -514,10 +514,11 @@ impl Animator {
             .filter(|w| {
                 !excluded.contains(w) && (w.is_drawable() || popping(w)) && {
                     let class = w.class();
-                    // A floating bar is under the overlay: drawn in it, it never blinks when the
-                    // overlay passes above it for a frame. Not while it slides: its picture would
-                    // stay where it was (or blank, just uncloaked) while the bar moves.
-                    let bar = class == "WixenBar" && crate::ui::bar::steady(w.hwnd());
+                    // The bars are above the overlays, which show through them: drawn there too,
+                    // their colour would count twice. Unless they stay under the overlays, but not
+                    // while one slides: its picture would stay where it was (or blank, just
+                    // uncloaked) while the bar moves.
+                    let bar = class == "WixenBar" && crate::ui::bar::drawn() && crate::ui::bar::steady(w.hwnd());
                     (!is_shell_class(&class) || bar) && !crate::ui::preview::is_preview(&class)
                 }
             })
@@ -607,13 +608,21 @@ impl Animator {
                 (alpha, self.veil_opacity(*w, alpha))
             })
             .collect();
+        let top = self.is_top(i);
         let ov = &mut self.overlays[i];
         ov.begin(scene, &veils)?;
         for (j, (_, r)) in scene.iter().enumerate() {
             ov.set(j, *r, alphas[j].0, alphas[j].1);
         }
         let newly_shown = !ov.is_visible();
-        ov.show();
+        if newly_shown {
+            // (The carried windows' goes above the bars.)
+            ov.show(if top {
+                HWND_TOPMOST
+            } else {
+                crate::ui::bar::overlays_after()
+            });
+        }
         Ok(newly_shown)
     }
 
@@ -820,9 +829,12 @@ impl Animator {
 
     /// Put visible overlays back on top (activating an always-on-top window can pass above them).
     pub fn raise(&mut self) {
-        for ov in &mut self.overlays {
+        let after = crate::ui::bar::overlays_after();
+        // (The carried windows' is raised with the panels.)
+        let under = self.scenes.len() - 1;
+        for ov in self.overlays.iter_mut().take(under) {
             if ov.is_visible() {
-                ov.raise();
+                ov.raise(after);
             }
         }
         self.raise_panels();
@@ -909,7 +921,7 @@ mod tests {
         let anim = Animator::new(&[r], AnimSpec::default()).unwrap();
         let mut shown = ThumbOverlay::new(r, false).unwrap();
         let w = shown.hwnd();
-        shown.show();
+        shown.show(HWND_TOPMOST);
         assert_eq!(anim.drawn_at(w, r, Instant::now(), r), (r, 255));
         shown.hide();
         assert_eq!(anim.drawn_at(w, r, Instant::now(), r), (r, 0));

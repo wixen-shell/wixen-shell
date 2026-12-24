@@ -2,7 +2,7 @@
 //! of the screen): one card per window with its title
 //! and a live thumbnail (its last picture while minimized, else its application's icon). A click
 //! goes to that window, its close button (on the hovered card) or a middle click closes it
-//! ([`drain`]). The cards fade in and out (the whole window, its acrylic backdrop included), stay
+//! ([`drain`]). The cards fade in and out (the whole window, its backdrop included), stay
 //! while the mouse is over them, and go a moment after the mouse leaves them and the icon.
 //! A click on the icon ([`expand`]) opens the view, over the whole work area: the screen darkens,
 //! the cards' panel dissolves and their pictures fly one after the other to rows in the middle
@@ -23,14 +23,12 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap, ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR};
 use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, DWRITE_FONT_WEIGHT_NORMAL};
 use windows::Win32::Graphics::Dwm::{
-    DwmExtendFrameIntoClientArea, DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail,
-    DwmUpdateThumbnailProperties, DWMWA_BORDER_COLOR, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     PAINTSTRUCT,
 };
-use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::BarConfig;
@@ -40,6 +38,7 @@ use crate::sys::win::Win;
 use crate::sys::win32;
 use crate::ui::gfx::{self, Canvas, Surface};
 use crate::ui::label::Anchor;
+use crate::ui::pane::{self, Look};
 
 const CLASS: PCWSTR = w!("WixenPeek");
 const TIMER_HIDE: usize = 1;
@@ -136,7 +135,6 @@ struct State {
     at: Anchor,
     area: Rect,
     bar: BarConfig,
-    blur: Option<f32>,
     dpi: u32,
     /// The view over the work area (until hidden), with its "+" or not; the window styled for it
     /// (transparent) or for the cards (their backdrop).
@@ -507,25 +505,6 @@ fn update_thumbs(st: &State) {
     }
 }
 
-/// The view's window: transparent (the client's alpha shows the screen), square, borderless.
-pub(crate) fn style_view(h: HWND) {
-    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
-    // 1 = square corners; 1 = no backdrop.
-    win32::dwm_set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &1u32);
-    win32::dwm_set(h, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE);
-    win32::dwm_set(h, DWMWA_SYSTEMBACKDROP_TYPE, &1u32);
-    let all = MARGINS {
-        cxLeftWidth: -1,
-        cxRightWidth: -1,
-        cyTopHeight: -1,
-        cyBottomHeight: -1,
-    };
-    // SAFETY: `all` outlives the call.
-    unsafe {
-        let _ = DwmExtendFrameIntoClientArea(h, &all);
-    }
-}
-
 /// The whole monitor of work area `area`.
 fn monitor_of(area: Rect) -> Rect {
     let centre = POINT {
@@ -558,34 +537,25 @@ fn release(st: &mut State) {
 
 /// Show the cards of dock application `app`'s `windows` at `at`, kept inside `area`; or keep them if they are already shown. Not while the
 /// view is open: the hovered icons leave it as it is.
-pub fn show(app: &str, windows: &[u64], at: Anchor, area: Rect, bar: &BarConfig, blur: Option<f32>, dpi: u32) {
-    open(app, windows, at, area, bar, blur, dpi, None, Entry::Cards);
+pub fn show(app: &str, windows: &[u64], at: Anchor, area: Rect, bar: &BarConfig, dpi: u32) {
+    open(app, windows, at, area, bar, dpi, None, Entry::Cards);
 }
 
 /// The icon was clicked: the view of `app`'s `windows` over `area`, flying from their cards
 /// above the icon, with "+" if `plus`. It takes the focus (Escape, a click elsewhere).
 #[allow(clippy::too_many_arguments)]
-pub fn expand(
-    app: &str,
-    windows: &[u64],
-    at: Anchor,
-    area: Rect,
-    bar: &BarConfig,
-    blur: Option<f32>,
-    dpi: u32,
-    plus: bool,
-) {
+pub fn expand(app: &str, windows: &[u64], at: Anchor, area: Rect, bar: &BarConfig, dpi: u32, plus: bool) {
     // (The view open: it slides to that application, as with the wheel.)
     if view_app().is_some() {
         view_to(app);
         return;
     }
-    open(app, windows, at, area, bar, blur, dpi, Some(plus), Entry::Cards);
+    open(app, windows, at, area, bar, dpi, Some(plus), Entry::Cards);
 }
 
 /// `appview`: the view of `app`'s `windows` over `area` (rising into place), with "+" if
 /// `plus`; or, open, close it.
-pub fn toggle_view(app: &str, windows: &[u64], area: Rect, bar: &BarConfig, blur: Option<f32>, dpi: u32, plus: bool) {
+pub fn toggle_view(app: &str, windows: &[u64], area: Rect, bar: &BarConfig, dpi: u32, plus: bool) {
     if with(|st| st.expanded && st.shown) == Some(true) {
         dismiss(true);
         return;
@@ -595,7 +565,7 @@ pub fn toggle_view(app: &str, windows: &[u64], area: Rect, bar: &BarConfig, blur
         y: area.bottom(),
         toward: Direction::Up,
     };
-    open(app, windows, at, area, bar, blur, dpi, Some(plus), Entry::Slide(0));
+    open(app, windows, at, area, bar, dpi, Some(plus), Entry::Slide(0));
 }
 
 /// The application whose windows the view shows (or is going to), while open (the dock marks
@@ -658,7 +628,6 @@ fn open(
     at: Anchor,
     area: Rect,
     bar: &BarConfig,
-    blur: Option<f32>,
     dpi: u32,
     view: Option<bool>,
     entry: Entry,
@@ -681,7 +650,6 @@ fn open(
                 at,
                 area,
                 bar: bar.clone(),
-                blur,
                 dpi,
                 expanded: false,
                 plus: false,
@@ -713,7 +681,7 @@ fn open(
                 closed: None,
             })
         });
-        crate::ui::launcher::style_window(h, bar, blur.is_some());
+        pane::style_window(h, true);
         crate::ui::fade::set_layered(h, true);
     }
     let placed = with(|st| {
@@ -829,9 +797,9 @@ fn open(
             false => Instant::now(),
         };
         (st.pos, st.size) = ((r.x, r.y), (r.w, r.h));
-        let restyle = st.bar != *bar || st.blur != blur || st.styled_view != view.is_some();
+        let restyle = st.styled_view != view.is_some();
         st.styled_view = view.is_some();
-        (st.app, st.at, st.area, st.bar, st.blur, st.dpi) = (app.to_string(), at, area, bar.clone(), blur, dpi);
+        (st.app, st.at, st.area, st.bar, st.dpi) = (app.to_string(), at, area, bar.clone(), dpi);
         let opened = view.is_some() && !was;
         if opened {
             st.veil_at = Instant::now();
@@ -851,10 +819,8 @@ fn open(
         return;
     };
     if restyle {
-        match view {
-            Some(_) => style_view(h),
-            None => crate::ui::launcher::style_window(h, bar, blur.is_some()),
-        }
+        // (The view's shows the screen, as it is.)
+        pane::style_window(h, view.is_none());
     }
     // SAFETY: plain window calls on our own windows.
     unsafe {
@@ -884,22 +850,13 @@ fn open(
 /// Dock application `app`'s windows changed (`None`: it has none left): the cards (or the
 /// view) follow, if they are its.
 pub fn update(app: &str, windows: Option<&[u64]>) {
-    let Some(Some((at, area, bar, blur, dpi, view))) = with(|st| {
-        (st.shown && st.app == app).then(|| {
-            (
-                st.at,
-                st.area,
-                st.bar.clone(),
-                st.blur,
-                st.dpi,
-                st.expanded.then_some(st.plus),
-            )
-        })
+    let Some(Some((at, area, bar, dpi, view))) = with(|st| {
+        (st.shown && st.app == app).then(|| (st.at, st.area, st.bar.clone(), st.dpi, st.expanded.then_some(st.plus)))
     }) else {
         return;
     };
     match windows.filter(|w| !w.is_empty()) {
-        Some(windows) => open(app, windows, at, area, &bar, blur, dpi, view, Entry::Cards),
+        Some(windows) => open(app, windows, at, area, &bar, dpi, view, Entry::Cards),
         None => dismiss(true),
     }
 }
@@ -1007,11 +964,11 @@ fn tick(h: HWND) {
     };
     if let Some((dir, app)) = next {
         let windows = crate::ui::dock::apps().into_iter().find(|a| a.0 == app).map(|a| a.1);
-        let place = with(|st| (st.at, st.area, st.bar.clone(), st.blur, st.dpi));
+        let place = with(|st| (st.at, st.area, st.bar.clone(), st.dpi));
         match (windows, place) {
-            (Some(windows), Some((at, area, bar, blur, dpi))) => {
+            (Some(windows), Some((at, area, bar, dpi))) => {
                 let plus = !crate::ui::dock::is_single(&app);
-                open(&app, &windows, at, area, &bar, blur, dpi, Some(plus), Entry::Slide(dir));
+                open(&app, &windows, at, area, &bar, dpi, Some(plus), Entry::Slide(dir));
             }
             // (Its windows closed meanwhile.)
             _ => dismiss(true),
@@ -1095,8 +1052,12 @@ fn paint() {
             false => Vec::new(),
         };
         let plus = plus_now(st);
+        let look = match st.expanded {
+            true => Look::default(),
+            false => Look::new(&st.bar, st.bar.panels, false),
+        };
         let Some(g) = st.gfx.as_mut() else { return };
-        let Some((rt, fresh)) = g.target(hwnd, size) else {
+        let Some((rt, fresh)) = g.target(hwnd, size, look) else {
             return;
         };
         if fresh {
@@ -1106,7 +1067,7 @@ fn paint() {
         let p = Canvas::new(rt.clone(), &g.dw);
         let s = g.scale;
         let c = &st.bar;
-        let opacity = st.blur.unwrap_or(0.98);
+        let opacity = c.panels.opacity;
         let whole = gfx::rect(0.0, 0.0, size.0 as f32, size.1 as f32);
         // SAFETY: drawing calls between BeginDraw and EndDraw on a live target.
         let ok = unsafe {
@@ -1198,10 +1159,8 @@ fn paint() {
             }
             rt.EndDraw(None, None).is_ok()
         };
-        if !ok {
-            // Device lost: recreated at the next paint.
-            g.lost();
-        }
+        // (Device lost: recreated at the next paint.)
+        g.show(ok);
     });
 }
 

@@ -338,11 +338,6 @@ impl App {
         kept
     }
 
-    /// The docks' acrylic: the opacity of the colour over it (None: no acrylic).
-    fn dock_blur(&self) -> Option<f32> {
-        self.cfg.dock_blur.then_some(self.cfg.dock_opacity)
-    }
-
     /// How the docks look (`dock:...`).
     fn dock_look(&self) -> dock::Look<'_> {
         dock::Look {
@@ -351,7 +346,7 @@ impl App {
             extend: self.cfg.dock_extend,
             per_monitor: self.cfg.dock_per_monitor,
             bar: &self.cfg.bar,
-            blur: self.dock_blur(),
+            glass: self.cfg.dock_glass,
         }
     }
 
@@ -695,7 +690,7 @@ impl App {
         let m = self.win_monitor(Win::from_id(f)).unwrap_or(self.wm.focused_monitor);
         let Some(mon) = self.mons.get(m) else { return };
         let plus = !dock::is_single(&id);
-        crate::ui::peek::toggle_view(&id, &windows, mon.work, &self.cfg.bar, self.dock_blur(), mon.dpi, plus);
+        crate::ui::peek::toggle_view(&id, &windows, mon.work, &self.cfg.bar, mon.dpi, plus);
     }
 
     // ── Windows asking for attention ─────────────────────────────────────────────────────────
@@ -799,7 +794,7 @@ impl App {
     pub(super) fn overview_style(&self) -> overview::Style {
         overview::Style {
             bar: self.cfg.bar.clone(),
-            blur: self.cfg.launcher.blur,
+            glass: self.cfg.overview_glass,
             spec: self.cfg.ws_anim,
         }
     }

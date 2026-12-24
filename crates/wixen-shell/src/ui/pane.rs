@@ -1,0 +1,450 @@
+//! What a window of ours shows, put on the screen by Windows' compositor: a picture drawn with
+//! Direct2D over what is behind the window, blurred live at any radius (`Windows.UI.Composition`;
+//! the acrylic of DWM has a radius of its own, and goes grey at times).
+//!
+//! The window must be made without a surface of its own (`WS_EX_NOREDIRECTIONBITMAP`), which would
+//! hide what is behind it. Its DWM thumbnails go over the picture.
+
+use std::cell::RefCell;
+
+use windows::core::{implement, Interface, Result, GUID, HSTRING, PCWSTR};
+use windows::Foundation::{IPropertyValue, PropertyValue};
+use windows::Graphics::Effects::{
+    IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl,
+};
+use windows::System::DispatcherQueueController;
+use windows::Win32::Foundation::{E_INVALIDARG, E_NOTIMPL, HMODULE, HWND};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BORDER_MODE_HARD, D2D1_PIXEL_FORMAT,
+};
+use windows::Win32::Graphics::Direct2D::{
+    CLSID_D2D1GaussianBlur, ID2D1Device, ID2D1DeviceContext, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+    D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
+    D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+};
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
+};
+use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
+};
+use windows::Win32::Graphics::Dxgi::{
+    IDXGIDevice, IDXGIFactory2, IDXGISurface, IDXGISwapChain1, DXGI_PRESENT, DXGI_SCALING_STRETCH,
+    DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+};
+use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
+use windows::Win32::System::WinRT::Graphics::Direct2D::{
+    IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl, GRAPHICS_EFFECT_PROPERTY_MAPPING,
+};
+use windows::Win32::System::WinRT::{
+    CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT,
+};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::UI::Color;
+use windows::UI::Composition::Core::CompositorController;
+use windows::UI::Composition::Desktop::DesktopWindowTarget;
+use windows::UI::Composition::{
+    CompositionEffectSourceParameter, CompositionStretch, Compositor, ContainerVisual, SpriteVisual,
+};
+use windows_numerics::Vector2;
+use wixen_core::config::{BarConfig, Glass};
+
+use crate::sys::win32;
+use crate::ui::gfx;
+
+/// How a window looks around its picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Look {
+    /// What is behind it is blurred by that much (pixels at 100 % scaling; 0: not blurred).
+    pub blur: i32,
+    /// A thin border of that colour, along the round corners of the window.
+    pub border: Option<u32>,
+}
+
+impl Look {
+    /// A panel with background `glass`, square and without border at the screen's edge
+    /// (`square`), else round with a subtle one.
+    pub fn new(bar: &BarConfig, glass: Glass, square: bool) -> Look {
+        Look {
+            blur: blur_size(glass),
+            border: (!square).then(|| gfx::mix(bar.background, bar.text, 0.18)),
+        }
+    }
+}
+
+/// The blur of `glass` (0: none).
+pub fn blur_size(glass: Glass) -> i32 {
+    if glass.blur {
+        glass.blur_size
+    } else {
+        0
+    }
+}
+
+/// Window `h`, drawn by a [`Pane`], with round corners or square ones, and without the border of
+/// DWM: it would be blurred with what is behind the window.
+pub fn style_window(h: HWND, round: bool) {
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+    // 2 = round, 1 = square.
+    win32::dwm_set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &(if round { 2u32 } else { 1u32 }));
+    win32::dwm_set(h, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE);
+}
+
+/// The devices every window of this thread is drawn with.
+#[derive(Clone)]
+struct Gpu {
+    /// (Commits when told to: what is drawn before a window is shown is there when it shows.)
+    controller: CompositorController,
+    compositor: Compositor,
+    d3d: ID3D11Device,
+    d2d: ID2D1Device,
+    /// The compositor needs one on its thread.
+    _queue: Option<DispatcherQueueController>,
+}
+
+thread_local! {
+    static GPU: RefCell<Option<Gpu>> = const { RefCell::new(None) };
+}
+
+fn gpu() -> Result<Gpu> {
+    GPU.with(|g| {
+        if let Some(gpu) = g.borrow().as_ref() {
+            return Ok(gpu.clone());
+        }
+        let gpu = create_gpu()?;
+        *g.borrow_mut() = Some(gpu.clone());
+        Ok(gpu)
+    })
+}
+
+fn create_gpu() -> Result<Gpu> {
+    // SAFETY: COM calls with initialised arguments, alive for the calls.
+    unsafe {
+        // (Fails if the thread has one already, which does as well.)
+        let queue = CreateDispatcherQueueController(DispatcherQueueOptions {
+            dwSize: std::mem::size_of::<DispatcherQueueOptions>() as u32,
+            threadType: DQTYPE_THREAD_CURRENT,
+            apartmentType: DQTAT_COM_NONE,
+        })
+        .ok();
+        let controller = CompositorController::new()?;
+        let create = |driver| {
+            let mut d3d = None;
+            D3D11CreateDevice(
+                None,
+                driver,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut d3d),
+                None,
+                None,
+            )?;
+            d3d.ok_or_else(|| windows::core::Error::from(E_NOTIMPL))
+        };
+        // (No graphics card, as in a virtual machine: Windows' software renderer.)
+        let d3d: ID3D11Device = create(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| create(D3D_DRIVER_TYPE_WARP))?;
+        let (factory, _) = gfx::factories().ok_or_else(|| windows::core::Error::from(E_NOTIMPL))?;
+        let d2d = factory.CreateDevice(&d3d.cast::<IDXGIDevice>()?)?;
+        Ok(Gpu {
+            compositor: controller.Compositor()?,
+            controller,
+            d3d,
+            d2d,
+            _queue: queue,
+        })
+    }
+}
+
+/// Drop the devices before exit (see `overview::release_graphics`), after the windows' own.
+pub fn release_graphics() {
+    GPU.with(|g| g.borrow_mut().take());
+}
+
+/// What is behind a window, blurred or not, under a colour or a picture.
+pub struct Backdrop {
+    gpu: Gpu,
+    hwnd: HWND,
+    target: DesktopWindowTarget,
+    root: ContainerVisual,
+    blur: Option<SpriteVisual>,
+    /// The blur it has, in pixels.
+    deviation: f32,
+}
+
+impl Backdrop {
+    pub fn new(hwnd: HWND) -> Result<Backdrop> {
+        let gpu = gpu()?;
+        // SAFETY: a window of this thread.
+        let target = unsafe {
+            gpu.compositor
+                .cast::<ICompositorDesktopInterop>()?
+                .CreateDesktopWindowTarget(hwnd, false)?
+        };
+        let root = gpu.compositor.CreateContainerVisual()?;
+        // As large as the window, whatever its size.
+        root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        target.SetRoot(&root)?;
+        Ok(Backdrop {
+            gpu,
+            hwnd,
+            target,
+            root,
+            blur: None,
+            deviation: 0.0,
+        })
+    }
+
+    /// Scaling of its monitor.
+    fn scale(&self) -> f32 {
+        // SAFETY: a plain query.
+        unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32 / 96.0
+    }
+
+    /// Blur what is behind by `size` (pixels at 100 % scaling; 0: not at all).
+    pub fn set_blur(&mut self, size: i32) -> Result<()> {
+        let deviation = size as f32 * self.scale();
+        if self.deviation == deviation {
+            return Ok(());
+        }
+        if let Some(v) = self.blur.take() {
+            self.root.Children()?.Remove(&v)?;
+        }
+        if deviation > 0.0 {
+            let c = &self.gpu.compositor;
+            let behind = HSTRING::from("behind");
+            let source = CompositionEffectSourceParameter::Create(&behind)?.cast()?;
+            let effect: IGraphicsEffect = Blur { deviation, source }.into();
+            let brush = c.CreateEffectFactory(&effect)?.CreateBrush()?;
+            brush.SetSourceParameter(&behind, &c.CreateBackdropBrush()?)?;
+            let v = self.sprite()?;
+            v.SetBrush(&brush)?;
+            self.root.Children()?.InsertAtBottom(&v)?;
+            self.blur = Some(v);
+        }
+        self.deviation = deviation;
+        self.commit()
+    }
+
+    /// Cover it with black at `opacity` (0..1).
+    pub fn darken(&self, opacity: f32) -> Result<()> {
+        let black = Color {
+            A: (opacity * 255.0).round() as u8,
+            ..Default::default()
+        };
+        let v = self.sprite()?;
+        v.SetBrush(&self.gpu.compositor.CreateColorBrushWithColor(black)?)?;
+        self.root.Children()?.InsertAtTop(&v)?;
+        self.commit()
+    }
+
+    /// A visual as large as the window.
+    fn sprite(&self) -> Result<SpriteVisual> {
+        let v = self.gpu.compositor.CreateSpriteVisual()?;
+        v.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        Ok(v)
+    }
+
+    fn commit(&self) -> Result<()> {
+        self.gpu.controller.Commit()
+    }
+}
+
+impl Drop for Backdrop {
+    fn drop(&mut self) {
+        // (Now: a window has one target at a time, and the next may be for the same window.)
+        let _ = self.target.Close();
+        let _ = self.commit();
+    }
+}
+
+/// A window drawn with Direct2D over its [`Backdrop`].
+pub struct Pane {
+    back: Backdrop,
+    chain: IDXGISwapChain1,
+    /// Draws on the next picture of the window, between `BeginDraw` and `EndDraw`.
+    pub rt: ID2D1DeviceContext,
+    size: (u32, u32),
+    look: Look,
+}
+
+impl Pane {
+    pub fn new(hwnd: HWND, size: (i32, i32), look: Look) -> Result<Pane> {
+        let size = pixels(size);
+        let mut back = Backdrop::new(hwnd)?;
+        back.set_blur(look.blur)?;
+        // SAFETY: COM calls with initialised arguments, alive for the calls.
+        unsafe {
+            let gpu = &back.gpu;
+            let factory: IDXGIFactory2 = gpu.d3d.cast::<IDXGIDevice>()?.GetAdapter()?.GetParent()?;
+            let desc = DXGI_SWAP_CHAIN_DESC1 {
+                Width: size.0,
+                Height: size.1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                BufferCount: 2,
+                Scaling: DXGI_SCALING_STRETCH,
+                SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+                AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+                ..Default::default()
+            };
+            let chain = factory.CreateSwapChainForComposition(&gpu.d3d, &desc, None)?;
+            let surface = gpu
+                .compositor
+                .cast::<ICompositorInterop>()?
+                .CreateCompositionSurfaceForSwapChain(&chain)?;
+            // At its own size from the top left corner, never stretched to the window's.
+            let brush = gpu.compositor.CreateSurfaceBrushWithSurface(&surface)?;
+            brush.SetStretch(CompositionStretch::None)?;
+            brush.SetHorizontalAlignmentRatio(0.0)?;
+            brush.SetVerticalAlignmentRatio(0.0)?;
+            let picture = back.sprite()?;
+            picture.SetBrush(&brush)?;
+            back.root.Children()?.InsertAtTop(&picture)?;
+            back.commit()?;
+            let rt = gpu.d2d.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let pane = Pane {
+                back,
+                chain,
+                rt,
+                size,
+                look,
+            };
+            pane.aim()?;
+            Ok(pane)
+        }
+    }
+
+    /// Have `rt` draw on the picture to come.
+    fn aim(&self) -> Result<()> {
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            // Physical pixels (the process is per-monitor DPI aware).
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+            ..Default::default()
+        };
+        // SAFETY: `props` outlives the call.
+        unsafe {
+            let picture: IDXGISurface = self.chain.GetBuffer(0)?;
+            let bitmap = self.rt.CreateBitmapFromDxgiSurface(&picture, Some(&props))?;
+            self.rt.SetTarget(&bitmap);
+        }
+        Ok(())
+    }
+
+    /// The next picture is `size` pixels, with that `look`.
+    pub fn fit(&mut self, size: (i32, i32), look: Look) -> Result<()> {
+        let size = pixels(size);
+        self.look = look;
+        self.back.set_blur(look.blur)?;
+        if self.size != size {
+            // SAFETY: nothing else holds the pictures once `rt` has let go of them.
+            unsafe {
+                self.rt.SetTarget(None);
+                self.chain
+                    .ResizeBuffers(0, size.0, size.1, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
+            }
+            self.size = size;
+            self.aim()?;
+        }
+        Ok(())
+    }
+
+    /// Show the picture just drawn (after `EndDraw`), with its border.
+    pub fn present(&self) -> Result<()> {
+        // SAFETY: drawing calls on our own target, then its presentation.
+        unsafe {
+            if let Some(rgb) = self.look.border {
+                let scale = self.back.scale();
+                let width = scale.floor();
+                let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+                let (at, radius) = (width / 2.0, 8.0 * scale - width / 2.0);
+                let line = D2D1_ROUNDED_RECT {
+                    rect: gfx::rect(at, at, w - at, h - at),
+                    radiusX: radius,
+                    radiusY: radius,
+                };
+                self.rt.BeginDraw();
+                let brush = self.rt.CreateSolidColorBrush(&gfx::color(rgb, 1.0), None)?;
+                self.rt.DrawRoundedRectangle(&line, &brush, width, None);
+                self.rt.EndDraw(None, None)?;
+            }
+            self.chain.Present(0, DXGI_PRESENT(0)).ok()
+        }
+    }
+
+    /// Something failed (sleep, driver update): this window's next [`Pane::new`] starts afresh, on
+    /// a new device if this one is gone.
+    pub fn lost(self) {
+        // SAFETY: a plain query.
+        if unsafe { self.back.gpu.d3d.GetDeviceRemovedReason() }.is_err() {
+            release_graphics();
+        }
+    }
+}
+
+fn pixels((w, h): (i32, i32)) -> (u32, u32) {
+    (w.max(1) as u32, h.max(1) as u32)
+}
+
+/// Direct2D's Gaussian blur, described to the compositor.
+#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
+struct Blur {
+    deviation: f32,
+    source: IGraphicsEffectSource,
+}
+
+impl IGraphicsEffectSource_Impl for Blur_Impl {}
+
+impl IGraphicsEffect_Impl for Blur_Impl {
+    fn Name(&self) -> Result<HSTRING> {
+        Ok(HSTRING::from("Blur"))
+    }
+
+    fn SetName(&self, _: &HSTRING) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl IGraphicsEffectD2D1Interop_Impl for Blur_Impl {
+    fn GetEffectId(&self) -> Result<GUID> {
+        Ok(CLSID_D2D1GaussianBlur)
+    }
+
+    fn GetNamedPropertyMapping(&self, _: &PCWSTR, _: *mut u32, _: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING) -> Result<()> {
+        Err(E_INVALIDARG.into())
+    }
+
+    fn GetPropertyCount(&self) -> Result<u32> {
+        Ok(3)
+    }
+
+    /// (In the order of `D2D1_GAUSSIANBLUR_PROP`.)
+    fn GetProperty(&self, index: u32) -> Result<IPropertyValue> {
+        match index {
+            0 => PropertyValue::CreateSingle(self.deviation)?,
+            1 => PropertyValue::CreateUInt32(D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED.0 as u32)?,
+            // Past the window's edges, more of the same: no darker edges.
+            _ => PropertyValue::CreateUInt32(D2D1_BORDER_MODE_HARD.0 as u32)?,
+        }
+        .cast()
+    }
+
+    fn GetSource(&self, _: u32) -> Result<IGraphicsEffectSource> {
+        Ok(self.source.clone())
+    }
+
+    fn GetSourceCount(&self) -> Result<u32> {
+        Ok(1)
+    }
+}

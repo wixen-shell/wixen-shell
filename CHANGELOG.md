@@ -18,22 +18,32 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   Moved, it gets its former size back; resized, it keeps the new one; `Win+F` again puts it back as
   it was. It stays enlarged when minimized and restored, on another workspace and after a restart
   of Wixen-Shell. A window that cannot be resized (a dialog) is left as it is.
-- **`launcher:opacity` and `dock:opacity`** (0 to 1, 0.72 by default): how opaque the colour over
-  their acrylic background is, the lower the more shows through. The dock's applies to its names and
-  thumbnails too. Documented in the default configuration and docs/configuration.md (en, fr).
+- **Background of the panels**: `panels_blur` (default true), `panels_blur_size` (0 to 100, default
+  16) and `panels_opacity` (0 to 1, default 0.85), in the `general` section, set how what is behind
+  the bar, the dock, the launcher, the workspaces view, and their menus, labels and thumbnails
+  shows through them. The `bar`, `dock`, `launcher` and `overview` (new) sections take `blur`,
+  `blur_size` and `opacity` of their own (8 and 0.6 for the dock in the default configuration). The
+  blur is now Wixen-Shell's, no longer Windows' acrylic, whose strength is fixed: it can be set,
+  and follows live what moves behind, animations included.
+- **`dim_blur`** (`decoration` section, default true) and `dim_blur_size` (0 to 100, default 3):
+  the windows darkened by `dim_inactive` or `dim_behind_floating` are blurred too.
 
 ### Changed
 
+- The bar shows what is behind it, as the other panels do: `bar:opacity = 1` for an opaque one, as
+  before.
+- `launcher:blur = false` and `dock:blur = false` no longer make them opaque: what is behind shows
+  sharp. Add `opacity = 1` for the former look. The dock's labels and thumbnails, and the workspaces
+  view, no longer follow these two sections, but `general` and `overview`.
 - With a floating window focused, `focus` no longer ends the focus mode of the tiled windows: it
   acts on the floating one. The bar's `layout` module still toggles the mode of the tiled windows.
 
 ### Fixed
 
-- **Dock flickering when attached to the edges** (`panels_detached = false`): its acrylic background
-  no longer turns plain grey and back, in places, as the mouse, the windows or the workspaces move.
-  Windows took it for an opaque window, with its square corners, and drew nothing under it: it is now
-  on another acrylic of Windows, without that defect. Detached, the dock also keeps its acrylic once
-  its menu was opened.
+- **Dock flickering when attached to the edges** (`panels_detached = false`): its background no
+  longer turns plain grey and back, in places, as the mouse, the windows or the workspaces move.
+  Windows took it for an opaque window, with its square corners, and drew nothing under it: it no
+  longer uses Windows' acrylic.
 - **Floating window leaving fullscreen**: it always gets its size back. It could be taken for a
   window refusing its place, and keep the size of the screen.
 - **Focus after minimizing a floating or pinned window**: the floating window right below it takes

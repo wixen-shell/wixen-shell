@@ -182,7 +182,12 @@ impl App {
         } else {
             Vec::new()
         };
-        let targets: Vec<(Win, Rect, u32)> = if (inactive || !behind.is_empty()) && self.cfg.dim_strength > 0.0 {
+        let look = dim::VeilLook {
+            dark: (self.cfg.dim_strength * 255.0).round() as u8,
+            blur: if self.cfg.dim_blur { self.cfg.dim_blur_size } else { 0 },
+        };
+        let seen = look.dark > 0 || look.blur > 0;
+        let targets: Vec<(Win, Rect, u32)> = if (inactive || !behind.is_empty()) && seen {
             self.wm
                 .windows
                 .iter()
@@ -199,7 +204,6 @@ impl App {
         } else {
             Vec::new()
         };
-        let veil = (self.cfg.dim_strength * 255.0).round() as u8;
         // A window of a workspace just hidden is still on screen until the switch parks it: its
         // veil, left there to fade, would darken the new workspace.
         let wm = &self.wm;
@@ -208,7 +212,7 @@ impl App {
                 .get(&w.id())
                 .is_some_and(|st| !st.minimized && wm.is_ws_visible(st.ws))
         };
-        self.dimmer.update(&targets, veil, shown);
+        self.dimmer.update(&targets, look, shown);
         self.anim.veils = self.dimmer.veils();
     }
 
