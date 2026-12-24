@@ -236,12 +236,12 @@ impl ThumbOverlay {
     }
 
     /// Place scene item `i` (same order as `begin`): window at `opacity`, its dim veil (if any)
-    /// at `veil_opacity`.
-    pub fn set(&mut self, i: usize, r: Rect, opacity: u8, veil_opacity: u8) {
+    /// at `veil_opacity`. Returns whether that changes it.
+    pub fn set(&mut self, i: usize, r: Rect, opacity: u8, veil_opacity: u8) -> bool {
         let area = self.area;
-        let Some(t) = self.thumbs.get_mut(i) else { return };
+        let Some(t) = self.thumbs.get_mut(i) else { return false };
         if t.last == r && t.last_opacity == (opacity, veil_opacity) {
-            return;
+            return false;
         }
         t.last = r;
         t.last_opacity = (opacity, veil_opacity);
@@ -255,6 +255,15 @@ impl ThumbOverlay {
             if t.veil != 0 {
                 let _ = DwmUpdateThumbnailProperties(t.veil, &props(dest, veil_opacity));
             }
+        }
+        true
+    }
+
+    /// `opacity` for item `i`, or one less (not seen) if it has it already: Windows draws it again.
+    pub fn redrawn(&self, i: usize, opacity: u8) -> u8 {
+        match self.thumbs.get(i) {
+            Some(t) if t.last_opacity.0 == opacity => opacity.saturating_sub(1),
+            _ => opacity,
         }
     }
 
@@ -360,5 +369,20 @@ mod tests {
             let _ = DestroyWindow(blank);
         }
         assert_eq!(drawn, [true, false]);
+    }
+
+    #[test]
+    fn an_item_drawn_again_changes_at_each_frame() {
+        // (Off-screen.)
+        let r = Rect::new(-30000, -30000, 300, 200);
+        let mut ov = ThumbOverlay::new(r, false).unwrap();
+        let shown = ThumbOverlay::new(r, false).unwrap();
+        ov.begin(&[(shown.hwnd(), r)], &[]).unwrap();
+        assert!(ov.set(0, r, 255, 0));
+        assert!(!ov.set(0, r, 255, 0));
+        for opacity in [254, 255, 254] {
+            assert_eq!(ov.redrawn(0, 255), opacity);
+            assert!(ov.set(0, r, opacity, 0));
+        }
     }
 }

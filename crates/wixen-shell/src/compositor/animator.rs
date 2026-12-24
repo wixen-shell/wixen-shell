@@ -692,11 +692,18 @@ impl Animator {
                 continue;
             }
             let area = self.overlays[i].area();
+            // (Bottom to top.)
+            let mut moved = false;
             for j in 0..self.scenes[i].len() {
                 let (w, r) = self.scenes[i][j];
-                let (rect, alpha) = self.drawn_at(w, r, t, area);
+                let (rect, mut alpha) = self.drawn_at(w, r, t, area);
+                // Windows does not draw all of a blurred veil again when only what is under it
+                // moves: that left trails.
+                if moved && self.monitor_veils.contains_key(&w) {
+                    alpha = self.overlays[i].redrawn(j, alpha);
+                }
                 let va = self.veil_opacity(w, alpha);
-                self.overlays[i].set(j, rect, alpha, va);
+                moved |= self.overlays[i].set(j, rect, alpha, va);
             }
         }
         before_present(self);

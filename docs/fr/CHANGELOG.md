@@ -40,6 +40,8 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Fond d'écran** : quand aucune nouvelle image n'est disponible (pas de réseau,
   `source = favorites` sans favori), Wixen-Shell réessaie une minute plus tard au lieu de le faire
   sans pause, ce qui occupait le processeur, le disque et le réseau.
+- **`dim_behind_floating`** : les fenêtres tuilées ne laissent plus de traînées sous le voile flouté
+  pendant que les workspaces glissent, vers un workspace vide ou lui aussi assombri.
 
 ### Sécurité
 

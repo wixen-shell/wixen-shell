@@ -34,6 +34,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Wallpaper**: when no new picture can be had (no network, `source = favorites` without a
   favorite), Wixen-Shell tries again a minute later instead of without a pause, which kept the
   processor, the disk and the network busy.
+- **`dim_behind_floating`**: the tiled windows no longer leave trails under the blurred veil while
+  the workspaces slide, to an empty one or to one that is dimmed too.
 
 ### Security
 
