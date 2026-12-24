@@ -548,8 +548,8 @@ pub struct Config {
     /// `general:active_border_accent = dark | normal | light`: the focused window's border in the
     /// accent shade one step darker, as is, or one step lighter (-1, 0, 1) of Windows' palette.
     pub active_border_accent: i32,
-    /// `general:active_border_glow`: width of the glow around Wixen-Shell's thicker border
-    /// (pixels at 100 % scaling, 0: none).
+    /// `general:active_border_glow`: width of the glow around the focused window, whatever
+    /// `active_border` is (pixels at 100 % scaling, 0: none).
     pub active_border_glow: i32,
     /// 0xRRGGBB.
     pub active_border: Option<u32>,

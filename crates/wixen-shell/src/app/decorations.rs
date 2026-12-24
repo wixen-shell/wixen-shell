@@ -245,8 +245,9 @@ impl App {
         }
     }
 
+    /// Wixen-Shell draws around the focused window: its thicker border, a glow, or both.
     fn ring_on(&self) -> bool {
-        self.cfg.active_border_size > 1
+        self.cfg.active_border_size > 1 || self.cfg.active_border_glow > 0
     }
 
     /// The window to ring and how: the focused one, not in the overview, nor minimized,
@@ -270,9 +271,11 @@ impl App {
             Some(Corners::Small) => 4,
             Some(Corners::Round) | None => 8,
         };
+        // At 1, the border is Windows' own.
+        let thickness = Some(self.cfg.active_border_size).filter(|t| *t > 1).unwrap_or(0);
         let style = ring::Style {
             color: self.cfg.active_border.unwrap_or(self.cfg.bar.accent),
-            thickness: self.cfg.active_border_size * dpi / 96,
+            thickness: thickness * dpi / 96,
             radius: radius * dpi / 96,
             glow: self.cfg.active_border_glow * dpi / 96,
         };

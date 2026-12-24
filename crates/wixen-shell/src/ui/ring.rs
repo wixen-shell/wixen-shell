@@ -1,4 +1,5 @@
-//! A thicker border around the focused window (`general:active_border` above 1): a
+//! A thicker border around the focused window (`general:active_border` above 1), a glow around it
+//! (`general:active_border_glow`), or both: a
 //! click-through layered window placed right above it in the z-order, drawing a ring around its
 //! visible frame, concentric with its rounded corners. It fades in quickly on the next window when the focus
 //! changes.
@@ -81,7 +82,7 @@ impl Ring {
             frame,
             above,
             opacity,
-        }) = target.filter(|t| style.thickness > 0 && !t.frame.is_empty())
+        }) = target.filter(|t| style.margin() > 0 && !t.frame.is_empty())
         else {
             self.hide();
             return false;
@@ -348,5 +349,11 @@ mod tests {
         assert!(row[..11].windows(2).all(|p| p[0] < p[1]));
         assert_eq!(row[10..13], [1.0; 3]);
         assert!(row[13..].iter().all(|a| *a == 0.0));
+        // Without a ring, it starts at the window's edge.
+        let s = Style { thickness: 0, ..s };
+        let row: Vec<f64> = (0..20).map(|x| coverage(x, 40, w, h, s)).collect();
+        assert!(row[..10].windows(2).all(|p| p[0] < p[1]));
+        assert!(row[9] > 0.5 && row[9] < GLOW);
+        assert!(row[10..].iter().all(|a| *a == 0.0));
     }
 }
