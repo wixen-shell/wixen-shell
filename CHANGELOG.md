@@ -6,7 +6,7 @@ What changes from one version of Wixen-Shell to the next. Versions follow
 
 French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
-## [Unreleased]
+## [0.6.2] - 2026-12-24
 
 ### Added
 

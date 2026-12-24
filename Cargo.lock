@@ -866,14 +866,14 @@ dependencies = [
 
 [[package]]
 name = "wixen-core"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "wixen-shell"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "diffy",
@@ -890,7 +890,7 @@ dependencies = [
 
 [[package]]
 name = "wxm"
-version = "0.6.1"
+version = "0.6.2"
 
 [[package]]
 name = "zlib-rs"
