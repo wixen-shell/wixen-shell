@@ -7,6 +7,24 @@ attention.
 
 English: [CHANGELOG.md](../../CHANGELOG.md).
 
+## [Unreleased]
+
+### Corrigé
+
+- **Mise à jour et démarrage avec Windows** : une mise à jour garde le choix fait dans le menu de
+  l'icône. Elle revenait à celui coché la dernière fois que le setup avait été lancé à la main : un
+  démarrage désactivé revenait.
+- **Fond d'écran** : quand aucune nouvelle image n'est disponible (pas de réseau,
+  `source = favorites` sans favori), Wixen-Shell réessaie une minute plus tard au lieu de le faire
+  sans pause, ce qui occupait le processeur, le disque et le réseau.
+
+### Sécurité
+
+- **Wixen-Shell en administrateur** : la mise à jour téléchargée et le fichier qui crée la tâche de
+  démarrage sont écrits dans son dossier d'installation, et non plus dans le dossier temporaire, où
+  un programme sans droits administrateur pouvait les remplacer juste avant leur utilisation, et
+  obtenir ainsi ces droits.
+
 ## [0.6.1] - 2026-12-24
 
 ### Ajouté

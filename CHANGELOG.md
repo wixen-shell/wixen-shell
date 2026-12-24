@@ -6,6 +6,22 @@ What changes from one version of Wixen-Shell to the next. Versions follow
 
 French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
+## [Unreleased]
+
+### Fixed
+
+- **Update and Start with Windows**: an update keeps the choice made in the tray menu. It went back
+  to the one ticked when the setup was last run by hand: a start turned off came back.
+- **Wallpaper**: when no new picture can be had (no network, `source = favorites` without a
+  favorite), Wixen-Shell tries again a minute later instead of without a pause, which kept the
+  processor, the disk and the network busy.
+
+### Security
+
+- **Wixen-Shell as administrator**: the downloaded update, and the file that creates the logon task,
+  are written in its installation folder instead of the temporary folder, where a program without
+  administrator rights could replace them just before they were used, and so get these rights.
+
 ## [0.6.1] - 2026-12-24
 
 ### Added

@@ -15,6 +15,7 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 
 use crate::release::{self, Note, VERSION};
+use crate::sys::autostart;
 
 const REPO: &str = "wixen-shell/wixen-shell";
 const FIRST_CHECK: Duration = Duration::from_secs(60);
@@ -132,14 +133,15 @@ pub fn install(u: &Update) {
 }
 
 fn download_and_run(version: &str, url: &str) -> Result<()> {
-    let setup = std::env::temp_dir().join(format!("Wixen-Shell-Setup-{version}.exe"));
+    // (One name for every version: the setup cannot delete itself, the next one replaces it.)
+    let setup = autostart::handoff_dir(autostart::is_elevated())?.join("Wixen-Shell-Setup.exe");
     let _ = std::fs::remove_file(&setup);
     curl(&["--max-time", "600", "-o", &setup.to_string_lossy(), url])?;
     if std::fs::metadata(&setup).map(|m| m.len()).unwrap_or(0) == 0 {
         bail!("empty download");
     }
-    tracing::info!("update: running {}", setup.display());
-    crate::sys::autostart::shell_runas(&setup.to_string_lossy(), "/SILENT")
+    tracing::info!("update: running {} ({version})", setup.display());
+    autostart::shell_runas(&setup.to_string_lossy(), "/SILENT")
 }
 
 /// `curl.exe` from System32 (never one found on the PATH: Wixen-Shell may run as

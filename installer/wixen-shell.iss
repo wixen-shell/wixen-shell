@@ -79,8 +79,9 @@ Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environmen
 
 [Run]
 ; Elevated (as Setup): the task runs Wixen-Shell with the highest rights at logon, without a UAC prompt.
-Filename: "{app}\wixen-shell.exe"; Parameters: "autostart admin"; Tasks: autostart; Flags: runhidden
-Filename: "{app}\wixen-shell.exe"; Parameters: "autostart off"; Tasks: not autostart; Flags: runhidden
+; Left as it is by a silent update: the choice ticked at the last setup may have been changed in the tray menu since.
+Filename: "{app}\wixen-shell.exe"; Parameters: "autostart admin"; Tasks: autostart; Check: not SilentUpdate; Flags: runhidden
+Filename: "{app}\wixen-shell.exe"; Parameters: "autostart off"; Tasks: not autostart; Check: not SilentUpdate; Flags: runhidden
 ; Screen sharing (port 52770) from private and domain networks only; deleted first: no duplicate on update.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Wixen-Shell"""; Flags: runhidden
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Wixen-Shell"" dir=in action=allow program=""{app}\wixen-shell.exe"" protocol=tcp localport=52770 profile=private,domain enable=yes"; Flags: runhidden
@@ -89,6 +90,10 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""W
 ; Not skipped when silent: a silent update starts it again.
 Filename: "{app}\wixen-shell.exe"; Description: "{cm:Launch}"; Flags: postinstall nowait runasoriginaluser
 
+[UninstallDelete]
+; The last update, downloaded there by Wixen-Shell.
+Type: files; Name: "{app}\Wixen-Shell-Setup.exe"
+
 [UninstallRun]
 Filename: "{app}\wixen-shell.exe"; Parameters: "autostart off"; Flags: runhidden; RunOnceId: "AutostartOff"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Wixen-Shell"""; Flags: runhidden; RunOnceId: "FirewallRule"
@@ -96,6 +101,14 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 [Code]
 const
   EnvKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
+
+var
+  Installed: Boolean;
+
+function SilentUpdate: Boolean;
+begin
+  Result := WizardSilent and Installed;
+end;
 
 function IsRunning: Boolean;
 var
@@ -131,6 +144,8 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  // Before the files are copied.
+  Installed := FileExists(ExpandConstant('{app}\wixen-shell.exe'));
   if StopWixen then
     Result := ''
   else

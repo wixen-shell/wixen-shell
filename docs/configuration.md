@@ -387,7 +387,8 @@ wxm version
 administrator at logon, with no UAC prompt. The tray menu changes this, and so does
 `wixen-shell autostart on | admin | off | status`.
 
-**Silent install:** `Wixen-Shell-Setup-<version>.exe /VERYSILENT`.
+**Silent install:** `Wixen-Shell-Setup-<version>.exe /VERYSILENT`. Over an installed version, it
+leaves the start with Windows as it is.
 
 **Updates.** A minute after it starts, then every 24 hours, Wixen-Shell reads the latest release
 on GitHub. If it is newer, a window shows its changes: **Install** downloads the setup, runs it

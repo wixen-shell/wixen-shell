@@ -272,6 +272,15 @@ fn due(changed: u64, interval: WallpaperInterval) -> Option<u64> {
     next_change(changed as i64, interval, utc_offset()).map(|t| t.max(0) as u64)
 }
 
+/// How long to wait for a message at `now`, the next picture being due at `due`, if on a timer.
+fn wait(due: Option<u64>, now: u64) -> Duration {
+    Duration::from_secs(match due.map(|d| d.saturating_sub(now)) {
+        // Overdue: no picture could be had (no network, no favorite), not again at once.
+        Some(0) => 60,
+        left => left.map_or(300, |s| s.min(300)),
+    })
+}
+
 /// `changed` + the interval, or the next local midnight (Monday's, weekly) after it.
 fn next_change(changed: i64, interval: WallpaperInterval, offset: i64) -> Option<i64> {
     const DAY: i64 = 24 * 3600;
@@ -321,19 +330,17 @@ fn run(rx: Receiver<Msg>) {
     loop {
         // Until the next change on the timer; the clock looked at again every few minutes (the
         // wait does not count the time asleep, and a new day comes on waking).
-        let due = cfg
+        let next = cfg
             .as_ref()
             .filter(|_| !st.paused)
             .and_then(|c| due(st.changed, c.interval));
-        let wait = Duration::from_secs(due.map_or(300, |d| d.saturating_sub(now()).min(300)));
-        let msg = match rx.recv_timeout(wait) {
+        let msg = match rx.recv_timeout(wait(next, now())) {
             Ok(m) => Some(m),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
         };
         match msg {
             Some(Msg::Configure(new)) => {
-                let starting = cfg.is_none() && new.is_some();
                 // Another source: the picture downloaded ahead was the old one's.
                 if cfg
                     .as_ref()
@@ -345,9 +352,12 @@ fn run(rx: Receiver<Msg>) {
                     }
                 }
                 cfg = new;
-                // Nothing shown yet: the first picture now.
-                if starting && st.history.is_empty() {
-                    step(&mut st, cfg.as_ref().unwrap(), 1);
+                // Nothing shown yet, or for too long: the next picture now.
+                if let Some(c) = &cfg {
+                    let overdue = !st.paused && due(st.changed, c.interval).is_some_and(|d| d <= now());
+                    if overdue || st.history.is_empty() {
+                        step(&mut st, c, 1);
+                    }
                 }
             }
             Some(Msg::Cmd(c)) => match &cfg {
@@ -355,7 +365,7 @@ fn run(rx: Receiver<Msg>) {
                 None => continue,
             },
             None => match &cfg {
-                Some(cf) if due.is_some_and(|d| d <= now()) => step(&mut st, cf, 1),
+                Some(cf) if next.is_some_and(|d| d <= now()) => step(&mut st, cf, 1),
                 _ => continue,
             },
         }
@@ -789,6 +799,13 @@ pub fn set_test_favorites(v: Vec<Picture>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn waits_even_when_overdue() {
+        let secs = |due| wait(due, 1000).as_secs();
+        assert_eq!((secs(None), secs(Some(1005)), secs(Some(9999))), (300, 5, 300));
+        assert_eq!((secs(Some(1000)), secs(Some(0))), (60, 60));
+    }
+
     #[test]
     fn next_change_on_the_calendar() {
         // Wednesday 2026-12-09 23:30 local, an hour ahead of UTC.

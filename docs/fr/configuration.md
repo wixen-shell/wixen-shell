@@ -397,7 +397,8 @@ wxm version
 en administrateur à l'ouverture de session, sans invite UAC. Le menu de l'icône permet de
 changer ce choix, de même que `wixen-shell autostart on | admin | off | status`.
 
-**Installation silencieuse :** `Wixen-Shell-Setup-<version>.exe /VERYSILENT`.
+**Installation silencieuse :** `Wixen-Shell-Setup-<version>.exe /VERYSILENT`. Par-dessus une version
+installée, elle laisse le démarrage avec Windows tel quel.
 
 **Mises à jour.** Une minute après son démarrage, puis toutes les 24 heures, Wixen-Shell
 consulte la dernière version publiée sur GitHub. Si elle est plus récente, une fenêtre montre

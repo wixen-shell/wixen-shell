@@ -225,6 +225,16 @@ pub fn shell_runas(file: &str, params: &str) -> Result<()> {
     Ok(())
 }
 
+/// Folder for a file this process then runs or reads with its own rights. `elevated`: next to the
+/// executable (Program Files), as a normal process could replace it in `%TEMP%` meanwhile.
+pub fn handoff_dir(elevated: bool) -> Result<PathBuf> {
+    if !elevated {
+        return Ok(std::env::temp_dir());
+    }
+    let exe = std::env::current_exe()?;
+    Ok(exe.parent().context("the executable has no folder")?.to_path_buf())
+}
+
 /// `s` as one command-line argument (Windows rules: backslashes are literal, except before a
 /// quote, where they are doubled).
 fn quote_arg(s: &str) -> String {
@@ -393,7 +403,7 @@ pub fn set(on: bool, admin: bool) -> Result<()> {
         );
     }
     let xml = task_xml(&exe, &user_sid()?, admin);
-    let file = std::env::temp_dir().join(format!("wixen-shell-task-{}.xml", std::process::id()));
+    let file = handoff_dir(is_elevated())?.join(format!("wixen-shell-task-{}.xml", std::process::id()));
     let mut bytes = vec![0xFF, 0xFE];
     bytes.extend(xml.encode_utf16().flat_map(u16::to_le_bytes));
     std::fs::write(&file, bytes)?;
@@ -575,6 +585,13 @@ mod tests {
         assert_eq!(quote_arg(r"C:\dir\"), r#""C:\dir\\""#);
         assert_eq!(quote_arg(r#"a\"b"#), r#""a\\\"b""#);
         assert_eq!(quote_arg(""), r#""""#);
+    }
+
+    #[test]
+    fn elevated_files_stay_out_of_temp() {
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(handoff_dir(true).unwrap(), exe.parent().unwrap());
+        assert_eq!(handoff_dir(false).unwrap(), std::env::temp_dir());
     }
 
     #[test]
