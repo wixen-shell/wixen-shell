@@ -537,6 +537,17 @@ impl Wm {
             })
     }
 
+    /// The mouse comes back on monitor `m`, the focus being on another one: the window that had it
+    /// last there, if it floats.
+    pub fn floating_back(&self, m: usize) -> Option<WinId> {
+        let on = |w: WinId| Some(self.workspaces.get(&self.windows.get(&w)?.ws)?.monitor);
+        if m == self.focused_monitor && self.focused.and_then(on) == Some(m) {
+            return None;
+        }
+        self.mru_on(self.monitors.get(m)?.active_ws, false, None)
+            .filter(|w| self.windows.get(w).is_some_and(|s| s.floating))
+    }
+
     fn attach(&mut self, w: WinId) {
         self.attach_at(w, None);
     }
@@ -2872,6 +2883,33 @@ mod tests {
         let fx = wm.on_focus(2);
         assert!(fx.relayout);
         assert_eq!(wm.monitors[1].active_ws, ws);
+    }
+
+    #[test]
+    fn the_last_focused_floating_window_is_the_one_to_come_back_to() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::new(100, 100, 50, 50), AddPlace::ByRect);
+        wm.add_window(2, true, Rect::new(2000, 100, 50, 50), AddPlace::ByRect);
+        // Alone on its monitor, the focus on the other one.
+        wm.on_focus(2);
+        assert_eq!(wm.floating_back(1), None);
+        wm.on_focus(1);
+        assert_eq!(wm.floating_back(1), Some(2));
+        assert_eq!(wm.floating_back(0), None);
+        // Still focused, but the mouse went over an empty area of the other monitor.
+        wm.on_focus(2);
+        wm.focused_monitor = 0;
+        assert_eq!(wm.floating_back(1), Some(2));
+        // A tiled window had the focus last there.
+        wm.add_window(3, false, Rect::new(2000, 100, 50, 50), AddPlace::ByRect);
+        wm.on_focus(3);
+        wm.on_focus(1);
+        assert_eq!(wm.floating_back(1), None);
+        // Minimized, it is not restored.
+        wm.on_focus(2);
+        wm.on_focus(1);
+        wm.set_minimized(2, true);
+        assert_eq!(wm.floating_back(1), None);
     }
 
     #[test]

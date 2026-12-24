@@ -833,6 +833,13 @@ impl App {
         None
     }
 
+    /// The window in front is on monitor `m` and not managed (a game, an ignored application).
+    fn unmanaged_front(&self, m: usize) -> bool {
+        win::foreground().is_some_and(|f| {
+            !self.wm.is_managed(f.id()) && !win::is_shell_class(&f.class()) && self.wm.monitor_at(f.window_rect()) == m
+        })
+    }
+
     /// Never steal the focus from menus, dialogs, the Start menu or a window being moved.
     pub(super) fn may_steal_focus(&self) -> bool {
         let Some(fg) = win::foreground() else { return true };
@@ -915,11 +922,32 @@ impl App {
             if let Some(m) = self.wm.monitors.iter().position(|m| m.full.contains(x, y)) {
                 if m != self.wm.focused_monitor {
                     debug!("follow_mouse: focused monitor -> {m}");
+                    // Its last focused window, if it floats, gets the focus back (see below): on
+                    // arrival only.
+                    let back = self
+                        .wm
+                        .floating_back(m)
+                        .filter(|_| !self.cfg.follow_mouse_floating && !self.unmanaged_front(m));
                     self.wm.focused_monitor = m;
+                    if let Some(f) = back {
+                        self.focus_hovered(Win::from_id(f));
+                    }
                 }
             }
             return;
         };
+        // Back on a monitor whose last focused window floats: it gets the focus back, not the
+        // window under the cursor (as on a workspace shown again).
+        let back = self
+            .win_monitor(t)
+            .filter(|_| !self.cfg.follow_mouse_floating)
+            .filter(|m| !self.is_floating(t) || !self.unmanaged_front(*m))
+            .and_then(|m| self.wm.floating_back(m));
+        if let Some(f) = back {
+            self.hover.pending = None;
+            self.focus_hovered(Win::from_id(f));
+            return;
+        }
         // Floating (and pinned) windows take the focus by a click or `cyclefloating` only, and a
         // focused one keeps it over the tiled windows of its monitor until one is clicked.
         let floating_kept = self
@@ -929,22 +957,6 @@ impl App {
             .is_some_and(|f| self.is_floating(f) && self.win_monitor(f) == self.win_monitor(t));
         if !self.cfg.follow_mouse_floating && (self.is_floating(t) || floating_kept) {
             self.hover.pending = None;
-            return;
-        }
-        // Back on a monitor whose last focused window floats: it gets the focus back, not the
-        // tiled window under the cursor (as on a workspace shown again).
-        let back = self
-            .wm
-            .windows
-            .get(&t.id())
-            .filter(|_| !self.cfg.follow_mouse_floating)
-            .filter(|_| self.wm.focused.and_then(|f| self.win_monitor(Win::from_id(f))) != self.win_monitor(t))
-            .and_then(|s| self.wm.mru_on(s.ws, false, None))
-            .map(Win::from_id)
-            .filter(|w| self.is_floating(*w));
-        if let Some(f) = back {
-            self.hover.pending = None;
-            self.focus_hovered(f);
             return;
         }
         if self.wm.focused == Some(t.id()) && win::foreground() == Some(t) {

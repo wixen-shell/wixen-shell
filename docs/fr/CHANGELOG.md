@@ -43,6 +43,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Focus après la réduction d'une fenêtre flottante ou épinglée** : la fenêtre flottante juste en
   dessous prend le focus. Il allait à une fenêtre tuilée, parfois sur un autre écran : celle que
   Windows active pendant l'animation, ou la dernière à avoir eu le focus.
+- **Fenêtre flottante ou épinglée seule sur son écran** (`follow_mouse`) : elle reprend le focus
+  quand la souris revient sur son écran, si elle y était la dernière à l'avoir. Il fallait une
+  fenêtre tuilée sous la souris.
 - **Carré blanc pendant les animations** : un petit carré blanc n'apparaît plus en haut à gauche de
   l'écran principal pendant le changement d'espace de travail. C'était la fenêtre cachée d'une
   application (faite avec Tauri, par exemple) : Windows ne l'affiche jamais, car rien n'y est
