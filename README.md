@@ -18,9 +18,9 @@
 <p align="center"><b>English</b> · <a href="docs/fr/README.md">Français</a></p>
 
 <p align="center">
-  <a href="https://www.youtube.com/watch?v=OUFmvsHUBUs"><img src="https://img.youtube.com/vi/OUFmvsHUBUs/maxresdefault.jpg" alt="Wixen-Shell demo video" width="720"></a>
+  <a href="https://www.youtube.com/watch?v=RYWL_NCNMMA"><img src="https://img.youtube.com/vi/RYWL_NCNMMA/maxresdefault.jpg" alt="Wixen-Shell demo video" width="720"></a>
   <br>
-  <a href="https://www.youtube.com/watch?v=OUFmvsHUBUs">Watch the demo on YouTube</a>
+  <a href="https://www.youtube.com/watch?v=RYWL_NCNMMA">Watch the demo on YouTube</a>
 </p>
 
 ---
