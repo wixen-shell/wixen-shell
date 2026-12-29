@@ -51,7 +51,7 @@ const fn other(name: &'static str, script: &'static str) -> Scenario {
     }
 }
 
-const OTHERS: [Scenario; 8] = [
+const OTHERS: [Scenario; 9] = [
     other("close", "activate 1; sleep 300; killactive"),
     other("swap", "swapwindow l"),
     other("resize", "activate 1; sleep 300; resizeactive 200 0"),
@@ -66,6 +66,11 @@ const OTHERS: [Scenario; 8] = [
     ),
     other("fullscreen", "activate 1; sleep 300; fullscreen; sleep 700; fullscreen"),
     other("minimize", "activate 1; sleep 300; minimize; sleep 700; activate 1"),
+    // Each change starts before the animation of the previous one is over.
+    other(
+        "relaunch",
+        "spawnwin; sleep 250; spawnwin; sleep 250; killactive; sleep 100; spawnwin",
+    ),
 ];
 
 /// Runs of each opening scenario (one noisy run is tolerated: the watch sees the whole monitor,

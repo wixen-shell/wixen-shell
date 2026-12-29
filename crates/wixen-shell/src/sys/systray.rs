@@ -854,7 +854,12 @@ unsafe extern "system" fn band_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         // Explorer's taskbar keeps getting everything (if Wixen-Shell goes, nothing is lost).
         if let Some(real) = real_band() {
             let mut res = 0usize;
-            let _ = SendMessageTimeoutW(real, msg, wp, lp, SMTO_ABORTIFHUNG | SMTO_NORMAL, 3000, Some(&mut res));
+            if InSendMessage().as_bool() {
+                let _ = SendMessageTimeoutW(real, msg, wp, lp, SMTO_ABORTIFHUNG | SMTO_NORMAL, 3000, Some(&mut res));
+            } else {
+                // Posted: nobody waits for the answer, nor do we (busy, Explorer takes half a frame).
+                let _ = PostMessageW(Some(real), msg, wp, lp);
+            }
             return LRESULT(res as isize);
         }
         return LRESULT(0);

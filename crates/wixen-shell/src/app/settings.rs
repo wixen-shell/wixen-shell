@@ -276,7 +276,8 @@ impl App {
     // ── wxm ──────────────────────────────────────────────────────────────────────────────
 
     pub(super) fn check_config(&mut self) {
-        if self.last_config_check.elapsed() < Duration::from_millis(400) {
+        // (Once the windows are in place: the disk takes its time, up to 30 ms now and then.)
+        if self.anim.active() || self.last_config_check.elapsed() < Duration::from_millis(400) {
             return;
         }
         self.last_config_check = Instant::now();

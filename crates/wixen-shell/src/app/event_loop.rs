@@ -34,6 +34,7 @@ impl App {
         crate::ui::notes::close();
         crate::ui::guide::close();
         self.dimmer = Default::default();
+        self.borders.ring = Default::default();
         crate::ui::pane::release_graphics();
         veil::stop();
         recovery::restore_all();
@@ -41,6 +42,34 @@ impl App {
         shellcloak::release();
         self.parked.clear();
         info!("bye");
+    }
+
+    /// Time `part` of the loop, just done. After the frame, log what a running animation waited for
+    /// besides the screen, if it took 10 ms or more: an image late, or nearly.
+    fn lap(&mut self, part: &'static str) {
+        const FRAME: &str = "the frame";
+        let running = self.anim.active();
+        let (since, was_running) = std::mem::replace(&mut self.last_lap, (Instant::now(), running));
+        if was_running && running {
+            let mut ms = since.elapsed().as_secs_f32() * 1000.0;
+            if part == FRAME {
+                ms -= self.anim.waited + self.anim.spent.iter().map(|s| s.1).sum::<f32>();
+                self.laps.extend(self.anim.spent);
+            }
+            match self.laps.iter_mut().find(|l| l.0 == part) {
+                Some(lap) => lap.1 += ms,
+                None => self.laps.push((part, ms)),
+            }
+        }
+        if part == FRAME {
+            let laps = std::mem::take(&mut self.laps);
+            let held: f32 = laps.iter().map(|l| l.1).sum();
+            if held >= 10.0 {
+                let parts = laps.iter().filter(|l| l.1 >= 1.0);
+                let parts: Vec<String> = parts.map(|(part, ms)| format!("{part} {ms:.0}")).collect();
+                debug!("anim: held {held:.0} ms by {}", parts.join(", "));
+            }
+        }
     }
 
     pub(super) fn run_loop(&mut self, rx: &Receiver<Cmd>) {
@@ -53,12 +82,29 @@ impl App {
                     || self.dimmer.fading()
                     || overview::animating()
                 {
-                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    loop {
+                        // (What other programs send to our windows is dealt with in this call.)
+                        let more = PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool();
+                        self.lap("messages of other programs");
+                        if !more {
+                            break;
+                        }
                         if msg.message == WM_QUIT {
                             self.exit = true;
                         }
                         let _ = TranslateMessage(&msg);
+                        let begun = Instant::now();
                         DispatchMessageW(&msg);
+                        let ms = begun.elapsed().as_secs_f32() * 1000.0;
+                        if ms >= 2.0 && self.anim.active() {
+                            let class = Win::from_hwnd(msg.hwnd).class();
+                            debug!("anim: {ms:.0} ms on message {:#x} to {class:?}", msg.message);
+                        }
+                        self.lap("window messages");
+                        // The next ones after the next image: with them too, it would be late.
+                        if self.laps.iter().map(|l| l.1).sum::<f32>() >= 5.0 {
+                            break;
+                        }
                     }
                 } else {
                     let r = GetMessageW(&mut msg, None, 0, 0);
@@ -69,8 +115,10 @@ impl App {
                     DispatchMessageW(&msg);
                 }
             }
+            self.lap("window messages");
             for (ev, w) in events::drain() {
                 self.on_event(ev, w);
+                self.lap(events::name(ev));
             }
             for t in tray::drain() {
                 self.on_tray(t);
@@ -222,14 +270,19 @@ impl App {
             if let Some(p) = hover {
                 self.on_hover(p);
             }
+            self.lap("commands");
             self.check_hover_pending();
             self.check_config();
+            self.lap("the configuration check");
             self.check_monitors();
+            self.lap("the monitor check");
             self.update_dock();
+            self.lap("the dock");
             if self.exit {
                 break;
             }
             self.tick_border_fades();
+            self.lap("the borders");
             // Not under an animation: the overlay may hide the veils (one made after it started),
             // their fade would be over, unseen, when it goes.
             if self.dimmer.fading() && !self.anim.active() {
@@ -271,6 +324,7 @@ impl App {
             {
                 compositor::wait_vblank();
             }
+            self.lap("the frame");
             // After the frame: an animation just over shows the ring now, not at the next event.
             self.update_ring();
             self.check_min_sizes();
@@ -289,6 +343,7 @@ impl App {
                     ..Default::default()
                 });
             }
+            self.lap("checks after the frame");
         }
     }
 

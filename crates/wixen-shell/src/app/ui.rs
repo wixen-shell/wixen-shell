@@ -325,9 +325,11 @@ impl App {
             dock::paint_now();
         }
         // Nothing else wakes the loop when a wait ends: a timer does, while one runs.
-        let waiting = (self.dock_hint.is_some() && !numbers)
+        let waiting = (self.dock_hint.is_some() && (!numbers || self.anim.active()))
             || self.dock_next.is_some()
-            || self.dock_empty.is_some_and(|(_, t)| t.elapsed() < DOCK_EMPTY_DELAY)
+            || self
+                .dock_empty
+                .is_some_and(|(_, t)| t.elapsed() < DOCK_EMPTY_DELAY || self.anim.active())
             || self.dock_edge.is_some_and(|(_, t)| t.elapsed() < DOCK_EDGE_DELAY);
         if !waiting {
             stop_timer(&mut self.dock_timer);
@@ -455,8 +457,10 @@ impl App {
             return self.mons.iter().position(|m| m.rect.contains(cx, cy));
         }
         let focused = Some(self.wm.focused_monitor).filter(|&m| m < self.mons.len());
-        // (While dragging, the window dragged decides even with the modifiers held.)
-        if dragged.is_none() && self.dock_hint.is_some_and(|t| t.elapsed() >= input::HINT_DELAY) {
+        // (While dragging, the window dragged decides even with the modifiers held. And once the
+        // windows are in place: getting ready meanwhile, the dock took images from them.)
+        let hint = self.dock_hint.is_some_and(|t| t.elapsed() >= input::HINT_DELAY);
+        if dragged.is_none() && hint && (!self.anim.active() || self.dock_mon == focused) {
             return focused;
         }
         let (x, y) = win::cursor_pos();
@@ -504,7 +508,10 @@ impl App {
         if self.dock_empty.is_none_or(|(w, _)| w != ws) {
             self.dock_empty = Some((ws, Instant::now()));
         }
-        let settled = self.dock_empty.is_some_and(|(_, t)| t.elapsed() >= DOCK_EMPTY_DELAY);
+        // Nor does one still sliding in: loading the dock's icons would freeze it on the way. (A
+        // window dragged is an animation too, but one that lasts.)
+        let landed = dragged.is_some() || !self.anim.active();
+        let settled = landed && self.dock_empty.is_some_and(|(_, t)| t.elapsed() >= DOCK_EMPTY_DELAY);
         (settled || self.dock_mon == Some(m)).then_some(m)
     }
 

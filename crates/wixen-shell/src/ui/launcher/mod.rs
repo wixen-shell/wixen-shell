@@ -35,7 +35,7 @@ use wixen_core::launcher::History;
 
 pub use apps::refresh as refresh_apps;
 /// Icons of shell items (also for the bar's minimized windows).
-pub(crate) use apps::{apps as app_list, downscale, icon, parsing_name, thumbnail, App};
+pub(crate) use apps::{apps as app_list, downscale, icon, icon_soon, parsing_name, thumbnail, App};
 use items::{Do, IconSrc, Item, WinInfo};
 
 /// What the app needs to open the launcher.
@@ -796,7 +796,6 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                             let _ = KillTimer(Some(h), TIMER_ANIM);
                         }
                     }
-                    let _ = InvalidateRect(Some(h), None, false);
                 }
                 _ => {}
             }

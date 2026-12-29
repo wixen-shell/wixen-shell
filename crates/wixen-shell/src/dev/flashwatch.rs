@@ -242,8 +242,10 @@ fn flashes(frames: &[Frame], area_px: usize) -> Vec<(usize, usize, String)> {
         let mut i = 1;
         while i < n {
             let before = at(i - 1);
-            let hit = (1..=MAX_FLASH)
-                .find(|&len| i + len < n && same(before, at(i + len)) && (i..i + len).all(|j| !same(before, at(j))));
+            let hit = (1..=MAX_FLASH).find(|&len| {
+                let after = at((i + len).min(n - 1));
+                i + len < n && same(before, after) && (i..i + len).all(|j| !same(before, at(j)) && !same(after, at(j)))
+            });
             match hit {
                 Some(len) => {
                     let what = match (before, at(i)) {
@@ -356,6 +358,15 @@ mod tests {
     #[test]
     fn a_smooth_move_is_no_flash() {
         let frames: Vec<Frame> = (0..20).map(|i| frame(Some((i * 5, 0, i * 5 + 100, 80)), 0)).collect();
+        assert!(flashes(&frames, 10_000).is_empty());
+    }
+
+    #[test]
+    fn a_window_that_stays_where_it_went_is_no_flash() {
+        // The top of a window whose kept picture fades: its title bar is back at its height.
+        let frames: Vec<Frame> = [17, 17, 21, 21, 20, 20]
+            .map(|top| frame(Some((0, top, 100, 140)), 0))
+            .into();
         assert!(flashes(&frames, 10_000).is_empty());
     }
 

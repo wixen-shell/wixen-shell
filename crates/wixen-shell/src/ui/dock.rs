@@ -428,6 +428,8 @@ struct State {
     /// Growth of each slot (1 = none), easing towards the hover, as of `mag_at`.
     mag: Vec<f32>,
     mag_at: Instant,
+    /// Its icons moved since it was drawn.
+    stale: bool,
 }
 
 /// Run `f` on dock `h`'s state unless it is already borrowed (re-entrant window messages).
@@ -772,6 +774,7 @@ fn create(key: &str, work: Rect, dpi: u32, look: Look) -> Option<HWND> {
             others: Vec::new(),
             mag: Vec::new(),
             mag_at: Instant::now(),
+            stale: false,
         })
     });
     style(h, look);
@@ -827,11 +830,12 @@ fn present(h: HWND, key: &str, work: Rect, area: Rect, dpi: u32, look: Look, com
         return;
     };
     crate::ui::fade::set_opacity(h, alpha);
-    win32::show_topmost(h, r.x, r.y, r.w, r.h);
     // SAFETY: plain window calls on our own window.
     unsafe {
-        let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
+        // (First: hidden, it is drawn as it is shown.)
         let _ = InvalidateRect(Some(h), None, false);
+        win32::show_topmost(h, r.x, r.y, r.w, r.h);
+        let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
     }
 }
 
@@ -1306,25 +1310,18 @@ fn relayout(h: HWND) {
 }
 
 fn tick(h: HWND) {
-    let Some((r, alpha, done, gone, leaving)) = with(h, |st| {
+    let Some((r, alpha, done, gone, leaving, draw)) = with(h, |st| {
         st.since.get_or_insert_with(Instant::now);
-        if st
-            .pulse
-            .as_ref()
-            .is_some_and(|(_, t)| t.elapsed().as_secs_f32() * 1000.0 >= PULSE_MS)
-        {
-            st.pulse = None;
-        }
         let slid = elapsed(st) >= 1.0;
         let gone = st.to == 0.0;
-        let grown = grow(st);
-        st.bounce.retain(|_, t| t.elapsed().as_secs_f32() * 1000.0 < BOUNCE_MS);
+        let (still, draw) = step(st, crate::compositor::moving());
         (
             window_rect(st, visible(st)),
             opacity(st, visible(st)),
-            slid && (gone || (st.pulse.is_none() && grown && st.bounce.is_empty())),
+            slid && (gone || still),
             gone,
             st.leaving,
+            draw,
         )
     }) else {
         return;
@@ -1343,11 +1340,29 @@ fn tick(h: HWND) {
                 let _ = ShowWindow(h, SW_HIDE);
             }
         }
-        let _ = InvalidateRect(Some(h), None, false);
+        if draw {
+            let _ = InvalidateRect(Some(h), None, false);
+        }
     }
     if done {
         update_label(h);
     }
+}
+
+/// A step of the icons' own movements (pulse, bounce, growth, scroll). Returns whether they are
+/// over, and whether to draw the dock again: not for its slide or fade, which are its window's,
+/// nor while windows move (`busy`), but once after.
+fn step(st: &mut State, busy: bool) -> (bool, bool) {
+    let lively = st.pulse.is_some() || !st.bounce.is_empty();
+    let before = (st.mag.clone(), st.scroll);
+    let ended = |t: &Instant, ms: f32| t.elapsed().as_secs_f32() * 1000.0 >= ms;
+    st.pulse.take_if(|(_, t)| ended(t, PULSE_MS));
+    st.bounce.retain(|_, t| !ended(t, BOUNCE_MS));
+    let grown = grow(st);
+    st.stale |= lively || before != (st.mag.clone(), st.scroll);
+    let draw = st.stale && !busy;
+    st.stale &= !draw;
+    (st.pulse.is_none() && st.bounce.is_empty() && grown && !st.stale, draw)
 }
 
 /// How much slot `i` grows with the slot `hover` under the mouse: `MAG` for that one only.
@@ -1896,9 +1911,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             if moved == Some(true) {
                 // The icons grow towards the hover.
                 let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
+                let _ = InvalidateRect(Some(h), None, false);
             }
             update_label(h);
-            let _ = InvalidateRect(Some(h), None, false);
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
@@ -1913,6 +1928,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             if let Some(Some(i)) = with(h, |st| icon_at(st, x, y)) {
                 with(h, |st| st.press = Some((i, x, y)));
                 SetCapture(h);
+                let _ = InvalidateRect(Some(h), None, false);
             }
             LRESULT(0)
         }
@@ -2377,6 +2393,32 @@ mod tests {
         assert_eq!(ltrb(turn(DockSide::Left, 72.0, mark)), (8.0, 10.0, 12.0, 14.0));
         assert_eq!(to_edge(DockSide::Right, r, work).right(), 0);
         assert_eq!(to_edge(DockSide::Left, l, work).x, -1920);
+    }
+
+    #[test]
+    fn drawn_again_only_when_its_icons_move() {
+        let look = Look {
+            side: DockSide::Bottom,
+            icon: 40,
+            extend: false,
+            per_monitor: false,
+            bar: &BarConfig::default(),
+            glass: Glass::default(),
+        };
+        // (Its window stays hidden.)
+        let h = create("", Rect::new(0, 0, 1000, 800), 96, look).unwrap();
+        let pulse = |p: Option<&str>| with(h, |st| st.pulse = p.map(|id| (id.to_string(), Instant::now())));
+        let drawn = |busy| with(h, |st| step(st, busy).1).unwrap();
+        drawn(false);
+        assert!(!drawn(false), "only sliding");
+        pulse(Some("a"));
+        assert!(drawn(false));
+        assert!(!drawn(true), "windows move");
+        pulse(None);
+        assert!(!drawn(true));
+        assert!(drawn(false), "its icon back in place once they have landed");
+        assert!(!drawn(false));
+        destroy(h);
     }
 
     #[test]

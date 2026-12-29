@@ -7,6 +7,37 @@ attention.
 
 English: [CHANGELOG.md](../../CHANGELOG.md).
 
+## [Unreleased]
+
+### Corrigé
+
+- **Bordure et halo de la fenêtre active** (`active_border` au-dessus de 1, `active_border_glow`) :
+  la carte graphique les dessine. Wixen-Shell les repeignait à chaque changement de taille de la
+  fenêtre, donc à chaque image d'une animation, ce qui saccadait les animations sur les ordinateurs
+  lents.
+- **Fenêtres ouvertes ou fermées coup sur coup** : le fond d'écran n'apparaît plus seul pendant une
+  image quand une animation commence avant la fin de la précédente.
+- **Passage à un espace vide** : le dock arrive une fois l'espace en place. En se préparant pour la
+  première fois pendant l'animation, il la figeait (0,1 à 0,5 s sur un ordinateur lent).
+- **Fenêtres qui changent de taille** : plus de partie vide ou noire le temps que leur application
+  les redessine, ni de saut quand une touche de redimensionnement reste appuyée. L'animation montre
+  leur image d'avant, qui laisse place en fondu à la fenêtre telle qu'elle est.
+- **Début des animations** : une fenêtre part une fois sa première image à l'écran. Quand Windows
+  tardait à l'afficher (fenêtres réduites, `focus`), l'animation s'arrêtait puis sautait. Quand le
+  focus, la barre et le dock changent à cet instant, l'image des fenêtres passe d'abord.
+- **Barre** : la dessiner faisait sauter des images aux animations des fenêtres (constaté avec une
+  carte graphique Intel), car Wixen-Shell attendait des fils du pilote graphique. Il s'en passe. La
+  barre change aussi d'un coup tant que des fenêtres bougent, sans fondu : chaque image de ses
+  fondus prenait du temps aux leurs. Ce qu'elle mesure chaque seconde attend aussi.
+- **Icônes de la barre** (titre, fenêtres réduites) : l'icône d'un programme se charge en
+  arrière-plan et s'affiche dès qu'elle est prête. Windows met 20 à 60 ms à la lire la première
+  fois, des secondes pour un gros programme : l'animation d'ouverture de sa fenêtre s'arrêtait
+  pendant ce temps.
+- **Dock, lanceur, panneaux** : ils ne se redessinent plus à chaque étape de leur glissement ou de
+  leur fondu, et les icônes du dock restent immobiles tant que des fenêtres bougent : chaque dessin
+  prenait du temps aux images des fenêtres. Appelé en maintenant `Win`, le dock arrive une fois
+  qu'elles sont en place.
+
 ## [0.6.2] - 2026-12-24
 
 ### Ajouté

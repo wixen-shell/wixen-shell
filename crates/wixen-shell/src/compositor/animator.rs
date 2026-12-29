@@ -5,6 +5,7 @@
 //! A new `start` while running retargets from the currently displayed positions.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -12,7 +13,8 @@ use windows::Win32::UI::WindowsAndMessaging::{HWND_TOPMOST, WS_EX_TOPMOST};
 use wixen_core::anim::AnimSpec;
 use wixen_core::geom::Rect;
 
-use super::{wait_vblank, ThumbOverlay};
+use super::thumb::Over;
+use super::{ghost, wait_vblank, ThumbOverlay};
 use crate::sys::veil;
 use crate::sys::win::{close_window, enum_windows, is_shell_class, set_carried, Win};
 
@@ -57,6 +59,11 @@ struct Item {
 }
 
 impl Item {
+    /// Its window was not shown until now: it fades in, or is at its place at once.
+    fn appears(&self) -> bool {
+        self.af == 0 || self.from == self.to
+    }
+
     /// (eased progress, finished) at time `t`.
     fn progress(&self, t: Instant) -> (f64, bool) {
         self.spec
@@ -104,6 +111,18 @@ fn lerp_alpha(a: u8, b: u8, e: f64) -> u8 {
     (a as f64 + (b as f64 - a as f64) * e).round().clamp(0.0, 255.0) as u8
 }
 
+/// A window that changes size has holes until its application has drawn it again: how long its
+/// picture from before is shown instead, then how long that one takes to fade out.
+/// shortcut: no way to know when it is drawn again; a slower application still shows its holes.
+const FROZEN: Duration = Duration::from_millis(150);
+const THAW: Duration = Duration::from_millis(100);
+
+/// Opacity at `t` of a picture kept at `since` (see `FROZEN`).
+fn frozen_alpha(since: Instant, t: Instant) -> u8 {
+    let thawing = t.saturating_duration_since(since + FROZEN);
+    lerp_alpha(255, 0, thawing.as_secs_f64() / THAW.as_secs_f64())
+}
+
 /// After a close animation, how long the overlay may wait for the window to really go away. Some
 /// apps take a while (Files, WinUI: ~0.5 s); one asking "save changes?" shows a modal dialog,
 /// which ends the wait at once (its window is disabled) and the window simply reappears.
@@ -114,6 +133,13 @@ pub struct Animator {
     overlays: Vec<ThumbOverlay>,
     scenes: Vec<Vec<(Win, Rect)>>,
     items: HashMap<Win, Item>,
+    /// Windows changing size -> their picture from before (part of a ghost window), and since when
+    /// it is shown: see `FROZEN`.
+    frozen: HashMap<Win, ((Win, Rect), Instant)>,
+    /// The ghost windows holding those pictures.
+    pictures: Vec<Win>,
+    /// Windows whose animation starts with the next image.
+    starting: Vec<Win>,
     pub spec: AnimSpec,
     /// Windows dragged by the user (one, or a whole workspace): drawn at their real, current
     /// position every frame.
@@ -144,9 +170,13 @@ pub struct Animator {
     /// When manual mode ended: keep showing a moment so the apps repaint at their final size.
     manual_release: Option<Instant>,
     active: bool,
-    /// Frame pacing of the current animation (logged at its end): last sample time, steps in ms.
+    /// Frame pacing of the current animation (logged at its end): last sample time, then of each
+    /// step its length and how long Windows' composition was waited for in it (ms).
     last_frame: Option<Instant>,
-    steps: Vec<f32>,
+    steps: Vec<(f32, f32)>,
+    pub waited: f32,
+    /// Time (ms) its parts took before that.
+    pub spent: [(&'static str, f32); 3],
     /// Animation over: until when to wait for the real windows to reach their slot.
     settle_until: Option<Instant>,
     /// Windows made always-on-top under the last frame (`wait_topmost`).
@@ -186,16 +216,33 @@ struct PreparedOverlays {
 }
 
 /// Log how long a slow `Animator::start` took, step by step.
-fn log_slow_start(n_moves: usize, t_scan: Duration, t_prep: Duration, total: Duration, waited: bool) {
+fn log_slow_start(n_moves: usize, t_scan: Duration, t_prep: Duration, t_wait: Duration, total: Duration) {
     if total > Duration::from_millis(8) {
         tracing::debug!(
-            "anim start: {n_moves} moves, scan {:.1} ms, overlays {:.1} ms, wait {}, total {:.1} ms",
+            "anim start: {n_moves} moves, scan {:.1} ms, overlays {:.1} ms, wait {:.1} ms, total {:.1} ms",
             t_scan.as_secs_f32() * 1000.0,
             (t_prep - t_scan).as_secs_f32() * 1000.0,
-            if waited { "yes" } else { "no" },
+            (t_wait - t_prep).as_secs_f32() * 1000.0,
             total.as_secs_f32() * 1000.0
         );
     }
+}
+
+/// Sums up the `steps` of an animation for the log. Late: more than one refresh (≈ the shortest
+/// step), by Windows when the wait alone took more than one (it ends at the next), else by
+/// Wixen-Shell.
+fn pacing(steps: &[(f32, f32)]) -> String {
+    let lengths = || steps.iter().map(|s| s.0);
+    let mean = lengths().sum::<f32>() / steps.len() as f32;
+    let (min, max) = (lengths().fold(f32::MAX, f32::min), lengths().fold(0.0, f32::max));
+    let late = || steps.iter().filter(|s| s.0 > min * 1.5);
+    format!(
+        "{} frames, step mean {mean:.2} ms, min {min:.2}, max {max:.2}, {} late ({} by Windows), first step {:.2} ms",
+        steps.len() + 1,
+        late().count(),
+        late().filter(|s| s.1 > min * 1.2).count(),
+        steps[0].0
+    )
 }
 
 impl Animator {
@@ -204,6 +251,9 @@ impl Animator {
             overlays: Vec::new(),
             scenes: Vec::new(),
             items: HashMap::new(),
+            frozen: HashMap::new(),
+            pictures: Vec::new(),
+            starting: Vec::new(),
             spec,
             live: Vec::new(),
             carried: false,
@@ -220,6 +270,8 @@ impl Animator {
             active: false,
             last_frame: None,
             steps: Vec::new(),
+            waited: 0.0,
+            spent: Default::default(),
             settle_until: None,
             topmost_wait: Vec::new(),
             order_hint: Vec::new(),
@@ -405,6 +457,12 @@ impl Animator {
         let fresh = self.retarget_items(moves, hidden, now);
         crate::ui::bar::set_drawn(self.items.keys().any(|w| crate::ui::bar::is_bar(*w)));
         self.settle_until = None;
+        // Windows stops for a frame at the pictures. A window that appears may be on the screen
+        // already, at its first place: that frame would show it, unless the overlays are there.
+        let appears = fresh.iter().any(|w| self.items[w].appears());
+        if !appears {
+            self.freeze(&fresh, now);
+        }
 
         let mut scan = self.scan(&fresh, hidden);
         restack(&mut scan.z_order, &std::mem::take(&mut self.order_hint));
@@ -414,6 +472,11 @@ impl Animator {
         if overlays.newly_shown {
             wait_vblank();
         }
+        if appears && self.freeze(&fresh, now) {
+            self.prepare_overlays(&scan, hidden, now)?;
+            wait_vblank();
+        }
+        let t_wait = now.elapsed();
         commit();
         // The overlay covers the veiled windows (`sys::veil`): their veil goes as soon as it is
         // surely on screen (a layered window can be composed a frame late), so that they are
@@ -428,16 +491,66 @@ impl Animator {
             }
         }
         let total = now.elapsed();
-        log_slow_start(n_moves, t_scan, t_prep, total, overlays.newly_shown);
-        self.restart_clocks(&fresh);
+        log_slow_start(n_moves, t_scan, t_prep, t_wait, total);
+        self.starting.extend(fresh);
+        self.start_clocks(Instant::now());
         self.active = overlays.any_shown;
+        super::MOVING.store(self.active, Ordering::Relaxed);
         if !overlays.any_shown {
             self.items.clear();
+            self.thaw();
             for w in self.close_at_end.drain(..) {
                 close_window(w);
             }
         }
         Ok(())
+    }
+
+    /// Keep the picture of the `fresh` windows about to change size, as they are `now`. Returns
+    /// whether the overlays have new ones to show.
+    fn freeze(&mut self, fresh: &[Win], now: Instant) -> bool {
+        let mut wins = Vec::new();
+        for w in fresh {
+            let (it, real) = (self.items[w], w.window_rect());
+            let shown = !it.appears() && !w.is_minimized() && !veil::is_veiled(*w);
+            if !it.settle || !shown || (real.w, real.h) == (it.to.w, it.to.h) {
+                continue;
+            }
+            match self.frozen.get_mut(w) {
+                // It may not be drawn again since its last change of size: that picture stays.
+                Some((_, since)) if frozen_alpha(*since, now) == 255 => *since = now,
+                _ => wins.push(*w),
+            }
+        }
+        if wins.is_empty() {
+            return false;
+        }
+        let off_screen = crate::sys::monitor::everything().right() + 200;
+        let Some((picture, places)) = ghost::freeze(&wins, off_screen, 0) else {
+            return false;
+        };
+        self.pictures.push(picture);
+        let kept = places.into_iter().map(|place| ((picture, place), now));
+        self.frozen.extend(wins.into_iter().zip(kept));
+        // Those it replaces (closed by a message: once the overlays show the new one).
+        let used: HashSet<Win> = self.frozen.values().map(|f| f.0 .0).collect();
+        for replaced in self.pictures.extract_if(.., |p| !used.contains(p)) {
+            close_window(replaced);
+        }
+        true
+    }
+
+    /// The pictures kept by `freeze` are no longer needed.
+    fn thaw(&mut self) {
+        self.frozen.clear();
+        for picture in self.pictures.drain(..) {
+            close_window(picture);
+        }
+    }
+
+    /// Everything is drawn at time `t` as the real windows are: at its place, no picture kept.
+    fn landed(&self, t: Instant) -> bool {
+        self.items.values().all(|it| it.progress(t).1) && self.frozen.values().all(|f| frozen_alpha(f.1, t) == 0)
     }
 
     /// Replace the animated windows with those still on their way (unless now hidden) plus the
@@ -611,21 +724,23 @@ impl Animator {
     /// Load `scene` into overlay `i` (windows and their veils, as shown at `now`) and show it.
     /// Returns whether the overlay was hidden until now.
     fn show_scene(&mut self, i: usize, scene: &[(Win, Rect)], now: Instant) -> Result<bool> {
-        let veils: Vec<Option<Win>> = scene.iter().map(|(w, _)| self.veils.get(w).map(|v| v.0)).collect();
-        // (window opacity, veil opacity) of each window.
-        let alphas: Vec<(u8, u8)> = scene
+        let over: Vec<Over> = scene
+            .iter()
+            .map(|(w, _)| Over {
+                kept: self.frozen.get(w).map(|f| f.0),
+                veil: self.veils.get(w).map(|v| v.0),
+            })
+            .collect();
+        let alphas: Vec<[u8; 3]> = scene
             .iter()
             .map(|(w, _)| {
                 let alpha = self.items.get(w).map_or(self.still_opacity(*w), |it| it.at(now).1);
-                (alpha, self.veil_opacity(*w, alpha))
+                self.opacities(*w, alpha, now)
             })
             .collect();
         let top = self.is_top(i);
         let ov = &mut self.overlays[i];
-        ov.begin(scene, &veils)?;
-        for (j, (_, r)) in scene.iter().enumerate() {
-            ov.set(j, *r, alphas[j].0, alphas[j].1);
-        }
+        ov.begin(scene, &over, &alphas)?;
         let newly_shown = !ov.is_visible();
         if newly_shown {
             // (The carried windows' goes above the bars.)
@@ -643,19 +758,24 @@ impl Animator {
         self.monitor_veils.get(&w).copied().unwrap_or(255)
     }
 
-    /// Opacity of `w`'s veil image, `w`'s own at `alpha`.
-    fn veil_opacity(&self, w: Win, alpha: u8) -> u8 {
+    /// Opacities at `t` of `w`, shown at `alpha`, and of what is drawn over it (`Over`).
+    fn opacities(&self, w: Win, alpha: u8, t: Instant) -> [u8; 3] {
+        let part = |of: u8| (alpha as u32 * of as u32 / 255) as u8;
+        let frozen = self.frozen.get(&w).map_or(0, |f| frozen_alpha(f.1, t));
         let veil = self.veils.get(&w).map_or(0, |v| v.1);
-        (alpha as u32 * veil as u32 / 255) as u8
+        // (Under its whole picture, a translucent window would show twice, and its holes.)
+        [if frozen == 255 { 0 } else { alpha }, part(frozen), part(veil)]
     }
 
-    /// Start the clock of the `fresh` windows now (after `commit`).
-    fn restart_clocks(&mut self, fresh: &[Win]) {
-        let t = Instant::now();
-        for w in fresh {
-            if let Some(it) = self.items.get_mut(w) {
-                it.start = t;
+    /// The windows of `starting` start to move at `t`, with the pictures just kept of them.
+    fn start_clocks(&mut self, t: Instant) {
+        for w in &self.starting {
+            let Some(it) = self.items.get_mut(w) else { continue };
+            // (Not a picture already fading: it would come back.)
+            if let Some((_, since)) = self.frozen.get_mut(w).filter(|f| f.1 == it.start) {
+                *since = t;
             }
+            it.start = t;
         }
     }
 
@@ -664,7 +784,7 @@ impl Animator {
     /// settle), so what changes under them now no longer shows.
     pub fn at_end(&self) -> bool {
         let t = super::next_present();
-        self.active && !self.manual && self.manual_release.is_none() && self.items.values().all(|it| it.progress(t).1)
+        self.active && !self.manual && self.manual_release.is_none() && self.landed(t)
     }
 
     /// `w` was just made always-on-top (asynchronously: when its application reads its messages):
@@ -681,12 +801,16 @@ impl Animator {
         }
         // Positions for the moment this frame reaches the screen, not for "now": the loop may run
         // early or late within a refresh, the screen does not.
+        let begun = Instant::now();
         let t = super::next_present();
+        // (Not since `start`: the rest of the change took time.)
+        self.start_clocks(begun);
         if let Some(prev) = self.last_frame.replace(t) {
-            self.steps
-                .push(t.saturating_duration_since(prev).as_secs_f32() * 1000.0);
+            let step = t.saturating_duration_since(prev).as_secs_f32() * 1000.0;
+            self.steps.push((step, self.waited));
         }
-        let done = self.items.values().all(|it| it.progress(t).1);
+        let done = self.landed(t);
+        let timed = Instant::now();
         for i in 0..self.overlays.len() {
             if !self.overlays[i].is_visible() {
                 continue;
@@ -702,12 +826,25 @@ impl Animator {
                 if moved && self.monitor_veils.contains_key(&w) {
                     alpha = self.overlays[i].redrawn(j, alpha);
                 }
-                let va = self.veil_opacity(w, alpha);
-                moved |= self.overlays[i].set(j, rect, alpha, va);
+                let opacities = self.opacities(w, alpha, t);
+                moved |= self.overlays[i].set(j, rect, opacities);
             }
         }
+        let placed = Instant::now();
         before_present(self);
+        let asked = Instant::now();
+        let ms = |from: Instant, to: Instant| (to - from).as_secs_f32() * 1000.0;
+        self.spent = [
+            ("the screen's timing", ms(begun, timed)),
+            ("the images", ms(timed, placed)),
+            ("the ring", ms(placed, asked)),
+        ];
         wait_vblank();
+        self.waited = asked.elapsed().as_secs_f32() * 1000.0;
+        // Windows, busy with their new size, can show the first image several refreshes late: they
+        // go on from there, rather than jump where they would be by now.
+        self.start_clocks(begun + t.elapsed());
+        self.starting.clear();
         self.unveil_covered();
         let done = if self.manual {
             false
@@ -890,17 +1027,7 @@ impl Animator {
         self.last_frame = None;
         self.settle_until = None;
         if !self.steps.is_empty() {
-            let mut s = std::mem::take(&mut self.steps);
-            s.sort_by(f32::total_cmp);
-            let mean = s.iter().sum::<f32>() / s.len() as f32;
-            let min = s[0];
-            // Frames that took more than one refresh (≈ the shortest step).
-            let missed = s.iter().filter(|x| **x > min * 1.5).count();
-            tracing::debug!(
-                "anim: {} frames, step mean {mean:.2} ms, min {min:.2}, max {:.2}, {missed} late",
-                s.len() + 1,
-                s[s.len() - 1]
-            );
+            tracing::debug!("anim: {}", pacing(&std::mem::take(&mut self.steps)));
         }
         for ov in &mut self.overlays {
             ov.hide();
@@ -919,9 +1046,11 @@ impl Animator {
         self.order_wait.clear();
         self.unveil.clear();
         self.items.clear();
+        self.thaw();
         self.manual = false;
         self.manual_release = None;
         self.active = false;
+        super::MOVING.store(false, Ordering::Relaxed);
     }
 }
 
@@ -939,6 +1068,16 @@ mod tests {
     }
 
     #[test]
+    fn a_late_frame_is_put_down_to_who_took_the_time() {
+        // On time twice, then held by Wixen-Shell, then by Windows.
+        let steps = [(16.0, 12.0), (16.0, 14.0), (48.0, 9.0), (32.0, 22.0)];
+        assert_eq!(
+            pacing(&steps),
+            "5 frames, step mean 28.00 ms, min 16.00, max 48.00, 2 late (1 by Windows), first step 16.00 ms"
+        );
+    }
+
+    #[test]
     fn a_still_window_that_hides_is_no_longer_drawn() {
         // (Off-screen.)
         let r = Rect::new(-30000, -30000, 300, 200);
@@ -949,6 +1088,75 @@ mod tests {
         assert_eq!(anim.drawn_at(w, r, Instant::now(), r), (r, 255));
         shown.hide();
         assert_eq!(anim.drawn_at(w, r, Instant::now(), r), (r, 0));
+    }
+
+    #[test]
+    fn a_window_resized_shows_its_picture_from_before_then_itself() {
+        // (Off-screen.)
+        let r = Rect::new(-30000, -30000, 300, 200);
+        let mut anim = Animator::new(&[r], AnimSpec::default()).unwrap();
+        let (w, t0) = (Win(1), Instant::now());
+        anim.veils.insert(w, (Win(3), 100));
+        assert_eq!(anim.opacities(w, 255, t0), [255, 0, 100]);
+        anim.frozen.insert(w, ((Win(2), r), t0));
+        // The picture alone, both while it fades out, then the window alone; its veil all along.
+        assert_eq!(anim.opacities(w, 255, t0 + FROZEN), [0, 255, 100]);
+        assert_eq!(anim.opacities(w, 255, t0 + FROZEN + THAW / 2), [255, 128, 100]);
+        assert!(!anim.landed(t0 + FROZEN + THAW / 2));
+        assert_eq!(anim.opacities(w, 255, t0 + FROZEN + THAW), [255, 0, 100]);
+        assert!(anim.landed(t0 + FROZEN + THAW));
+    }
+
+    #[test]
+    fn a_movement_starts_with_its_first_image() {
+        // (Off-screen.)
+        let r = Rect::new(-30000, -30000, 300, 200);
+        let mut anim = Animator::new(&[r], AnimSpec::default()).unwrap();
+        let (w, t0, late) = (Win(1), Instant::now(), Duration::from_millis(40));
+        let wider = Move::new(w, r, Rect::new(r.x, r.y, 600, 200));
+        anim.starting = anim.retarget_items(vec![wider], &HashSet::new(), t0);
+        anim.frozen.insert(w, ((Win(2), r), t0));
+        let soon = t0 + Duration::from_millis(16);
+        let first = anim.items[&w].at(soon);
+        anim.start_clocks(t0 + late);
+        assert_eq!(anim.items[&w].at(soon + late), first);
+        assert_eq!(anim.opacities(w, 255, t0 + late + FROZEN), [0, 255, 0]);
+        // A picture already fading goes on.
+        anim.frozen.insert(w, ((Win(2), r), t0));
+        anim.start_clocks(t0 + late);
+        assert_eq!(anim.opacities(w, 255, t0 + FROZEN + THAW), [255, 0, 0]);
+        // The first image sets the clock, not the next ones.
+        std::thread::sleep(late * 2);
+        anim.active = true;
+        anim.frame(|_| ());
+        let start = anim.items[&w].start;
+        assert!(start >= t0 + late * 2);
+        anim.frame(|_| ());
+        assert_eq!(anim.items[&w].start, start);
+    }
+
+    #[test]
+    fn a_picture_goes_once_replaced() {
+        // (Off-screen.)
+        let r = Rect::new(-30000, -30000, 300, 200);
+        let mut anim = Animator::new(&[r], AnimSpec::default()).unwrap();
+        let mut shown = ThumbOverlay::new(r, false).unwrap();
+        shown.show(HWND_TOPMOST);
+        let (w, t0) = (shown.hwnd(), Instant::now());
+        // Resized, again while its picture is whole, then once it has faded out.
+        let mut kept = Vec::new();
+        for t in [t0, t0 + FROZEN / 2, t0 + 2 * (FROZEN + THAW)] {
+            let wider = Move::new(w, r, Rect::new(r.x, r.y, 600, 200));
+            let fresh = anim.retarget_items(vec![wider], &HashSet::new(), t);
+            anim.freeze(&fresh, t);
+            kept.push(anim.pictures.clone());
+        }
+        // (None: this version of Windows refuses it.)
+        if !kept[0].is_empty() {
+            assert_eq!(kept[0], kept[1]);
+            assert_eq!(kept[2].len(), 1);
+            assert_ne!(kept[2], kept[0]);
+        }
     }
 
     #[test]

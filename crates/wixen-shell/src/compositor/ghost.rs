@@ -1,11 +1,16 @@
 //! A still image of a window, shown by a window of ours parked off-screen: the overlay draws it
-//! like any other window (DWM thumbnail) once the real one is gone. The close animation then
-//! plays after the application really closed its window, never before a "save changes?".
+//! like any other window (DWM thumbnail) once the real one is gone (`capture`), or while it is
+//! drawn again at another size (`freeze`). The close animation then plays after the application
+//! really closed its window, never before a "save changes?".
 
 use std::sync::Once;
 
 use windows::core::w;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
+use windows::Win32::Foundation::{E_INVALIDARG, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUpdateThumbnailProperties, DWM_THUMBNAIL_PROPERTIES,
+    DWM_TNP_RECTDESTINATION, DWM_TNP_VISIBLE,
+};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
@@ -15,7 +20,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::geom::Rect;
 
-use crate::sys::win::Win;
+use crate::sys::win::{to_rect, Win};
 
 const CLASS: windows::core::PCWSTR = w!("WixenGhost");
 
@@ -35,6 +40,90 @@ fn register_class() {
         };
         RegisterClassExW(&wc);
     });
+}
+
+/// The windows `wins` as Windows shows them now, kept so side by side in a new ghost window at
+/// (`x`, `y`) (off-screen): that window and the place of each in it. At once and without their
+/// applications, unlike `capture`, but gone with them. Close it (WM_CLOSE) when done.
+pub fn freeze(wins: &[Win], x: i32, y: i32) -> Option<(Win, Vec<Rect>)> {
+    // Not in Windows' headers: the thumbnail keeps its picture, whatever becomes of its window. It
+    // no longer follows its size either, hence the window of ours: the overlay stretches that one.
+    const DWM_TNP_FREEZE: u32 = 0x0010_0000;
+    register_class();
+    let new = |owner: Option<HWND>| unsafe {
+        CreateWindowExW(
+            WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+            CLASS,
+            w!("Wixen-Shell ghost"),
+            WS_POPUP,
+            x,
+            y,
+            1,
+            1,
+            owner,
+            None,
+            Some(GetModuleHandleW(None)?.into()),
+            None,
+        )
+    };
+    let show = |id: isize, dest: Rect, more: u32| unsafe {
+        let props = DWM_THUMBNAIL_PROPERTIES {
+            dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | more,
+            rcDestination: to_rect(dest),
+            fVisible: true.into(),
+            ..Default::default()
+        };
+        DwmUpdateThumbnailProperties(id, &props)
+    };
+    let ghost = new(None).ok()?;
+    let keep = || -> windows::core::Result<Vec<Rect>> {
+        // Windows stops for a frame at each picture it keeps: a single one, of a window (owned by
+        // the ghost: closed with it) where they are all shown.
+        let all = new(Some(ghost))?;
+        let mut places = Vec::new();
+        let (mut width, mut height) = (0, 0);
+        for w in wins {
+            unsafe {
+                let id = DwmRegisterThumbnail(all, w.hwnd())?;
+                let size = DwmQueryThumbnailSourceSize(id)?;
+                let place = Rect::new(width, 0, size.cx, size.cy);
+                show(id, place, 0)?;
+                (width, height) = (place.right(), height.max(size.cy));
+                places.push(place);
+            }
+        }
+        // (The largest picture a graphics card is sure to hold.)
+        if width > 16384 {
+            return Err(E_INVALIDARG.into());
+        }
+        unsafe {
+            for h in [all, ghost] {
+                SetWindowPos(
+                    h,
+                    None,
+                    x,
+                    y,
+                    width,
+                    height,
+                    SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+                )?;
+            }
+            show(
+                DwmRegisterThumbnail(ghost, all)?,
+                Rect::new(0, 0, width, height),
+                DWM_TNP_FREEZE,
+            )?;
+        }
+        Ok(places)
+    };
+    match keep() {
+        Ok(places) => Some((Win::from_hwnd(ghost), places)),
+        Err(e) => {
+            tracing::debug!("pictures of {} windows not kept: {e}", wins.len());
+            let _ = unsafe { DestroyWindow(ghost) };
+            None
+        }
+    }
 }
 
 /// The visible frame `frame` of `w` (screen), copied into a new ghost window at (`x`, `y`)
@@ -109,5 +198,28 @@ pub fn capture(w: Win, frame: Rect, x: i32, y: i32) -> Option<Win> {
         let _ = DeleteDC(dc);
         ReleaseDC(None, screen);
         ghost.map(Win::from_hwnd)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compositor::ThumbOverlay;
+
+    #[test]
+    fn windows_are_kept_side_by_side() {
+        // (Off-screen.)
+        let (x, y) = (-30000, -30000);
+        let shown = [(300, 200), (100, 400)].map(|(w, h)| {
+            let mut ov = ThumbOverlay::new(Rect::new(x, y, w, h), false).unwrap();
+            ov.show(HWND_TOPMOST);
+            ov
+        });
+        // (None: this version of Windows refuses it.)
+        if let Some((ghost, places)) = freeze(&[shown[0].hwnd(), shown[1].hwnd()], x, y) {
+            assert_eq!(places, [Rect::new(0, 0, 300, 200), Rect::new(300, 0, 100, 400)]);
+            assert_eq!(ghost.window_rect(), Rect::new(x, y, 400, 400));
+            let _ = unsafe { DestroyWindow(ghost.hwnd()) };
+        }
     }
 }

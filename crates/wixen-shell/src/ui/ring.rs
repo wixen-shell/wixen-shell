@@ -3,18 +3,22 @@
 //! click-through layered window placed right above it in the z-order, drawing a ring around its
 //! visible frame, concentric with its rounded corners. It fades in quickly on the next window when the focus
 //! changes.
+//!
+//! It is painted once, as small as can be: Windows' compositor stretches it to the window's size.
+//! (Painted at each new size, it made one frame out of three late on a slow computer.)
 
 use std::sync::Once;
 use std::time::{Duration, Instant};
 
-use windows::core::w;
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
-use windows::Win32::Graphics::Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION};
+use windows::core::{w, Result};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Direct2D::{ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::geom::Rect;
 
-use super::pointer_blur::Canvas;
+use super::gfx;
+use super::pane::{Look, Pane};
 use crate::sys::win::Win;
 
 /// Colour (0xRRGGBB), thickness, inner corner radius and width of the glow around it (0: none),
@@ -31,6 +35,11 @@ impl Style {
     /// How far the picture goes past the window's frame.
     fn margin(&self) -> i32 {
         self.thickness + self.glow
+    }
+
+    /// Side of the picture's corners: past them, its sides are straight.
+    fn corner(&self) -> i32 {
+        self.margin() + self.radius + 1
     }
 }
 
@@ -61,14 +70,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 #[derive(Default)]
 pub struct Ring {
     hwnd: Option<HWND>,
-    canvas: Option<Canvas>,
+    /// Shows the ring in the style last painted (None: it cannot).
+    pane: Option<Pane>,
+    painted: Option<Style>,
     target: Option<Win>,
     /// When the ring's fade in on its window started (None: done).
     fade_start: Option<Instant>,
     /// Frame rect, opacity and style last shown (None: hidden).
     shown: Option<(Rect, u8, Style)>,
-    /// Canvas content: the ring of that size and style.
-    painted: Option<(i32, i32, Style)>,
     /// Always on top (above an always-on-top window or an overlay).
     topmost: bool,
 }
@@ -90,6 +99,10 @@ impl Ring {
         if self.target != Some(window) {
             self.target = Some(window);
             self.fade_start = Some(Instant::now());
+            // It could not be drawn (a driver update?): tried again.
+            if self.pane.is_none() {
+                self.painted = None;
+            }
         }
         let (eased, done) = self.fade_start.map_or((1.0, true), fade_progress);
         if done {
@@ -138,59 +151,33 @@ impl Ring {
                 );
             }
         }
+        self.paint(hwnd, style);
         if self.shown == Some((frame, alpha, style)) {
             return;
         }
         let m = style.margin();
         let (x, y, w, h) = (frame.x - m, frame.y - m, frame.w + 2 * m, frame.h + 2 * m);
-        if w > 16384 || h > 16384 {
-            return;
-        }
-        let repaint = self.painted != Some((w, h, style));
-        if repaint {
-            if self.canvas.as_ref().is_none_or(|c| c.w < w || c.h < h) {
-                let (cw, ch) = self.canvas.as_ref().map_or((0, 0), |c| (c.w, c.h));
-                let grow = |v: i32, had: i32| had.max((v + 127) / 128 * 128);
-                self.canvas = unsafe { Canvas::new(grow(w, cw), grow(h, ch)) };
-            }
-            let Some(cv) = self.canvas.as_mut() else {
-                return;
-            };
-            let stride = cv.w as usize;
-            paint(&mut cv.pixels()[..stride * h as usize], stride, w, h, style);
-            self.painted = Some((w, h, style));
-        }
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            BlendFlags: 0,
-            SourceConstantAlpha: alpha,
-            AlphaFormat: AC_SRC_ALPHA as u8,
-        };
-        let src = self.canvas.as_ref().filter(|_| repaint).map(|c| c.dc);
-        let ok = unsafe {
-            UpdateLayeredWindow(
-                hwnd,
-                None,
-                Some(&POINT { x, y }),
-                Some(&SIZE { cx: w, cy: h }),
-                src,
-                Some(&POINT::default()),
-                COLORREF(0),
-                Some(&blend),
-                ULW_ALPHA,
-            )
-            .is_ok()
-        };
-        if !ok {
-            self.painted = None;
-            return;
-        }
-        if self.shown.is_none() {
-            unsafe {
-                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            }
+        super::fade::set_opacity(hwnd, alpha as f32);
+        unsafe {
+            let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+            let _ = SetWindowPos(hwnd, None, x, y, w, h, flags);
         }
         self.shown = Some((frame, alpha, style));
+    }
+
+    /// Have the window show the ring in `style`.
+    fn paint(&mut self, hwnd: HWND, style: Style) {
+        if self.painted == Some(style) && !self.pane.as_ref().is_some_and(Pane::gone) {
+            return;
+        }
+        // (Before the next one: a window has one at a time.)
+        if let Some(p) = self.pane.take() {
+            p.lost();
+        }
+        self.pane = draw(hwnd, style)
+            .inspect_err(|e| tracing::warn!("ring: cannot draw it: {e}"))
+            .ok();
+        self.painted = Some(style);
     }
 
     fn window(&mut self) -> Option<HWND> {
@@ -209,7 +196,7 @@ impl Ring {
                     RegisterClassExW(&wc);
                 });
                 self.hwnd = CreateWindowExW(
-                    WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
                     w!("WixenRing"),
                     w!("Wixen-Shell focus ring"),
                     WS_POPUP,
@@ -231,6 +218,8 @@ impl Ring {
 
 impl Drop for Ring {
     fn drop(&mut self) {
+        // (Before its window.)
+        self.pane = None;
         if let Some(h) = self.hwnd.take() {
             unsafe {
                 let _ = DestroyWindow(h);
@@ -269,28 +258,38 @@ fn coverage(x: i32, y: i32, w: i32, h: i32, s: Style) -> f64 {
     ring + (1.0 - within) * GLOW * fall * fall
 }
 
-/// The pixels of a `w` x `h` ring (x, y, premultiplied BGRA), the transparent ones left out:
-/// only its band is computed.
-fn ring_pixels(w: i32, h: i32, s: Style, mut put: impl FnMut(i32, i32, u32)) {
-    let corner = s.margin() + s.radius + 1;
-    let band = s.margin() + 1;
-    for y in 0..h {
-        let edge_row = y < corner || y >= h - corner;
-        for x in 0..w {
-            if !edge_row && x >= band && x < w - band {
-                continue;
-            }
-            let a = coverage(x, y, w, h, s);
-            if a > 0.0 {
-                let ch = |shift: u32| (((s.color >> shift) & 0xFF) as f64 * a).round() as u32;
-                put(
-                    x,
-                    y,
-                    ((a * 255.0).round() as u32) << 24 | ch(16) << 16 | ch(8) << 8 | ch(0),
-                );
-            }
+/// The smallest ring in `s`, `size` pixels a side (premultiplied BGRA): its four corners, and one
+/// pixel of each side between them.
+fn picture(s: Style) -> (i32, Vec<u8>) {
+    let size = 2 * s.corner() + 1;
+    let mut px = Vec::new();
+    for y in 0..size {
+        for x in 0..size {
+            let a = coverage(x, y, size, size, s);
+            let ch = |shift: u32| (((s.color >> shift) & 0xFF) as f64 * a).round() as u8;
+            px.extend([ch(0), ch(8), ch(16), (255.0 * a).round() as u8]);
         }
     }
+    (size, px)
+}
+
+/// The ring in `style` on `hwnd`, at any size.
+fn draw(hwnd: HWND, style: Style) -> Result<Pane> {
+    let (size, px) = picture(style);
+    let pane = Pane::new(hwnd, (size, size), Look::default())?;
+    let rt: ID2D1RenderTarget = pane.rt.clone().into();
+    // SAFETY: drawing calls on our own target.
+    unsafe {
+        rt.BeginDraw();
+        rt.Clear(None);
+        if let Some(b) = gfx::bitmap(&rt, size as u32, &px) {
+            rt.DrawBitmap(&b, None, 1.0, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None);
+        }
+        rt.EndDraw(None, None)?;
+    }
+    pane.present()?;
+    pane.stretch(style.corner())?;
+    Ok(pane)
 }
 
 /// The quick fade in of the focused window's border (this ring, or Windows' 1 px border turning
@@ -299,14 +298,6 @@ pub fn fade_progress(start: Instant) -> (f64, bool) {
     let t = (start.elapsed().as_secs_f64() / FADE.as_secs_f64()).min(1.0);
     // Ease out: most of the fade at once.
     (1.0 - (1.0 - t) * (1.0 - t), t >= 1.0)
-}
-
-/// Paint the ring in `px` (premultiplied BGRA, `stride` pixels a row), the rest cleared.
-fn paint(px: &mut [u32], stride: usize, w: i32, h: i32, s: Style) {
-    for row in px.chunks_mut(stride).take(h as usize) {
-        row[..w as usize].fill(0);
-    }
-    ring_pixels(w, h, s, |x, y, p| px[y as usize * stride + x as usize] = p);
 }
 
 #[cfg(test)]
@@ -329,10 +320,39 @@ mod tests {
         assert_eq!(coverage(50, 50, w, h, s), 0.0);
         // The very corner of the picture is outside the rounded ring.
         assert_eq!(coverage(0, 0, w, h, s), 0.0);
-        let mut px = vec![0xFFFF_FFFFu32; (w * h) as usize];
-        paint(&mut px, w as usize, w, h, s);
-        assert_eq!(px[(30 * w + 1) as usize], 0xFFFF_0000);
-        assert_eq!(px[(30 * w + 50) as usize], 0);
+    }
+
+    #[test]
+    fn the_small_picture_can_be_stretched_to_any_size() {
+        for (thickness, radius, glow) in [(3, 8, 0), (3, 8, 12), (0, 0, 10), (5, 4, 60)] {
+            let s = Style {
+                color: 0xFF8000,
+                thickness,
+                radius,
+                glow,
+            };
+            let (size, px) = picture(s);
+            let at = |x: i32, y: i32| &px[((y * size + x) * 4) as usize..][..4];
+            let c = s.corner();
+            // What is stretched has the same on either side.
+            assert!((0..size).all(|i| at(c - 1, i) == at(c, i) && at(c + 1, i) == at(c, i)));
+            assert!((0..size).all(|i| at(i, c - 1) == at(i, c) && at(i, c + 1) == at(i, c)));
+            // The same corner as that of a ring at its full size, then the window.
+            for y in 0..c {
+                for x in 0..c {
+                    let full = coverage(x, y, 900, 700, s);
+                    assert_eq!(at(x, y)[3], (255.0 * full).round() as u8);
+                }
+            }
+            assert_eq!(at(c, c), [0; 4]);
+        }
+        let (size, px) = picture(Style {
+            color: 0xFF8000,
+            thickness: 3,
+            radius: 8,
+            glow: 0,
+        });
+        assert_eq!(px[((size / 2 * size + 1) * 4) as usize..][..4], [0, 0x80, 0xFF, 0xFF]);
     }
 
     #[test]

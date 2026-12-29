@@ -232,6 +232,10 @@ struct App {
     bars: bar::Bars,
     bars_allowed: bool,
     last_bar_refresh: Instant,
+    /// When the main loop last called `lap`, and whether an animation was running.
+    last_lap: (Instant, bool),
+    /// What `lap` timed since the last frame of the running animation (ms).
+    laps: Vec<(&'static str, f32)>,
     /// Monitor the dock is shown on.
     dock_mon: Option<usize>,
     /// Monitor of the dock that follows the focus (`always_visible = active`), and the one it
@@ -589,6 +593,8 @@ impl App {
             bars: bar::Bars::default(),
             bars_allowed: !test || std::env::var_os("WIXEN_TEST_BAR").is_some(),
             last_bar_refresh: Instant::now(),
+            last_lap: (Instant::now(), false),
+            laps: Vec::new(),
             dock_mon: None,
             dock_on: None,
             dock_next: None,

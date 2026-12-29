@@ -51,13 +51,21 @@ fn register_class() {
 }
 
 struct Thumb {
-    id: isize,
-    /// Dim veil thumbnail drawn right above the window (`dim_inactive`), 0 if none.
-    veil: isize,
+    /// The window, then what is drawn right above it (`Over`), 0 if none.
+    ids: [isize; 3],
     last: Rect,
-    last_opacity: (u8, u8),
+    last_opacity: [u8; 3],
     /// Invisible borders of the source window (window rect -> visible frame).
     inset: Insets,
+}
+
+/// Drawn right above a window, at its place.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Over {
+    /// Its picture from before it changed size: this part of a ghost window (`ghost::freeze`).
+    pub kept: Option<(Win, Rect)>,
+    /// Its dim veil (`dim_inactive`).
+    pub veil: Option<Win>,
 }
 
 pub struct ThumbOverlay {
@@ -68,7 +76,7 @@ pub struct ThumbOverlay {
     clear: bool,
     bg: Option<isize>,
     thumbs: Vec<Thumb>,
-    wins: Vec<(Win, Option<Win>)>,
+    wins: Vec<(Win, Over)>,
     visible: bool,
 }
 
@@ -147,16 +155,18 @@ impl ThumbOverlay {
         self.area = area;
     }
 
-    /// Register the wallpaper plus `scene` (bottom-to-top, screen-space window rects);
-    /// `veils[i]` is the dim veil window drawn over item i. Safe to call while visible: new
-    /// thumbnails are registered before old ones are dropped, and an unchanged list only updates rects.
-    pub fn begin(&mut self, scene: &[(Win, Rect)], veils: &[Option<Win>]) -> Result<()> {
-        let list: Vec<(Win, Option<Win>)> = scene
+    /// Show the wallpaper plus `scene` (bottom-to-top, screen-space window rects); `over[i]` is
+    /// what is drawn over item i, `alphas[i]` their opacities. Safe to call while visible: what
+    /// was drawn goes once the new thumbnails are all in place over it, and an unchanged list
+    /// only updates them.
+    pub fn begin(&mut self, scene: &[(Win, Rect)], over: &[Over], alphas: &[[u8; 3]]) -> Result<()> {
+        let list: Vec<(Win, Over)> = scene
             .iter()
             .enumerate()
-            .map(|(i, (w, _))| (*w, veils.get(i).copied().flatten()))
+            .map(|(i, (w, _))| (*w, over.get(i).copied().unwrap_or_default()))
             .collect();
         if list == self.wins && (self.bg.is_some() || self.clear) {
+            self.place(scene, alphas);
             return Ok(());
         }
         let old_thumbs = std::mem::take(&mut self.thumbs);
@@ -172,7 +182,7 @@ impl ThumbOverlay {
                         rcDestination: to_rect(Rect::new(0, 0, self.area.w, self.area.h)),
                         rcSource: to_rect(src),
                         opacity: 255,
-                        fVisible: BOOL(1),
+                        fVisible: BOOL(0),
                         fSourceClientAreaOnly: BOOL(0),
                     };
                     let _ = DwmUpdateThumbnailProperties(id, &p);
@@ -204,24 +214,41 @@ impl ThumbOverlay {
                         0
                     }
                 };
-                // Registration order = z-order: the veil goes right above its window.
-                let veil = match self.wins[i].1 {
-                    Some(v) => DwmRegisterThumbnail(self.hwnd, v.hwnd()).unwrap_or(0),
-                    None => 0,
-                };
+                // Registration order = z-order: they go right above their window.
+                let register = |w: Win| DwmRegisterThumbnail(self.hwnd, w.hwnd()).unwrap_or(0);
+                let kept = self.wins[i].1.kept.map_or(0, |(ghost, part)| {
+                    let kept = register(ghost);
+                    let p = DWM_THUMBNAIL_PROPERTIES {
+                        dwFlags: DWM_TNP_RECTSOURCE,
+                        rcSource: to_rect(part),
+                        ..Default::default()
+                    };
+                    let _ = DwmUpdateThumbnailProperties(kept, &p);
+                    kept
+                });
+                let veil = self.wins[i].1.veil.map_or(0, register);
                 self.thumbs.push(Thumb {
-                    id,
-                    veil,
+                    ids: [id, kept, veil],
                     last: Rect::default(),
-                    last_opacity: (0, 0),
+                    last_opacity: [0; 3],
                     inset: w.invisible_borders(),
                 });
+            }
+            self.place(scene, alphas);
+            // Only now: over what was drawn, the wallpaper would show alone until then.
+            if let Some(id) = self.bg {
+                let p = DWM_THUMBNAIL_PROPERTIES {
+                    dwFlags: DWM_TNP_VISIBLE,
+                    fVisible: BOOL(1),
+                    ..Default::default()
+                };
+                let _ = DwmUpdateThumbnailProperties(id, &p);
             }
             if let Some(id) = old_bg {
                 let _ = DwmUnregisterThumbnail(id);
             }
             for t in old_thumbs {
-                for id in [t.id, t.veil] {
+                for id in t.ids {
                     if id != 0 {
                         let _ = DwmUnregisterThumbnail(id);
                     }
@@ -231,29 +258,32 @@ impl ThumbOverlay {
         Ok(())
     }
 
+    fn place(&mut self, scene: &[(Win, Rect)], alphas: &[[u8; 3]]) {
+        for (i, ((_, r), opacity)) in std::iter::zip(scene, alphas).enumerate() {
+            self.set(i, *r, *opacity);
+        }
+    }
+
     pub fn is_visible(&self) -> bool {
         self.visible
     }
 
-    /// Place scene item `i` (same order as `begin`): window at `opacity`, its dim veil (if any)
-    /// at `veil_opacity`. Returns whether that changes it.
-    pub fn set(&mut self, i: usize, r: Rect, opacity: u8, veil_opacity: u8) -> bool {
+    /// Place scene item `i` (same order as `begin`), the window and what is over it at `opacity`.
+    /// Returns whether that changes it.
+    pub fn set(&mut self, i: usize, r: Rect, opacity: [u8; 3]) -> bool {
         let area = self.area;
         let Some(t) = self.thumbs.get_mut(i) else { return false };
-        if t.last == r && t.last_opacity == (opacity, veil_opacity) {
+        if t.last == r && t.last_opacity == opacity {
             return false;
         }
         t.last = r;
-        t.last_opacity = (opacity, veil_opacity);
-        // The thumbnail only contains the visible frame, not the invisible resize borders;
-        // the veil is a plain popup exactly the size of that frame.
+        t.last_opacity = opacity;
+        // The thumbnail only contains the visible frame, not the invisible resize borders; so does
+        // its picture kept, and its veil is a plain popup exactly the size of that frame.
         let dest = r.inset(t.inset).translate(-area.x, -area.y);
-        unsafe {
-            if t.id != 0 {
-                let _ = DwmUpdateThumbnailProperties(t.id, &props(dest, opacity));
-            }
-            if t.veil != 0 {
-                let _ = DwmUpdateThumbnailProperties(t.veil, &props(dest, veil_opacity));
+        for (id, opacity) in std::iter::zip(t.ids, opacity) {
+            if id != 0 {
+                let _ = unsafe { DwmUpdateThumbnailProperties(id, &props(dest, opacity)) };
             }
         }
         true
@@ -262,7 +292,7 @@ impl ThumbOverlay {
     /// `opacity` for item `i`, or one less (not seen) if it has it already: Windows draws it again.
     pub fn redrawn(&self, i: usize, opacity: u8) -> u8 {
         match self.thumbs.get(i) {
-            Some(t) if t.last_opacity.0 == opacity => opacity.saturating_sub(1),
+            Some(t) if t.last_opacity[0] == opacity => opacity.saturating_sub(1),
             _ => opacity,
         }
     }
@@ -323,7 +353,7 @@ impl ThumbOverlay {
                 let _ = DwmUnregisterThumbnail(id);
             }
             for t in self.thumbs.drain(..) {
-                for id in [t.id, t.veil] {
+                for id in t.ids {
                     if id != 0 {
                         let _ = DwmUnregisterThumbnail(id);
                     }
@@ -362,8 +392,8 @@ mod tests {
         }
         .unwrap();
         let scene = [(painted, r), (Win::from_hwnd(blank), Rect::new(r.x, r.y, 16, 16))];
-        ov.begin(&scene, &[]).unwrap();
-        let drawn: Vec<bool> = ov.thumbs.iter().map(|t| t.id != 0).collect();
+        ov.begin(&scene, &[], &[]).unwrap();
+        let drawn: Vec<bool> = ov.thumbs.iter().map(|t| t.ids[0] != 0).collect();
         unsafe {
             let _ = DestroyWindow(painted.hwnd());
             let _ = DestroyWindow(blank);
@@ -377,12 +407,12 @@ mod tests {
         let r = Rect::new(-30000, -30000, 300, 200);
         let mut ov = ThumbOverlay::new(r, false).unwrap();
         let shown = ThumbOverlay::new(r, false).unwrap();
-        ov.begin(&[(shown.hwnd(), r)], &[]).unwrap();
-        assert!(ov.set(0, r, 255, 0));
-        assert!(!ov.set(0, r, 255, 0));
+        ov.begin(&[(shown.hwnd(), r)], &[], &[]).unwrap();
+        assert!(ov.set(0, r, [255, 0, 0]));
+        assert!(!ov.set(0, r, [255, 0, 0]));
         for opacity in [254, 255, 254] {
             assert_eq!(ov.redrawn(0, 255), opacity);
-            assert!(ov.set(0, r, opacity, 0));
+            assert!(ov.set(0, r, [opacity, 0, 0]));
         }
     }
 }

@@ -2,7 +2,7 @@
 //! and icons of shell items, as premultiplied BGRA pixels.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use windows::core::{Interface, GUID, PCWSTR, PWSTR};
@@ -185,32 +185,59 @@ pub struct Icon {
 }
 
 /// An icon (None: it could not be loaded) and when it was asked.
-type Loaded = (Option<Icon>, std::time::Instant);
+type Loaded = (Option<Icon>, Instant);
 
-thread_local! {
-    static ICONS: std::cell::RefCell<HashMap<(String, u32), Loaded>> = std::cell::RefCell::new(HashMap::new());
+fn icons() -> MutexGuard<'static, HashMap<(String, u32), Loaded>> {
+    static ICONS: LazyLock<Mutex<HashMap<(String, u32), Loaded>>> = LazyLock::new(Default::default);
+    ICONS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Icon `key` as loaded before. A failure is tried again after a while (an app still installing,
+/// a drive waking up).
+fn known(key: &(String, u32)) -> Option<Option<Icon>> {
+    let (icon, at) = icons().get(key).cloned()?;
+    (icon.is_some() || at.elapsed() < Duration::from_secs(30)).then_some(icon)
 }
 
 /// Icon of a shell item given by parsing name (`shell:AppsFolder\...`, a file path...),
 /// cached. Must run on a COM-initialised thread (the main one).
 pub fn icon(parsing: &str, size: u32) -> Option<Icon> {
     let key = (parsing.to_string(), size);
-    if let Some((hit, at)) = ICONS.with(|c| c.borrow().get(&key).cloned()) {
-        // A failure is tried again after a while (an app still installing, a drive waking up).
-        if hit.is_some() || at.elapsed() < std::time::Duration::from_secs(30) {
-            return hit;
-        }
+    if let Some(icon) = known(&key) {
+        return icon;
     }
     let got = unsafe { load_icon(parsing, size) };
-    ICONS.with(|c| {
-        let mut c = c.borrow_mut();
-        // shortcut: one entry per path ever typed and per size; past 2048 the cache starts over.
-        if c.len() > 2048 {
-            c.clear();
-        }
-        c.insert(key, (got.clone(), std::time::Instant::now()));
-    });
+    let mut c = icons();
+    // shortcut: one entry per path ever typed and per size; past 2048 the cache starts over.
+    if c.len() > 2048 {
+        c.clear();
+    }
+    c.insert(key, (got.clone(), Instant::now()));
     got
+}
+
+/// `icon`, without waiting for it: Windows takes 20 to 60 ms to read a program's the first time,
+/// seconds for a large one. None while a thread loads it; `then` is called once it is known.
+pub fn icon_soon(parsing: &str, size: u32, then: fn()) -> Option<Option<Icon>> {
+    static LOADING: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
+    let loading = || LOADING.lock().unwrap_or_else(|e| e.into_inner());
+    let key = (parsing.to_string(), size);
+    let icon = known(&key);
+    if icon.is_none() && !loading().contains(&key) {
+        loading().push(key.clone());
+        std::thread::spawn(move || {
+            // SAFETY: COM is set up for this thread only, and released before it ends.
+            let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+            self::icon(&key.0, key.1);
+            if init {
+                unsafe { CoUninitialize() };
+            }
+            loading().retain(|k| *k != key);
+            then();
+        });
+    }
+    // (One that failed is tried again: still without it meanwhile.)
+    icon.or_else(|| Some(icons().get(&(parsing.to_string(), size))?.0.clone()))
 }
 
 unsafe fn load_icon(parsing: &str, size: u32) -> Option<Icon> {
@@ -349,6 +376,27 @@ pub(crate) fn downscale(px: &[u8], w: usize, h: usize, s: usize) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::downscale;
+
+    #[test]
+    fn an_icon_comes_without_waiting_for_it() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        static THERE: super::Mutex<Option<std::sync::mpsc::Sender<()>>> = super::Mutex::new(None);
+        *THERE.lock().unwrap() = Some(tx);
+        let program = std::env::current_exe().unwrap();
+        let ask = || {
+            super::icon_soon(program.to_str().unwrap(), 16, || {
+                let _ = THERE.lock().unwrap().as_ref().unwrap().send(());
+            })
+        };
+        assert!(ask().is_none());
+        rx.recv_timeout(super::Duration::from_secs(30)).unwrap();
+        assert_eq!(ask().unwrap().unwrap().bgra.len(), 16 * 16 * 4);
+        // One that failed long ago: tried again, without going back to "not known yet".
+        let key = ("no such program".to_string(), 16);
+        let long_ago = super::Instant::now() - super::Duration::from_secs(60);
+        super::icons().insert(key.clone(), (None, long_ago));
+        assert!(super::icon_soon(&key.0, 16, || ()).unwrap().is_none());
+    }
 
     #[test]
     fn downscale_averages() {

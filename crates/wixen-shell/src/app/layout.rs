@@ -376,7 +376,7 @@ impl App {
             has_open: false,
             hidden: HashSet::new(),
             parks: Vec::new(),
-            unparked: Vec::new(),
+            reframe: Vec::new(),
         };
         for (id, placement) in self.wm.placements() {
             let w = Win::from_id(id);
@@ -413,7 +413,9 @@ impl App {
         let was_parked = self.parked.remove(&w).is_some();
         if was_parked {
             recovery::unpark(w);
-            plan.unparked.push(w);
+            if w.lost_borders() {
+                plan.reframe.push(w);
+            }
             self.unpark_owned(w);
         }
         let real = w.window_rect();
@@ -644,7 +646,7 @@ impl App {
             moves,
             hidden,
             parks,
-            unparked,
+            reframe,
             ..
         } = plan;
         // Minimized windows brought back by `restore_animated`: restored at their slot once the
@@ -668,7 +670,7 @@ impl App {
             }
             win::set_window_rects(&final_rects, true);
             crate::ui::bar::paint_moved(&final_rects);
-            for w in &unparked {
+            for w in &reframe {
                 win::refresh_frame(*w);
             }
             win::park_windows(&parks);
@@ -703,8 +705,9 @@ struct Plan {
     has_close: bool,
     /// A new window pops in.
     has_open: bool,
-    /// Windows back from a hidden workspace (their frame is computed again on screen).
-    unparked: Vec<Win>,
+    /// Windows back from a hidden workspace without their invisible borders: their frame is
+    /// computed again on screen (only theirs: an application may draw its whole window again).
+    reframe: Vec<Win>,
 }
 
 /// Size of a workspace out of the screen in a `slidevert` switch (it zooms to full size as it lands).

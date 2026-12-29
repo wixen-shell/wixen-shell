@@ -6,6 +6,34 @@ What changes from one version of Wixen-Shell to the next. Versions follow
 
 French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
+## [Unreleased]
+
+### Fixed
+
+- **Border and glow of the focused window** (`active_border` above 1, `active_border_glow`): the
+  graphics card draws them. Wixen-Shell painted them again each time the window changed size, at
+  every frame of an animation, which made the animations stutter on slow computers.
+- **Windows opened or closed in quick succession**: the wallpaper no longer shows alone for a frame
+  when an animation starts before the previous one is over.
+- **Going to an empty workspace**: the dock comes once the workspace is in place. Getting ready for
+  the first time on the way, it froze the animation (0.1 to 0.5 s on a slow computer).
+- **Windows changing size**: no more empty or black part in them while their application draws them
+  again, nor jumps while a resize key is held down. The animation shows their picture from before,
+  which then fades into the window as it is.
+- **Start of the animations**: a window starts to move once its first image is on the screen. When
+  Windows was slow to show it (windows minimized, `focus`), the animation stopped, then jumped.
+  When the focus, the bar and the dock change at that same moment, the windows' images go first.
+- **Bar**: drawing it made the windows' animations skip images (seen with Intel graphics), as
+  Wixen-Shell waited for threads of the graphics driver. It does without them. The bar also changes
+  at once while windows move, without its fades: each of their images took time from the windows'.
+  What it measures every second waits for them as well.
+- **Icons in the bar** (title, minimized windows): a program's icon loads in the background, and
+  shows once it is there. Windows takes 20 to 60 ms to read it the first time, seconds for a large
+  program: the opening animation of its window stood still meanwhile.
+- **Dock, launcher, panels**: they no longer draw themselves again at each step of their slide or
+  fade, and the dock's icons keep still while windows move: each drawing took time from the windows'
+  images. Called by holding `Win`, the dock comes once they are in place.
+
 ## [0.6.2] - 2026-12-24
 
 ### Added

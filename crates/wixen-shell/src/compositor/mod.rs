@@ -7,11 +7,21 @@ pub mod thumb;
 pub use animator::{Animator, Move};
 pub use thumb::ThumbOverlay;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{DwmFlush, DwmGetCompositionTimingInfo, DWM_TIMING_INFO};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+
+/// Windows are being animated.
+static MOVING: AtomicBool = AtomicBool::new(false);
+
+/// Windows are being animated: what else draws on this thread leaves its own animations out
+/// meanwhile, as each of their drawings makes the windows skip images.
+pub fn moving() -> bool {
+    MOVING.load(Ordering::Relaxed)
+}
 
 /// Block until the next DWM composition (vsync-paced on the compositor clock).
 pub fn wait_vblank() {

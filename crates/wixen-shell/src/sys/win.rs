@@ -270,6 +270,11 @@ impl Win {
         }
     }
 
+    /// Off every monitor, it dropped the invisible borders it had when shown (`invisible_borders`).
+    pub fn lost_borders(self) -> bool {
+        self.measured_borders() != self.invisible_borders()
+    }
+
     /// Its invisible borders as last measured shown (saved with the session).
     pub fn known_borders(self) -> Option<Insets> {
         SHOWN_BORDERS.lock().ok()?.get(&self.id()).copied()

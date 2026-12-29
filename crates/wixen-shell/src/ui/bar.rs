@@ -208,9 +208,11 @@ impl Tween {
         self.progress(ms) >= 1.0 || self.from == self.to
     }
 
-    /// New target; starts from where the value is now.
+    /// New target; starts from where the value is now (`ms` 0: there at once).
     fn set(&mut self, to: f32, ms: f32) {
-        if to != self.to {
+        if ms <= 0.0 {
+            *self = Self::fixed(to);
+        } else if to != self.to {
             *self = Self {
                 from: self.value(ms),
                 to,
@@ -291,6 +293,7 @@ fn sync_fades(mins: &mut Vec<MinFade>, titles: &mut Vec<TitleFade>, st: &BarStat
             t.title.clone_from(&st.title);
             t.exe.clone_from(&st.title_exe);
             t.focused = st.focused;
+            t.fade.set(1.0, ms);
         }
         _ => {
             for t in titles.iter_mut() {
@@ -867,20 +870,30 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
         .sum()
 }
 
-/// Icon of an executable as a bitmap of this render target (cached).
+/// Program icons loaded so far: the bars draw again when one comes.
+static ICONS_LOADED: AtomicU32 = AtomicU32::new(0);
+
+/// Icon of an executable as a bitmap of this render target (cached); None while it loads.
 unsafe fn win_icon(
     rt: &ID2D1RenderTarget,
     icons: &mut HashMap<String, Option<ID2D1Bitmap>>,
     path: &str,
-) -> Option<ID2D1Bitmap> {
+) -> Option<Option<ID2D1Bitmap>> {
     if let Some(b) = icons.get(path) {
-        return b.clone();
+        return Some(b.clone());
     }
-    let bmp = crate::ui::launcher::icon(path, WIN_ICON as u32).and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
+    let icon = crate::ui::launcher::icon_soon(path, WIN_ICON as u32, || {
+        ICONS_LOADED.fetch_add(1, Ordering::Relaxed);
+        // (Not `wake`: it samples too, on the thread that animates the windows.)
+        for h in APPBARS.lock().unwrap().iter() {
+            let _ = InvalidateRect(Some(HWND(*h as *mut _)), None, false);
+        }
+    })?;
+    let bmp = icon.and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
     if bmp.is_some() {
         icons.insert(path.to_string(), bmp.clone());
     }
-    bmp
+    Some(bmp)
 }
 
 /// A premultiplied BGRA `size` × `size` picture as a bitmap of this render target, cached under
@@ -1163,23 +1176,25 @@ impl Painter<'_> {
         x + width
     }
 
-    /// The icon of executable `path` at `x` (a grey square without one); returns where it went.
+    /// The icon of executable `path` at `x` (a grey square without one, nothing while it loads);
+    /// returns where it went.
     unsafe fn app_icon(&mut self, x: f32, path: &str) -> D2D_RECT_F {
         let top = ((self.height - WIN_ICON) / 2.0).round();
         let r = gfx::rect(x.round(), top, x.round() + WIN_ICON, top + WIN_ICON);
         let bitmap = if path.is_empty() {
-            None
+            Some(None)
         } else {
             win_icon(&self.canvas.rt, self.icons, path)
         };
         match bitmap {
-            Some(b) => {
+            None => {}
+            Some(Some(b)) => {
                 let opacity = 0.9 * self.alpha;
                 self.canvas
                     .rt
                     .DrawBitmap(&b, Some(&r), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None)
             }
-            None => self.canvas.fill(r, 4.0, self.sh.cfg.dim, 0.8 * self.alpha),
+            Some(None) => self.canvas.fill(r, 4.0, self.sh.cfg.dim, 0.8 * self.alpha),
         }
         r
     }
@@ -1455,7 +1470,11 @@ unsafe fn paint(h: HWND) {
             let (wdt, hgt) = (bar.rect.w as f32, bar.rect.h as f32);
             let pad = 12.0;
             // Animations: pills grow / shrink to their new width, the accordion unfolds.
-            let ms = if sh.cfg.animate { ANIM_MS } else { 0.0 };
+            let ms = if sh.cfg.animate && !crate::compositor::moving() {
+                ANIM_MS
+            } else {
+                0.0
+            };
             let targets: Vec<f32> = bar
                 .state
                 .workspaces
@@ -1540,6 +1559,7 @@ unsafe fn paint(h: HWND) {
                 }
                 (
                     face.to_bits(),
+                    ICONS_LOADED.load(Ordering::Relaxed),
                     bar.open_menu,
                     &sh.cfg.menus.iter().map(|m| &m.title).collect::<Vec<_>>(),
                 )
@@ -2296,6 +2316,10 @@ unsafe fn on_timer(h: HWND, timer: usize) {
         if !over {
             show_menus(h, false);
         }
+        return;
+    }
+    // (At the next one: this takes 5 ms, up to 40 at times, and drawing what changed as much.)
+    if crate::compositor::moving() {
         return;
     }
     if timer == TIMER_SOON {
@@ -3485,6 +3509,27 @@ impl Drop for Bars {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_made_at_once_leaves_no_fade_behind() {
+        let state = |win| BarState {
+            title: "title".into(),
+            title_win: win,
+            minimized: vec![(win, String::new())],
+            ..Default::default()
+        };
+        let (mut mins, mut titles) = (Vec::new(), Vec::new());
+        let mut shown = |win, ms| {
+            sync_fades(&mut mins, &mut titles, &state(win), ms);
+            // As drawn next, the windows no longer moving.
+            let mins = mins.iter().map(|m| (m.id, m.fade.value(ANIM_MS)));
+            let titles = titles.iter().map(|t| (t.win, t.fade.value(ANIM_MS)));
+            mins.chain(titles).collect::<Vec<_>>()
+        };
+        assert!(shown(1, ANIM_MS)[0].1 < 1.0);
+        assert_eq!(shown(1, 0.0), [(1, 1.0), (1, 1.0)]);
+        assert_eq!(shown(2, 0.0), [(2, 1.0), (2, 1.0)]);
+    }
 
     #[test]
     fn a_menu_files_label() {

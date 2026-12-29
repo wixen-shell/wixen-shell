@@ -24,7 +24,8 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
+    D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS, D3D11_SDK_VERSION,
 };
 use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE};
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -46,7 +47,8 @@ use windows::UI::Color;
 use windows::UI::Composition::Core::CompositorController;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
-    CompositionEffectSourceParameter, CompositionStretch, Compositor, ContainerVisual, SpriteVisual,
+    CompositionEffectSourceParameter, CompositionStretch, CompositionSurfaceBrush, Compositor, ContainerVisual,
+    SpriteVisual,
 };
 use windows_numerics::Vector2;
 use wixen_core::config::{BarConfig, Glass};
@@ -130,13 +132,13 @@ fn create_gpu() -> Result<Gpu> {
         })
         .ok();
         let controller = CompositorController::new()?;
-        let create = |driver| {
+        let create = |driver, flags| {
             let mut d3d = None;
             D3D11CreateDevice(
                 None,
                 driver,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                flags,
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut d3d),
@@ -145,8 +147,12 @@ fn create_gpu() -> Result<Gpu> {
             )?;
             d3d.ok_or_else(|| windows::core::Error::from(E_NOTIMPL))
         };
-        // (No graphics card, as in a virtual machine: Windows' software renderer.)
-        let d3d: ID3D11Device = create(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| create(D3D_DRIVER_TYPE_WARP))?;
+        // Without the driver's own threads: asleep since the last drawing, they held the next one up
+        // for one or two images (Intel), and with it the windows' animation, on this thread too.
+        let alone = D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+        // (No graphics card, as in a virtual machine: Windows' software renderer, slow on one thread.)
+        let d3d: ID3D11Device = create(D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_BGRA_SUPPORT | alone)
+            .or_else(|_| create(D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT))?;
         let (factory, _) = gfx::factories().ok_or_else(|| windows::core::Error::from(E_NOTIMPL))?;
         let d2d = factory.CreateDevice(&d3d.cast::<IDXGIDevice>()?)?;
         Ok(Gpu {
@@ -264,6 +270,7 @@ impl Drop for Backdrop {
 /// A window drawn with Direct2D over its [`Backdrop`].
 pub struct Pane {
     back: Backdrop,
+    picture: SpriteVisual,
     chain: IDXGISwapChain1,
     /// Draws on the next picture of the window, between `BeginDraw` and `EndDraw`.
     pub rt: ID2D1DeviceContext,
@@ -310,6 +317,7 @@ impl Pane {
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let pane = Pane {
                 back,
+                picture,
                 chain,
                 rt,
                 size,
@@ -340,6 +348,19 @@ impl Pane {
             self.rt.SetTarget(&bitmap);
         }
         Ok(())
+    }
+
+    /// Stretch the picture to the window's size, whatever it is, but for `edge` pixels on each
+    /// side: a border, its corners and thickness kept. The middle is not drawn.
+    pub fn stretch(&self, edge: i32) -> Result<()> {
+        let picture: CompositionSurfaceBrush = self.picture.Brush()?.cast()?;
+        picture.SetStretch(CompositionStretch::Fill)?;
+        let grid = self.back.gpu.compositor.CreateNineGridBrush()?;
+        grid.SetInsets(edge as f32)?;
+        grid.SetIsCenterHollow(true)?;
+        grid.SetSource(&picture)?;
+        self.picture.SetBrush(&grid)?;
+        self.back.commit()
     }
 
     /// The next picture is `size` pixels, with that `look`.
@@ -383,11 +404,16 @@ impl Pane {
         }
     }
 
+    /// Its device is gone (sleep, driver update), and the picture with it.
+    pub fn gone(&self) -> bool {
+        // SAFETY: a plain query.
+        unsafe { self.back.gpu.d3d.GetDeviceRemovedReason() }.is_err()
+    }
+
     /// Something failed (sleep, driver update): this window's next [`Pane::new`] starts afresh, on
     /// a new device if this one is gone.
     pub fn lost(self) {
-        // SAFETY: a plain query.
-        if unsafe { self.back.gpu.d3d.GetDeviceRemovedReason() }.is_err() {
+        if self.gone() {
             release_graphics();
         }
     }

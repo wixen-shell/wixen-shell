@@ -149,3 +149,15 @@ impl Drop for Hooks {
 pub fn drain() -> Vec<(u32, Win)> {
     QUEUE.with(|q| q.borrow_mut().drain(..).collect())
 }
+
+/// Event `ev` in words, for the log.
+pub fn name(ev: u32) -> &'static str {
+    match ev {
+        EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED => "a window shown",
+        EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED => "a window hidden",
+        EVENT_OBJECT_DESTROY => "a window closed",
+        EVENT_SYSTEM_FOREGROUND => "the focus",
+        EVENT_OBJECT_LOCATIONCHANGE => "a window moved",
+        _ => "another event",
+    }
+}

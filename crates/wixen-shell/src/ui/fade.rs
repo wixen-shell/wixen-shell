@@ -5,6 +5,7 @@
 use std::time::Instant;
 
 use windows::Win32::Foundation::{COLORREF, HWND};
+use windows::Win32::Graphics::Gdi::{GetUpdateRect, ValidateRect};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowLongPtrW, IsIconic, IsWindowVisible, KillTimer, SetLayeredWindowAttributes, SetTimer,
     SetWindowLongPtrW, ShowWindow, GWL_EXSTYLE, LWA_ALPHA, SW_HIDE, WS_EX_LAYERED,
@@ -126,8 +127,16 @@ pub fn set_layered(h: HWND, on: bool) {
 
 /// Layered window `h` at opacity `a` (0 to 255).
 pub fn set_opacity(h: HWND, a: f32) {
-    // SAFETY: plain window call; a bad handle only fails.
-    let _ = unsafe { SetLayeredWindowAttributes(h, COLORREF(0), a.clamp(0.0, 255.0).round() as u8, LWA_ALPHA) };
+    // SAFETY: plain window calls; a bad handle only fails.
+    unsafe {
+        let due = GetUpdateRect(h, None, false).as_bool();
+        let _ = SetLayeredWindowAttributes(h, COLORREF(0), a.clamp(0.0, 255.0).round() as u8, LWA_ALPHA);
+        // Windows then has a window it keeps no picture of (WS_EX_NOREDIRECTIONBITMAP) draw itself
+        // again: the same thing, at each step of a slide or fade.
+        if !due {
+            let _ = ValidateRect(Some(h), None);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -149,4 +158,32 @@ fn eases_to_the_end() {
     .at();
     assert!(a < 1.0 && !over);
     assert_eq!(Fade::default().at(), (0.0, true));
+}
+
+#[cfg(test)]
+#[test]
+fn an_opacity_alone_asks_for_no_drawing() {
+    use crate::sys::win32;
+    use windows::core::w;
+    use windows::Win32::Graphics::Dwm::DWMWA_CLOAK;
+    use windows::Win32::Graphics::Gdi::InvalidateRect;
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, SW_SHOWNOACTIVATE};
+    let h = win32::create_tool_popup(w!("Static"), w!("")).unwrap();
+    // (Cloaked: nothing shows.)
+    win32::dwm_set(h, DWMWA_CLOAK, &1u32);
+    set_layered(h, true);
+    set_opacity(h, 0.0);
+    // SAFETY: plain calls about a window of this test.
+    unsafe {
+        let due = || GetUpdateRect(h, None, false).as_bool();
+        let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+        let _ = ValidateRect(Some(h), None);
+        set_opacity(h, 1.0);
+        assert!(!due());
+        // One asked for before stays due.
+        let _ = InvalidateRect(Some(h), None, false);
+        set_opacity(h, 0.0);
+        assert!(due());
+        let _ = DestroyWindow(h);
+    }
 }
