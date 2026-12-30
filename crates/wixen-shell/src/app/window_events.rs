@@ -245,6 +245,7 @@ impl App {
             to: from.scale_center(super::layout::popin_scale(&self.cfg.close_anim)),
             alpha: (255, 0),
             wrap: 0,
+            spec: Some(self.cfg.close_anim),
         });
         self.anim.close_at_end.push(g);
         true
@@ -355,7 +356,7 @@ impl App {
             .windows
             .get(&w.id())
             .is_some_and(|s| !s.minimized && self.wm.is_ws_visible(s.ws));
-        if !shown || !self.cfg.close_anim.enabled || overview::is_open() || w.is_minimized() {
+        if !shown || !self.cfg.minimize_anim.enabled || overview::is_open() || w.is_minimized() {
             win::minimize_window(w);
             return;
         }
@@ -392,13 +393,15 @@ impl App {
             .anim
             .displayed(w)
             .or_else(|| self.wm.last_rect(w.id()).map(|f| w.window_rect_for(f)));
-        if let Some(from) = shown.filter(|_| self.cfg.close_anim.enabled && shown_ws) {
+        if let Some(from) = shown.filter(|_| self.cfg.minimize_anim.enabled && shown_ws) {
             self.extra_moves.push(Move {
                 win: w,
                 from,
-                to: from.scale_center(super::layout::popin_scale(&self.cfg.close_anim)),
+                // (Smaller, towards its icon: `plan_placements`, once the bar has it.)
+                to: from,
                 alpha: (255, 0),
                 wrap: 0,
+                spec: Some(self.cfg.minimize_anim),
             });
         }
         shown_ws
@@ -420,7 +423,7 @@ impl App {
             if overview::is_open() {
                 win::restore_window(w);
             } else {
-                self.opening.insert(w);
+                self.opening.insert(w, self.cfg.restore_anim);
                 self.restoring.insert(w);
             }
         }
@@ -459,7 +462,7 @@ impl App {
         // pop-in now would hide it again for a moment. It stays; the others make room. (Not
         // shown yet, it pops in as when opened.)
         if !w.is_drawable() {
-            self.opening.insert(w);
+            self.opening.insert(w, self.cfg.restore_anim);
         }
         let fx = self.wm.set_minimized(w.id(), false);
         self.handle(fx);
@@ -476,11 +479,11 @@ impl App {
             .windows
             .get(&id)
             .is_some_and(|s| s.minimized && self.wm.is_ws_visible(s.ws));
-        if !shown || !w.is_minimized() || !self.cfg.open_anim.enabled || overview::is_open() {
+        if !shown || !w.is_minimized() || !self.cfg.restore_anim.enabled || overview::is_open() {
             return false;
         }
         debug!("restore {:?} '{}' under its pop-in", w, w.title());
-        self.opening.insert(w);
+        self.opening.insert(w, self.cfg.restore_anim);
         self.restoring.insert(w);
         let fx = self.wm.set_minimized(id, false);
         self.handle(fx);

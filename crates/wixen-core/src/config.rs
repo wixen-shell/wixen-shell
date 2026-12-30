@@ -612,6 +612,9 @@ pub struct Config {
     pub move_anim: AnimSpec,
     pub open_anim: AnimSpec,
     pub close_anim: AnimSpec,
+    /// `windowsMinimize`, both.
+    pub minimize_anim: AnimSpec,
+    pub restore_anim: AnimSpec,
     /// `cyclefloating` (windowsCycle): the whole shuffle, each half with the curve.
     pub cycle_anim: AnimSpec,
     pub ws_anim: AnimSpec,
@@ -754,6 +757,8 @@ impl Default for Config {
             move_anim: a,
             open_anim: a,
             close_anim: a,
+            minimize_anim: a,
+            restore_anim: a,
             cycle_anim: a,
             ws_anim: a,
             resized_zoom: true,
@@ -1004,12 +1009,13 @@ fn first_int(v: &str) -> Option<i32> {
 const RULE_PREFIXES: [&str; 4] = ["class:", "title:", "wclass:", "floating:"];
 
 /// The animations, each falling back to its parent when not set.
-const ANIMATIONS: [&str; 7] = [
+const ANIMATIONS: [&str; 8] = [
     "global",
     "windows",
     "windowsIn",
     "windowsOut",
     "windowsMove",
+    "windowsMinimize",
     "windowsCycle",
     "workspaces",
 ];
@@ -1017,8 +1023,26 @@ const ANIMATIONS: [&str; 7] = [
 fn anim_parent(name: &str) -> Option<&'static str> {
     match name {
         "global" => None,
-        "windowsIn" | "windowsOut" | "windowsMove" | "windowsCycle" => Some("windows"),
+        "windowsIn" | "windowsOut" | "windowsMove" | "windowsMinimize" | "windowsCycle" => Some("windows"),
         _ => Some("global"),
+    }
+}
+
+/// Slow at both ends (`smooth` in the default configuration).
+const SMOOTH: CubicBezier = CubicBezier::new(0.37, 0.0, 0.63, 1.0);
+
+/// Animation `name` where the configuration gives neither it nor its parents; its style, where it gives
+/// none. As in the default configuration.
+fn default_anim(name: &str) -> AnimSpec {
+    let (duration_ms, curve, popin) = match name {
+        "windowsIn" => (410.0, CubicBezier::new(0.23, 1.0, 0.32, 1.0), 0.6),
+        "windowsOut" => (149.0, CubicBezier::LINEAR, 0.6),
+        "windowsMinimize" => (250.0, SMOOTH, 0.3),
+        _ => return AnimSpec::default(),
+    };
+    AnimSpec {
+        style: AnimStyle::Popin(popin),
+        ..AnimSpec::new(duration_ms, curve)
     }
 }
 
@@ -1971,7 +1995,7 @@ impl Parser<'_> {
         let Some(e) = self.resolve_anim(name) else {
             return AnimSpec {
                 enabled: self.animations_enabled,
-                ..Default::default()
+                ..default_anim(name)
             };
         };
         let (on, duration_ms, curve_name, style, file, line) = (
@@ -1995,15 +2019,14 @@ impl Parser<'_> {
         };
         let mut spec = AnimSpec::new(duration_ms, curve);
         spec.enabled = self.animations_enabled && on;
+        spec.style = default_anim(name).style;
         if let Some(s) = style {
             let mut it = s.split_whitespace();
             if it.next() == Some("popin") {
-                let pct = it
-                    .next()
-                    .and_then(|p| p.trim_end_matches('%').parse::<f64>().ok())
-                    .filter(|p| p.is_finite())
-                    .unwrap_or(80.0);
-                spec.style = AnimStyle::Popin(pct / 100.0);
+                let pct = it.next().and_then(|p| p.trim_end_matches('%').parse::<f64>().ok());
+                if let Some(pct) = pct.filter(|p| p.is_finite()) {
+                    spec.style = AnimStyle::Popin(pct / 100.0);
+                }
             }
         }
         spec
@@ -2048,6 +2071,17 @@ impl Parser<'_> {
         self.cfg.move_anim = self.anim_spec("windowsMove");
         self.cfg.open_anim = self.anim_spec("windowsIn");
         self.cfg.close_anim = self.anim_spec("windowsOut");
+        (self.cfg.minimize_anim, self.cfg.restore_anim) = if self.anims.contains_key("windowsMinimize") {
+            let spec = self.anim_spec("windowsMinimize");
+            (spec, spec)
+        } else {
+            // Not set: off where the closing, or the opening, is.
+            let on_as = |other: AnimSpec| AnimSpec {
+                enabled: other.enabled,
+                ..default_anim("windowsMinimize")
+            };
+            (on_as(self.cfg.close_anim), on_as(self.cfg.open_anim))
+        };
         // Not set: windowsMove a bit longer, slow at both ends (the cards turn back without a
         // jolt; curves such as easeOutQuint start at full speed).
         self.cfg.cycle_anim = if self.anims.contains_key("windowsCycle") {
@@ -2055,7 +2089,7 @@ impl Parser<'_> {
         } else {
             AnimSpec {
                 duration_ms: self.cfg.move_anim.duration_ms * 1.2,
-                curve: CubicBezier::new(0.37, 0.0, 0.63, 1.0),
+                curve: SMOOTH,
                 ..self.cfg.move_anim
             }
         };
@@ -2500,7 +2534,41 @@ mod tests {
         }
         assert!(Dim::parse("inf%").is_none());
         let popin = p("animation = windowsIn, 1, 400, default, popin inf%");
-        assert_eq!(popin.config.open_anim.style, crate::anim::AnimStyle::Popin(0.8));
+        assert_eq!(popin.config.open_anim.style, crate::anim::AnimStyle::Popin(0.6));
+    }
+
+    #[test]
+    fn windows_are_animated_the_same_without_a_configuration_as_with_the_default_one() {
+        let of = |c: Config| (c.open_anim, c.close_anim, c.minimize_anim, c.restore_anim);
+        assert_eq!(of(p("").config), of(p(DEFAULT_CONFIG).config));
+        // A parent given is taken instead, but for the size it does not give.
+        let c = p("animation = windows, 1, 300, linear").config;
+        assert_eq!((c.open_anim.duration_ms, c.close_anim.duration_ms), (300.0, 300.0));
+        assert_eq!(c.open_anim.style, crate::anim::AnimStyle::Popin(0.6));
+    }
+
+    #[test]
+    fn minimized_windows_have_their_own_animation() {
+        let both =
+            "animation = windowsIn, 1, 400, default, popin 90%\nanimation = windowsOut, 1, 150, linear, popin 85%\n";
+        // Not set: its default, but off as the closing and the opening are.
+        let c = p(both).config;
+        assert_eq!(
+            (c.minimize_anim, c.restore_anim),
+            (default_anim("windowsMinimize"), default_anim("windowsMinimize"))
+        );
+        let c = p("animation = windowsOut, 0").config;
+        assert!(!c.minimize_anim.enabled && c.restore_anim.enabled);
+        let r = p(&format!("{both}animation = windowsMinimize, 1, 250, linear, popin 60%"));
+        assert!(r.diags.is_empty(), "{:?}", r.diags);
+        let c = r.config;
+        assert_eq!(c.minimize_anim, c.restore_anim);
+        assert_eq!(c.minimize_anim.duration_ms, 250.0);
+        assert_eq!(c.minimize_anim.style, crate::anim::AnimStyle::Popin(0.6));
+        assert_eq!((c.open_anim.duration_ms, c.close_anim.duration_ms), (400.0, 150.0));
+        // Off, alone.
+        let c = p(&format!("{both}animation = windowsMinimize, 0")).config;
+        assert!(!c.minimize_anim.enabled && !c.restore_anim.enabled && c.open_anim.enabled && c.close_anim.enabled);
     }
 
     #[test]

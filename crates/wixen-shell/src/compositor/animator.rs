@@ -28,6 +28,9 @@ pub struct Move {
     /// Horizontal offset of a virtual target (`to` moved by it) the image heads for instead: it
     /// leaves its monitor on that side and comes in at `to` from the other (workspace rotation).
     pub wrap: i32,
+    /// Its own animation, when not that of the change (`Animator::spec`): a window popping out. Those that
+    /// take its place have the latter.
+    pub spec: Option<AnimSpec>,
 }
 
 impl Move {
@@ -38,6 +41,7 @@ impl Move {
             to,
             alpha: (255, 255),
             wrap: 0,
+            spec: None,
         }
     }
 }
@@ -139,8 +143,6 @@ pub struct Animator {
     /// Windows whose animation starts with the next image.
     starting: Vec<Win>,
     pub spec: AnimSpec,
-    /// `windowsOut`: that of the windows popping out. Those that take their place have `spec`.
-    pub out: AnimSpec,
     /// `animations:resized`: a window that changes size is stretched on the way. (Not its picture from
     /// before.)
     pub zoom: bool,
@@ -262,7 +264,6 @@ impl Animator {
             pictures: Vec::new(),
             starting: Vec::new(),
             spec,
-            out: spec,
             zoom: false,
             frozen_for: Duration::ZERO,
             live: Vec::new(),
@@ -654,7 +655,7 @@ impl Animator {
             af: from_alpha,
             at: m.alpha.1,
             start: now,
-            spec: if m.alpha.1 == 0 { self.out } else { self.spec },
+            spec: m.spec.unwrap_or(self.spec),
             settle,
             wrap: m.wrap,
         }
@@ -1272,10 +1273,10 @@ mod tests {
         // (Off-screen.)
         let r = Rect::new(-30000, -30000, 300, 200);
         let mut anim = Animator::new(&[r], AnimSpec::new(400.0, CubicBezier::LINEAR)).unwrap();
-        anim.out = AnimSpec::new(100.0, CubicBezier::LINEAR);
         let (closed, neighbour, t0) = (Win(1), Win(2), Instant::now());
         let out = Move {
             alpha: (255, 0),
+            spec: Some(AnimSpec::new(100.0, CubicBezier::LINEAR)),
             ..Move::new(closed, r, r.scale_center(0.8))
         };
         let wider = Move::new(neighbour, r, Rect::new(r.x, r.y, 700, 200));

@@ -180,8 +180,11 @@ struct App {
     slides: Vec<Slide>,
     /// Workspace going around in a rotation, for the next `apply` (`Effects::wrap`).
     wrap: Option<(wixen_core::wm::WsId, i32)>,
-    /// Newly opened windows: they pop in on the next layout.
-    opening: HashSet<Win>,
+    /// Windows newly opened or restored: they pop in on the next layout, with this animation.
+    opening: HashMap<Win, AnimSpec>,
+    /// The window being restored was picked on the shelf of an empty workspace: it pops in in its place, not
+    /// from its icon in the bar.
+    from_shelf: bool,
     /// Windows playing their close animation (no longer managed).
     closing: HashSet<Win>,
     /// Extra animated items for the next `apply` (close animation).
@@ -571,7 +574,8 @@ impl App {
             pinned_hidden: HashMap::new(),
             slides: Vec::new(),
             wrap: None,
-            opening: HashSet::new(),
+            opening: HashMap::new(),
+            from_shelf: false,
             closing: HashSet::new(),
             extra_moves: Vec::new(),
             ghosts: HashMap::new(),

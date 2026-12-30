@@ -179,13 +179,16 @@ impl App {
                 self.focus_urgent(Some(w));
             }
             // A window picked (or closed) above its dock icon or on an empty workspace's shelf.
-            for c in crate::ui::peek::drain().into_iter().chain(crate::ui::shelf::drain()) {
+            let above_dock = crate::ui::peek::drain().into_iter().map(|c| (c, false));
+            for (c, from_shelf) in above_dock.chain(crate::ui::shelf::drain().into_iter().map(|c| (c, true))) {
+                self.from_shelf = from_shelf;
                 match c {
                     crate::ui::peek::PeekCmd::Go(w) => self.focus_urgent(Some(Win::from_id(w))),
                     crate::ui::peek::PeekCmd::Close(w) => self.close_asked(Win::from_id(w)),
                     crate::ui::peek::PeekCmd::New(id) => self.launch_pinned(&id, false, None),
                 }
             }
+            self.from_shelf = false;
             for e in bar::drain() {
                 let (m, a) = match e {
                     bar::BarEvent::Workspace { monitor, index } => (monitor, Action::Workspace(WsTarget::Index(index))),

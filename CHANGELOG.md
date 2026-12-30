@@ -24,6 +24,13 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   not blurred. The bar stays as it is, above the view like the dock: it was darkened too. Each window
   now stands on a card, as the minimized ones on an empty workspace do, for its title to be readable
   over any window.
+- **Window minimized or restored**: it is drawn towards its icon in the bar while it shrinks, and comes
+  from there when it is restored from the bar, the dock or with a key. The lower the N of `popin N%`,
+  the further. In its place as before when the bar does not show its icon, or when it is picked among
+  the pictures of an empty workspace. The new animation `windowsMinimize` gives both a duration, a curve
+  and a size of their own: by default 250 ms and 30 %, also in a configuration without it.
+- **Windows opening and closing**: from and to 60 % of their size by default (`windowsIn`,
+  `windowsOut`). It was 87 % in the default configuration, 80 % where no size is given.
 
 ### Fixed
 

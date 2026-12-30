@@ -283,7 +283,7 @@ impl App {
         let now = Instant::now();
         self.candidates.settling.retain(|_, until| *until > now);
         self.candidates.settling.insert(w, now + Duration::from_secs(3));
-        self.opening.insert(w);
+        self.opening.insert(w, self.cfg.open_anim);
         let mut fx = Effects {
             relayout: true,
             ..Default::default()

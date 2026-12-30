@@ -47,6 +47,8 @@ impl App {
                 &mut cfg.move_anim,
                 &mut cfg.open_anim,
                 &mut cfg.close_anim,
+                &mut cfg.minimize_anim,
+                &mut cfg.restore_anim,
                 &mut cfg.cycle_anim,
                 &mut cfg.ws_anim,
             ] {
@@ -58,7 +60,6 @@ impl App {
             .set_layout_options(cfg.preserve_split, cfg.split_width_multiplier);
         self.wm.overflow = cfg.overflow;
         self.anim.spec = cfg.move_anim;
-        self.anim.out = cfg.close_anim;
         self.anim.zoom = cfg.resized_zoom;
         self.anim.frozen_for = Duration::from_millis(cfg.resized_hold);
         if self.keys {

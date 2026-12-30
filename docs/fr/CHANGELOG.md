@@ -27,6 +27,15 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   la vue comme le dock : elle était assombrie aussi. Chaque fenêtre est maintenant posée sur une
   carte, comme les fenêtres réduites sur un espace vide, pour que son titre reste lisible sur
   n'importe quelle fenêtre.
+- **Fenêtre réduite ou restaurée** : elle est tirée vers son icône dans la barre pendant qu'elle
+  rétrécit, et en revient quand elle est restaurée depuis la barre, le dock ou au clavier. Plus le N de
+  `popin N%` est petit, plus elle s'en approche. Sur place, comme avant, quand la barre ne montre pas son
+  icône, ou quand elle est choisie parmi les images d'un espace vide. La nouvelle animation
+  `windowsMinimize` donne aux deux une durée, une courbe et une taille à elles : par défaut 250 ms et 30 %,
+  aussi dans une configuration où elle n'est pas.
+- **Ouverture et fermeture des fenêtres** : à partir de 60 % de leur taille et jusqu'à 60 % par défaut
+  (`windowsIn`, `windowsOut`). C'était 87 % dans la configuration par défaut, 80 % quand aucune taille
+  n'est donnée.
 
 ### Corrigé
 

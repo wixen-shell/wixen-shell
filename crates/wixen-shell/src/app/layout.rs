@@ -55,6 +55,7 @@ impl App {
                     to,
                     alpha: (255, 0),
                     wrap: 0,
+                    spec: Some(self.cfg.close_anim),
                 });
                 self.anim.close_at_end.push(w);
             } else {
@@ -373,7 +374,7 @@ impl App {
         let mut plan = Plan {
             has_close: !moves.is_empty(),
             moves,
-            has_open: false,
+            open: None,
             hidden: HashSet::new(),
             parks: Vec::new(),
             reframe: Vec::new(),
@@ -386,6 +387,15 @@ impl App {
             match placement {
                 Placement::Visible(frame) => self.plan_visible(w, frame, slides, &mut plan),
                 Placement::Hidden => self.plan_hidden(w, slides, &mut plan),
+            }
+        }
+        // The minimized ones go towards their icon. (Drawn only now: the icon of a window restored by the
+        // same change is gone from then on.)
+        let minimized = |m: &Move| self.wm.windows.get(&m.win.id()).is_some_and(|s| s.minimized);
+        if plan.moves.iter().any(minimized) {
+            crate::ui::bar::draw_now();
+            for m in plan.moves.iter_mut().filter(|m| minimized(m)) {
+                m.to = popped(m.from, &self.cfg.minimize_anim, crate::ui::bar::icon_center(m.win.id()));
             }
         }
         plan
@@ -423,7 +433,7 @@ impl App {
         let shown = self.anim.displayed(w).or(shown_at).unwrap_or(real);
         // (A new window that opened right at its slot still pops in, now and not on a later layout.)
         let opening = self.opening.remove(&w);
-        if !was_parked && !opening && real == to && shown == to {
+        if !was_parked && opening.is_none() && real == to && shown == to {
             return;
         }
         // A floating window shown at its own frame, elsewhere than where it was last asked to go
@@ -438,7 +448,7 @@ impl App {
             .is_some_and(|s| s.floating && s.float_rect == frame);
         if plain_floating {
             let refused = !was_parked
-                && !opening
+                && opening.is_none()
                 && !self.anim.animates(w)
                 && self.float_asked.get(&w) == Some(&to)
                 && !unsafe { IsHungAppWindow(w.hwnd()) }.as_bool();
@@ -462,17 +472,15 @@ impl App {
             // (Not at its own frame: fullscreen, enlarged by `focus`. Back there, asked anew.)
             self.float_asked.remove(&w);
         }
-        if opening {
-            // New window: pop in at its slot (or appear there directly).
-            plan.has_open = true;
-            if self.cfg.open_anim.enabled {
-                let from = to.scale_center(popin_scale(&self.cfg.open_anim));
+        if let Some(spec) = opening {
+            // New window: pop in at its slot (or appear there directly). Restored, it comes from its icon.
+            plan.open = Some(spec);
+            if spec.enabled {
+                let icon = crate::ui::bar::icon_center(w.id()).filter(|_| !self.from_shelf);
+                let from = popped(to, &spec, icon);
                 plan.moves.push(Move {
-                    win: w,
-                    from,
-                    to,
                     alpha: (0, 255),
-                    wrap: 0,
+                    ..Move::new(w, from, to)
                 });
             } else {
                 plan.moves.push(Move::new(w, to, to));
@@ -626,14 +634,12 @@ impl App {
 
     /// Animation settings for this change.
     fn anim_spec_for(&self, slides: &[Slide], plan: &Plan) -> AnimSpec {
-        // Workspace switches use `workspaces`, opens `windowsIn`, everything else `windowsMove`.
-        // (The windows that pop out have theirs: `Animator::out`.)
+        // Workspace switches use `workspaces`, opens `windowsIn` (restores: `windowsMinimize`, if set),
+        // everything else `windowsMove`. (The windows that pop out have theirs: `Move::spec`.)
         if slides.iter().any(|slide| slide.direction != 0) {
             self.cfg.ws_anim
-        } else if plan.has_open {
-            self.cfg.open_anim
         } else {
-            self.cfg.move_anim
+            plan.open.unwrap_or(self.cfg.move_anim)
         }
     }
 
@@ -702,8 +708,8 @@ struct Plan {
     parks: Vec<(Win, i32, i32)>,
     /// A window plays its close animation.
     has_close: bool,
-    /// A new window pops in.
-    has_open: bool,
+    /// A window opened or restored pops in, with this animation.
+    open: Option<AnimSpec>,
     /// Windows back from a hidden workspace without their invisible borders: their frame is
     /// computed again on screen (only theirs: an application may draw its whole window again).
     reframe: Vec<Win>,
@@ -728,6 +734,11 @@ pub(super) fn popin_scale(spec: &AnimSpec) -> f64 {
     p.clamp(0.05, 1.0)
 }
 
+/// `r` at the small end of its pop-in or pop-out: in its place, or drawn towards `icon`.
+fn popped(r: Rect, spec: &AnimSpec, icon: Option<(i32, i32)>) -> Rect {
+    r.scale_around(icon.unwrap_or(r.center()), popin_scale(spec))
+}
+
 /// A window's maximum size (window rect) from the one known, the one it gives now and its size
 /// now. A larger one is believed only from a window at its known maximum: smaller, mstsc counts
 /// its scrollbars in it (17 px more), then refuses that size, and the position with it.
@@ -748,8 +759,22 @@ fn at_most_scrolled(to: Rect, (mw, mh): (i32, i32), sb: i32) -> Rect {
 
 #[cfg(test)]
 mod tests {
-    use super::{at_most_scrolled, next_max};
+    use super::{at_most_scrolled, next_max, popped};
+    use wixen_core::anim::{AnimSpec, AnimStyle};
     use wixen_core::geom::Rect;
+
+    #[test]
+    fn a_minimized_window_shrinks_towards_its_icon() {
+        let spec = AnimSpec {
+            style: AnimStyle::Popin(0.9),
+            ..Default::default()
+        };
+        let r = Rect::new(100, 200, 1000, 800);
+        // No icon: in its place.
+        assert_eq!(popped(r, &spec, None), Rect::new(150, 240, 900, 720));
+        // Its icon at the top right: same size, a tenth of the way there.
+        assert_eq!(popped(r, &spec, Some((1600, 0))), Rect::new(250, 180, 900, 720));
+    }
 
     #[test]
     fn maximum_leaves_room_for_a_horizontal_scrollbar() {

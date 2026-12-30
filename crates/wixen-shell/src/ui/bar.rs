@@ -1472,7 +1472,8 @@ impl Painter<'_> {
     }
 }
 
-unsafe fn paint(h: HWND) {
+/// `at_once`: everything where it goes, without its animation.
+unsafe fn paint(h: HWND, at_once: bool) {
     let hk = h.0 as isize;
     SHARED.with(|s| {
         let s = s.borrow();
@@ -1498,7 +1499,7 @@ unsafe fn paint(h: HWND) {
             let (wdt, hgt) = (bar.rect.w as f32, bar.rect.h as f32);
             let pad = 12.0;
             // Animations: pills grow / shrink to their new width, the accordion unfolds.
-            let ms = if sh.cfg.animate && !crate::compositor::moving() {
+            let ms = if sh.cfg.animate && !at_once && !crate::compositor::moving() {
                 ANIM_MS
             } else {
                 0.0
@@ -2093,6 +2094,29 @@ pub fn overlays_after() -> HWND {
     first.filter(|_| !drawn()).unwrap_or(HWND_TOPMOST)
 }
 
+/// Draw the bars now, as they will be, before an animation: `icon_center` knows the icons just added,
+/// and nothing is left to draw on the way.
+pub fn draw_now() {
+    let shown = |b: &RefCell<HashMap<isize, Bar>>| -> Vec<isize> {
+        b.borrow().iter().filter(|(_, x)| !x.hidden).map(|(h, _)| *h).collect()
+    };
+    for h in BARS.with(shown) {
+        // SAFETY: draws our own window.
+        unsafe { paint(HWND(h as *mut _), true) };
+    }
+}
+
+/// The middle (screen) of the icon of minimized window `id`, as last drawn on a bar that shows.
+pub fn icon_center(id: u64) -> Option<(i32, i32)> {
+    BARS.with(|b| {
+        b.borrow().values().filter(|x| !x.hidden).find_map(|x| {
+            let zone = x.hits.iter().find(|z| z.hit == Hit::Window(id))?;
+            let middle = ((zone.left + zone.right) / 2.0) as i32;
+            Some((x.rect.x + middle, x.rect.center().1))
+        })
+    })
+}
+
 /// `w` is a bar.
 pub fn is_bar(w: Win) -> bool {
     APPBARS.lock().unwrap().contains(&w.0)
@@ -2301,7 +2325,7 @@ unsafe fn on_paint(h: HWND) {
     let mut ps = PAINTSTRUCT::default();
     BeginPaint(h, &mut ps);
     let t0 = Instant::now();
-    paint(h);
+    paint(h, false);
     let dt = t0.elapsed();
     if dt > std::time::Duration::from_millis(4) {
         tracing::debug!("bar: slow paint {:.1} ms", dt.as_secs_f32() * 1000.0);
