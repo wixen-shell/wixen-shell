@@ -626,12 +626,10 @@ impl App {
 
     /// Animation settings for this change.
     fn anim_spec_for(&self, slides: &[Slide], plan: &Plan) -> AnimSpec {
-        // Workspace switches use `workspaces`, closes `windowsOut`, opens `windowsIn`,
-        // everything else `windowsMove`.
+        // Workspace switches use `workspaces`, opens `windowsIn`, everything else `windowsMove`.
+        // (The windows that pop out have theirs: `Animator::out`.)
         if slides.iter().any(|slide| slide.direction != 0) {
             self.cfg.ws_anim
-        } else if plan.has_close {
-            self.cfg.close_anim
         } else if plan.has_open {
             self.cfg.open_anim
         } else {
@@ -647,6 +645,7 @@ impl App {
             hidden,
             parks,
             reframe,
+            has_close,
             ..
         } = plan;
         // Minimized windows brought back by `restore_animated`: restored at their slot once the
@@ -675,7 +674,7 @@ impl App {
             }
             win::park_windows(&parks);
         };
-        if animate && self.anim.spec.enabled {
+        if animate && (self.anim.spec.enabled || has_close) {
             if let Err(e) = self.anim.start(moves, &hidden, commit) {
                 warn!("animation failed: {e:#}");
             }

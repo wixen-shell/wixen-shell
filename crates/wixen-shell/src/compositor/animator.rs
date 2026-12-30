@@ -139,6 +139,8 @@ pub struct Animator {
     /// Windows whose animation starts with the next image.
     starting: Vec<Win>,
     pub spec: AnimSpec,
+    /// `windowsOut`: that of the windows popping out. Those that take their place have `spec`.
+    pub out: AnimSpec,
     /// `animations:resized`: a window that changes size is stretched on the way. (Not its picture from
     /// before.)
     pub zoom: bool,
@@ -260,6 +262,7 @@ impl Animator {
             pictures: Vec::new(),
             starting: Vec::new(),
             spec,
+            out: spec,
             zoom: false,
             frozen_for: Duration::ZERO,
             live: Vec::new(),
@@ -651,7 +654,7 @@ impl Animator {
             af: from_alpha,
             at: m.alpha.1,
             start: now,
-            spec: self.spec,
+            spec: if m.alpha.1 == 0 { self.out } else { self.spec },
             settle,
             wrap: m.wrap,
         }
@@ -1120,6 +1123,7 @@ impl Animator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wixen_core::anim::CubicBezier;
 
     const HOLD: Duration = Duration::from_millis(150);
 
@@ -1261,6 +1265,25 @@ mod tests {
         anim.active = true;
         assert!(!anim.only_resizes(|_| true));
         anim.active = false;
+    }
+
+    #[test]
+    fn the_place_of_a_window_popping_out_is_taken_at_its_own_pace() {
+        // (Off-screen.)
+        let r = Rect::new(-30000, -30000, 300, 200);
+        let mut anim = Animator::new(&[r], AnimSpec::new(400.0, CubicBezier::LINEAR)).unwrap();
+        anim.out = AnimSpec::new(100.0, CubicBezier::LINEAR);
+        let (closed, neighbour, t0) = (Win(1), Win(2), Instant::now());
+        let out = Move {
+            alpha: (255, 0),
+            ..Move::new(closed, r, r.scale_center(0.8))
+        };
+        let wider = Move::new(neighbour, r, Rect::new(r.x, r.y, 700, 200));
+        anim.retarget_items(vec![out, wider], &HashSet::new(), t0);
+        let t = t0 + Duration::from_millis(100);
+        assert_eq!(anim.items[&closed].at(t).1, 0);
+        assert_eq!(anim.items[&neighbour].at(t).0.w, 400);
+        assert!(!anim.landed(t) && anim.landed(t0 + Duration::from_millis(400)));
     }
 
     #[test]

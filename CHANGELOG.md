@@ -45,6 +45,10 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   is, which grows or shrinks on the way. `animations:resized_hold` sets how long it is shown first
   (50 ms by default; more suits slow applications better). `animations:resized = true_size` keeps what
   the windows show at its true size all the way.
+- **Window closed or minimized**: the windows that take its place grow at their own pace
+  (`windowsMove`), no longer in the time of its closing (`windowsOut`), too short to see them do so. A
+  window that is really gone once closed plays its closing animation: most of the time, it vanished at
+  once.
 - **Start of the animations**: a window starts to move once its first image is on the screen. When
   Windows was slow to show it (windows minimized, `focus`), the animation stopped, then jumped.
   When the focus, the bar and the dock change at that same moment, the windows' images go first.

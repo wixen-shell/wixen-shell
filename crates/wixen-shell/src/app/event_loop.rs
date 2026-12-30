@@ -504,9 +504,11 @@ impl App {
     /// manage them again.
     pub(super) fn check_closing(&mut self) {
         // The image held over a window asked to close: let go when it refuses ("save changes?"
-        // disables it: the prompt must show), or takes too long to go.
+        // disables it: the prompt must show), or takes too long to go. Not as soon as it is gone:
+        // Windows is about to tell (`on_destroyed`), and its pop-out takes over (`ghost_out`).
         if let Some((w, since)) = self.close_hold {
-            if !w.exists() || !w.is_enabled() || since.elapsed() > CLOSE_HOLD_MAX {
+            let gone = !w.exists() && !self.wm.is_managed(w.id());
+            if gone || w.exists() && !w.is_enabled() || since.elapsed() > CLOSE_HOLD_MAX {
                 debug!(
                     "close: image over {:?} let go after {} ms ({})",
                     w,
@@ -521,7 +523,7 @@ impl App {
                 );
                 self.close_hold = None;
                 // (Refused or slow: the window is still there, shown again at once, its prompt
-                // included. Gone: its pop-out takes over, see `ghost_out`.)
+                // included.)
                 if w.exists() {
                     self.anim.finish_now();
                 } else {
@@ -533,7 +535,7 @@ impl App {
         let now = Instant::now();
         self.ghosts.retain(|w, (g, _, until)| {
             // (Kept while a "save changes?" holds the window: disabled by its prompt.)
-            let keep = w.exists() && (*until > now || !w.is_enabled());
+            let keep = *until > now || w.exists() && !w.is_enabled();
             if !keep {
                 win::close_window(*g);
             }

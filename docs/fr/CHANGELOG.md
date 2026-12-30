@@ -50,6 +50,10 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   rétrécit en chemin. `animations:resized_hold` règle combien de temps elle est montrée d'abord (50 ms
   par défaut ; plus convient mieux aux applications lentes). `animations:resized = true_size` garde ce
   qu'affichent les fenêtres à sa taille réelle jusqu'au bout.
+- **Fenêtre fermée ou réduite** : celles qui prennent sa place s'agrandissent à leur propre rythme
+  (`windowsMove`), et non plus dans le temps de sa fermeture (`windowsOut`), trop court pour qu'on les
+  voie faire. Une fenêtre qui n'existe plus une fois fermée joue son animation de fermeture : la
+  plupart du temps, elle disparaissait d'un coup.
 - **Début des animations** : une fenêtre part une fois sa première image à l'écran. Quand Windows
   tardait à l'afficher (fenêtres réduites, `focus`), l'animation s'arrêtait puis sautait. Quand le
   focus, la barre et le dock changent à cet instant, l'image des fenêtres passe d'abord.
