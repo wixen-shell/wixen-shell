@@ -239,9 +239,46 @@ impl App {
         }
     }
 
+    /// Hidden window `w` just took the focus: some do before they show (Windows Terminal, File
+    /// Explorer). An image of the screen covers the place it will show at until it pops in: its
+    /// veil (`sys::veil`), which can only be asked for once it shows, takes Explorer up to 50 ms,
+    /// a few images of it where Windows put it.
+    pub(super) fn cover_opening(&mut self, w: Win) {
+        let free = self.drag.is_none() && self.ws_drag.is_none() && !self.anim.is_manual() && !overview::is_open();
+        if free
+            && self.cfg.open_anim.enabled
+            && !w.is_visible()
+            && w.style().contains(WS_THICKFRAME)
+            && veil::candidate(w, self.only_test)
+            && self.anim.cover(w)
+        {
+            debug!("{:?} '{}' takes the focus before it shows: covered", w, w.title());
+            self.open_hold = Some((w, Instant::now()));
+        }
+    }
+
+    /// `w` pops in, or is shown as it is: its place is no longer covered.
+    fn uncover_opening(&mut self, w: Win) {
+        if let Some((_, since)) = self.open_hold.take_if(|(h, _)| *h == w) {
+            debug!("{:?} covered for {} ms", w, since.elapsed().as_millis());
+            let keep = self.drag.is_some() || self.ws_drag.is_some() || self.close_hold.is_some();
+            self.anim.uncover(w, keep);
+        }
+    }
+
+    /// The window `cover_opening` waits for is gone, or does not show after all.
+    pub(super) fn check_opening(&mut self) {
+        if let Some((w, since)) = self.open_hold {
+            if !w.exists() || since.elapsed() > OPEN_HOLD_MAX {
+                self.uncover_opening(w);
+            }
+        }
+    }
+
     /// A window just managed as new: it pops in, and gets the focus when `focus` unless a
     /// `silent` rule placed it.
     pub(super) fn adopt(&mut self, w: Win, focus: bool) {
+        self.uncover_opening(w);
         self.candidates.preplaced.remove(&w);
         let now = Instant::now();
         self.candidates.settling.retain(|_, until| *until > now);
@@ -287,6 +324,7 @@ impl App {
             self.wake_for_veils();
         } else {
             veil::lift(w, None);
+            self.uncover_opening(w);
         }
     }
 
@@ -338,7 +376,7 @@ impl App {
         }
     }
 
-    fn lift_refused_now(&self, w: Win) {
+    fn lift_refused_now(&mut self, w: Win) {
         // (Its application still cloaking it: the veil thread lifts it at VEIL_MAX at most.)
         if w.cloak_flags() & !shellcloak::SHELL == 0 {
             debug!(
@@ -349,6 +387,7 @@ impl App {
                 w.not_app_window_because().unwrap_or("refused")
             );
             veil::lift(w, None);
+            self.uncover_opening(w);
         }
     }
 

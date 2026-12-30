@@ -31,6 +31,17 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Début des animations** : une fenêtre part une fois sa première image à l'écran. Quand Windows
   tardait à l'afficher (fenêtres réduites, `focus`), l'animation s'arrêtait puis sautait. Quand le
   focus, la barre et le dock changent à cet instant, l'image des fenêtres passe d'abord.
+- **Ouverture des fenêtres** : une fenêtre n'est plus vue un instant là où Windows la place d'abord,
+  avant son animation d'ouverture, quand elle prend le focus avant de s'afficher (Terminal Windows,
+  Explorateur de fichiers) : sa place est couverte entre-temps. Pour les autres, cet instant est plus
+  court.
+- **Fenêtre fermée pendant une animation** : l'icône de son application n'apparaît plus un instant au
+  milieu de sa place. Windows la dessine, sur fond gris, pour une fenêtre qui vient d'être cachée.
+  Constaté quand une application fermait sa fenêtre alors que d'autres bougeaient encore, pas avec
+  `killactive`.
+- **`togglefloating`** sur une petite tuile : la fenêtre prend au moins sa taille minimale. Plus
+  petite, son application la refusait, et la fenêtre s'agrandissait d'un coup à la fin de l'animation.
+  Les touches qui redimensionnent une fenêtre flottante s'arrêtent aussi à cette taille.
 - **Barre** : la dessiner faisait sauter des images aux animations des fenêtres (constaté avec une
   carte graphique Intel), car Wixen-Shell attendait des fils du pilote graphique. Il s'en passe. La
   barre change aussi d'un coup tant que des fenêtres bougent, sans fondu : chaque image de ses

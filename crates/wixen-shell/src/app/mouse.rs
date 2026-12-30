@@ -89,6 +89,10 @@ impl App {
     /// real windows follow asynchronously, at most every 60 ms, and get their final rect on release.
     pub(super) fn live_layout(&mut self) {
         let drag_win = self.drag.map(|d| d.win);
+        // (Held for a window about to show, the overlay is not the one of this resize.)
+        if self.open_hold.take().is_some() {
+            self.anim.finish_now();
+        }
         let new_session = !self.anim.is_manual();
         if new_session {
             self.live.sent.clear();

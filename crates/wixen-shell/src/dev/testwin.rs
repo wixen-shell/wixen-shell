@@ -58,6 +58,7 @@ const TIMER_UNCLOAK: usize = 7;
 const TIMER_TITLE: usize = 8;
 const TIMER_FRAME: usize = 9;
 const TIMER_DESTROY: usize = 10;
+const TIMER_SHOW: usize = 11;
 
 unsafe fn set_cloak(h: HWND, on: bool) {
     crate::sys::win32::dwm_set(
@@ -97,6 +98,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_TIMER if wp.0 == TIMER_DESTROY => {
             let _ = DestroyWindow(h);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_SHOW => {
+            let _ = KillTimer(Some(h), TIMER_SHOW);
+            let _ = ShowWindow(h, SW_SHOW);
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_FRAME => {
@@ -251,12 +257,15 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
             // WIXEN_TEST_FRAMELESS: windows opened later have no frame for 35 ms (Visual Studio's
             // main window).
             let frameless = i > 0 && std::env::var_os("WIXEN_TEST_FRAMELESS").is_some();
+            // WIXEN_TEST_EARLYFOCUS: windows opened later take the focus 100 ms before they show
+            // (Windows Terminal, File Explorer).
+            let early = i > 0 && std::env::var_os("WIXEN_TEST_EARLYFOCUS").is_some();
             let title: Vec<u16> = if untitled { vec![0] } else { title };
             if let Ok(h) = CreateWindowExW(
                 ex,
                 w!("WixenTestWin"),
                 windows::core::PCWSTR(title.as_ptr()),
-                match (cloak, frameless) {
+                match (cloak || early, frameless) {
                     (_, true) => WS_POPUP | WS_VISIBLE,
                     (true, false) => WS_OVERLAPPEDWINDOW,
                     (false, false) => WS_OVERLAPPEDWINDOW | WS_VISIBLE,
@@ -276,6 +285,10 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
                 }
                 if frameless {
                     SetTimer(Some(h), TIMER_FRAME, 35, None);
+                }
+                if early {
+                    crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(h));
+                    SetTimer(Some(h), TIMER_SHOW, 100, None);
                 }
                 if cloak {
                     set_cloak(h, true);

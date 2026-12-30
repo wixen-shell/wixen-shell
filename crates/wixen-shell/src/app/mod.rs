@@ -163,6 +163,8 @@ struct App {
     float_timer: usize,
     /// A window asked to close with its still image held over it (see `check_closing`), and since when.
     close_hold: Option<(Win, Instant)>,
+    /// A window about to show, its place covered (see `cover_opening`), and since when.
+    open_hold: Option<(Win, Instant)>,
     /// Minimized windows `restore_animated` restores at their slot in the next placement.
     restoring: HashSet<Win>,
     /// Windows `minimize_animated` minimizes once the overlay covers them, in the next placement.
@@ -299,6 +301,10 @@ const CANDIDATE_WAIT: Duration = Duration::from_secs(10);
 
 /// Longest the still image of a window asked to close is held over it, waiting for it to go.
 const CLOSE_HOLD_MAX: Duration = Duration::from_millis(1000);
+
+/// Longest the place of a window that took the focus is covered, waiting for it to show (Windows
+/// Terminal starting on a slow computer: 450 ms).
+const OPEN_HOLD_MAX: Duration = Duration::from_millis(1000);
 
 /// How long after a keyboard shortcut a new window counts as opened by it.
 const EXEC_WAIT: Duration = Duration::from_secs(10);
@@ -557,6 +563,7 @@ impl App {
             float_moved: HashMap::new(),
             float_timer: 0,
             close_hold: None,
+            open_hold: None,
             restoring: HashSet::new(),
             minimizing: Vec::new(),
             minimize_sent: Vec::new(),

@@ -6,7 +6,8 @@
 //! show, never waiting for the main loop (busy composing frames). Explorer drops the cloak of a
 //! new window once, a few ms later: it is asked again at once. The main loop lifts a veil when
 //! the window is ready (`lift`); the thread uncloaks it once the window is really at its place,
-//! or after `VEIL_MAX` at most (logged: a veil should never last that long).
+//! or after `VEIL_MAX` at most (logged: a veil should never last that long). It also tells the overlay
+//! at once when a window hides (`thumb::hidden`).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -170,7 +171,7 @@ fn cloak(w: Win) -> bool {
 /// now. What it lacks yet does not matter (applications finish their window after showing it:
 /// Firefox titles it later, Visual Studio frames it later, WinUI apps uncloak it later): the
 /// main loop takes it in as soon as it is manageable, or shows it again after a moment.
-fn candidate(w: Win, only_test: bool) -> bool {
+pub fn candidate(w: Win, only_test: bool) -> bool {
     let r = w.window_rect();
     !w.is_minimized()
         && only_test == (w.class() == crate::sys::win::TEST_CLASS)
@@ -206,6 +207,10 @@ fn veil_now(w: Win, reason: &'static str, event_at: Instant) {
         return;
     }
     recovery::shell_cloaked(w, true);
+    // (First: Explorer often does not know the window yet, and takes a few ms to say so.)
+    if let Some(notify) = NOTIFY.get() {
+        notify(w);
+    }
     let confirmed = cloak(w);
     with(|s| {
         if let Some(v) = s.veils.get_mut(&w.0) {
@@ -219,9 +224,6 @@ fn veil_now(w: Win, reason: &'static str, event_at: Instant) {
         event_at.elapsed().as_secs_f64() * 1000.0,
         if confirmed { "" } else { ", not taken yet" }
     );
-    if let Some(notify) = NOTIFY.get() {
-        notify(w);
-    }
 }
 
 unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
@@ -257,6 +259,7 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, h: HWND, obj: i
         EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED if !veiled && !managed && !quiet && candidate(w, only_test) => {
             veil_now(w, "new", at)
         }
+        EVENT_OBJECT_HIDE => crate::compositor::thumb::hidden(w),
         _ => {}
     }
 }
@@ -376,7 +379,7 @@ fn run() {
         let vdm: Option<IVirtualDesktopManager> = CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL).ok();
         // (Not a window restored by Windows: it shows before the event, a veil then would only
         // hide it again before its pop-in. Measured with flashwatch.)
-        let hooks: Vec<HWINEVENTHOOK> = [EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED]
+        let hooks: Vec<HWINEVENTHOOK> = [EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_HIDE]
             .iter()
             .map(|e| SetWinEventHook(*e, *e, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT))
             .collect();

@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{HWND_TOPMOST, WS_EX_TOPMOST};
 use wixen_core::anim::AnimSpec;
 use wixen_core::geom::Rect;
 
-use super::thumb::Over;
+use super::thumb::{no_image, Over};
 use super::{ghost, wait_vblank, ThumbOverlay};
 use crate::sys::veil;
 use crate::sys::win::{close_window, enum_windows, is_shell_class, set_carried, Win};
@@ -395,6 +395,27 @@ impl Animator {
         Ok(())
     }
 
+    /// Cover the place hidden window `w` is about to show at with an image of the screen, until
+    /// `uncover`. Returns whether it is.
+    pub fn cover(&mut self, w: Win) -> bool {
+        let r = w.window_rect();
+        let unseen = Move {
+            alpha: (0, 0),
+            ..Move::new(w, r, r)
+        };
+        let started = self.start(vec![unseen], &HashSet::new(), || {});
+        self.manual = started.is_ok() && self.active;
+        self.manual_release = None;
+        self.manual
+    }
+
+    /// `w` pops in now (the next `start` goes on from the cover), or never showed: the cover goes
+    /// with the next frame. `keep`: the overlay is still held for something else.
+    pub fn uncover(&mut self, w: Win, keep: bool) {
+        self.items.remove(&w);
+        self.manual &= keep;
+    }
+
     pub fn manual_set(&mut self, rects: &[(Win, Rect)]) {
         for (w, r) in rects {
             if let Some(it) = self.items.get_mut(w) {
@@ -466,9 +487,10 @@ impl Animator {
         let fresh = self.retarget_items(moves, hidden, now);
         crate::ui::bar::set_drawn(self.items.keys().any(|w| crate::ui::bar::is_bar(*w)));
         self.settle_until = None;
-        // Windows stops for a frame at the pictures. A window that appears may be on the screen
-        // already, at its first place: that frame would show it, unless the overlays are there.
+        // Windows stops for a frame or two at the pictures. A window that appears may be on the screen
+        // already, at its first place: it would stay there meanwhile, unless the overlays are there.
         let appears = fresh.iter().any(|w| self.items[w].appears());
+        let others = fresh.iter().any(|w| !self.items[w].appears());
         if !appears {
             self.freeze(&fresh, now);
         }
@@ -480,6 +502,10 @@ impl Animator {
         let t_prep = now.elapsed();
         if overlays.newly_shown {
             wait_vblank();
+            // (Shown now, they can be composed a frame late.)
+            if appears && others {
+                wait_vblank();
+            }
         }
         if appears && self.freeze(&fresh, now) {
             self.prepare_overlays(&scan, hidden, now)?;
@@ -754,7 +780,11 @@ impl Animator {
         let alphas: Vec<[u8; 3]> = scene
             .iter()
             .map(|(w, _)| {
-                let alpha = self.items.get(w).map_or(self.still_opacity(*w), |it| it.at(now).1);
+                let alpha = match self.items.get(w) {
+                    _ if no_image(*w) => 0,
+                    Some(it) => it.at(now).1,
+                    None => self.still_opacity(*w),
+                };
                 self.opacities(*w, alpha, now)
             })
             .collect();
@@ -966,7 +996,7 @@ impl Animator {
     /// Where `w` (at `r` in the scene) is drawn at `t` in the overlay covering `area`: its window
     /// rect and opacity.
     fn drawn_at(&self, w: Win, r: Rect, t: Instant, area: Rect) -> (Rect, u8) {
-        if self.live.contains(&w) {
+        let (rect, alpha) = if self.live.contains(&w) {
             let real = match self.live_asked.get(&w) {
                 Some(a) if (w.window_rect().w, w.window_rect().h) != (a.w, a.h) => *a,
                 _ => w.window_rect(),
@@ -989,10 +1019,10 @@ impl Animator {
         } else {
             match self.items.get(&w) {
                 Some(it) => it.at_on(t, area),
-                // (Hidden meanwhile, its thumbnail would be a white placeholder.)
-                None => (r, if w.is_visible() { self.still_opacity(w) } else { 0 }),
+                None => (r, self.still_opacity(w)),
             }
-        }
+        };
+        (rect, if no_image(w) { 0 } else { alpha })
     }
 
     /// Where the focused window `w` is drawn in this frame (window rect, opacity) and the overlay
@@ -1106,16 +1136,54 @@ mod tests {
     }
 
     #[test]
-    fn a_still_window_that_hides_is_no_longer_drawn() {
+    fn a_window_that_hides_is_no_longer_drawn() {
         // (Off-screen.)
         let r = Rect::new(-30000, -30000, 300, 200);
-        let anim = Animator::new(&[r], AnimSpec::default()).unwrap();
+        let mut anim = Animator::new(&[r], AnimSpec::default()).unwrap();
         let mut shown = ThumbOverlay::new(r, false).unwrap();
         let w = shown.hwnd();
-        shown.show(HWND_TOPMOST);
-        assert_eq!(anim.drawn_at(w, r, Instant::now(), r), (r, 255));
-        shown.hide();
-        assert_eq!(anim.drawn_at(w, r, Instant::now(), r), (r, 0));
+        // Still, then moving.
+        for _ in 0..2 {
+            shown.show(HWND_TOPMOST);
+            assert_eq!(anim.drawn_at(w, r, Instant::now(), r), (r, 255));
+            shown.hide();
+            assert_eq!(anim.drawn_at(w, r, Instant::now(), r), (r, 0));
+            anim.retarget_items(vec![Move::new(w, r, r)], &HashSet::new(), Instant::now());
+        }
+    }
+
+    #[test]
+    fn a_window_about_to_show_is_covered_until_it_pops_in() {
+        // (Off-screen.)
+        let r = Rect::new(-30000, -30000, 300, 200);
+        let mut anim = Animator::new(&[r], AnimSpec::default()).unwrap();
+        // (Not shown yet.)
+        let hidden = ThumbOverlay::new(r, false).unwrap();
+        let w = hidden.hwnd();
+        // It never shows: covered as long as asked, then no more.
+        assert!(anim.cover(w));
+        for _ in 0..3 {
+            anim.frame(|_| ());
+        }
+        assert!(anim.is_manual() && anim.overlays[0].is_visible());
+        assert_eq!(anim.items[&w].at(Instant::now()).1, 0);
+        anim.uncover(w, false);
+        anim.frame(|_| ());
+        assert!(!anim.active() && !anim.overlays[0].is_visible());
+        // It shows: its pop-in goes on from the cover.
+        assert!(anim.cover(w));
+        anim.uncover(w, false);
+        assert!(anim.overlays[0].is_visible());
+        let pop = Move {
+            alpha: (0, 255),
+            ..Move::new(w, r.scale_center(0.8), r)
+        };
+        anim.start(vec![pop], &HashSet::new(), || {}).unwrap();
+        assert!(anim.active() && !anim.is_manual() && anim.overlays[0].is_visible());
+        // Held for something else too: it stays.
+        assert!(anim.cover(w));
+        anim.uncover(w, true);
+        assert!(anim.is_manual());
     }
 
     #[test]

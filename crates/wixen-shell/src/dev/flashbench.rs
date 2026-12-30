@@ -21,11 +21,12 @@ struct Scenario {
     must_pass: bool,
 }
 
-const OPENINGS: [Scenario; 4] = [
+const OPENINGS: [Scenario; 5] = [
     opening("open-plain", &["WIXEN_TEST_PLAIN"]),
     opening("open-cloaked", &["WIXEN_TEST_CLOAK"]),
     opening("open-untitled", &["WIXEN_TEST_CLOAK", "WIXEN_TEST_UNTITLED"]),
     opening("open-frameless", &["WIXEN_TEST_FRAMELESS"]),
+    opening("open-early-focus", &["WIXEN_TEST_PLAIN", "WIXEN_TEST_EARLYFOCUS"]),
 ];
 
 const fn opening(name: &'static str, env: &'static [&'static str]) -> Scenario {

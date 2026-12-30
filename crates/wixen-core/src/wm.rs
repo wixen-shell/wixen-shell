@@ -692,7 +692,7 @@ impl Wm {
         // In the middle of the screen, with the size it opened with, or from the tile it had.
         let tile = self.last_rects.get(&w).filter(|_| opened.is_none());
         let r = tile.map_or(self.windows[&w].float_rect, |r| r.scale_center(0.85));
-        let mut r = Rect::new(r.x, r.y, r.w.max(min.0), r.h.max(min.1)).centered_in(work);
+        let mut r = at_least(r, min).centered_in(work);
         // Not right over another one waiting there.
         let waiting: Vec<(i32, i32)> = self.workspaces[&ws]
             .floating
@@ -813,9 +813,10 @@ impl Wm {
         }
     }
 
-    /// Tile or float `w`; floating, it takes 85% of its last frame, centred on it. Tiled again,
-    /// it splits the tile under its centre (the nearest one), on its centre's side, as a new
-    /// window does at the mouse.
+    /// Tile or float `w`; floating, it takes 85% of its last frame, centred on it, or its minimum
+    /// (refused at the end of the animation, a smaller size would make it jump). Tiled again, it
+    /// splits the tile under its centre (the nearest one), on its centre's side, as a new window
+    /// does at the mouse.
     fn set_floating(&mut self, w: WinId, floating: bool) {
         self.opened.take_if(|(o, _)| *o == w);
         let last = self.last_rects.get(&w).copied();
@@ -824,11 +825,13 @@ impl Wm {
             .then(|| last.unwrap_or(self.windows[&w].float_rect))
             .and_then(|r| self.nearest_tile_point(ws, r.center()));
         self.detach(w);
+        let min = min_of(&self.min_sizes)(w);
+        let work = self.monitors[self.workspaces[&ws].monitor].work;
         let s = self.windows.get_mut(&w).unwrap();
         s.floating = floating;
         s.zoomed = false;
         if let Some(r) = last.filter(|_| floating) {
-            s.float_rect = r.scale_center(0.85);
+            s.float_rect = fit_in(at_least(r.scale_center(0.85), min), work);
         }
         self.attach_at(w, at);
     }
@@ -1646,6 +1649,7 @@ impl Wm {
             Action::ResizeActive(dx, dy) => {
                 let Some(w) = focused else { return fx };
                 let shown = self.last_rects.get(&w).copied();
+                let min = min_of(&self.min_sizes)(w);
                 let st = self.windows.get_mut(&w).unwrap();
                 if st.floating {
                     // (Enlarged by `focus`: from there.)
@@ -1654,8 +1658,8 @@ impl Wm {
                     st.float_rect = Rect::new(
                         r.x,
                         r.y,
-                        r.w.saturating_add(*dx).max(100),
-                        r.h.saturating_add(*dy).max(80),
+                        r.w.saturating_add(*dx).max(min.0.max(100)),
+                        r.h.saturating_add(*dy).max(min.1.max(80)),
                     );
                 } else {
                     let ws = st.ws;
@@ -2100,6 +2104,11 @@ impl Wm {
 /// The minimum frame of each window, as `Dwindle::layout_min` takes it (0: none known).
 fn min_of(mins: &HashMap<WinId, (i32, i32)>) -> impl Fn(WinId) -> (i32, i32) + '_ {
     |w| mins.get(&w).copied().unwrap_or((0, 0))
+}
+
+/// `r` made larger around its centre if needed, to be `min` at least.
+fn at_least(r: Rect, min: (i32, i32)) -> Rect {
+    Rect::new(0, 0, r.w.max(min.0), r.h.max(min.1)).centered_in(r)
 }
 
 /// `r` moved (and shrunk if needed) to lie within `area`.
@@ -3379,6 +3388,28 @@ mod tests {
 
     fn notices(wm: &mut Wm) -> Vec<(WinId, NoticeKind)> {
         wm.take_notices().into_iter().map(|n| (n.win, n.kind)).collect()
+    }
+
+    #[test]
+    fn a_small_tile_floats_at_its_minimum() {
+        let mut wm = two_monitors();
+        open(&mut wm, 1..=2);
+        wm.on_focus(2);
+        let shown = wm.placements();
+        let tile = vis(&shown, 2).unwrap();
+        // 85% of the tile is narrower than it accepts, not lower: centred on the tile all the same.
+        let min = (tile.w - 20, 100);
+        wm.set_min_size(2, min);
+        d(&mut wm, "togglefloating", "");
+        let small = tile.scale_center(0.85);
+        assert!(small.w < min.0);
+        let floated = wm.windows[&2].float_rect;
+        assert_eq!(floated, Rect::new(tile.x + 10, small.y, min.0, small.h));
+        // Nor does a resize key ask for less.
+        d(&mut wm, "resizeactive", "-200 0");
+        assert_eq!(wm.windows[&2].float_rect, floated);
+        d(&mut wm, "resizeactive", "50 0");
+        assert_eq!(wm.windows[&2].float_rect.w, min.0 + 50);
     }
 
     #[test]

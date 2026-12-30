@@ -330,6 +330,7 @@ impl App {
             self.check_min_sizes();
             self.check_float_moves();
             self.check_closing();
+            self.check_opening();
             self.check_veils();
             self.apply_probed_sizes();
             self.check_candidates();

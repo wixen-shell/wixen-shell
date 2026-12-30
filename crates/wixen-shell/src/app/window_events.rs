@@ -650,6 +650,7 @@ impl App {
         } else {
             self.lift_refused(w);
             self.consider_later(w);
+            self.cover_opening(w);
             // A modal window of an application goes above the floating windows (see `raise_floating`).
             self.raise_floating();
         }

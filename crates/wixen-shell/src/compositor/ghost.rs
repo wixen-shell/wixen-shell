@@ -351,7 +351,8 @@ fn print<T>(w: Win, then: impl FnOnce(HDC, &mut [u32]) -> windows::core::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compositor::{thumb::Over, ThumbOverlay};
+    use crate::compositor::thumb::{hidden, Over};
+    use crate::compositor::ThumbOverlay;
 
     #[test]
     fn windows_are_kept_side_by_side() {
@@ -368,6 +369,49 @@ mod tests {
             assert_eq!(ghost.window_rect(), Rect::new(x, y, 400 + 2 * STRIP, 400 + FOOT));
             let _ = unsafe { DestroyWindow(ghost.hwnd()) };
         }
+    }
+
+    #[test]
+    fn a_window_that_hides_does_not_become_an_icon() {
+        // (Off-screen.)
+        register_class();
+        let r = Rect::new(-30000, -30000, 400, 300);
+        let (ex, style) = (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+        let w = unsafe {
+            CreateWindowExW(
+                ex,
+                CLASS,
+                w!("A title"),
+                style,
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        let w = Win::from_hwnd(w.unwrap());
+        let mut ov = ThumbOverlay::new(r, true).unwrap();
+        ov.show(HWND_TOPMOST);
+        ov.begin(&[(w, r)], &[], &[[255, 0, 0]]).unwrap();
+        let drawn = |ov: &ThumbOverlay| {
+            // (Windows needs a frame or two to draw a window just made.)
+            for _ in 0..3 {
+                crate::compositor::wait_vblank();
+            }
+            print(ov.hwnd(), |_, px| Ok(px.iter().any(|p| p & 0xff_ffff != 0))).unwrap()
+        };
+        assert!(drawn(&ov));
+        let _ = unsafe { ShowWindow(w.hwnd(), SW_HIDE) };
+        hidden(w);
+        assert!(!drawn(&ov));
+        // Shown again before the next frame: drawn again.
+        let _ = unsafe { ShowWindow(w.hwnd(), SW_SHOWNOACTIVATE) };
+        assert!(ov.set(0, r, [255, 0, 0]) && drawn(&ov));
+        let _ = unsafe { DestroyWindow(w.hwnd()) };
     }
 
     #[test]

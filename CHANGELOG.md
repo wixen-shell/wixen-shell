@@ -28,6 +28,15 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Start of the animations**: a window starts to move once its first image is on the screen. When
   Windows was slow to show it (windows minimized, `focus`), the animation stopped, then jumped.
   When the focus, the bar and the dock change at that same moment, the windows' images go first.
+- **Windows opening**: a window is no longer seen for an instant where Windows first puts it, before
+  its opening animation, when it takes the focus before it shows (Windows Terminal, File Explorer):
+  its place is covered meanwhile. For the others, that instant is shorter.
+- **Window closed during an animation**: the icon of its application no longer flashes in the middle of
+  its place. Windows draws it, on a grey background, for a window just hidden. Seen when an
+  application closed its window while others still moved, not with `killactive`.
+- **`togglefloating`** on a small tile: the window takes its minimum size at least. Smaller, its
+  application refused it, and the window grew at once at the end of the animation. The keys that
+  resize a floating window stop at that size too.
 - **Bar**: drawing it made the windows' animations skip images (seen with Intel graphics), as
   Wixen-Shell waited for threads of the graphics driver. It does without them. The bar also changes
   at once while windows move, without its fades: each of their images took time from the windows'.

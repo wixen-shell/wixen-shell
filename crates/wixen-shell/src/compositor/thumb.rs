@@ -6,7 +6,8 @@
 //! It lets the mouse through (layered + transparent): the real windows are already at their
 //! final place, so a click during an animation reaches the window that ends up there.
 
-use std::sync::Once;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, Once, PoisonError};
 
 use anyhow::{Context, Result};
 use windows::core::{w, BOOL};
@@ -51,6 +52,36 @@ fn register_class() {
     });
 }
 
+/// The thumbnails the overlays draw, and of which window each (for `hidden`).
+static DRAWN: Mutex<Vec<(Win, isize)>> = Mutex::new(Vec::new());
+/// How many times `hidden` took some off the screen.
+static HIDDEN: AtomicU32 = AtomicU32::new(0);
+
+fn with_drawn<R>(f: impl FnOnce(&mut Vec<(Win, isize)>) -> R) -> R {
+    f(&mut DRAWN.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// Whether Windows has no image of `w` left: hidden by its application, as when it closes. (It keeps
+/// the last one of a minimized window.) Its thumbnail becomes the icon of the application on a grey
+/// background.
+pub fn no_image(w: Win) -> bool {
+    !w.is_visible() && !w.is_minimized()
+}
+
+/// `w` was just hidden: the overlays no longer draw it (see `no_image`), from now on. For the thread that
+/// learns it first: the main loop may be a few images late.
+pub fn hidden(w: Win) {
+    if !no_image(w) {
+        return;
+    }
+    with_drawn(|drawn| {
+        for (_, id) in drawn.iter().filter(|d| d.0 == w) {
+            let _ = unsafe { DwmUpdateThumbnailProperties(*id, &props(Shown::default())) };
+            HIDDEN.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+}
+
 /// What a thumbnail shows: this part of its window (none: all of it), where, at which opacity.
 type Shown = (Option<Rect>, Rect, u8);
 
@@ -69,6 +100,8 @@ struct Thumb {
     edge: i32,
     /// Invisible borders of the source window (window rect -> visible frame).
     inset: Insets,
+    /// `HIDDEN` when it was last placed.
+    hidden: u32,
 }
 
 /// Drawn right above a window, at its place.
@@ -284,6 +317,7 @@ impl ThumbOverlay {
                         let background = n > 1 && BACKGROUNDS.contains(&i);
                         let w = over.kept.filter(|_| background).map_or(w, |k| k.0);
                         DwmRegisterThumbnail(self.hwnd, w.hwnd())
+                            .inspect(|id| with_drawn(|drawn| drawn.push((w, *id))))
                             .inspect_err(|e| tracing::debug!("DwmRegisterThumbnail({w:?}) failed: {e}"))
                             .ok()
                     });
@@ -320,6 +354,7 @@ impl ThumbOverlay {
                     size: (i32::MAX, i32::MAX),
                     edge: edge(*w),
                     inset: w.invisible_borders(),
+                    hidden: 0,
                 });
             }
             self.place(scene, alphas);
@@ -370,6 +405,9 @@ impl ThumbOverlay {
             parts[0] = Some(Rect::new(t.inset.l, t.inset.t, w, h));
             t.size = (now.cx, now.cy);
         }
+        // (One taken off by `hidden`, then shown again by its application: placed again.)
+        let hidden = HIDDEN.load(Ordering::Relaxed);
+        let again = std::mem::replace(&mut t.hidden, hidden) != hidden;
         let mut changed = false;
         for (i, ((drawn, part), opacity)) in std::iter::zip(std::iter::zip(&mut t.drawn, parts), opacity).enumerate() {
             let shown = match part {
@@ -382,7 +420,7 @@ impl ThumbOverlay {
                 } else {
                     (part, dest, opacity)
                 };
-                if piece.last != shown {
+                if piece.last != shown || again {
                     piece.last = shown;
                     let _ = unsafe { DwmUpdateThumbnailProperties(piece.id, &props(shown)) };
                     changed = true;
@@ -462,6 +500,7 @@ impl ThumbOverlay {
 
 fn unregister(pieces: impl Iterator<Item = Piece>) {
     for p in pieces {
+        with_drawn(|drawn| drawn.retain(|d| d.1 != p.id));
         let _ = unsafe { DwmUnregisterThumbnail(p.id) };
     }
 }
