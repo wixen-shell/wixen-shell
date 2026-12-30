@@ -239,39 +239,99 @@ impl App {
         }
     }
 
-    /// Hidden window `w` just took the focus: some do before they show (Windows Terminal, File
-    /// Explorer). An image of the screen covers the place it will show at until it pops in: its
-    /// veil (`sys::veil`), which can only be asked for once it shows, takes Explorer up to 50 ms,
-    /// a few images of it where Windows put it.
-    pub(super) fn cover_opening(&mut self, w: Win) {
-        let free = self.drag.is_none() && self.ws_drag.is_none() && !self.anim.is_manual() && !overview::is_open();
-        if free
-            && self.cfg.open_anim.enabled
-            && !w.is_visible()
-            && w.style().contains(WS_THICKFRAME)
-            && veil::candidate(w, self.only_test)
-            && self.anim.cover(w)
+    /// Window `w` is about to show, or just did (`why`). An image of the screen covers its place until
+    /// it pops in, `max` at most: its veil (`sys::veil`), which can only be asked for once it shows,
+    /// takes Explorer up to 160 ms for the first window of an application, several images of it where
+    /// Windows put it.
+    pub(super) fn cover_opening(&mut self, w: Win, why: &str, max: Duration) {
+        let held = self.anim.is_manual() && self.open_hold.is_none();
+        let free = self.drag.is_none() && self.ws_drag.is_none() && !held && !overview::is_open();
+        if !free
+            || self.no_cover
+            || !self.cfg.open_anim.enabled
+            || w.is_cloaked()
+            || !w.style().contains(WS_THICKFRAME)
+            || !veil::candidate(w, self.only_test)
         {
-            debug!("{:?} '{}' takes the focus before it shows: covered", w, w.title());
-            self.open_hold = Some((w, Instant::now()));
+            return;
         }
+        // (Covered already: again, it may have gone to another monitor since. Another one was, created
+        // just before by the same application and never shown: this one takes its turn.)
+        let since = self.open_hold.filter(|h| h.win == w).map(|h| h.since);
+        if let Some(other) = self.open_hold.take_if(|h| h.win != w) {
+            self.anim.uncover(other.win, true);
+        }
+        if self.anim.cover(w) {
+            if since.is_none() {
+                debug!("{:?} '{}' {why}: covered", w, w.title());
+            }
+            let now = Instant::now();
+            self.open_hold = Some(OpenHold {
+                win: w,
+                since: since.unwrap_or(now),
+                until: now + max,
+                only_created: false,
+            });
+        }
+    }
+
+    /// Window `w` was just created, most often a few ms before it shows: covered already then. Some
+    /// never show: not over a fullscreen window.
+    pub(super) fn on_created(&mut self, w: Win) {
+        let fullscreen = |m: &wixen_core::wm::MonitorState| {
+            let ws = self.wm.workspaces.get(&m.active_ws);
+            ws.is_some_and(|ws| ws.fullscreen.is_some())
+        };
+        // (After another one, never shown: browsers create an empty one before theirs.)
+        let free = self.open_hold.is_none_or(|h| h.only_created);
+        if free && !w.is_visible() && !self.wm.monitors.iter().any(fullscreen) {
+            self.cover_opening(w, "created", CREATED_HOLD_MAX);
+            if let Some(hold) = self.open_hold.as_mut().filter(|h| h.win == w) {
+                hold.only_created = true;
+            }
+        }
+    }
+
+    /// Manage new window `w` if it can be now: it pops in. Returns whether it is. Its place is covered
+    /// first: finding where it goes takes 10 to 70 ms.
+    pub(super) fn take_in(&mut self, w: Win) -> bool {
+        if !self.manage_now(w) {
+            return false;
+        }
+        self.cover_opening(w, "shows", OPEN_HOLD_MAX);
+        if self.manage(w, AddPlace::Focused) {
+            self.adopt(w, true);
+            return true;
+        }
+        self.uncover_opening(w);
+        false
     }
 
     /// `w` pops in, or is shown as it is: its place is no longer covered.
     fn uncover_opening(&mut self, w: Win) {
-        if let Some((_, since)) = self.open_hold.take_if(|(h, _)| *h == w) {
-            debug!("{:?} covered for {} ms", w, since.elapsed().as_millis());
+        if let Some(hold) = self.open_hold.take_if(|h| h.win == w) {
+            debug!("{:?} covered for {} ms", w, hold.since.elapsed().as_millis());
             let keep = self.drag.is_some() || self.ws_drag.is_some() || self.close_hold.is_some();
             self.anim.uncover(w, keep);
         }
     }
 
-    /// The window `cover_opening` waits for is gone, or does not show after all.
+    /// The window `cover_opening` waits for is gone, or does not show after all. Else its place is covered
+    /// again once an animation is over, or what the image shows has changed.
     pub(super) fn check_opening(&mut self) {
-        if let Some((w, since)) = self.open_hold {
-            if !w.exists() || since.elapsed() > OPEN_HOLD_MAX {
-                self.uncover_opening(w);
+        if let Some(hold) = self.open_hold {
+            if !hold.win.exists() || Instant::now() > hold.until {
+                self.uncover_opening(hold.win);
+            } else if (!self.anim.shown() || self.anim.outdated()) && !overview::is_open() {
+                self.anim.cover(hold.win);
             }
+        }
+    }
+
+    /// A drag begins: the overlay is no longer held for a window about to show.
+    pub(super) fn release_opening(&mut self) {
+        if let Some(hold) = self.open_hold {
+            self.uncover_opening(hold.win);
         }
     }
 
@@ -305,9 +365,7 @@ impl App {
         if self.wm.is_managed(w.id()) || !w.exists() {
             return;
         }
-        if self.manage_now(w) && self.manage(w, AddPlace::Focused) {
-            self.adopt(w, true);
-        } else {
+        if !self.take_in(w) {
             self.lift_refused(w);
         }
     }
@@ -315,7 +373,17 @@ impl App {
     /// `w`, veiled when it showed, is not managed: shown again, unless it is about to become
     /// manageable (see `still_coming`): it pops in from its veil then.
     pub(super) fn lift_refused(&mut self, w: Win) {
-        if !veil::is_veiled(w) || still_coming(w).is_some() {
+        let coming = still_coming(w);
+        if !veil::is_veiled(w) {
+            // (Covered since it was created: no longer than that, now that it shows.)
+            if let Some(hold) = self.open_hold.as_mut().filter(|h| h.win == w && w.is_visible()) {
+                hold.until = hold.until.min(Instant::now() + coming.unwrap_or_default());
+            }
+            return;
+        }
+        if coming.is_some() {
+            // (Its veil may not be taken yet.)
+            self.cover_opening(w, "shows, not ready", PENDING_WAIT);
             return;
         }
         // (Read again: it may have become manageable since it was refused, its frame or title

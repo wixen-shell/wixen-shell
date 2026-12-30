@@ -260,12 +260,35 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
             // WIXEN_TEST_EARLYFOCUS: windows opened later take the focus 100 ms before they show
             // (Windows Terminal, File Explorer).
             let early = i > 0 && std::env::var_os("WIXEN_TEST_EARLYFOCUS").is_some();
+            // WIXEN_TEST_LATE=ms: windows opened later show that long after they are created (the first
+            // one of an application still starting).
+            let late = std::env::var("WIXEN_TEST_LATE").ok().filter(|_| i > 0);
+            let late: Option<u32> = late.and_then(|v| v.parse().ok());
+            // WIXEN_TEST_DECOY: before windows opened later, a hidden one without a title is created,
+            // never shown (browsers).
+            if i > 0 && std::env::var_os("WIXEN_TEST_DECOY").is_some() {
+                let _ = CreateWindowExW(
+                    ex,
+                    w!("WixenTestWin"),
+                    w!(""),
+                    WS_OVERLAPPEDWINDOW,
+                    area.x + 60,
+                    area.y + 60,
+                    640,
+                    420,
+                    None,
+                    None,
+                    Some(hinst.into()),
+                    None,
+                );
+                std::thread::sleep(Duration::from_millis(180));
+            }
             let title: Vec<u16> = if untitled { vec![0] } else { title };
             if let Ok(h) = CreateWindowExW(
                 ex,
                 w!("WixenTestWin"),
                 windows::core::PCWSTR(title.as_ptr()),
-                match (cloak || early, frameless) {
+                match (cloak || early || late.is_some(), frameless) {
                     (_, true) => WS_POPUP | WS_VISIBLE,
                     (true, false) => WS_OVERLAPPEDWINDOW,
                     (false, false) => WS_OVERLAPPEDWINDOW | WS_VISIBLE,
@@ -289,6 +312,9 @@ pub fn spawn(n: usize, heavy: bool, area: Rect) -> Result<TestWindows> {
                 if early {
                     crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(h));
                     SetTimer(Some(h), TIMER_SHOW, 100, None);
+                }
+                if let Some(ms) = late {
+                    SetTimer(Some(h), TIMER_SHOW, ms, None);
                 }
                 if cloak {
                     set_cloak(h, true);

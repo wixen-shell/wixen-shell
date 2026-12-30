@@ -50,6 +50,11 @@ pub(super) fn spawn_script(script: String, tx: Sender<Cmd>, wake: impl Fn() + Se
                         }));
                     }
                 }
+                // `restore N`: test window N, minimized, as its icon in the bar brings it back.
+                "restore" if a.len() == 1 => {
+                    info!("script: {item}");
+                    send(Cmd::SimRestore(a[0] as usize));
+                }
                 "zorder" => {
                     let order: Vec<String> = win::enum_windows()
                         .into_iter()

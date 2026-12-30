@@ -363,6 +363,7 @@ impl App {
 
     /// Win + left/right button pressed (bindm movewindow / resizewindow / moveworkspace).
     pub(super) fn on_mouse_down(&mut self, act: MouseAction, x: i32, y: i32) {
+        self.release_opening();
         if self.drag.is_some() || self.ws_drag.is_some() {
             return;
         }

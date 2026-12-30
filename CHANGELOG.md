@@ -60,8 +60,12 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   Windows was slow to show it (windows minimized, `focus`), the animation stopped, then jumped.
   When the focus, the bar and the dock change at that same moment, the windows' images go first.
 - **Windows opening**: a window is no longer seen for an instant where Windows first puts it, before
-  its opening animation, when it takes the focus before it shows (Windows Terminal, File Explorer):
-  its place is covered meanwhile. For the others, that instant is shorter.
+  its opening animation: its place is covered as soon as it is created, or takes the focus (Windows
+  Terminal, File Explorer), until that animation starts. It was seen above all for the first window of
+  an application: Windows takes longer to let it be hidden (up to 0.16 s) than for the next ones.
+- **Launcher open while windows move**: it stays in front of their animations. Opened before the
+  window of an application came, it went behind the opening animation, and was back in front only at
+  its end.
 - **Window closed during an animation**: the icon of its application no longer flashes in the middle of
   its place. Windows draws it, on a grey background, for a window just hidden. Seen when an
   application closed its window while others still moved, not with `killactive`.

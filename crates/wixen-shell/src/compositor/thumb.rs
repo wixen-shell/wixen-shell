@@ -226,6 +226,12 @@ fn never_painted(id: isize, w: Win) -> bool {
     unsafe { DwmQueryThumbnailSourceSize(id) }.is_ok_and(|s| (s.cx, s.cy) != (r.w, r.h))
 }
 
+/// Each window of `scene`, with what is drawn over it.
+fn listed<'a>(scene: &'a [(Win, Rect)], over: &'a [Over]) -> impl Iterator<Item = (Win, Over)> + 'a {
+    let over = |i: usize| over.get(i).copied().unwrap_or_default();
+    scene.iter().enumerate().map(move |(i, (w, _))| (*w, over(i)))
+}
+
 impl ThumbOverlay {
     pub fn new(area: Rect, clear: bool) -> Result<Self> {
         register_class();
@@ -281,18 +287,13 @@ impl ThumbOverlay {
     /// was drawn goes once the new thumbnails are all in place over it, and an unchanged list
     /// only updates them.
     pub fn begin(&mut self, scene: &[(Win, Rect)], over: &[Over], alphas: &[[u8; 3]]) -> Result<()> {
-        let list: Vec<(Win, Over)> = scene
-            .iter()
-            .enumerate()
-            .map(|(i, (w, _))| (*w, over.get(i).copied().unwrap_or_default()))
-            .collect();
-        if list == self.wins && (self.bg.is_some() || self.clear) {
+        if self.has(scene, over) && (self.bg.is_some() || self.clear) {
             self.place(scene, alphas);
             return Ok(());
         }
         let old_thumbs = std::mem::take(&mut self.thumbs);
         let old_bg = self.bg.take();
-        self.wins = list;
+        self.wins = listed(scene, over).collect();
         unsafe {
             if let (Ok(progman), false) = (FindWindowW(w!("Progman"), None), self.clear) {
                 if let Ok(id) = DwmRegisterThumbnail(self.hwnd, progman) {
@@ -373,6 +374,11 @@ impl ThumbOverlay {
             unregister(old_thumbs.into_iter().flat_map(|t| t.drawn).flatten());
         }
         Ok(())
+    }
+
+    /// Whether the windows it shows are those of `scene`, in this order, with `over` over them.
+    pub fn has(&self, scene: &[(Win, Rect)], over: &[Over]) -> bool {
+        listed(scene, over).eq(self.wins.iter().copied())
     }
 
     fn place(&mut self, scene: &[(Win, Rect)], alphas: &[[u8; 3]]) {
@@ -596,7 +602,8 @@ mod tests {
         let shown = ThumbOverlay::new(r, false).unwrap();
         ov.begin(&[(shown.hwnd(), r)], &[], &[]).unwrap();
         assert!(ov.set(0, r, [255, 0, 0]));
-        assert!(!ov.set(0, r, [255, 0, 0]));
+        // (Placed again once if another test hides a window meanwhile: `HIDDEN`.)
+        assert!((0..2).any(|_| !ov.set(0, r, [255, 0, 0])));
         for opacity in [254, 255, 254] {
             assert_eq!(ov.redrawn(0, 255), opacity);
             assert!(ov.set(0, r, [opacity, 0, 0]));

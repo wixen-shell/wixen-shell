@@ -76,7 +76,7 @@ impl App {
         let mut msg = MSG::default();
         loop {
             unsafe {
-                if self.anim.active()
+                if self.anim.shown()
                     || !self.borders.fades.is_empty()
                     || self.borders.ring_moving
                     || self.dimmer.fading()
@@ -302,7 +302,7 @@ impl App {
                 }
             }
             let overview_moving = overview::frame();
-            if self.anim.active() {
+            if self.anim.shown() {
                 if !self.stacking.shuffle.is_empty() && self.anim.at_end() {
                     self.shuffle_back();
                 } else if self.stacking.focus_after.is_some() && self.anim.at_end() {
@@ -319,7 +319,7 @@ impl App {
                     self.raise_held();
                 }
                 self.anim_frame();
-                if !self.anim.active() {
+                if !self.anim.shown() {
                     self.on_anim_end();
                 }
             } else if !self.borders.fades.is_empty()
@@ -616,6 +616,11 @@ impl App {
             Cmd::Update(e) => self.on_update(e),
             Cmd::Share(e) => self.on_share(e),
             Cmd::SimGuide => self.show_guide(),
+            Cmd::SimRestore(i) => {
+                if let Some(w) = self.test_window(i) {
+                    self.restore_animated(w);
+                }
+            }
             Cmd::SimDragStart(i) => {
                 if let Some(w) = self.test_window(i) {
                     self.on_event(EVENT_SYSTEM_MOVESIZESTART, w);

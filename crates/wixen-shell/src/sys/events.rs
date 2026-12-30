@@ -118,7 +118,7 @@ pub fn install() -> Hooks {
         (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
         (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
         (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
-        (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
+        (EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE),
         (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE),
         (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
     ];
@@ -155,6 +155,7 @@ pub fn name(ev: u32) -> &'static str {
     match ev {
         EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED => "a window shown",
         EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED => "a window hidden",
+        EVENT_OBJECT_CREATE => "a window created",
         EVENT_OBJECT_DESTROY => "a window closed",
         EVENT_SYSTEM_FOREGROUND => "the focus",
         EVENT_OBJECT_LOCATIONCHANGE => "a window moved",

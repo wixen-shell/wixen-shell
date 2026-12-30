@@ -122,6 +122,11 @@ pub fn is_veiled(w: Win) -> bool {
     with(|s| s.veils.contains_key(&w.0))
 }
 
+/// `w` just showed and is veiled, not managed yet: not on the screen, whatever its image would show.
+pub fn hides(w: Win) -> bool {
+    with(|s| s.veils.contains_key(&w.0) && !s.managed.contains(&w.0))
+}
+
 /// For how long `w` has been veiled.
 pub fn age(w: Win) -> Option<Duration> {
     with(|s| s.veils.get(&w.0).map(|v| v.since.elapsed()))
@@ -426,5 +431,26 @@ fn run() {
         // Now, not by the thread-local destructors: that call to Explorer would deadlock.
         shellcloak::release();
         TID.store(0, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    /// `w` counts as veiled, or no longer (no veil is asked for).
+    pub fn veiled(w: Win, on: bool) {
+        with(|s| {
+            s.veils.remove(&w.0);
+            if on {
+                let veil = Veil {
+                    since: Instant::now(),
+                    lift: None,
+                    confirmed: true,
+                    reason: "test",
+                };
+                s.veils.insert(w.0, veil);
+            }
+        });
     }
 }

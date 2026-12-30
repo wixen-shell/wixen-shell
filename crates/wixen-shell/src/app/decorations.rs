@@ -382,7 +382,7 @@ impl App {
 
     /// Ring the focused window when no animation runs (during one, `frame` places it).
     pub(super) fn update_ring(&mut self) {
-        if self.anim.active() {
+        if self.anim.shown() {
             return;
         }
         let request = self.ring_request();

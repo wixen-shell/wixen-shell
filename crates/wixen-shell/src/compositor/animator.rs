@@ -201,6 +201,8 @@ pub struct Animator {
     unveil: Vec<(Win, u8)>,
     /// What the overlays cover once the next transition is over (see `grow`).
     areas_after: Vec<Rect>,
+    /// The screen was no longer as the overlays show it the last time `outdated` looked.
+    differed: bool,
 }
 
 /// How long the images may wait at the end for the real windows to take their size.
@@ -289,6 +291,7 @@ impl Animator {
             order_wait: Vec::new(),
             unveil: Vec::new(),
             areas_after: Vec::new(),
+            differed: false,
         };
         a.set_areas(areas)?;
         Ok(a)
@@ -358,13 +361,20 @@ impl Animator {
         crate::ui::notify::raise();
         crate::ui::dock::raise();
         crate::ui::bar::raise();
+        crate::ui::alert::raise();
     }
 
     pub fn overlay_wins(&self) -> Vec<Win> {
         self.overlays.iter().map(|o| o.hwnd()).collect()
     }
 
+    /// Windows are being animated. (Not under a mere `cover`: they are in place.)
     pub fn active(&self) -> bool {
+        self.active && !self.only_covers()
+    }
+
+    /// The overlays are on the screen: an animation, or a `cover`.
+    pub fn shown(&self) -> bool {
         self.active
     }
 
@@ -400,17 +410,65 @@ impl Animator {
     }
 
     /// Cover the place hidden window `w` is about to show at with an image of the screen, until
-    /// `uncover`. Returns whether it is.
+    /// `uncover`. Returns whether it is. A running animation covers it as well, until its end only: it is
+    /// not held up.
     pub fn cover(&mut self, w: Win) -> bool {
         let r = w.window_rect();
+        let still = AnimSpec {
+            enabled: false,
+            ..self.spec
+        };
         let unseen = Move {
             alpha: (0, 0),
+            spec: Some(still),
             ..Move::new(w, r, r)
         };
-        let started = self.start(vec![unseen], &HashSet::new(), || {});
-        self.manual = started.is_ok() && self.active;
-        self.manual_release = None;
-        self.manual
+        let hold = self.manual || !self.active();
+        // (Covered there already: nothing to draw again, unless what is under has changed.)
+        let there = |it: &Item| (it.af, it.at, it.to) == (0, 0, r);
+        let mut covered = self.active && self.manual == hold && self.items.get(&w).is_some_and(there);
+        if std::mem::take(&mut self.differed) || !covered {
+            covered = self.start(vec![unseen], &HashSet::new(), || {}).is_ok() && self.active;
+            self.manual = covered && hold;
+            if hold {
+                self.manual_release = None;
+            }
+            super::MOVING.store(self.active(), Ordering::Relaxed);
+        }
+        // (Always on top, it showed above them.)
+        if covered && w.is_visible() && w.ex_style().contains(WS_EX_TOPMOST) {
+            self.raise();
+        }
+        covered
+    }
+
+    /// The overlays only cover the place of a window about to show (`cover`).
+    fn only_covers(&self) -> bool {
+        self.still() && !self.items.is_empty()
+    }
+
+    /// Nothing that the overlays show is on its way.
+    fn still(&self) -> bool {
+        let unseen = |it: &Item| (it.af, it.at) == (0, 0);
+        self.active && self.live.is_empty() && self.manual_release.is_none() && self.items.values().all(unseen)
+    }
+
+    /// A window showed, went, moved or changed place in the pile since `cover`: the overlays no longer
+    /// show the screen as it is (`cover` again does). True the second time in a row: a window that just
+    /// showed may be a new one, about to be veiled or to pop in.
+    pub fn outdated(&mut self) -> bool {
+        let (now, none) = (Instant::now(), HashSet::new());
+        let differs = self.only_covers() && {
+            let scan = self.scan(&[], &none);
+            (0..self.overlays.len()).any(|i| {
+                let ov = &self.overlays[i];
+                !self.is_top(i) && ov.is_visible() && {
+                    let scene = self.scene(ov.area(), &scan.z_order, &none, now).0;
+                    scene != self.scenes[i] || !ov.has(&scene, &self.over(&scene))
+                }
+            })
+        };
+        std::mem::replace(&mut self.differed, differs) && differs
     }
 
     /// `w` pops in now (the next `start` goes on from the cover), or never showed: the cover goes
@@ -495,6 +553,9 @@ impl Animator {
     pub fn start(&mut self, moves: Vec<Move>, hidden: &HashSet<Win>, commit: impl FnOnce()) -> Result<()> {
         let now = Instant::now();
         let n_moves = moves.len();
+        // Up already, for a window about to show (`cover`): not held up by that wait.
+        let covering = self.still() && moves.iter().any(|m| m.alpha != (0, 0));
+        self.manual &= !(covering && self.only_covers());
         let fresh = self.retarget_items(moves, hidden, now);
         crate::ui::bar::set_drawn(self.items.keys().any(|w| crate::ui::bar::is_bar(*w)));
         self.settle_until = None;
@@ -510,6 +571,10 @@ impl Animator {
         restack(&mut scan.z_order, &std::mem::take(&mut self.order_hint));
         let t_scan = now.elapsed();
         let overlays = self.prepare_overlays(&scan, hidden, now)?;
+        // (A window made always-on-top since went above them.)
+        if covering {
+            self.raise();
+        }
         let t_prep = now.elapsed();
         if overlays.newly_shown {
             wait_vblank();
@@ -691,6 +756,8 @@ impl Animator {
             .chain(topmost)
             .chain(grabbed.iter().copied())
             .chain(minimizing.iter().copied())
+            // (Veiled, a new window not taken in yet is not on the screen.)
+            .filter(|w| self.items.contains_key(w) || !veil::hides(*w))
             .filter(|w| {
                 !excluded.contains(w) && (w.is_drawable() || popping(w)) && {
                     let class = w.class();
@@ -780,14 +847,7 @@ impl Animator {
     /// Load `scene` into overlay `i` (windows and their veils, as shown at `now`) and show it.
     /// Returns whether the overlay was hidden until now.
     fn show_scene(&mut self, i: usize, scene: &[(Win, Rect)], now: Instant) -> Result<bool> {
-        let over: Vec<Over> = scene
-            .iter()
-            .map(|(w, _)| Over {
-                kept: self.frozen.get(w).map(|f| f.0),
-                veil: self.veils.get(w).map(|v| v.0),
-                true_size: self.true_size(*w),
-            })
-            .collect();
+        let over = self.over(scene);
         let alphas: Vec<[u8; 3]> = scene
             .iter()
             .map(|(w, _)| {
@@ -812,6 +872,16 @@ impl Animator {
             });
         }
         Ok(newly_shown)
+    }
+
+    /// What is drawn over each window of `scene`.
+    fn over(&self, scene: &[(Win, Rect)]) -> Vec<Over> {
+        let over = |w: &Win| Over {
+            kept: self.frozen.get(w).map(|f| f.0),
+            veil: self.veils.get(w).map(|v| v.0),
+            true_size: self.true_size(*w),
+        };
+        scene.iter().map(|(w, _)| over(w)).collect()
     }
 
     /// Whether `w`, whose size changes, is not stretched on the way. (Popping in or out, it is.)
@@ -1193,9 +1263,83 @@ mod tests {
         anim.start(vec![pop], &HashSet::new(), || {}).unwrap();
         assert!(anim.active() && !anim.is_manual() && anim.overlays[0].is_visible());
         // Held for something else too: it stays.
+        anim.finish_now();
         assert!(anim.cover(w));
         anim.uncover(w, true);
         assert!(anim.is_manual());
+        // Another window takes its turn: covered all along.
+        let other = ThumbOverlay::new(r, false).unwrap();
+        assert!(anim.cover(other.hwnd()));
+        assert!(anim.is_manual() && anim.overlays[0].is_visible() && !anim.items.contains_key(&w));
+        // Covered again once it shows: nothing changes.
+        assert!(anim.cover(other.hwnd()));
+        anim.uncover(other.hwnd(), false);
+        anim.frame(|_| ());
+        assert!(!anim.active() && !anim.overlays[0].is_visible());
+    }
+
+    #[test]
+    fn a_cover_shows_what_happens_under_it() {
+        // (Off-screen, away from the windows of the other tests, which run meanwhile.)
+        let r = Rect::new(-30000, -20000, 1000, 800);
+        let mut anim = Animator::new(&[r], AnimSpec::default()).unwrap();
+        let hidden = ThumbOverlay::new(r, false).unwrap();
+        let w = hidden.hwnd();
+        assert!(!anim.outdated());
+        assert!(anim.cover(w));
+        assert!(!anim.outdated() && anim.shown() && !anim.active());
+        // Another window shows, then moves, then goes. (At the second look: it may be a new one.)
+        let shown = crate::dev::testwin::spawn(1, false, r).unwrap();
+        assert!(!anim.outdated() && anim.outdated());
+        assert!(anim.cover(w) && !anim.outdated());
+        let other = anim.scenes[0].last().unwrap().0;
+        crate::sys::win::set_window_rects(&[(other, other.window_rect().translate(50, 0))], false);
+        assert!(!anim.outdated() && anim.outdated());
+        assert!(anim.cover(w) && !anim.outdated());
+        // Not one that is veiled, unless it is managed.
+        crate::sys::veil::tests::veiled(other, true);
+        assert!(!anim.outdated() && anim.outdated());
+        crate::sys::veil::set_managed(other, true);
+        assert!(!anim.outdated());
+        crate::sys::veil::set_managed(other, false);
+        crate::sys::veil::tests::veiled(other, false);
+        drop(shown);
+        assert!(!anim.outdated() && anim.outdated());
+    }
+
+    #[test]
+    fn a_cover_does_not_hold_up_an_animation() {
+        // (Off-screen, away from the windows of the other tests, which run meanwhile.)
+        let r = Rect::new(-30000, -18000, 1000, 800);
+        let mut anim = Animator::new(&[r], AnimSpec::default()).unwrap();
+        let hidden = [(); 2].map(|_| ThumbOverlay::new(r, false).unwrap());
+        let [w, other] = [hidden[0].hwnd(), hidden[1].hwnd()];
+        let pop = |win: Win| Move {
+            alpha: (0, 255),
+            ..Move::new(win, r.scale_center(0.8), r)
+        };
+        let over = |anim: &Animator| anim.landed(Instant::now() + Duration::from_secs(1));
+        // Alone, it lasts until `uncover`. (Asked again there: nothing to do.)
+        assert!(anim.cover(w) && anim.manual);
+        let since = anim.items[&w].start;
+        assert!(anim.cover(w) && anim.manual && anim.items[&w].start == since);
+        // An animation starts, or was running: it ends, the cover with it.
+        anim.start(vec![pop(other)], &HashSet::new(), || {}).unwrap();
+        assert!(anim.active() && !anim.manual && over(&anim) && !anim.outdated());
+        anim.finish_now();
+        anim.start(vec![pop(other)], &HashSet::new(), || {}).unwrap();
+        assert!(anim.cover(w) && anim.active() && !anim.manual);
+        // (At its place from the start: it does not make it longer.)
+        anim.items.remove(&other);
+        assert!(anim.landed(Instant::now()));
+        // Another window created meanwhile takes its turn.
+        assert!(anim.cover(w) && anim.manual);
+        anim.uncover(w, true);
+        assert!(anim.cover(other) && anim.manual && !anim.active());
+        // What else holds the overlays still does.
+        anim.finish_now();
+        anim.manual_begin_at(&[(other, r)]).unwrap();
+        assert!(anim.cover(w) && anim.manual && anim.active());
     }
 
     #[test]

@@ -2083,15 +2083,17 @@ pub fn drawn() -> bool {
     DRAWN.load(Ordering::Relaxed)
 }
 
-/// What the animation overlays go right below: the bars, first put back above everything, so that
-/// an overlay never covers them, not even for a frame. (Always on top, or they would not be.)
-/// Windows' taskbar, under them, when it shows.
+/// What the animation overlays go right below: the launcher and the bars, first put back above
+/// everything, so that an overlay never covers them, not even for a frame. (Always on top, or they
+/// would not be.) Windows' taskbar, under them, when it shows.
 pub fn overlays_after() -> HWND {
-    raise();
     // (The first one raised is the lowest.)
+    let launcher = crate::ui::launcher::raise();
+    raise();
     let first = APPBARS.lock().unwrap().first().map(|h| HWND(*h as *mut _));
-    let first = crate::sys::taskbar::shown().or(first);
-    first.filter(|_| !drawn()).unwrap_or(HWND_TOPMOST)
+    let under = crate::sys::taskbar::shown().or(launcher).or(first);
+    // (The bars drawn in the overlays stay under them.)
+    under.filter(|_| !drawn()).or(launcher).unwrap_or(HWND_TOPMOST)
 }
 
 /// Draw the bars now, as they will be, before an animation: `icon_center` knows the icons just added,

@@ -192,6 +192,7 @@ impl App {
             session::save(&self.wm);
         }
         self.anim.finish_now();
+        self.open_hold = None;
         self.drag = None;
         self.wm.held = None;
         crate::ui::grab::hide();

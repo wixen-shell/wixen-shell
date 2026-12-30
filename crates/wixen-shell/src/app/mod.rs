@@ -71,6 +71,8 @@ pub enum Cmd {
     SimDragStart(usize),
     /// Test only: like EVENT_SYSTEM_MOVESIZEEND on test window N.
     SimDragEnd(usize),
+    /// Test only: restore minimized test window N, as its icon in the bar does.
+    SimRestore(usize),
     /// Test only: open the layout guide.
     SimGuide,
     /// The veil thread hid this new window as it showed (`sys::veil`).
@@ -163,8 +165,10 @@ struct App {
     float_timer: usize,
     /// A window asked to close with its still image held over it (see `check_closing`), and since when.
     close_hold: Option<(Win, Instant)>,
-    /// A window about to show, its place covered (see `cover_opening`), and since when.
-    open_hold: Option<(Win, Instant)>,
+    /// A window about to show, its place covered (see `cover_opening`).
+    open_hold: Option<OpenHold>,
+    /// Test run without it (WIXEN_NO_COVER), to compare with flashwatch.
+    no_cover: bool,
     /// Minimized windows `restore_animated` restores at their slot in the next placement.
     restoring: HashSet<Win>,
     /// Windows `minimize_animated` minimizes once the overlay covers them, in the next placement.
@@ -308,6 +312,20 @@ const CLOSE_HOLD_MAX: Duration = Duration::from_millis(1000);
 /// Longest the place of a window that took the focus is covered, waiting for it to show (Windows
 /// Terminal starting on a slow computer: 450 ms).
 const OPEN_HOLD_MAX: Duration = Duration::from_millis(1000);
+
+/// The same for a window only created yet. Most show within 35 ms, but the first one of an application,
+/// still starting, much later: Notepad 290 ms (150 the next times), Obsidian 1 s.
+const CREATED_HOLD_MAX: Duration = Duration::from_secs(3);
+
+/// See `App::cover_opening`.
+#[derive(Clone, Copy)]
+struct OpenHold {
+    win: Win,
+    since: Instant,
+    until: Instant,
+    /// Its window was only created: it neither showed nor took the focus.
+    only_created: bool,
+}
 
 /// How long after a keyboard shortcut a new window counts as opened by it.
 const EXEC_WAIT: Duration = Duration::from_secs(10);
@@ -567,6 +585,7 @@ impl App {
             float_timer: 0,
             close_hold: None,
             open_hold: None,
+            no_cover: test && std::env::var_os("WIXEN_NO_COVER").is_some(),
             restoring: HashSet::new(),
             minimizing: Vec::new(),
             minimize_sent: Vec::new(),

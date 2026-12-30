@@ -67,9 +67,13 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   tardait à l'afficher (fenêtres réduites, `focus`), l'animation s'arrêtait puis sautait. Quand le
   focus, la barre et le dock changent à cet instant, l'image des fenêtres passe d'abord.
 - **Ouverture des fenêtres** : une fenêtre n'est plus vue un instant là où Windows la place d'abord,
-  avant son animation d'ouverture, quand elle prend le focus avant de s'afficher (Terminal Windows,
-  Explorateur de fichiers) : sa place est couverte entre-temps. Pour les autres, cet instant est plus
-  court.
+  avant son animation d'ouverture : sa place est couverte dès qu'elle est créée, ou qu'elle prend le
+  focus (Terminal Windows, Explorateur de fichiers), jusqu'au début de cette animation. On la voyait
+  surtout pour la première fenêtre d'une application : Windows met plus de temps à la laisser cacher
+  (jusqu'à 0,16 s) que pour les suivantes.
+- **Lanceur ouvert pendant que des fenêtres bougent** : il reste devant leurs animations. Ouvert avant
+  l'arrivée de la fenêtre d'une application, il passait derrière l'animation d'ouverture et ne
+  revenait devant qu'à la fin.
 - **Fenêtre fermée pendant une animation** : l'icône de son application n'apparaît plus un instant au
   milieu de sa place. Windows la dessine, sur fond gris, pour une fenêtre qui vient d'être cachée.
   Constaté quand une application fermait sa fenêtre alors que d'autres bougeaient encore, pas avec

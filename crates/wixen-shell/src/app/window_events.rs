@@ -28,6 +28,7 @@ impl App {
             self.clear_urgent(w);
         }
         match ev {
+            EVENT_OBJECT_CREATE => self.on_created(w),
             events::EVENT_FLASH => self.on_flash(w, managed),
             // (mstsc shows or puts back its connection bar while its own window is parked.)
             EVENT_OBJECT_SHOW | EVENT_OBJECT_LOCATIONCHANGE if !managed && self.park_owned_late(w) => {}
@@ -77,9 +78,7 @@ impl App {
         if managed {
             return;
         }
-        if self.manage_now(w) && self.manage(w, AddPlace::Focused) {
-            self.adopt(w, true);
-        } else {
+        if !self.take_in(w) {
             self.lift_refused(w);
             self.place_popup(w);
             self.consider_later(w);
@@ -648,12 +647,13 @@ impl App {
             // put the floating windows back on top now and again a moment later.
             self.raise_floating();
             self.schedule_raise();
-        } else if self.manage_now(w) && self.manage(w, AddPlace::Focused) {
-            self.adopt(w, true);
-        } else {
+        } else if !self.take_in(w) {
             self.lift_refused(w);
             self.consider_later(w);
-            self.cover_opening(w);
+            // Some take it before they show (Windows Terminal, File Explorer).
+            if !w.is_visible() {
+                self.cover_opening(w, "takes the focus before it shows", OPEN_HOLD_MAX);
+            }
             // A modal window of an application goes above the floating windows (see `raise_floating`).
             self.raise_floating();
         }
@@ -773,6 +773,7 @@ impl App {
     /// The user starts moving or resizing a managed window by its title bar or its borders:
     /// Windows moves it, the layout follows (`on_drag_motion`).
     fn on_move_size_start(&mut self, w: Win) {
+        self.release_opening();
         if self.is_fullscreen(w) {
             self.lift_owned(&[w]);
         }

@@ -368,7 +368,7 @@ impl App {
             if !self.stacking.topmost.contains(&w) && !w.ex_style().contains(WS_EX_TOPMOST) {
                 self.stacking.topmost.insert(w);
                 recovery::topmost_set(w);
-                if self.anim.active() {
+                if self.anim.shown() {
                     self.anim.wait_topmost(w);
                 }
                 newly = true;

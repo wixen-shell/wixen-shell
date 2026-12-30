@@ -300,6 +300,20 @@ pub fn hide_now() {
     }
 }
 
+/// Back above the other topmost windows (the animation overlays), while it shows: its window then.
+pub fn raise() -> Option<HWND> {
+    let h = with(|st| st.hwnd)?;
+    // SAFETY: plain window calls on our own window.
+    unsafe {
+        if !IsWindowVisible(h).as_bool() {
+            return None;
+        }
+        let after = crate::sys::win::panels_after();
+        let _ = SetWindowPos(h, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    Some(h)
+}
+
 fn visible_rows(st: &State) -> usize {
     st.items.len().min(st.ctx.cfg.max_results)
 }
