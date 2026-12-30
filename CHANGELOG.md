@@ -8,6 +8,15 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **View of an application's windows** (`appview`, `Mod+A`, or a click on its dock icon): behind it,
+  the screen darkens and blurs as behind a floating window (`dim_floating_strength`, `dim_blur`,
+  `dim_blur_size`), even with `dim_behind_floating = false`. It was darkened much more, by 65 %, and
+  not blurred. The bar stays as it is, above the view like the dock: it was darkened too. Each window
+  now stands on a card, as the minimized ones on an empty workspace do, for its title to be readable
+  over any window.
+
 ### Fixed
 
 - **Installation on a new Windows**: Wixen-Shell and `wxm` no longer need the Visual C++

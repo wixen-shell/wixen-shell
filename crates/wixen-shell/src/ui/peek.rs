@@ -4,15 +4,16 @@
 //! goes to that window, its close button (on the hovered card) or a middle click closes it
 //! ([`drain`]). The cards fade in and out (the whole window, its backdrop included), stay
 //! while the mouse is over them, and go a moment after the mouse leaves them and the icon.
-//! A click on the icon ([`expand`]) opens the view, over the whole work area: the screen darkens,
-//! the cards' panel dissolves and their pictures fly one after the other to rows in the middle
+//! A click on the icon ([`expand`]) opens the view, over the whole work area: the screen darkens
+//! and blurs, as behind a floating window ([`set_dim`]: not the bar nor the dock, above it), the
+//! cards' panel dissolves and their pictures fly one after the other to rows in the middle
 //! (as in GNOME's activities: the windows' relative sizes kept, the rows centred), titled above,
 //! with a square "+" at the end (a new window, unless the application is known to be
 //! single-instance); the hovered picture grows a little. The view stays until a window is picked,
 //! a click outside the pictures, Escape, or the focus going elsewhere. Drawn like the dock (the
 //! bar's colours and font); activated only as that view. Main thread only.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -36,6 +37,7 @@ use wixen_core::geom::{Direction, Rect};
 
 use crate::sys::win::Win;
 use crate::sys::win32;
+use crate::ui::dim::VeilLook;
 use crate::ui::gfx::{self, Canvas, Surface};
 use crate::ui::label::Anchor;
 use crate::ui::pane::{self, Look};
@@ -77,6 +79,8 @@ const V_GAP: f32 = 32.0;
 /// The title strip above each picture, and its close button.
 pub(crate) const V_TITLE: f32 = 24.0;
 pub(crate) const V_CLOSE: f32 = 20.0;
+/// Opacity of the cards of a view.
+const V_CARD: f32 = 0.8;
 /// The "+" square.
 const V_PLUS: f32 = 64.0;
 /// Each picture flies to its place in `GROW_MS`, `STAGGER_MS` after the one before.
@@ -85,8 +89,8 @@ const STAGGER_MS: f32 = 35.0;
 /// The hovered picture grows this much, in `HOVER_MS`.
 const LIFT: f32 = 0.03;
 const HOVER_MS: f32 = 140.0;
-/// Darkness of the screen behind the view.
-const VEIL: f32 = 0.65;
+/// Margin of a card of the view around its title and picture.
+const V_MARGIN: f32 = 10.0;
 /// The wheel goes to the next application: its pictures slide this far (DIPs) out, in
 /// `LEAVE_MS`, the next one's slide in from the other side.
 const SLIDE: f32 = 160.0;
@@ -185,6 +189,12 @@ struct State {
 thread_local! {
     static ST: RefCell<Option<State>> = const { RefCell::new(None) };
     static OUT: RefCell<Vec<PeekCmd>> = const { RefCell::new(Vec::new()) };
+    static DIM: Cell<VeilLook> = const { Cell::new(VeilLook { dark: 0, blur: 0 }) };
+}
+
+/// How the screen darkens and blurs behind the view (from its next opening, or image).
+pub fn set_dim(look: VeilLook) {
+    DIM.set(look);
 }
 
 /// Run `f` on the state unless it is already borrowed (re-entrant window messages).
@@ -339,6 +349,13 @@ pub(crate) fn view_close(p: D2D_RECT_F, s: f32) -> D2D_RECT_F {
     gfx::rect(p.right - c, top, p.right, top + c)
 }
 
+/// The card of picture `p` of a view (`s` pixels per DIP): its title strip and the picture, with a
+/// margin.
+pub(crate) fn view_card(p: D2D_RECT_F, s: f32) -> D2D_RECT_F {
+    let m = V_MARGIN * s;
+    gfx::rect(p.left - m, p.top - V_TITLE * s - m / 2.0, p.right + m, p.bottom + m)
+}
+
 /// The card or picture under the client point ("+" is the last), and whether on its close button.
 fn card_at(st: &State, x: i32, y: i32) -> Option<(usize, bool)> {
     let s = scale(st);
@@ -347,7 +364,7 @@ fn card_at(st: &State, x: i32, y: i32) -> Option<(usize, bool)> {
     if st.expanded {
         let hit = (0..st.windows.len())
             .map(|i| (i, pic(st, i)))
-            .find(|&(_, p)| inside(gfx::rect(p.left, p.top - V_TITLE * s, p.right, p.bottom)));
+            .find(|&(_, p)| inside(view_card(p, s)));
         if let Some((i, p)) = hit {
             return Some((i, inside(view_close(p, s))));
         }
@@ -747,7 +764,7 @@ fn open(
         st.plus = plus;
         let cards = frame(st.windows.len(), ds, at, area);
         let r = if view.is_some() {
-            // Over the whole monitor (the bar and its margins darkened too), laid out in the work area.
+            // Over the whole monitor (the bar's margins darkened too), laid out in the work area.
             let screen = monitor_of(area);
             // Centred in what the dock leaves of the area, over which it shows.
             // shortcut: the dock's band is kept even where it does not show (classic taskbar).
@@ -825,7 +842,13 @@ fn open(
     // SAFETY: plain window calls on our own windows.
     unsafe {
         if IsWindowVisible(h).as_bool() {
-            let _ = SetWindowPos(h, Some(HWND_TOPMOST), r.x, r.y, r.w, r.h, SWP_NOACTIVATE);
+            let mut flags = SWP_NOACTIVATE;
+            if view.is_some() && !opened {
+                // Another application's: it stays under the bar and the dock, not even for a frame
+                // over them.
+                flags |= SWP_NOZORDER;
+            }
+            let _ = SetWindowPos(h, Some(HWND_TOPMOST), r.x, r.y, r.w, r.h, flags);
             let _ = InvalidateRect(Some(h), None, false);
         } else {
             crate::ui::fade::set_opacity(h, 0.0);
@@ -840,11 +863,17 @@ fn open(
         crate::sys::win::focus_window(Win::from_hwnd(h));
     }
     if view.is_some() {
-        // The dock above the view, its icon marked (after the focus: activated, the view came
-        // to the top).
-        crate::ui::dock::raise();
+        raise_panels();
+        // (Its icon marked.)
         crate::ui::dock::repaint();
     }
+}
+
+/// The dock and the bar above the view, as they are: after it takes the focus (activated, it comes
+/// to the top).
+fn raise_panels() {
+    crate::ui::dock::raise();
+    crate::ui::bar::raise();
 }
 
 /// Dock application `app`'s windows changed (`None`: it has none left): the cards (or the
@@ -1026,6 +1055,16 @@ pub(crate) unsafe fn no_picture(
     }
 }
 
+/// Behind picture `r` of a view and its title: a card, for them to be readable over any window or
+/// wallpaper, lighter under the mouse.
+pub(crate) fn view_card_back(p: &Canvas, r: D2D_RECT_F, hovered: bool, s: f32, c: &BarConfig) {
+    let card = view_card(r, s);
+    p.fill(card, 8.0 * s, c.background, V_CARD);
+    if hovered {
+        p.fill(card, 8.0 * s, c.text, 0.12);
+    }
+}
+
 /// A close button at `r`: red under the mouse, as in Windows.
 pub(crate) fn close_button(p: &Canvas, r: D2D_RECT_F, on: bool, fmt: &IDWriteTextFormat, s: f32, c: &BarConfig) {
     if on {
@@ -1052,8 +1091,12 @@ fn paint() {
             false => Vec::new(),
         };
         let plus = plus_now(st);
+        let dim = DIM.get();
         let look = match st.expanded {
-            true => Look::default(),
+            true => Look {
+                blur: dim.blur,
+                border: None,
+            },
             false => Look::new(&st.bar, st.bar.panels, false),
         };
         let Some(g) = st.gfx.as_mut() else { return };
@@ -1064,6 +1107,8 @@ fn paint() {
             // Bitmaps belonged to the previous target.
             st.bitmaps.clear();
         }
+        // (Coming with the darkness: opened from the cards, the window shows already.)
+        g.fade_blur(if st.expanded { veil } else { 1.0 });
         let p = Canvas::new(rt.clone(), &g.dw);
         let s = g.scale;
         let c = &st.bar;
@@ -1075,7 +1120,7 @@ fn paint() {
             rt.Clear(Some(&gfx::color(0, 0.0)));
             if st.expanded {
                 // The screen darkening, the cards' panel dissolving on its way to the pictures.
-                p.fill(whole, 0.0, 0x000000, VEIL * veil);
+                p.fill(whole, 0.0, 0x000000, dim.dark as f32 / 255.0 * veil);
                 if st.panel && e < 1.0 {
                     let panel = lerp_rect(st.panel_from, st.panel_to, e);
                     p.fill(panel, 8.0 * s, c.background, opacity * (1.0 - e));
@@ -1084,15 +1129,7 @@ fn paint() {
                     let p = Canvas::new(rt.clone(), &g.dw).with_opacity(pa);
                     let hovered = st.hover.filter(|h| h.0 == i);
                     let strip = gfx::rect(r.left, r.top - V_TITLE * s, r.right, r.top);
-                    if hovered.is_some() {
-                        let m = 6.0 * s;
-                        p.fill(
-                            gfx::rect(r.left - m, strip.top - m / 2.0, r.right + m, r.bottom + m),
-                            8.0 * s,
-                            c.text,
-                            0.12,
-                        );
-                    }
+                    view_card_back(&p, r, hovered.is_some(), s, c);
                     // (Room left for the close button.)
                     let width = (strip.right - strip.left - (V_CLOSE + 4.0) * s).max(0.0);
                     if let Some((layout, m)) = p.layout(title, &g.small, width) {
@@ -1115,6 +1152,7 @@ fn paint() {
                     let (rgb, ink) = (c.accent, 1.0);
                     let (fill, edge) = if on { (0.4, 1.0) } else { (0.2, 0.7) };
                     let q = Canvas::new(rt.clone(), &g.dw).with_opacity(pa);
+                    q.fill(r, 10.0 * s, c.background, V_CARD);
                     q.fill(r, 10.0 * s, rgb, fill);
                     q.stroke(r, 10.0 * s, 1.5 * s, rgb, edge);
                     let side = r.right - r.left;
@@ -1294,6 +1332,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 });
                 if ours == Some(true) {
                     crate::sys::win::focus_window(Win::from_hwnd(h));
+                    raise_panels();
                 } else {
                     dismiss(false);
                 }
@@ -1327,6 +1366,15 @@ mod tests {
         assert_eq!((r.right(), r.bottom()), (1840, 1080));
     }
 
+    #[test]
+    fn a_card_of_the_view_holds_title_and_close() {
+        let p = gfx::rect(100.0, 100.0, 400.0, 300.0);
+        let k = view_card(p, 1.0);
+        let c = view_close(p, 1.0);
+        assert!(k.left < p.left && k.right > p.right && k.bottom > p.bottom);
+        assert!(c.top >= k.top && c.right <= k.right && c.bottom <= p.top);
+    }
+
     fn overlap(a: D2D_RECT_F, b: D2D_RECT_F) -> bool {
         a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
     }
@@ -1352,11 +1400,7 @@ mod tests {
         let (pics, plus) = view_layout(&srcs, true, VIEW_SCALE, 1.0, w, h);
         let tops: Vec<i32> = pics.iter().map(|p| p.top as i32).collect();
         assert!(tops.iter().any(|t| *t != tops[0]), "one row: {tops:?}");
-        let all: Vec<D2D_RECT_F> = pics
-            .iter()
-            .map(|p| gfx::rect(p.left, p.top - V_TITLE, p.right, p.bottom))
-            .chain(plus)
-            .collect();
+        let all: Vec<D2D_RECT_F> = pics.iter().map(|&p| view_card(p, 1.0)).chain(plus).collect();
         for (i, a) in all.iter().enumerate() {
             assert!(a.left >= 0.0 && a.top >= 0.0 && a.right <= w && a.bottom <= h);
             assert!(all[i + 1..].iter().all(|b| !overlap(*a, *b)));

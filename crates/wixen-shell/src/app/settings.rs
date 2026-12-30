@@ -94,6 +94,7 @@ impl App {
             cfg.rules_added_since(&self.cfg)
         };
         self.cfg = cfg;
+        crate::ui::peek::set_dim(self.floating_look());
         self.loaded = Some(loaded);
         if self.classic {
             return;

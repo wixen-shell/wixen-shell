@@ -29,7 +29,7 @@ use crate::sys::win::Win;
 use crate::sys::win32;
 use crate::ui::gfx::{self, Canvas, Surface};
 use crate::ui::pane;
-use crate::ui::peek::{self, PeekCmd, MIN_THUMB_H, V_TITLE};
+use crate::ui::peek::{self, view_card, PeekCmd, MIN_THUMB_H, V_TITLE};
 
 const CLASS: PCWSTR = w!("WixenShelf");
 const TIMER_FADE: usize = 1;
@@ -39,8 +39,6 @@ const FADE_MS: f32 = 180.0;
 const SCALE: f32 = 0.2;
 /// Distance from the top of the work area (`top`) or the dock (`bottom`), in DIPs.
 const EDGE: f32 = 32.0;
-/// Margin of each card around its title and picture (DIPs).
-const MARGIN: f32 = 10.0;
 
 struct Formats {
     text: IDWriteTextFormat,
@@ -117,18 +115,12 @@ fn fade(sh: &mut Shelf, to: f32) {
     }
 }
 
-/// The card of picture `p` (`s` pixels per DIP): its title strip and the picture, with a margin.
-fn card(p: D2D_RECT_F, s: f32) -> D2D_RECT_F {
-    let m = MARGIN * s;
-    gfx::rect(p.left - m, p.top - V_TITLE * s - m / 2.0, p.right + m, p.bottom + m)
-}
-
 /// The card under the client point, and whether on its close button.
 fn card_at(sh: &Shelf, x: i32, y: i32) -> Option<(usize, bool)> {
     let s = scale(sh);
     let (x, y) = (x as f32, y as f32);
     let inside = |r: D2D_RECT_F| (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y);
-    let i = sh.pics.iter().position(|&p| inside(card(p, s)))?;
+    let i = sh.pics.iter().position(|&p| inside(view_card(p, s)))?;
     Some((i, inside(peek::view_close(sh.pics[i], s))))
 }
 
@@ -316,17 +308,17 @@ fn show(i: usize, windows: &[u64], area: Rect, dpi: u32, bar: &BarConfig, align:
         // In what the dock leaves of the area, as the dock's view (centred there), at `align`.
         let room = crate::ui::dock::room(area);
         let (pics, _) = peek::view_layout(&srcs, false, SCALE, s, room.w as f32, room.h as f32);
-        let bound = pics
-            .iter()
-            .map(|&p| card(p, s))
-            .fold(gfx::rect(f32::MAX, f32::MAX, f32::MIN, f32::MIN), |b, r| {
-                gfx::rect(
-                    b.left.min(r.left),
-                    b.top.min(r.top),
-                    b.right.max(r.right),
-                    b.bottom.max(r.bottom),
-                )
-            });
+        let bound =
+            pics.iter()
+                .map(|&p| view_card(p, s))
+                .fold(gfx::rect(f32::MAX, f32::MAX, f32::MIN, f32::MIN), |b, r| {
+                    gfx::rect(
+                        b.left.min(r.left),
+                        b.top.min(r.top),
+                        b.right.max(r.right),
+                        b.bottom.max(r.bottom),
+                    )
+                });
         let (bx, by) = (bound.left.floor(), bound.top.floor());
         let height = bound.bottom - by;
         let y = match align {
@@ -428,12 +420,7 @@ fn paint(h: HWND) {
             rt.Clear(Some(&gfx::color(0, 0.0)));
             for (i, (title, &r)) in sh.titles.iter().zip(&sh.pics).enumerate() {
                 let hovered = hover.filter(|h| h.0 == i);
-                // A card readable over any wallpaper; lighter under the mouse.
-                let k = card(r, s);
-                p.fill(k, 8.0 * s, c.background, 0.8);
-                if hovered.is_some() {
-                    p.fill(k, 8.0 * s, c.text, 0.12);
-                }
+                peek::view_card_back(&p, r, hovered.is_some(), s, c);
                 let strip = gfx::rect(r.left, r.top - V_TITLE * s, r.right, r.top);
                 // (Room left for the close button.)
                 let width = (strip.right - strip.left - (peek::V_CLOSE + 4.0) * s).max(0.0);
@@ -517,19 +504,5 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         _ => DefWindowProcW(h, msg, wp, lp),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn card_holds_title_and_close() {
-        let p = gfx::rect(100.0, 100.0, 400.0, 300.0);
-        let k = card(p, 1.0);
-        let c = peek::view_close(p, 1.0);
-        assert!(k.left < p.left && k.right > p.right && k.bottom > p.bottom);
-        assert!(c.top >= k.top && c.right <= k.right && c.bottom <= p.top);
     }
 }

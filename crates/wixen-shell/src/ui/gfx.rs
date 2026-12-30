@@ -220,6 +220,12 @@ impl<F> Surface<F> {
         Some((self.pane.as_ref()?.rt.clone().into(), fresh))
     }
 
+    /// What is behind the window of the last `target` is blurred at `opacity` (0 to 1) from now on.
+    pub fn fade_blur(&self, opacity: f32) {
+        // (Device lost: `show` sees it.)
+        let _ = self.pane.as_ref().map(|p| p.fade_blur(opacity));
+    }
+
     /// Show what was drawn on the target (`drawn`: its `EndDraw` succeeded). Returns false when the
     /// device was lost (sleep, driver update): the next `target` makes a new one.
     pub fn show(&mut self, drawn: bool) -> bool {

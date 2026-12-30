@@ -197,8 +197,9 @@ impl App {
         resized.or((!st.zoomed).then_some(own))
     }
 
-    /// How `decoration:dim_behind_floating` veils a monitor.
-    fn floating_look(&self) -> dim::VeilLook {
+    /// How `decoration:dim_behind_floating` veils a monitor (the view of an application's windows
+    /// too, `ui::peek`).
+    pub(super) fn floating_look(&self) -> dim::VeilLook {
         dim::VeilLook::new(
             self.cfg.dim_floating_strength,
             if self.cfg.dim_blur { self.cfg.dim_blur_size } else { 0 },

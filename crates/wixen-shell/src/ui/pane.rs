@@ -363,6 +363,16 @@ impl Pane {
         self.back.commit()
     }
 
+    /// What is behind it is blurred at `opacity` (0: seen as it is, to 1).
+    pub fn fade_blur(&self, opacity: f32) -> Result<()> {
+        let Some(blur) = &self.back.blur else { return Ok(()) };
+        if blur.Opacity()? != opacity {
+            blur.SetOpacity(opacity)?;
+            self.back.commit()?;
+        }
+        Ok(())
+    }
+
     /// The next picture is `size` pixels, with that `look`.
     pub fn fit(&mut self, size: (i32, i32), look: Look) -> Result<()> {
         let size = pixels(size);
@@ -473,4 +483,30 @@ impl IGraphicsEffectD2D1Interop_Impl for Blur_Impl {
     fn GetSourceCount(&self) -> Result<u32> {
         Ok(1)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn the_blur_comes_little_by_little() {
+    use windows::core::w;
+    use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+    // (Never shown.)
+    let h = win32::create_tool_popup(w!("Static"), w!("")).unwrap();
+    let blur = |blur| Look { blur, border: None };
+    let mut pane = Pane::new(h, (40, 30), blur(3)).unwrap();
+    let opacity = |pane: &Pane| pane.back.blur.as_ref().map(|b| b.Opacity().unwrap());
+    pane.fade_blur(0.25).unwrap();
+    assert_eq!(opacity(&pane), Some(0.25));
+    // The same blur at the next image: still on its way.
+    pane.fit((40, 30), blur(3)).unwrap();
+    assert_eq!(opacity(&pane), Some(0.25));
+    pane.fade_blur(1.0).unwrap();
+    assert_eq!(opacity(&pane), Some(1.0));
+    // None at all.
+    pane.fit((40, 30), blur(0)).unwrap();
+    pane.fade_blur(0.5).unwrap();
+    assert_eq!(opacity(&pane), None);
+    drop(pane);
+    // SAFETY: a window of this test.
+    let _ = unsafe { DestroyWindow(h) };
 }

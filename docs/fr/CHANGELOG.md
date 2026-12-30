@@ -9,6 +9,16 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ## [Unreleased]
 
+### Modifié
+
+- **Vue des fenêtres d'une application** (`appview`, `Mod+A`, ou un clic sur son icône du dock) :
+  derrière elle, l'écran est assombri et flouté comme derrière une fenêtre flottante
+  (`dim_floating_strength`, `dim_blur`, `dim_blur_size`), même avec `dim_behind_floating = false`. Il
+  était bien plus assombri, de 65 %, et n'était pas flouté. La barre reste telle quelle, au-dessus de
+  la vue comme le dock : elle était assombrie aussi. Chaque fenêtre est maintenant posée sur une
+  carte, comme les fenêtres réduites sur un espace vide, pour que son titre reste lisible sur
+  n'importe quelle fenêtre.
+
 ### Corrigé
 
 - **Installation sur un Windows neuf** : Wixen-Shell et `wxm` n'ont plus besoin des paquets
