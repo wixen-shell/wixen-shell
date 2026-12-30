@@ -18,8 +18,13 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Going to an empty workspace**: the dock comes once the workspace is in place. Getting ready for
   the first time on the way, it froze the animation (0.1 to 0.5 s on a slow computer).
 - **Windows changing size**: no more empty or black part in them while their application draws them
-  again, nor jumps while a resize key is held down. The animation shows their picture from before,
-  which then fades into the window as it is.
+  again, unless it is slow to, nor jumps while a resize key is held down. The animation first shows
+  their picture from before, at its true size: its buttons, its scrollbar and its corners follow the
+  edges of the window, and the room it opens is filled with the background found there, whatever the
+  application: plain under text, softened from a photo. That picture then fades into the window as it
+  is, which grows or shrinks on the way. `animations:resized_hold` sets how long it is shown first
+  (50 ms by default; more suits slow applications better). `animations:resized = true_size` keeps what
+  the windows show at its true size all the way.
 - **Start of the animations**: a window starts to move once its first image is on the screen. When
   Windows was slow to show it (windows minimized, `focus`), the animation stopped, then jumped.
   When the focus, the bar and the dock change at that same moment, the windows' images go first.

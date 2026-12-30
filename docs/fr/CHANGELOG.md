@@ -20,8 +20,14 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Passage à un espace vide** : le dock arrive une fois l'espace en place. En se préparant pour la
   première fois pendant l'animation, il la figeait (0,1 à 0,5 s sur un ordinateur lent).
 - **Fenêtres qui changent de taille** : plus de partie vide ou noire le temps que leur application
-  les redessine, ni de saut quand une touche de redimensionnement reste appuyée. L'animation montre
-  leur image d'avant, qui laisse place en fondu à la fenêtre telle qu'elle est.
+  les redessine, sauf si elle est lente à le faire, ni de saut quand une touche de redimensionnement
+  reste appuyée. L'animation montre d'abord leur image d'avant, à sa taille réelle : ses boutons, sa
+  barre de défilement et ses coins suivent les bords de la fenêtre, et la place ainsi ouverte prend le
+  fond trouvé à ces bords, quelle que soit l'application : uni sous du texte, adouci à partir d'une
+  photo. Cette image laisse ensuite place en fondu à la fenêtre telle qu'elle est, qui grossit ou
+  rétrécit en chemin. `animations:resized_hold` règle combien de temps elle est montrée d'abord (50 ms
+  par défaut ; plus convient mieux aux applications lentes). `animations:resized = true_size` garde ce
+  qu'affichent les fenêtres à sa taille réelle jusqu'au bout.
 - **Début des animations** : une fenêtre part une fois sa première image à l'écran. Quand Windows
   tardait à l'afficher (fenêtres réduites, `focus`), l'animation s'arrêtait puis sautait. Quand le
   focus, la barre et le dock changent à cet instant, l'image des fenêtres passe d'abord.

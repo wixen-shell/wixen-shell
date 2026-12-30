@@ -614,6 +614,12 @@ pub struct Config {
     /// `cyclefloating` (windowsCycle): the whole shuffle, each half with the curve.
     pub cycle_anim: AnimSpec,
     pub ws_anim: AnimSpec,
+    /// `animations:resized`: what a window that changes size shows grows or shrinks with it (`zoom`),
+    /// instead of staying at its true size (`true_size`).
+    pub resized_zoom: bool,
+    /// `animations:resized_hold` (ms): how long the picture from before of such a window is shown
+    /// first, while its application draws it again.
+    pub resized_hold: u64,
     /// `decoration:dim_inactive` / `dim_strength` (0..1).
     pub dim_inactive: bool,
     pub dim_strength: f64,
@@ -749,6 +755,8 @@ impl Default for Config {
             close_anim: a,
             cycle_anim: a,
             ws_anim: a,
+            resized_zoom: true,
+            resized_hold: 50,
             dim_inactive: false,
             dim_strength: 0.5,
             dim_blur: true,
@@ -1240,6 +1248,12 @@ impl Parser<'_> {
     fn set_animations(&mut self, key: &str, name: &str, v: &str) -> bool {
         match name {
             "enabled" => self.animations_enabled = boolean!(self, key, v),
+            "resized" => match v.trim() {
+                "true_size" => self.cfg.resized_zoom = false,
+                "zoom" => self.cfg.resized_zoom = true,
+                other => self.error(format!("{key}: expected true_size or zoom, got '{other}'")),
+            },
+            "resized_hold" => self.cfg.resized_hold = int!(self, key, v).clamp(0, 1000) as u64,
             "bezier" => self.bezier(v),
             "animation" => self.animation(v),
             _ => return false,
@@ -2501,6 +2515,7 @@ mod tests {
         assert_eq!(r.config.ws_style, WsAnimStyle::SlideVert);
         assert_eq!(r.config.gaps, Gaps { inner: 5, outer: 10 });
         assert!((r.config.move_anim.duration_ms - 479.0).abs() < 1e-6);
+        assert_eq!((r.config.resized_zoom, r.config.resized_hold), (true, 50));
         // Colours follow Windows: there is no colour option.
         assert_eq!(r.config.active_border, None);
         assert_eq!(p("bar {\n col.accent = rgb(33ccff)\n}\n").diags.len(), 1);
@@ -2587,12 +2602,16 @@ mod tests {
 ");
         assert!((r.config.cycle_anim.duration_ms - 800.0).abs() < 1e-6);
         assert_eq!(r.config.cycle_anim.curve, CubicBezier::new(0.1, 0.2, 0.3, 1.0));
-        let r = p("animations {\n enabled = no\n}\n");
-        assert!(!r.config.move_anim.enabled);
+        assert_eq!((r.config.resized_zoom, r.config.resized_hold), (true, 50));
+        let r = p("animations {\n enabled = no\n resized = true_size\n resized_hold = 0\n}\n");
+        assert!(r.diags.is_empty() && !r.config.move_anim.enabled);
+        assert_eq!((r.config.resized_zoom, r.config.resized_hold), (false, 0));
         // Only the animations and styles Wixen-Shell plays.
         for line in [
             "animation = fadeIn, 1, 300, default",
             "animation = workspaces, 1, 300, default, slidefade",
+            "animations:resized = stretch",
+            "animations:resized_hold = long",
         ] {
             assert_eq!(p(line).diags.len(), 1, "{line}");
         }

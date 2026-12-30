@@ -58,6 +58,8 @@ impl App {
             .set_layout_options(cfg.preserve_split, cfg.split_width_multiplier);
         self.wm.overflow = cfg.overflow;
         self.anim.spec = cfg.move_anim;
+        self.anim.zoom = cfg.resized_zoom;
+        self.anim.frozen_for = Duration::from_millis(cfg.resized_hold);
         if self.keys {
             input::set_binds(
                 cfg.binds.clone(),

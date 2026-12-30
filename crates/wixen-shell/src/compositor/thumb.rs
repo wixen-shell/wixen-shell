@@ -21,6 +21,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::geom::{Insets, Rect};
 
+use super::ghost::{edge, FOOT, STRIP};
 use crate::sys::win::{to_rect, Win};
 
 const CLASS: windows::core::PCWSTR = w!("WixenOverlay");
@@ -50,11 +51,22 @@ fn register_class() {
     });
 }
 
+/// What a thumbnail shows: this part of its window (none: all of it), where, at which opacity.
+type Shown = (Option<Rect>, Rect, u8);
+
+struct Piece {
+    id: isize,
+    last: Shown,
+}
+
 struct Thumb {
-    /// The window, then what is drawn right above it (`Over`), 0 if none.
-    ids: [isize; 3],
-    last: Rect,
-    last_opacity: [u8; 3],
+    /// The window, then what is drawn right above it (`Over`), empty if not there: in one piece, or
+    /// in those of `pieces`.
+    drawn: [Vec<Piece>; 3],
+    /// Size of the window at the last frame (`Over::true_size`).
+    size: (i32, i32),
+    /// See `ghost::edge`.
+    edge: i32,
     /// Invisible borders of the source window (window rect -> visible frame).
     inset: Insets,
 }
@@ -62,10 +74,13 @@ struct Thumb {
 /// Drawn right above a window, at its place.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Over {
-    /// Its picture from before it changed size: this part of a ghost window (`ghost::freeze`).
+    /// Its picture from before it changed size: this part of a ghost window (`ghost::freeze`). At its
+    /// true size whatever that of the window on the way, never stretched: see `pieces`.
     pub kept: Option<(Win, Rect)>,
     /// Its dim veil (`dim_inactive`).
     pub veil: Option<Win>,
+    /// Whether the window is not stretched either (it has such a picture).
+    pub true_size: bool,
 }
 
 pub struct ThumbOverlay {
@@ -80,15 +95,88 @@ pub struct ThumbOverlay {
     visible: bool,
 }
 
-fn props(dest: Rect, opacity: u8) -> DWM_THUMBNAIL_PROPERTIES {
+fn props((part, dest, opacity): Shown) -> DWM_THUMBNAIL_PROPERTIES {
+    let source = if part.is_some() { DWM_TNP_RECTSOURCE } else { 0 };
     DWM_THUMBNAIL_PROPERTIES {
-        dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
+        dwFlags: source | DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
         rcDestination: to_rect(dest),
-        rcSource: Default::default(),
+        rcSource: to_rect(part.unwrap_or_default()),
         opacity,
         fVisible: BOOL((opacity > 0) as i32),
         fSourceClientAreaOnly: BOOL(0),
     }
+}
+
+const PIECES: usize = 11;
+/// Those of `pieces` that show the background.
+const BACKGROUNDS: [usize; 5] = [0, 1, 2, 3, 5];
+
+/// A picture (`part` of its window) drawn at its true size in `frame`, smaller or larger, as a window
+/// being resized that its application does not draw again: the pieces to cut it into, and where they
+/// go. What it holds stays at the top left, cut or followed by its background; its buttons, its right
+/// edge (`edge`) and its bottom corners stay at those of the frame. The background is that of the
+/// edges of its picture from before (`kept`: see `ghost::STRIP`), made longer, never smaller: Windows
+/// would blur all of the picture. (Not a line of them: until it is found, for an image or two, the edges
+/// go on as they are.) A picture (not `live`) fades out: its pieces do not overlap.
+fn pieces(part: Rect, kept: Rect, frame: Rect, edge: i32, live: bool) -> [(Rect, Rect); PIECES] {
+    // Along an axis: what stays at the edge (0: same size, nothing to cut), and what is left before it.
+    let cut = |of: i32, to: i32, edge: i32| if of == to { (0, of) } else { (edge, of.min(to) - edge) };
+    let (right, w) = cut(part.w, frame.w, edge);
+    let (buttons, title_w) = cut(part.w, frame.w, 8 * edge);
+    let (bottom, h) = cut(part.h, frame.h, edge / 2);
+    let (title, corner) = (2 * edge, right.max(bottom));
+    // Taller, it goes on over the background below, down to the last line of a status bar.
+    let content_h = h - title + (frame.h - bottom - h).min(bottom / 2);
+    // (A picture from before may be less high, or less wide.)
+    let side_h = content_h.min(kept.h - title);
+    let below_y = (title + content_h).min(kept.h);
+    let below = frame.h - bottom - below_y;
+    let across = (kept.w - edge).max(1);
+    let below_w = w.min(across);
+    let (rows, line, room) = (below.min(FOOT / 2), frame.w - bottom - corner, frame.w - right - w);
+    // The window itself is cut from its corner on (what is over it hides its buttons there): cut from
+    // lower down, some of what it holds (an image, in an application of Windows) is drawn as much too low.
+    let top = if live { 0 } else { title };
+    let content = (0, top, w, title + content_h - top);
+    let at = |(x, y, w, h), r: Rect| Rect::new(r.x + x, r.y + y, w, h);
+    let foot = |x: i32, y: i32, w: i32, h: i32| at((x, kept.h + y, w, h), kept);
+    let side = |x: i32, y: i32, w: i32, h: i32| at((kept.w + x, y, w, h), kept);
+    let own = |x: i32, y: i32, w: i32, h: i32| at((x, y, w, h), part);
+    [
+        (foot(0, 0, below_w, rows), (0, below_y, below_w, below)),
+        (
+            foot(below_w - 1, 0, 1, rows),
+            (below_w, below_y, frame.w - below_w, below),
+        ),
+        (
+            foot(0, FOOT - bottom, line.min(across), bottom),
+            (bottom, frame.h - bottom, line, bottom),
+        ),
+        (side(0, title, room.min(STRIP), side_h), (w, title, room, side_h)),
+        (at(content, part), content),
+        (
+            side(STRIP / 2, 0, 1, title),
+            (title_w, 0, frame.w - buttons - title_w, title),
+        ),
+        (own(0, 0, title_w, top), (0, 0, title_w, top)),
+        (
+            own(part.w - buttons, 0, buttons, title),
+            (frame.w - buttons, 0, buttons, title),
+        ),
+        (
+            own(part.w - right, title, right, content_h),
+            (frame.w - right, title, right, content_h),
+        ),
+        (
+            own(0, part.h - bottom, bottom, bottom),
+            (0, frame.h - bottom, bottom, bottom),
+        ),
+        (
+            own(part.w - corner, part.h - bottom, corner, bottom),
+            (frame.w - corner, frame.h - bottom, corner, bottom),
+        ),
+    ]
+    .map(|(from, to)| (from, at(to, frame)))
 }
 
 /// Nothing was ever drawn in `w` (`id`: its thumbnail): a layered window Windows does not show, such
@@ -189,15 +277,29 @@ impl ThumbOverlay {
                     self.bg = Some(id);
                 }
             }
-            for (i, (w, _)) in scene.iter().enumerate() {
-                let id = match DwmRegisterThumbnail(self.hwnd, w.hwnd()) {
-                    Ok(id) if never_painted(id, *w) => {
-                        let _ = DwmUnregisterThumbnail(id);
-                        0
-                    }
-                    Ok(id) => {
+            for (w, over) in &self.wins {
+                let register = |w: Win, n: usize| -> Vec<Piece> {
+                    let ids = (0..n).filter_map(|i| {
+                        // In pieces, its background is that of its picture kept.
+                        let background = n > 1 && BACKGROUNDS.contains(&i);
+                        let w = over.kept.filter(|_| background).map_or(w, |k| k.0);
+                        DwmRegisterThumbnail(self.hwnd, w.hwnd())
+                            .inspect_err(|e| tracing::debug!("DwmRegisterThumbnail({w:?}) failed: {e}"))
+                            .ok()
+                    });
+                    ids.map(|id| Piece {
+                        id,
+                        last: Default::default(),
+                    })
+                    .collect()
+                };
+                let n = if over.true_size { PIECES } else { 1 };
+                // Registration order = z-order: what is over a window goes right above it.
+                let mut window = register(*w, n);
+                match window.last() {
+                    Some(own) if window.len() == n && !never_painted(own.id, *w) => {
                         if tracing::enabled!(tracing::Level::TRACE) {
-                            if let Ok(sz) = DwmQueryThumbnailSourceSize(id) {
+                            if let Ok(sz) = DwmQueryThumbnailSourceSize(own.id) {
                                 tracing::trace!(
                                     "thumb src {}x{} window={:?} '{}'",
                                     sz.cx,
@@ -207,30 +309,16 @@ impl ThumbOverlay {
                                 );
                             }
                         }
-                        id
                     }
-                    Err(e) => {
-                        tracing::debug!("DwmRegisterThumbnail({:?}) failed: {e}", w);
-                        0
-                    }
-                };
-                // Registration order = z-order: they go right above their window.
-                let register = |w: Win| DwmRegisterThumbnail(self.hwnd, w.hwnd()).unwrap_or(0);
-                let kept = self.wins[i].1.kept.map_or(0, |(ghost, part)| {
-                    let kept = register(ghost);
-                    let p = DWM_THUMBNAIL_PROPERTIES {
-                        dwFlags: DWM_TNP_RECTSOURCE,
-                        rcSource: to_rect(part),
-                        ..Default::default()
-                    };
-                    let _ = DwmUpdateThumbnailProperties(kept, &p);
-                    kept
-                });
-                let veil = self.wins[i].1.veil.map_or(0, register);
+                    // (Or it is gone.)
+                    _ => unregister(window.drain(..)),
+                }
+                let kept = over.kept.map_or(Vec::new(), |(ghost, _)| register(ghost, PIECES));
+                let veil = over.veil.map_or(Vec::new(), |veil| register(veil, 1));
                 self.thumbs.push(Thumb {
-                    ids: [id, kept, veil],
-                    last: Rect::default(),
-                    last_opacity: [0; 3],
+                    drawn: [window, kept, veil],
+                    size: (i32::MAX, i32::MAX),
+                    edge: edge(*w),
                     inset: w.invisible_borders(),
                 });
             }
@@ -247,13 +335,7 @@ impl ThumbOverlay {
             if let Some(id) = old_bg {
                 let _ = DwmUnregisterThumbnail(id);
             }
-            for t in old_thumbs {
-                for id in t.ids {
-                    if id != 0 {
-                        let _ = DwmUnregisterThumbnail(id);
-                    }
-                }
-            }
+            unregister(old_thumbs.into_iter().flat_map(|t| t.drawn).flatten());
         }
         Ok(())
     }
@@ -272,27 +354,48 @@ impl ThumbOverlay {
     /// Returns whether that changes it.
     pub fn set(&mut self, i: usize, r: Rect, opacity: [u8; 3]) -> bool {
         let area = self.area;
-        let Some(t) = self.thumbs.get_mut(i) else { return false };
-        if t.last == r && t.last_opacity == opacity {
+        let (Some(t), Some((_, over))) = (self.thumbs.get_mut(i), self.wins.get(i)) else {
             return false;
-        }
-        t.last = r;
-        t.last_opacity = opacity;
+        };
         // The thumbnail only contains the visible frame, not the invisible resize borders; so does
         // its picture kept, and its veil is a plain popup exactly the size of that frame.
         let dest = r.inset(t.inset).translate(-area.x, -area.y);
-        for (id, opacity) in std::iter::zip(t.ids, opacity) {
-            if id != 0 {
-                let _ = unsafe { DwmUpdateThumbnailProperties(id, &props(dest, opacity)) };
+        let mut parts = [None, over.kept.map(|(_, part)| part), None];
+        let kept = parts[1].unwrap_or_default();
+        if let (true, Some(own)) = (over.true_size && opacity[0] > 0, t.drawn[0].last()) {
+            let now = unsafe { DwmQueryThumbnailSourceSize(own.id) }.unwrap_or_default();
+            // Windows draws a window at its new size one image later: what it has in both. (Not shown,
+            // its invisible borders still count in where its parts are.)
+            let (w, h) = (now.cx.min(t.size.0), now.cy.min(t.size.1));
+            parts[0] = Some(Rect::new(t.inset.l, t.inset.t, w, h));
+            t.size = (now.cx, now.cy);
+        }
+        let mut changed = false;
+        for (i, ((drawn, part), opacity)) in std::iter::zip(std::iter::zip(&mut t.drawn, parts), opacity).enumerate() {
+            let shown = match part {
+                Some(part) => pieces(part, kept, dest, t.edge, i == 0).map(|(part, dest)| (Some(part), dest)),
+                None => [(None, dest); PIECES],
+            };
+            for (piece, (part, dest)) in std::iter::zip(drawn, shown) {
+                let shown = if opacity == 0 || dest.is_empty() {
+                    Shown::default()
+                } else {
+                    (part, dest, opacity)
+                };
+                if piece.last != shown {
+                    piece.last = shown;
+                    let _ = unsafe { DwmUpdateThumbnailProperties(piece.id, &props(shown)) };
+                    changed = true;
+                }
             }
         }
-        true
+        changed
     }
 
     /// `opacity` for item `i`, or one less (not seen) if it has it already: Windows draws it again.
     pub fn redrawn(&self, i: usize, opacity: u8) -> u8 {
-        match self.thumbs.get(i) {
-            Some(t) if t.last_opacity[0] == opacity => opacity.saturating_sub(1),
+        match self.thumbs.get(i).and_then(|t| t.drawn[0].first()) {
+            Some(p) if p.last.2 == opacity => opacity.saturating_sub(1),
             _ => opacity,
         }
     }
@@ -352,14 +455,14 @@ impl ThumbOverlay {
             if let Some(id) = self.bg.take() {
                 let _ = DwmUnregisterThumbnail(id);
             }
-            for t in self.thumbs.drain(..) {
-                for id in t.ids {
-                    if id != 0 {
-                        let _ = DwmUnregisterThumbnail(id);
-                    }
-                }
-            }
         }
+        unregister(self.thumbs.drain(..).flat_map(|t| t.drawn).flatten());
+    }
+}
+
+fn unregister(pieces: impl Iterator<Item = Piece>) {
+    for p in pieces {
+        let _ = unsafe { DwmUnregisterThumbnail(p.id) };
     }
 }
 
@@ -393,12 +496,57 @@ mod tests {
         .unwrap();
         let scene = [(painted, r), (Win::from_hwnd(blank), Rect::new(r.x, r.y, 16, 16))];
         ov.begin(&scene, &[], &[]).unwrap();
-        let drawn: Vec<bool> = ov.thumbs.iter().map(|t| t.ids[0] != 0).collect();
+        let drawn: Vec<bool> = ov.thumbs.iter().map(|t| !t.drawn[0].is_empty()).collect();
         unsafe {
             let _ = DestroyWindow(painted.hwnd());
             let _ = DestroyWindow(blank);
         }
         assert_eq!(drawn, [true, false]);
+    }
+
+    #[test]
+    fn a_picture_at_its_true_size_fills_a_frame_of_any_size() {
+        let picture = Rect::new(500, 0, 800, 600);
+        for (w, h) in [
+            (800, 600),
+            (1200, 600),
+            (800, 900),
+            (1200, 1700),
+            (500, 400),
+            (500, 900),
+            (1200, 599),
+            (803, 607),
+        ] {
+            // The background of a window is that of its picture from before, larger or not.
+            let sizes = [(800, 600), (1900, 200), (300, 1000)].map(|(w, h)| (Rect::new(500, 0, w, h), true));
+            for (kept, live) in sizes.into_iter().chain([(picture, false)]) {
+                let frame = Rect::new(-40, 30, w, h);
+                let cut = pieces(picture, kept, frame, 18, live);
+                for (i, (from, to)) in cut.iter().enumerate().filter(|(_, (_, to))| !to.is_empty()) {
+                    // (The pictures of other windows are next to it.) Only its background is made larger.
+                    let source = match i {
+                        0..3 => Rect::new(kept.x, kept.h, kept.w - 18, FOOT),
+                        3 | 5 => Rect::new(kept.right(), 0, STRIP, kept.h),
+                        _ => picture,
+                    };
+                    assert_eq!((from.intersection(&source), to.intersection(&frame)), (*from, *to));
+                    assert!(
+                        (from.w, from.h) == (to.w, to.h)
+                            || BACKGROUNDS.contains(&i) && from.w <= to.w && from.h <= to.h,
+                        "{from:?} in {w}x{h}"
+                    );
+                }
+                let bad = (0..w * h).step_by(7).map(|i| (i % w, i / w)).find(|(x, y)| {
+                    let times = cut
+                        .iter()
+                        .filter(|(_, to)| to.contains(frame.x + x, frame.y + y))
+                        .count();
+                    times == 0 || times > 1 && !live
+                });
+                assert_eq!(bad, None, "{w}x{h}");
+                assert!(!live || (cut[4].0.x, cut[4].0.y) == (picture.x, picture.y));
+            }
+        }
     }
 
     #[test]

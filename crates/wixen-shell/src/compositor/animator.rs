@@ -111,15 +111,13 @@ fn lerp_alpha(a: u8, b: u8, e: f64) -> u8 {
     (a as f64 + (b as f64 - a as f64) * e).round().clamp(0.0, 255.0) as u8
 }
 
-/// A window that changes size has holes until its application has drawn it again: how long its
-/// picture from before is shown instead, then how long that one takes to fade out.
-/// shortcut: no way to know when it is drawn again; a slower application still shows its holes.
-const FROZEN: Duration = Duration::from_millis(150);
+/// How long the picture from before of a window that changed size takes to fade out: see
+/// `Animator::frozen_for`.
 const THAW: Duration = Duration::from_millis(100);
 
-/// Opacity at `t` of a picture kept at `since` (see `FROZEN`).
-fn frozen_alpha(since: Instant, t: Instant) -> u8 {
-    let thawing = t.saturating_duration_since(since + FROZEN);
+/// Opacity at `t` of such a picture, shown whole until `until`.
+fn frozen_alpha(until: Instant, t: Instant) -> u8 {
+    let thawing = t.saturating_duration_since(until);
     lerp_alpha(255, 0, thawing.as_secs_f64() / THAW.as_secs_f64())
 }
 
@@ -133,14 +131,21 @@ pub struct Animator {
     overlays: Vec<ThumbOverlay>,
     scenes: Vec<Vec<(Win, Rect)>>,
     items: HashMap<Win, Item>,
-    /// Windows changing size -> their picture from before (part of a ghost window), and since when
-    /// it is shown: see `FROZEN`.
+    /// Windows changing size -> their picture from before (part of a ghost window), and until when
+    /// it is shown whole: see `frozen_for`.
     frozen: HashMap<Win, ((Win, Rect), Instant)>,
     /// The ghost windows holding those pictures.
     pictures: Vec<Win>,
     /// Windows whose animation starts with the next image.
     starting: Vec<Win>,
     pub spec: AnimSpec,
+    /// `animations:resized`: a window that changes size is stretched on the way. (Not its picture from
+    /// before.)
+    pub zoom: bool,
+    /// `animations:resized_hold`: such a window has holes until its application has drawn it again:
+    /// how long its picture from before is shown instead, then fades out.
+    /// shortcut: no way to know when it is drawn again; a slower application still shows its holes.
+    pub frozen_for: Duration,
     /// Windows dragged by the user (one, or a whole workspace): drawn at their real, current
     /// position every frame.
     pub live: Vec<Win>,
@@ -255,6 +260,8 @@ impl Animator {
             pictures: Vec::new(),
             starting: Vec::new(),
             spec,
+            zoom: false,
+            frozen_for: Duration::ZERO,
             live: Vec::new(),
             carried: false,
             live_from: None,
@@ -371,10 +378,12 @@ impl Animator {
                 Move::new(*w, r, r)
             })
             .collect();
-        self.start(moves, &HashSet::new(), || {})?;
-        self.manual = self.active;
+        // (Before: `freeze`.)
+        self.manual = true;
+        let started = self.start(moves, &HashSet::new(), || {});
+        self.manual = started.is_ok() && self.active;
         self.manual_release = None;
-        Ok(())
+        started
     }
 
     /// Show `items` (window, rect) as they are and keep the overlay up until `manual_end`.
@@ -509,16 +518,26 @@ impl Animator {
     /// Keep the picture of the `fresh` windows about to change size, as they are `now`. Returns
     /// whether the overlays have new ones to show.
     fn freeze(&mut self, fresh: &[Win], now: Instant) -> bool {
+        if self.zoom && self.frozen_for.is_zero() {
+            return false;
+        }
+        // Resized with the mouse, a window only takes its background from it (see `true_size`).
+        let by_hand = self.manual && !self.keep_live && !self.zoom;
+        let until = if by_hand || self.frozen_for.is_zero() {
+            now - THAW
+        } else {
+            now + self.frozen_for
+        };
         let mut wins = Vec::new();
         for w in fresh {
             let (it, real) = (self.items[w], w.window_rect());
             let shown = !it.appears() && !w.is_minimized() && !veil::is_veiled(*w);
-            if !it.settle || !shown || (real.w, real.h) == (it.to.w, it.to.h) {
+            if !it.settle || !shown || !by_hand && (real.w, real.h) == (it.to.w, it.to.h) {
                 continue;
             }
             match self.frozen.get_mut(w) {
                 // It may not be drawn again since its last change of size: that picture stays.
-                Some((_, since)) if frozen_alpha(*since, now) == 255 => *since = now,
+                Some((_, until)) if frozen_alpha(*until, now) == 255 => *until = now + self.frozen_for,
                 _ => wins.push(*w),
             }
         }
@@ -530,7 +549,7 @@ impl Animator {
             return false;
         };
         self.pictures.push(picture);
-        let kept = places.into_iter().map(|place| ((picture, place), now));
+        let kept = places.into_iter().map(|place| ((picture, place), until));
         self.frozen.extend(wins.into_iter().zip(kept));
         // Those it replaces (closed by a message: once the overlays show the new one).
         let used: HashSet<Win> = self.frozen.values().map(|f| f.0 .0).collect();
@@ -729,6 +748,7 @@ impl Animator {
             .map(|(w, _)| Over {
                 kept: self.frozen.get(w).map(|f| f.0),
                 veil: self.veils.get(w).map(|v| v.0),
+                true_size: self.true_size(*w),
             })
             .collect();
         let alphas: Vec<[u8; 3]> = scene
@@ -753,6 +773,11 @@ impl Animator {
         Ok(newly_shown)
     }
 
+    /// Whether `w`, whose size changes, is not stretched on the way. (Popping in or out, it is.)
+    fn true_size(&self, w: Win) -> bool {
+        !self.zoom && self.frozen.contains_key(&w) && self.items.get(&w).is_some_and(|it| it.settle)
+    }
+
     /// Opacity of `w`, not animated.
     fn still_opacity(&self, w: Win) -> u8 {
         self.monitor_veils.get(&w).copied().unwrap_or(255)
@@ -772,8 +797,9 @@ impl Animator {
         for w in &self.starting {
             let Some(it) = self.items.get_mut(w) else { continue };
             // (Not a picture already fading: it would come back.)
-            if let Some((_, since)) = self.frozen.get_mut(w).filter(|f| f.1 == it.start) {
-                *since = t;
+            let kept = self.frozen.get_mut(w);
+            if let Some((_, until)) = kept.filter(|f| f.1 == it.start + self.frozen_for) {
+                *until = t + self.frozen_for;
             }
             it.start = t;
         }
@@ -1058,6 +1084,8 @@ impl Animator {
 mod tests {
     use super::*;
 
+    const HOLD: Duration = Duration::from_millis(150);
+
     #[test]
     fn restack_keeps_the_other_windows_in_place() {
         let w = |i: isize| Win(i);
@@ -1098,13 +1126,32 @@ mod tests {
         let (w, t0) = (Win(1), Instant::now());
         anim.veils.insert(w, (Win(3), 100));
         assert_eq!(anim.opacities(w, 255, t0), [255, 0, 100]);
-        anim.frozen.insert(w, ((Win(2), r), t0));
+        let until = t0 + HOLD;
+        anim.frozen.insert(w, ((Win(2), r), until));
         // The picture alone, both while it fades out, then the window alone; its veil all along.
-        assert_eq!(anim.opacities(w, 255, t0 + FROZEN), [0, 255, 100]);
-        assert_eq!(anim.opacities(w, 255, t0 + FROZEN + THAW / 2), [255, 128, 100]);
-        assert!(!anim.landed(t0 + FROZEN + THAW / 2));
-        assert_eq!(anim.opacities(w, 255, t0 + FROZEN + THAW), [255, 0, 100]);
-        assert!(anim.landed(t0 + FROZEN + THAW));
+        assert_eq!(anim.opacities(w, 255, until), [0, 255, 100]);
+        assert_eq!(anim.opacities(w, 255, until + THAW / 2), [255, 128, 100]);
+        assert!(!anim.landed(until + THAW / 2));
+        assert_eq!(anim.opacities(w, 255, until + THAW), [255, 0, 100]);
+        assert!(anim.landed(until + THAW));
+    }
+
+    #[test]
+    fn a_window_resized_is_stretched_only_if_asked() {
+        // (Off-screen.)
+        let r = Rect::new(-30000, -30000, 300, 200);
+        let mut anim = Animator::new(&[r], AnimSpec::default()).unwrap();
+        let (w, t0) = (Win(1), Instant::now());
+        let wider = Move::new(w, r, Rect::new(r.x, r.y, 600, 200));
+        anim.retarget_items(vec![wider], &HashSet::new(), t0);
+        anim.frozen.insert(w, ((Win(2), r), t0));
+        assert!(anim.true_size(w));
+        anim.zoom = true;
+        assert!(!anim.true_size(w));
+        anim.zoom = false;
+        // Popping out, it is scaled.
+        anim.items.get_mut(&w).unwrap().settle = false;
+        assert!(!anim.true_size(w));
     }
 
     #[test]
@@ -1114,17 +1161,18 @@ mod tests {
         let mut anim = Animator::new(&[r], AnimSpec::default()).unwrap();
         let (w, t0, late) = (Win(1), Instant::now(), Duration::from_millis(40));
         let wider = Move::new(w, r, Rect::new(r.x, r.y, 600, 200));
+        anim.frozen_for = HOLD;
         anim.starting = anim.retarget_items(vec![wider], &HashSet::new(), t0);
-        anim.frozen.insert(w, ((Win(2), r), t0));
+        anim.frozen.insert(w, ((Win(2), r), t0 + HOLD));
         let soon = t0 + Duration::from_millis(16);
         let first = anim.items[&w].at(soon);
         anim.start_clocks(t0 + late);
         assert_eq!(anim.items[&w].at(soon + late), first);
-        assert_eq!(anim.opacities(w, 255, t0 + late + FROZEN), [0, 255, 0]);
+        assert_eq!(anim.opacities(w, 255, t0 + late + HOLD), [0, 255, 0]);
         // A picture already fading goes on.
-        anim.frozen.insert(w, ((Win(2), r), t0));
+        anim.frozen.insert(w, ((Win(2), r), t0 + HOLD));
         anim.start_clocks(t0 + late);
-        assert_eq!(anim.opacities(w, 255, t0 + FROZEN + THAW), [255, 0, 0]);
+        assert_eq!(anim.opacities(w, 255, t0 + HOLD + THAW), [255, 0, 0]);
         // The first image sets the clock, not the next ones.
         std::thread::sleep(late * 2);
         anim.active = true;
@@ -1143,9 +1191,10 @@ mod tests {
         let mut shown = ThumbOverlay::new(r, false).unwrap();
         shown.show(HWND_TOPMOST);
         let (w, t0) = (shown.hwnd(), Instant::now());
+        anim.frozen_for = HOLD;
         // Resized, again while its picture is whole, then once it has faded out.
         let mut kept = Vec::new();
-        for t in [t0, t0 + FROZEN / 2, t0 + 2 * (FROZEN + THAW)] {
+        for t in [t0, t0 + HOLD / 2, t0 + 2 * (HOLD + THAW)] {
             let wider = Move::new(w, r, Rect::new(r.x, r.y, 600, 200));
             let fresh = anim.retarget_items(vec![wider], &HashSet::new(), t);
             anim.freeze(&fresh, t);
@@ -1156,6 +1205,14 @@ mod tests {
             assert_eq!(kept[0], kept[1]);
             assert_eq!(kept[2].len(), 1);
             assert_ne!(kept[2], kept[0]);
+            // Not shown, it still gives its background, which a stretched window does without.
+            anim.frozen_for = Duration::ZERO;
+            for zoom in [false, true] {
+                anim.thaw();
+                anim.zoom = zoom;
+                assert_eq!(anim.freeze(&[w], t0), !zoom);
+                assert_eq!(anim.opacities(w, 255, t0), [255, 0, 0]);
+            }
         }
     }
 
