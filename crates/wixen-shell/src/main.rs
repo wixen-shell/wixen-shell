@@ -1,6 +1,11 @@
 // No console window when started with Windows; a console is re-attached when run from a terminal.
 #![windows_subsystem = "windows"]
 
+// A RUSTFLAGS variable, or cargo run from outside the repository, leaves .cargo/config.toml out. The
+// computer that builds has the DLL: it would only show on a new Windows.
+#[cfg(all(target_env = "msvc", not(debug_assertions), not(target_feature = "crt-static")))]
+compile_error!("release build without crt-static (.cargo/config.toml): it would need VCRUNTIME140.dll");
+
 mod app;
 mod compositor;
 mod conf;

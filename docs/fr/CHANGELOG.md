@@ -11,6 +11,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Installation sur un Windows neuf** : Wixen-Shell et `wxm` n'ont plus besoin des paquets
+  redistribuables Visual C++ (`vc_redist.x64.exe`). Sur un ordinateur où aucun autre programme ne les
+  avait installés, ils ne démarraient pas : `VCRUNTIME140.dll` manquait.
 - **Bordure et halo de la fenêtre active** (`active_border` au-dessus de 1, `active_border_glow`) :
   la carte graphique les dessine. Wixen-Shell les repeignait à chaque changement de taille de la
   fenêtre, donc à chaque image d'une animation, ce qui saccadait les animations sur les ordinateurs

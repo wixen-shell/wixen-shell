@@ -1,0 +1,4 @@
+# The C++ runtime inside the executables: a new Windows does not have VCRUNTIME140.dll (it comes
+# with the Visual C++ Redistributable), and neither wixen-shell.exe nor wxm.exe starts without it.
+[target.'cfg(target_env = "msvc")']
+rustflags = ["-C", "target-feature=+crt-static"]

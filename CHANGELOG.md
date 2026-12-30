@@ -10,6 +10,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **Installation on a new Windows**: Wixen-Shell and `wxm` no longer need the Visual C++
+  Redistributable (`vc_redist.x64.exe`). On a computer where no other program had installed it, they
+  did not start: `VCRUNTIME140.dll` was missing.
 - **Border and glow of the focused window** (`active_border` above 1, `active_border_glow`): the
   graphics card draws them. Wixen-Shell painted them again each time the window changed size, at
   every frame of an animation, which made the animations stutter on slow computers.
