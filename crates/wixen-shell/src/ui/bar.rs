@@ -1,7 +1,7 @@
 //! Top bar: one AppBar window per monitor (the shell reserves the space, so the work area and the
 //! tiles start below it), drawn with Direct2D / DirectWrite.
 //!
-//! Modules: workspaces (click / scroll), title, clock, date, cpu, ram, disks, media.
+//! Modules: workspaces (click / scroll), title, clock, date, cpu, ram, disks, media, power...
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -529,6 +529,7 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim, align: f32)
         "minimized" => minimized_items(st, anim),
         "volume" => volume_items(c, sh.volume),
         "network" => network_items(c),
+        "power" => power_items(c),
         // Filled while the notification centre holds some.
         "notifications" => {
             let (bell, color) = if crate::sys::notifications::count() > 0 {
@@ -757,6 +758,33 @@ fn network_items(c: &BarConfig) -> Vec<Item> {
         items.push(Item::icon(glyph::VPN, c.accent));
     }
     items
+}
+
+/// `power` module: the battery, in the warning colour when it is low or losing charge while plugged
+/// in, in the accent colour while the screen is kept on. Nothing without a battery.
+fn power_items(c: &BarConfig) -> Vec<Item> {
+    let Some(b) = crate::sys::power::state() else {
+        return vec![];
+    };
+    let color = if b.warn() {
+        c.warning
+    } else if crate::sys::power::awake() {
+        c.accent
+    } else {
+        c.text
+    };
+    vec![Item::icon(glyph::battery(b.percent, b.plugged(), b.saver), color)]
+}
+
+/// The `power` module's tooltip: the charge and where it goes, and the screen kept on.
+fn power_tip() -> Option<String> {
+    let b = crate::sys::power::state()?;
+    let t = crate::i18n::tr();
+    let mut tip = format!("{} % · {}", b.percent, (t.battery_status)(&b));
+    if crate::sys::power::awake() {
+        tip = format!("{tip}\n{}", t.screen_kept_on);
+    }
+    Some(tip)
 }
 
 /// `media` module, shown by `shown` (0..1): the cover, the title and the artist over the
@@ -1667,9 +1695,10 @@ unsafe fn draw_menus(rt: &ID2D1RenderTarget, sh: &Shared, mut x: f32, h: f32, op
 }
 
 /// Modules with a hit zone: they react to clicks, or show a tooltip.
-const CLICKABLE: [&str; 12] = [
+const CLICKABLE: [&str; 13] = [
     "layout",
     "volume",
+    "power",
     "network",
     "notifications",
     "tray",
@@ -1865,7 +1894,10 @@ fn toggle_panel(panel: Panel, uri: &str) {
     }
 }
 
-/// Clicks other than the left one on network / volume (which open Wixen-Shell's panels):
+/// Windows' power settings.
+pub(crate) const POWER_SETTINGS: &str = "ms-settings:powersleep";
+
+/// Clicks other than the left one on network / volume / power (which open Wixen-Shell's panels):
 /// middle click mutes, right click opens the matching Windows settings.
 fn module_click(module: &str, msg: u32) {
     let right = msg == WM_RBUTTONUP;
@@ -1876,6 +1908,7 @@ fn module_click(module: &str, msg: u32) {
         }
         "volume" => open_uri("ms-settings:sound"),
         "network" => open_uri("ms-settings:network-status"),
+        "power" => open_uri(POWER_SETTINGS),
         "notifications" if !right => toggle_panel(Panel::Notifications, "ms-actioncenter:"),
         // The chevron of the tray accordion (icons have their own hits).
         "tray" => {
@@ -2192,6 +2225,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             match hit {
                 Some((_, Hit::Tray(key), span)) => tray_label(h, Some((key, span))),
                 Some((_, Hit::Module(m @ ("cpu" | "ram" | "disks")), span)) => stat_label(h, m, span),
+                Some((_, Hit::Module("power"), span)) => text_label(h, power_tip(), span),
                 Some((_, Hit::Module("layout"), span)) => {
                     let focus = BARS.with(|b| b.borrow().get(&(h.0 as isize)).and_then(|x| x.state.focus));
                     text_label(h, Some((crate::i18n::tr().layout_tip)(focus)), span)
@@ -2335,6 +2369,7 @@ unsafe fn on_timer(h: HWND, timer: usize) {
         on_taskbar_created(h, tb);
     }
     let wants_volume = uses_module("volume");
+    let wants_power = uses_module("power");
     if uses_module("tray") || uses_module("minimized") {
         crate::sys::systray::keep_in_front();
     }
@@ -2342,6 +2377,9 @@ unsafe fn on_timer(h: HWND, timer: usize) {
         if let Some(sh) = s.borrow_mut().as_mut() {
             if sh.last_sample.is_none_or(|t| t.elapsed().as_millis() >= 1900) {
                 sh.stats.sample();
+                if wants_power {
+                    crate::sys::power::sample();
+                }
                 sh.last_sample = Some(Instant::now());
             }
             // `refresh_soon` (volume key, slider) reads it again at once, for the first bar only.
@@ -2363,6 +2401,7 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
     let panel = match &hit {
         Some((_, Hit::Module("network"), _)) => Some(crate::ui::panel::Kind::Network),
         Some((_, Hit::Module("volume"), _)) => Some(crate::ui::panel::Kind::Volume),
+        Some((_, Hit::Module("power"), _)) => Some(crate::ui::panel::Kind::Power),
         Some((_, Hit::Module("user"), _)) => Some(crate::ui::panel::Kind::User),
         _ => None,
     };
@@ -2376,7 +2415,7 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
         Some((_, Hit::Tray(_) | Hit::Snapshot(_), _))
             | Some((
                 _,
-                Hit::Module("volume" | "network" | "notifications" | "tray" | "media" | "user" | "wallpaper"),
+                Hit::Module("volume" | "network" | "power" | "notifications" | "tray" | "media" | "user" | "wallpaper"),
                 _
             ))
     );
@@ -2453,8 +2492,8 @@ fn tray_popup_open() -> bool {
     }
 }
 
-/// `WM_MOUSEWHEEL`: the volume over the volume module, the track over the media one, the
-/// workspaces anywhere else.
+/// `WM_MOUSEWHEEL`: the volume over the volume module, the brightness over the power one, the track
+/// over the media one, the workspaces anywhere else.
 unsafe fn on_wheel(h: HWND, wp: WPARAM, lp: LPARAM) {
     let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16;
     // Wheel coordinates are on the screen.
@@ -2467,6 +2506,14 @@ unsafe fn on_wheel(h: HWND, wp: WPARAM, lp: LPARAM) {
         Some((_, Hit::Module("volume"))) => {
             crate::sys::audio::step(if delta > 0 { 0.02 } else { -0.02 });
             refresh_soon();
+        }
+        Some((_, Hit::Module("power"))) => {
+            crate::sys::power::step_brightness(delta as f32 / WHEEL_DELTA as f32);
+            // In place of the battery's tooltip, until the mouse moves.
+            let tip = crate::sys::power::brightness().map(crate::i18n::tr().brightness_tip);
+            if let (Some(tip), Some((_, _, span))) = (tip, hit_span(h, pt.x as f32)) {
+                text_label(h, Some(tip), span);
+            }
         }
         // One track per notch, not one per event of a touchpad's burst.
         Some((_, Hit::Module("media"))) if crate::sys::input::wheel_burst(GetMessageTime() as u32) => {}
@@ -3227,6 +3274,9 @@ fn make_shared(cfg: &BarConfig) -> Option<Shared> {
         let glyph = gfx::text_format(&dw, gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, size * 0.95, false);
         if cfg.uses("network") {
             crate::sys::net::start();
+        }
+        if cfg.uses("power") {
+            crate::sys::power::sample();
         }
         let volume = if cfg.uses("volume") {
             crate::sys::audio::state()

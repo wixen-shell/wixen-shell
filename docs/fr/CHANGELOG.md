@@ -9,6 +9,15 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ## [Unreleased]
 
+### Ajouté
+
+- **Batterie et luminosité dans la barre** : le nouveau module `power`, pour les portables. Une
+  batterie qui se remplit, dans la couleur d'alerte quand elle est faible, ou quand elle se vide alors
+  que l'ordinateur est branché ; son infobulle donne la charge et le temps restant. La molette change
+  la luminosité de l'écran intégré, et un clic ouvre un panneau : luminosité, mode de performance de
+  Windows, garder l'écran allumé, état de la batterie. Il est dans la configuration par défaut ; dans
+  la vôtre, ajoutez `power` à `modules_right` par exemple.
+
 ### Modifié
 
 - **Vue des fenêtres d'une application** (`appview`, `Mod+A`, ou un clic sur son icône du dock) :

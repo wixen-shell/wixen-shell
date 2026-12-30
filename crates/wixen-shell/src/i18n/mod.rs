@@ -65,6 +65,16 @@ pub(crate) fn windows_is_french() -> bool {
     lang_id & 0x3FF == LANG_FRENCH
 }
 
+/// "+10.9 W" from mW.
+fn watts(mw: i32) -> String {
+    let sign = match mw {
+        50.. => "+",
+        ..=-50 => "\u{2212}",
+        _ => "",
+    };
+    format!("{sign}{:.1} W", mw.unsigned_abs() as f64 / 1000.0)
+}
+
 /// Every text of the user interface. Texts with values are functions.
 pub struct Texts {
     /// A key bind's action in words (the launcher's list of shortcuts).
@@ -321,6 +331,28 @@ pub struct Texts {
     pub audio_device: &'static str,
     pub administrator: &'static str,
     pub standard_user: &'static str,
+
+    // ── Bar: power ──
+    pub power: &'static str,
+    /// Where the battery is going, in a few words, with the time left (its percentage shows before).
+    pub battery_status: fn(&crate::sys::power::Battery) -> String,
+    /// Into (or out of) the battery, from mW.
+    pub watts: fn(i32) -> String,
+    /// Tooltip of the `power` module while the wheel changes the brightness.
+    pub brightness_tip: fn(u8) -> String,
+    /// Title of the modes: the ones used plugged in, or on battery.
+    pub power_mode: fn(bool) -> String,
+    /// In the order of `power::Mode::ALL`.
+    pub power_modes: [&'static str; 3],
+    pub keep_screen_on: &'static str,
+    /// Last line of the `power` module's tooltip meanwhile.
+    pub screen_kept_on: &'static str,
+    pub energy_saver: &'static str,
+    pub battery_health: &'static str,
+    pub battery_health_value: fn(crate::sys::power::Health) -> String,
+    pub power_settings: &'static str,
+    pub on: &'static str,
+    pub off: &'static str,
 }
 
 #[cfg(test)]
@@ -341,5 +373,29 @@ mod tests {
             (fr.room)(super::NoticeKind::NewWorkspace, "Firefox", 2),
             "Espace 2 plein : Firefox ouverte sur le nouvel espace 3"
         );
+    }
+
+    #[test]
+    fn battery() {
+        use crate::sys::power::{Battery, Flow, Health};
+        let b = |flow, left| Battery {
+            percent: 55,
+            flow,
+            rate: None,
+            left,
+            saver: false,
+        };
+        let (en, fr) = (&super::en::TEXTS, &super::fr::TEXTS);
+        let charging = b(Flow::Charging, Some(6600));
+        assert_eq!((fr.battery_status)(&charging), "En charge, pleine dans 1 h 50");
+        assert_eq!((en.battery_status)(&charging), "Charging, full in 1 h 50 min");
+        assert_eq!((fr.battery_status)(&b(Flow::OnBattery, Some(480))), "8 min restantes");
+        assert_eq!((fr.battery_status)(&b(Flow::OnBattery, Some(10_800))), "3 h restantes");
+        assert_eq!((en.battery_status)(&b(Flow::OnBattery, None)), "On battery");
+        assert_eq!([(fr.watts)(10_858), (fr.watts)(-20)], ["+10,9 W", "0,0 W"]);
+        assert_eq!((en.watts)(-7_240), "\u{2212}7.2 W");
+        let health = |cycles| Health { percent: 88, cycles };
+        assert_eq!((fr.battery_health_value)(health(126)), "88 %, 126 cycles");
+        assert_eq!((en.battery_health_value)(health(0)), "88 %");
     }
 }

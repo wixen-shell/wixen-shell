@@ -1,6 +1,7 @@
 //! Textes français.
 
 use super::Texts;
+use crate::sys::power::Flow;
 use wixen_core::actions::{Action, MonTarget, WallpaperCmd, WsTarget};
 use wixen_core::config::{DockSide, DockVisible};
 use wixen_core::geom::Direction;
@@ -319,7 +320,42 @@ pub static TEXTS: Texts = Texts {
     audio_device: "Périphérique audio",
     administrator: "Administrateur",
     standard_user: "Utilisateur standard",
+
+    power: "Alimentation",
+    battery_status: |b| match (b.flow, b.left) {
+        (Flow::Charging, Some(s)) => format!("En charge, pleine dans {}", duration(s)),
+        (Flow::Charging, None) => "En charge".into(),
+        (Flow::Full, _) => "Chargée".into(),
+        (Flow::Steady, _) => "Sur secteur, ne se charge pas".into(),
+        (Flow::Draining, _) => "Sur secteur, mais se vide".into(),
+        (Flow::OnBattery, Some(s)) => format!("{} restantes", duration(s)),
+        (Flow::OnBattery, None) => "Sur batterie".into(),
+    },
+    watts: |mw| super::watts(mw).replace('.', ","),
+    brightness_tip: |n| format!("Luminosité {n} %"),
+    power_mode: |plugged| format!("Mode de performance {}", if plugged { "sur secteur" } else { "sur batterie" }),
+    power_modes: ["Meilleure autonomie", "Équilibré", "Meilleures performances"],
+    keep_screen_on: "Garder l'écran allumé",
+    screen_kept_on: "Écran gardé allumé",
+    energy_saver: "Économiseur d'énergie",
+    battery_health: "État de la batterie",
+    battery_health_value: |h| match h.cycles {
+        0 => format!("{} %", h.percent),
+        n => format!("{} %, {}", h.percent, plural(n as usize, "cycle", "cycles")),
+    },
+    power_settings: "Paramètres d'alimentation",
+    on: "activé",
+    off: "désactivé",
 };
+
+/// "1 h 50", "3 h", "8 min".
+fn duration(secs: u32) -> String {
+    match (secs / 3600, secs / 60 % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m:02}"),
+    }
+}
 
 fn workspace(t: &WsTarget) -> String {
     match t {

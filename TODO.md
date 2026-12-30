@@ -12,7 +12,6 @@
 - **Clipboard history in the launcher**, under its own prefix.
 - **Screenshot**: a region, a window or the screen, as a system action and a dispatcher, copied
   to the clipboard.
-- **Battery and brightness** in the bar, for laptops.
 
 ## Later
 

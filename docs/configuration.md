@@ -121,12 +121,12 @@ The bar has three sections, left, centre and right, and you choose what goes in 
 bar {
     modules_left = workspaces layout snapshots space media
     modules_center = title menus
-    modules_right = minimized space cpu ram space tray network volume notifications wallpaper clock user
+    modules_right = minimized space cpu ram space tray network volume power notifications wallpaper clock user
 }
 ```
 
 The modules: `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`, `date`, `cpu`,
-`ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`, `wallpaper`,
+`ram`, `disks`, `tray`, `network`, `volume`, `power`, `notifications`, `media`, `user`, `wallpaper`,
 `share` (who you share your screen with, see [Screen sharing](#screen-sharing)), `menus`, and `space` to add a gap (repeat it for a wider one). Colours follow Windows: the
 accent colour, light or dark mode.
 
@@ -135,7 +135,7 @@ monitors' bars; a list they do not give is the one of `bar`:
 
 ```ini
 bar {
-    modules_right = minimized space cpu ram space tray network volume notifications clock user
+    modules_right = minimized space cpu ram space tray network volume power notifications clock user
     secondary {
         modules_right = minimized space cpu ram space clock
     }
@@ -145,12 +145,30 @@ bar {
 When both the main monitor's bar and the others' have `media`, it shows on the focused
 monitor's bar only, and goes from bar to bar with the focus.
 
+### Battery and brightness
+
+The `power` module is for laptops: a battery that fills up, with a bolt while plugged in. It takes
+the warning colour under 20 %, or when the battery empties although the computer is plugged in.
+Its tooltip gives the charge and the time left. The wheel over it changes the brightness of the
+built-in screen by 5 %, a right click opens Windows' power settings, and a click opens a panel:
+
+- the battery, and the power it really gains or loses, measured on its charge: it shows after a
+  few minutes;
+- the brightness of the built-in screen (not of external monitors);
+- Windows' power mode, which has one choice plugged in and one on battery: the panel shows and
+  changes the one in use;
+- keep the screen on: neither the screen nor the computer goes to sleep by itself, until you turn
+  it off or quit Wixen-Shell. The battery takes the accent colour meanwhile;
+- the battery's health: what it holds of what it held new, and its charge cycles.
+
+On a computer without a battery, the module does not show.
+
 ## Bar menus
 
 Put the `menus` module in a section of the bar: a right click on the bar, where it does nothing
 else, turns that section into a menu bar, another one brings it back (it also comes back on its
 own a few seconds after the mouse leaves the bar). Modules with a right click of their own
-(volume, network, notifications, media, user, wallpaper, snapshots, tray icons) keep it.
+(volume, network, power, notifications, media, user, wallpaper, snapshots, tray icons) keep it.
 Each entry runs a dispatcher, like a key bind, and shows the key bound to the same action.
 
 ```ini

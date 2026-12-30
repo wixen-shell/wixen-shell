@@ -1,8 +1,8 @@
 //! Small panels that open under a bar icon, in Wixen-Shell's style (translucent, bar colours):
 //! network (connection, Internet, VPN, links to Windows' settings), sound (volume slider,
-//! mute, output device), the media mini player (cover, progress, controls) and the user's
-//! (picture, names, role, lock / sleep / sign out / restart / shut down). Windows' own
-//! flyouts open at its (hidden) taskbar's edge instead.
+//! mute, output device), power (battery, brightness, power mode, screen kept on), the media mini
+//! player (cover, progress, controls) and the user's (picture, names, role, lock / sleep / sign
+//! out / restart / shut down). Windows' own flyouts open at its (hidden) taskbar's edge instead.
 //!
 //! Main thread; one panel at a time. A click on the same icon closes it, as does a click
 //! anywhere else (the panel loses the activation) or Escape. The mini player opens on hover,
@@ -26,6 +26,7 @@ use wixen_core::geom::Rect;
 
 use crate::i18n::tr;
 use crate::sys::net::Link;
+use crate::sys::power::{self, Mode};
 use crate::sys::win32;
 use crate::ui::fade::{self, Fade};
 use crate::ui::gfx::{self, glyph, Canvas, Surface};
@@ -35,6 +36,7 @@ use crate::ui::pane::{self, Look};
 pub enum Kind {
     Network,
     Volume,
+    Power,
     Media,
     User,
 }
@@ -54,11 +56,17 @@ enum Row {
         level: f32,
         muted: bool,
     },
+    /// The brightness slider (0..1).
+    Brightness(f32),
     Label(String),
-    Device {
-        id: String,
+    /// A choice or a state: its glyph (a check mark once `selected`), its name and, dimmed on the
+    /// right, its value; clickable with a `hit`.
+    Line {
+        glyph: char,
         name: String,
+        right: String,
         selected: bool,
+        hit: Option<Hit>,
     },
     /// A line that opens a Windows page (`Hit::Open`, with a chevron) or runs a system action.
     Button {
@@ -83,9 +91,9 @@ impl Row {
         match self {
             Row::Header(_) => 40.0,
             Row::Info { .. } => 54.0,
-            Row::Slider { .. } => 52.0,
+            Row::Slider { .. } | Row::Brightness(_) => 52.0,
             Row::Label(_) => 26.0,
-            Row::Device { .. } | Row::Button { .. } => 36.0,
+            Row::Line { .. } | Row::Button { .. } => 36.0,
             Row::Profile { .. } => 88.0,
             Row::Sep => 9.0,
             Row::Player(..) => 178.0,
@@ -98,6 +106,9 @@ enum Hit {
     Mute,
     Slider,
     Device(String),
+    Mode(Mode),
+    /// Keep the screen on, or no longer.
+    Awake,
     Open(&'static str),
     Toggle,
     Previous,
@@ -247,10 +258,12 @@ fn build(kind: Kind) -> Vec<Row> {
             if !devices.is_empty() {
                 rows.push(Row::Sep);
                 rows.push(Row::Label(t.output.into()));
-                rows.extend(devices.into_iter().map(|d| Row::Device {
-                    id: d.id,
+                rows.extend(devices.into_iter().map(|d| Row::Line {
+                    glyph: glyph::SPEAKER,
                     name: d.name,
+                    right: String::new(),
                     selected: d.default,
+                    hit: Some(Hit::Device(d.id)),
                 }));
             }
             rows.push(Row::Sep);
@@ -266,6 +279,7 @@ fn build(kind: Kind) -> Vec<Row> {
             });
             rows
         }
+        Kind::Power => power_rows(),
         Kind::Media => {
             let m = crate::sys::media::state().unwrap_or_default();
             let volume = crate::sys::audio::app_state(&m.app);
@@ -303,6 +317,75 @@ fn build(kind: Kind) -> Vec<Row> {
             rows
         }
     }
+}
+
+/// The power panel. What this computer or its Windows does not have is left out.
+fn power_rows() -> Vec<Row> {
+    let t = tr();
+    let mut rows = vec![Row::Header(t.power.into())];
+    let battery = power::state();
+    let plugged = battery.is_none_or(|b| b.plugged());
+    if let Some(b) = battery {
+        rows.push(Row::Info {
+            glyph: glyph::battery(b.percent, b.plugged(), b.saver),
+            back: None,
+            accent: false,
+            warn: b.warn(),
+            title: format!("{} %", b.percent),
+            sub: (t.battery_status)(&b),
+            right: b.rate.map(t.watts).unwrap_or_default(),
+        });
+    }
+    if let Some(level) = power::brightness() {
+        rows.push(Row::Brightness(level as f32 / 100.0));
+    }
+    // Windows has one mode plugged in and one on battery: the one in use now.
+    if let Some(mode) = power::mode(plugged) {
+        rows.push(Row::Sep);
+        rows.push(Row::Label((t.power_mode)(plugged)));
+        for ((m, name), glyph) in Mode::ALL.into_iter().zip(t.power_modes).zip(glyph::MODES) {
+            rows.push(Row::Line {
+                glyph,
+                name: name.into(),
+                right: String::new(),
+                selected: m == mode,
+                hit: Some(Hit::Mode(m)),
+            });
+        }
+    }
+    rows.push(Row::Sep);
+    let awake = power::awake();
+    rows.push(Row::Line {
+        glyph: glyph::CUP,
+        name: t.keep_screen_on.into(),
+        right: if awake { t.on } else { t.off }.into(),
+        selected: awake,
+        hit: Some(Hit::Awake),
+    });
+    if battery.is_some_and(|b| b.saver) {
+        rows.push(Row::Line {
+            glyph: glyph::LEAF,
+            name: t.energy_saver.into(),
+            right: t.on.into(),
+            selected: false,
+            hit: None,
+        });
+    }
+    if let Some(health) = power::health() {
+        rows.push(Row::Line {
+            glyph: glyph::HEALTH,
+            name: t.battery_health.into(),
+            right: (t.battery_health_value)(health),
+            selected: false,
+            hit: None,
+        });
+    }
+    rows.push(Row::Button {
+        glyph: glyph::SETTINGS,
+        label: t.power_settings.into(),
+        hit: Hit::Open(crate::ui::bar::POWER_SETTINGS),
+    });
+    rows
 }
 
 fn panel_size(rows: &[Row], scale: f32) -> (i32, i32) {
@@ -529,6 +612,7 @@ fn set_from_x(x: f32) {
             // `audio::set` and `set_app` unmute.
             match row {
                 Row::Slider { level: l, muted } | Row::Player(_, Some((l, muted))) => (*l, *muted) = (level, false),
+                Row::Brightness(l) => *l = level,
                 _ => {}
             }
         }
@@ -538,6 +622,7 @@ fn set_from_x(x: f32) {
         return;
     };
     match media_app() {
+        _ if open_kind() == Some(Kind::Power) => power::set_brightness(level),
         Some(app) => crate::sys::audio::set_app(&app, level),
         None => crate::sys::audio::set(level),
     }
@@ -590,6 +675,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     }
                     refresh();
                 }
+                Some(Hit::Mode(mode)) => {
+                    power::set_mode(power::state().is_none_or(|b| b.plugged()), mode);
+                    refresh();
+                }
+                Some(Hit::Awake) => {
+                    power::toggle_awake();
+                    refresh();
+                }
                 Some(Hit::Open(uri)) => {
                     hide();
                     crate::ui::bar::open_uri(uri);
@@ -638,6 +731,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let step = if delta > 0 { 0.02 } else { -0.02 };
             match open_kind() {
                 Some(Kind::Volume) => crate::sys::audio::step(step),
+                Some(Kind::Power) => power::step_brightness(delta as f32 / WHEEL_DELTA as f32),
                 Some(Kind::Media) => match media_app() {
                     Some(app) => crate::sys::audio::step_app(&app, step),
                     None => return LRESULT(0),
@@ -657,6 +751,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 VK_ESCAPE => hide(),
                 VK_UP | VK_RIGHT | VK_DOWN | VK_LEFT if open_kind() == Some(Kind::Volume) => {
                     crate::sys::audio::step(if matches!(wp.0, VK_UP | VK_RIGHT) { 0.02 } else { -0.02 });
+                    refresh();
+                }
+                VK_UP | VK_RIGHT | VK_DOWN | VK_LEFT if open_kind() == Some(Kind::Power) => {
+                    power::step_brightness(if matches!(wp.0, VK_UP | VK_RIGHT) { 1.0 } else { -1.0 });
                     refresh();
                 }
                 _ => {}
@@ -772,15 +870,19 @@ fn paint() {
     });
 }
 
-/// The volume row: mute button, track, thumb and percentage.
-struct VolumeSlider {
+/// The volume or brightness row: glyph (the mute button of the volume), track, thumb and percentage.
+struct SliderRow {
+    /// The glyph, and the one dimmed behind it.
+    glyph: (char, Option<char>),
     level: f32,
     muted: bool,
+    /// The glyph is a mute button.
+    mute: bool,
     mute_hovered: bool,
     thumb_hovered: bool,
 }
 
-impl VolumeSlider {
+impl SliderRow {
     /// Draw it in the row centred on `cy`, from `x` to `right`. Returns the track (x0, x1)
     /// and the clickable areas.
     fn draw(
@@ -792,19 +894,16 @@ impl VolumeSlider {
         s: f32,
     ) -> ((f32, f32), Vec<(D2D_RECT_F, Hit)>) {
         let mut hits = Vec::new();
-        // Mute button: the speaker with as many waves as the level (all of them dimmed behind).
         let button = gfx::rect(x - 4.0 * s, cy - 18.0 * s, x + 32.0 * s, cy + 18.0 * s);
         if self.mute_hovered {
             p.fill(button, 6.0 * s, c.text, 0.09);
         }
-        let (front, back) = if self.muted {
-            (glyph::MUTE, None)
-        } else {
-            (glyph::volume(self.level), Some(glyph::VOLUME[3]))
-        };
+        let (front, back) = self.glyph;
         let text_color = if self.muted { c.dim } else { c.text };
         p.glyph(front, back, x - 4.0 * s, cy, 36.0 * s, text_color);
-        hits.push((button, Hit::Mute));
+        if self.mute {
+            hits.push((button, Hit::Mute));
+        }
 
         // Percentage on the right, track and thumb in between.
         let percent = format!("{:.0} %", self.level * 100.0);
@@ -1025,13 +1124,21 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
                 p.text_centered(title, &g.text, (text_x, cy - 9.0 * s), available, c.text, 1.0);
                 p.text_centered(sub, &g.small, (text_x, cy + 10.0 * s), available, sub_color, 1.0);
             }
-            Row::Slider { level, muted } => {
-                let thumb_hovered = st.dragging || st.hover == Some(Hit::Slider);
-                let slider = VolumeSlider {
-                    level: *level,
-                    muted: *muted,
+            Row::Slider { .. } | Row::Brightness(_) => {
+                let (level, muted, mute, glyph) = match row {
+                    Row::Slider { level, muted: true } => (*level, true, true, (glyph::MUTE, None)),
+                    // The speaker with as many waves as the level (all of them dimmed behind).
+                    Row::Slider { level, .. } => (*level, false, true, (glyph::volume(*level), Some(glyph::VOLUME[3]))),
+                    Row::Brightness(level) => (*level, false, false, (glyph::BRIGHTNESS, None)),
+                    _ => unreachable!(),
+                };
+                let slider = SliderRow {
+                    glyph,
+                    level,
+                    muted,
+                    mute,
                     mute_hovered: st.hover == Some(Hit::Mute),
-                    thumb_hovered,
+                    thumb_hovered: st.dragging || st.hover == Some(Hit::Slider),
                 };
                 let (track, slider_hits) = slider.draw(&p, g, &c, (x, cy, w - x), s);
                 st.track = track;
@@ -1040,26 +1147,36 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
             Row::Label(t) => {
                 p.text_centered(t, &g.small, (x, cy + 2.0 * s), w - 2.0 * x, c.dim, 1.0);
             }
-            Row::Device { id, name, selected } => {
+            Row::Line {
+                glyph,
+                name,
+                right,
+                selected,
+                hit,
+            } => {
                 let r = inner(y, rh);
-                let hit = Hit::Device(id.clone());
-                if st.hover.as_ref() == Some(&hit) {
+                if hit.is_some() && st.hover == *hit {
                     p.fill(r, 6.0 * s, c.text, 0.07);
                 }
                 if *selected {
                     p.glyph(glyph::CHECK, None, x, cy, 24.0 * s, c.accent);
                 } else {
-                    p.glyph(glyph::SPEAKER, None, x, cy, 24.0 * s, c.dim);
+                    p.glyph(*glyph, None, x, cy, 24.0 * s, c.dim);
                 }
+                let right_w = if right.is_empty() {
+                    0.0
+                } else {
+                    p.text_right(right, &g.small, w - x, cy, c.dim, 1.0) + 10.0 * s
+                };
                 p.text_centered(
                     name,
                     &g.text,
                     (x + 34.0 * s, cy),
-                    w - x - 34.0 * s - x,
+                    w - x - 34.0 * s - x - right_w,
                     c.text,
                     if *selected { 1.0 } else { 0.85 },
                 );
-                hits.push((r, hit));
+                hits.extend(hit.clone().map(|hit| (r, hit)));
             }
             Row::Button { glyph: gl, label, hit } => {
                 let r = inner(y, rh);

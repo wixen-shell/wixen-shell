@@ -123,12 +123,12 @@ chacune :
 bar {
     modules_left = workspaces layout snapshots space media
     modules_center = title menus
-    modules_right = minimized space cpu ram space tray network volume notifications wallpaper clock user
+    modules_right = minimized space cpu ram space tray network volume power notifications wallpaper clock user
 }
 ```
 
 Les modules : `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`, `date`, `cpu`,
-`ram`, `disks`, `tray`, `network`, `volume`, `notifications`, `media`, `user`, `wallpaper`,
+`ram`, `disks`, `tray`, `network`, `volume`, `power`, `notifications`, `media`, `user`, `wallpaper`,
 `share` (avec qui vous partagez votre écran, voir [Partage d'écran](#partage-décran)), `menus`, et `space` pour ajouter un espace (répétez-le pour l'élargir). Les couleurs suivent
 Windows : couleur d'accent, mode clair ou sombre.
 
@@ -137,7 +137,7 @@ celles des autres écrans ; une liste qu'ils ne donnent pas est celle de `bar` :
 
 ```ini
 bar {
-    modules_right = minimized space cpu ram space tray network volume notifications clock user
+    modules_right = minimized space cpu ram space tray network volume power notifications clock user
     secondary {
         modules_right = minimized space cpu ram space clock
     }
@@ -147,12 +147,32 @@ bar {
 Quand la barre de l'écran principal et celles des autres écrans ont toutes `media`, il ne
 s'affiche que sur la barre de l'écran actif, et passe de barre en barre avec lui.
 
+### Batterie et luminosité
+
+Le module `power` est fait pour les portables : une batterie qui se remplit, avec un éclair quand
+l'ordinateur est branché. Il prend la couleur d'alerte sous 20 %, ou quand la batterie se vide alors
+que l'ordinateur est branché. Son infobulle donne la charge et le temps restant. La molette au-dessus
+change la luminosité de l'écran intégré de 5 %, un clic droit ouvre les paramètres d'alimentation de
+Windows, et un clic ouvre un panneau :
+
+- la batterie, et la puissance qu'elle gagne ou perd vraiment, mesurée sur sa charge : elle
+  s'affiche au bout de quelques minutes ;
+- la luminosité de l'écran intégré (pas celle des écrans externes) ;
+- le mode de performance de Windows, qui a un choix sur secteur et un autre sur batterie : le
+  panneau affiche et change celui en cours ;
+- garder l'écran allumé : ni l'écran ni l'ordinateur ne se mettent en veille d'eux-mêmes, jusqu'à ce
+  que vous le désactiviez ou quittiez Wixen-Shell. La batterie prend la couleur d'accent pendant ce
+  temps ;
+- l'état de la batterie : ce qu'elle contient par rapport à neuve, et ses cycles de charge.
+
+Sur un ordinateur sans batterie, le module ne s'affiche pas.
+
 ## Menus de la barre
 
 Placez le module `menus` dans une section de la barre : un clic droit sur la barre, là où il ne
 fait rien d'autre, transforme cette section en barre de menus, un autre la ramène (elle revient
 aussi d'elle-même quelques secondes après que la souris a quitté la barre). Les modules qui ont
-leur propre clic droit (volume, réseau, notifications, média, user, wallpaper, snapshots, icônes
+leur propre clic droit (volume, réseau, power, notifications, média, user, wallpaper, snapshots, icônes
 de la zone de notification) le gardent. Chaque entrée lance un
 dispatcher, comme un raccourci, et affiche la touche liée à la même action.
 

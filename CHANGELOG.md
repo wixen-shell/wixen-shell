@@ -8,6 +8,14 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Battery and brightness in the bar**: the new `power` module, for laptops. A battery that fills
+  up, in the warning colour when it is low, or when it empties although the computer is plugged in;
+  its tooltip gives the charge and the time left. The wheel changes the brightness of the built-in
+  screen, and a click opens a panel: brightness, Windows' power mode, keep the screen on, battery
+  health. It is in the default configuration; in yours, add `power` to `modules_right` for example.
+
 ### Changed
 
 - **View of an application's windows** (`appview`, `Mod+A`, or a click on its dock icon): behind it,

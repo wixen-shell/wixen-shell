@@ -402,6 +402,36 @@ pub mod glyph {
     /// The `layout` module: tiled as usual, `focus` mode.
     pub const TILES: char = '\u{E8A9}';
     pub const FOCUS: char = '\u{E890}';
+    /// The `power` module's panel: brightness, energy saver, the power modes from the least power
+    /// to the most, the screen kept on, the battery's health.
+    pub const BRIGHTNESS: char = '\u{E706}';
+    pub const LEAF: char = '\u{E8BE}';
+    pub const MODES: [char; 3] = ['\u{EC48}', '\u{EC49}', '\u{EC4A}'];
+    pub const CUP: char = '\u{EC32}';
+    pub const HEALTH: char = '\u{E95E}';
+
+    /// A battery filled by tenths, with a bolt while `plugged` in, else a leaf while the energy
+    /// saver is on (`saver`).
+    pub fn battery(percent: u8, plugged: bool, saver: bool) -> char {
+        const PLAIN: [char; 11] = [
+            '\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}',
+            '\u{E859}', '\u{E83F}',
+        ];
+        const BOLT: [char; 11] = [
+            '\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}',
+            '\u{E83E}', '\u{EA93}',
+        ];
+        const SAVER: [char; 11] = [
+            '\u{E863}', '\u{E864}', '\u{E865}', '\u{E866}', '\u{E867}', '\u{E868}', '\u{E869}', '\u{E86A}', '\u{E86B}',
+            '\u{EA94}', '\u{EA95}',
+        ];
+        let set = match (plugged, saver) {
+            (true, _) => BOLT,
+            (false, true) => SAVER,
+            (false, false) => PLAIN,
+        };
+        set[(percent as usize + 5).min(100) / 10]
+    }
 
     /// Wi-Fi signal for a quality of 0..100: one more bar per quarter.
     pub fn wifi(quality: u8) -> char {
@@ -428,5 +458,11 @@ pub mod glyph {
             [0.0, 0.2, 0.5, 1.0].map(volume),
             [VOLUME[0], VOLUME[1], VOLUME[2], VOLUME[3]]
         );
+        assert_eq!(
+            [0, 4, 5, 54, 94, 95, 100].map(|p| battery(p, false, false)),
+            ['\u{E850}', '\u{E850}', '\u{E851}', '\u{E855}', '\u{E859}', '\u{E83F}', '\u{E83F}']
+        );
+        assert_eq!(battery(100, true, true), '\u{EA93}');
+        assert_eq!(battery(100, false, true), '\u{EA95}');
     }
 }
