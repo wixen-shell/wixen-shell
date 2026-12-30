@@ -472,6 +472,13 @@ impl Animator {
         self.active && self.items.contains_key(&w)
     }
 
+    /// All that the running animation does is change the size of windows `of`.
+    pub fn only_resizes(&self, of: impl Fn(Win) -> bool) -> bool {
+        let resized =
+            |it: &Item| it.settle && (it.af, it.at) == (255, 255) && (it.from.w, it.from.h) != (it.to.w, it.to.h);
+        self.active && !self.items.is_empty() && self.items.iter().all(|(w, it)| of(*w) && resized(it))
+    }
+
     pub fn displayed(&self, w: Win) -> Option<Rect> {
         if !self.active {
             return None;
@@ -1220,6 +1227,40 @@ mod tests {
         // Popping out, it is scaled.
         anim.items.get_mut(&w).unwrap().settle = false;
         assert!(!anim.true_size(w));
+    }
+
+    #[test]
+    fn an_animation_that_only_resizes_a_window_is_told_from_the_others() {
+        // (Off-screen.)
+        let r = Rect::new(-30000, -30000, 300, 200);
+        let mut anim = Animator::new(&[r], AnimSpec::default()).unwrap();
+        let (w, other, t0) = (Win(1), Win(2), Instant::now());
+        let smaller = Rect::new(r.x, r.y, 200, 200);
+        anim.retarget_items(vec![Move::new(w, r, smaller)], &HashSet::new(), t0);
+        assert!(!anim.only_resizes(|_| true));
+        anim.active = true;
+        assert!(anim.only_resizes(|x| x == w));
+        assert!(!anim.only_resizes(|x| x == other));
+        // Another window only moves meanwhile.
+        anim.retarget_items(
+            vec![
+                Move::new(w, r, smaller),
+                Move::new(other, smaller, smaller.translate(9, 0)),
+            ],
+            &HashSet::new(),
+            t0,
+        );
+        assert!(!anim.only_resizes(|_| true));
+        // Popping out, alone.
+        anim.active = false;
+        let out = Move {
+            alpha: (255, 0),
+            ..Move::new(w, r, smaller)
+        };
+        anim.retarget_items(vec![out], &HashSet::new(), t0);
+        anim.active = true;
+        assert!(!anim.only_resizes(|_| true));
+        anim.active = false;
     }
 
     #[test]

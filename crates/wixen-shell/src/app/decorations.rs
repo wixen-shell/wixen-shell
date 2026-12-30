@@ -126,12 +126,13 @@ impl App {
         });
     }
 
-    /// Monitors that dim behind a floating (or pinned) window
+    /// Monitors that dim behind their floating (or pinned) windows
     /// (`decoration:dim_behind_floating`): those whose last focused window is one, still shown
     /// there (its workspace without a fullscreen window), the focus on it or gone elsewhere since.
-    /// A dialog counts as the window it belongs to: over a tiled one, nothing dims. Nor behind a
-    /// small window (`decoration:dim_floating_min_size`).
-    fn floating_focus_monitors(&mut self) -> Vec<usize> {
+    /// A dialog counts as the window it belongs to: over a tiled one, nothing dims. Nor behind
+    /// small windows (`decoration:dim_floating_min_size`): one large enough is needed among those
+    /// shown there, focused or not.
+    fn floating_focus_monitors(&mut self) -> HashSet<usize> {
         let monitor_of = |id| {
             self.wm
                 .windows
@@ -147,24 +148,79 @@ impl App {
         if let Some((id, m)) = focused.and_then(|id| Some((id, monitor_of(id)?))) {
             self.last_focus.insert(m, id);
         }
+        let floats_on = |id: u64, m: usize| {
+            self.wm.windows.get(&id).is_some_and(|st| {
+                st.floating
+                    && !st.minimized
+                    && self.wm.is_ws_visible(st.ws)
+                    && self
+                        .wm
+                        .workspaces
+                        .get(&st.ws)
+                        .is_some_and(|ws| ws.monitor == m && ws.fullscreen.is_none())
+                    // (A dialog.)
+                    && owner(id).is_none()
+            })
+        };
+        let large = |id: u64, monitor: Rect| {
+            self.counted_frame(id)
+                .is_none_or(|frame| takes(frame, monitor, self.cfg.dim_floating_min_size))
+        };
         self.last_focus
             .iter()
-            .filter_map(|(&m, id)| {
-                let st = self.wm.windows.get(id)?;
-                let ws = self.wm.workspaces.get(&st.ws)?;
-                (ws.monitor == m
-                    && st.floating
-                    // (A dialog whose owner is not managed.)
-                    && owner(*id).is_none()
-                    && !st.minimized
-                    && ws.fullscreen.is_none()
-                    && self.wm.is_ws_visible(st.ws)
-                    // (`zoomed`: over the whole workspace, not at its floating frame.)
-                    && (st.zoomed
-                        || takes(st.float_rect, self.wm.monitors.get(m)?.full, self.cfg.dim_floating_min_size)))
-                .then_some(m)
+            .filter(|(&m, id)| {
+                floats_on(**id, m)
+                    && self.wm.monitors.get(m).is_some_and(|monitor| {
+                        let mut ids = self.wm.windows.keys();
+                        ids.any(|&id| floats_on(id, m) && large(id, monitor.full))
+                    })
             })
+            .map(|(&m, _)| m)
             .collect()
+    }
+
+    /// The frame floating window `id` counts for: its own, or the one it has now while Windows
+    /// resizes it. None: over the whole workspace (`focus`).
+    fn counted_frame(&self, id: u64) -> Option<Rect> {
+        let resized = self
+            .drag
+            .filter(|drag| drag.win.id() == id)
+            .and_then(|drag| mouse::native_resize(&drag, drag.win.frame_rect()));
+        let st = self.wm.windows.get(&id)?;
+        // (Asked to be smaller than its minimum size, it stays at that size.)
+        let (w, h) = self.wm.min_size(id).unwrap_or((0, 0));
+        let own = Rect {
+            w: st.float_rect.w.max(w),
+            h: st.float_rect.h.max(h),
+            ..st.float_rect
+        };
+        resized.or((!st.zoomed).then_some(own))
+    }
+
+    /// How `decoration:dim_behind_floating` veils a monitor.
+    fn floating_look(&self) -> dim::VeilLook {
+        dim::VeilLook::new(
+            self.cfg.dim_floating_strength,
+            if self.cfg.dim_blur { self.cfg.dim_blur_size } else { 0 },
+        )
+    }
+
+    /// Monitors to veil behind their floating windows: those that dim, if they show tiles.
+    fn monitors_to_veil(&mut self) -> HashSet<usize> {
+        if !self.cfg.dim_behind_floating || self.floating_look() == dim::VeilLook::default() {
+            return HashSet::new();
+        }
+        let mut behind = self.floating_focus_monitors();
+        behind.retain(|m| self.wm.windows.keys().any(|id| self.tiled_on(*id, *m)));
+        behind
+    }
+
+    /// A floating window is being resized with the mouse: the veil behind it goes, or comes back,
+    /// as soon as it passes `decoration:dim_floating_min_size`, not once the button is released.
+    pub(super) fn follow_float_resize(&mut self) {
+        if self.monitors_to_veil() != self.dimmer.monitors() {
+            self.refresh_dims();
+        }
     }
 
     /// `id` is a tiled window of `monitor`, on any of its workspaces.
@@ -179,22 +235,12 @@ impl App {
         self.tile_of(id, monitor) && self.wm.windows.get(&id).is_some_and(|st| self.wm.is_ws_visible(st.ws))
     }
 
-    /// Veil the monitors that dim behind a floating window (`decoration:dim_behind_floating`), if
-    /// they show tiles, and the other inactive windows (`decoration:dim_inactive`).
+    /// Veil the monitors that dim behind their floating windows (`decoration:dim_behind_floating`),
+    /// and the other inactive windows (`decoration:dim_inactive`).
     pub(super) fn refresh_dims(&mut self) {
-        let look = |strength: f64, blur| dim::VeilLook {
-            dark: (strength * 255.0).round() as u8,
-            blur,
-        };
-        let inactive = look(self.cfg.dim_strength, 0);
-        let blur = if self.cfg.dim_blur { self.cfg.dim_blur_size } else { 0 };
-        let floating = look(self.cfg.dim_floating_strength, blur);
-        let mut behind = if self.cfg.dim_behind_floating && floating != dim::VeilLook::default() {
-            self.floating_focus_monitors()
-        } else {
-            Vec::new()
-        };
-        behind.retain(|m| self.wm.windows.keys().any(|id| self.tiled_on(*id, *m)));
+        let inactive = dim::VeilLook::new(self.cfg.dim_strength, 0);
+        let floating = self.floating_look();
+        let behind = self.monitors_to_veil();
         let held = |w: Win| self.drag.is_some_and(|drag| drag.win == w);
         let mut targets: Vec<dim::Target> = Vec::new();
         if !behind.is_empty() {

@@ -40,6 +40,11 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **`togglefloating`** on a small tile: the window takes its minimum size at least. Smaller, its
   application refused it, and the window grew at once at the end of the animation. The keys that
   resize a floating window stop at that size too.
+- **`dim_behind_floating`**: all the floating windows shown on the monitor count, not only the last
+  one that had the focus: one of at least `dim_floating_min_size` is enough. With the focus on a small
+  one, the veil went even with a large one next to it. It also goes, or comes back, while a floating
+  window is being resized, with the mouse or the keys, as soon as it passes that size, no longer once
+  that is over.
 - **Bar**: drawing it made the windows' animations skip images (seen with Intel graphics), as
   Wixen-Shell waited for threads of the graphics driver. It does without them. The bar also changes
   at once while windows move, without its fades: each of their images took time from the windows'.

@@ -45,6 +45,11 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **`togglefloating`** sur une petite tuile : la fenêtre prend au moins sa taille minimale. Plus
   petite, son application la refusait, et la fenêtre s'agrandissait d'un coup à la fin de l'animation.
   Les touches qui redimensionnent une fenêtre flottante s'arrêtent aussi à cette taille.
+- **`dim_behind_floating`** : toutes les fenêtres flottantes affichées sur l'écran comptent, et non
+  plus seulement la dernière à avoir eu le focus : une seule d'au moins `dim_floating_min_size` suffit.
+  Avec le focus sur une petite, le voile partait même à côté d'une grande. Il part aussi, ou revient,
+  pendant qu'une fenêtre flottante est redimensionnée, à la souris ou au clavier, dès qu'elle passe
+  cette taille, et non plus une fois que c'est fini.
 - **Barre** : la dessiner faisait sauter des images aux animations des fenêtres (constaté avec une
   carte graphique Intel), car Wixen-Shell attendait des fils du pilote graphique. Il s'en passe. La
   barre change aussi d'un coup tant que des fenêtres bougent, sans fondu : chaque image de ses

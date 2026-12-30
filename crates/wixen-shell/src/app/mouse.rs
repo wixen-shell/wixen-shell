@@ -69,6 +69,13 @@ fn native_mode(start: Rect, cur: Rect) -> DragMode {
     }
 }
 
+/// `cur`, the frame now of the window of `d`, if Windows is resizing it by one of its borders.
+/// (Resized by a bind, its floating frame is kept up to date.)
+pub(super) fn native_resize(d: &Drag, cur: Rect) -> Option<Rect> {
+    let resized = !d.by_bind && d.mode != DragMode::Move && native_mode(d.start, cur) == DragMode::Resize;
+    resized.then_some(cur)
+}
+
 impl App {
     /// Show where the tiled window being moved would land if released at (x, y) now.
     pub(super) fn update_drop_preview(&mut self, (x, y): (i32, i32)) {
@@ -191,11 +198,15 @@ impl App {
         let (id, cur) = (w.id(), w.frame_rect());
         if self.is_floating(w) {
             // Windows does it all; above the dock and the bar too.
-            if d.mode == DragMode::Pending && native_mode(d.start, cur) == DragMode::Move {
-                d.mode = DragMode::Move;
-                self.drag = Some(d);
-                self.carry_floating(w);
-                self.hold_on_top();
+            if d.mode == DragMode::Pending {
+                if native_mode(d.start, cur) == DragMode::Move {
+                    d.mode = DragMode::Move;
+                    self.drag = Some(d);
+                    self.carry_floating(w);
+                    self.hold_on_top();
+                } else {
+                    self.follow_float_resize();
+                }
             }
             return;
         }
@@ -706,6 +717,7 @@ impl App {
                         self.live.sent.insert(w, nf);
                         self.live.last_commit = Instant::now();
                     }
+                    self.follow_float_resize();
                 } else {
                     // Tiled: move the dividers and relayout live (the window itself included).
                     self.wm.resize_tiled(id, d.last, nf);
@@ -1077,5 +1089,29 @@ mod tests {
         assert_eq!(ltrb(1, 1, 1, 1), DragMode::Pending);
         assert_eq!(ltrb(4, 0, 4, 0), DragMode::Move);
         assert_eq!(ltrb(-7, 5, -7, 5), DragMode::Move);
+    }
+
+    #[test]
+    fn a_window_counts_at_its_size_while_windows_resizes_it() {
+        let start = Rect::new(100, 100, 800, 600);
+        let drag = Drag {
+            win: Win(1),
+            start,
+            last: start,
+            mode: DragMode::Pending,
+            by_bind: false,
+            grab: (900, 700),
+            edges: (0, 0),
+        };
+        let small = Rect::new(100, 100, 300, 200);
+        assert_eq!(native_resize(&drag, small), Some(small));
+        // Back to its size before (Esc), then moved.
+        assert_eq!(native_resize(&drag, start), None);
+        assert_eq!(native_resize(&drag, start.translate(50, 0)), None);
+        // Moved, then at another size (a monitor of another scaling).
+        let mode = DragMode::Move;
+        assert_eq!(native_resize(&Drag { mode, ..drag }, small), None);
+        let by_bind = true;
+        assert_eq!(native_resize(&Drag { by_bind, ..drag }, small), None);
     }
 }

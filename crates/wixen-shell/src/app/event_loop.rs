@@ -284,8 +284,10 @@ impl App {
             self.tick_border_fades();
             self.lap("the borders");
             // Not under an animation: the overlay may hide the veils (one made after it started),
-            // their fade would be over, unseen, when it goes.
-            if self.dimmer.fading() && !self.anim.active() {
+            // their fade would be over, unseen, when it goes. Except while a floating window
+            // changes size: a resize key held down, that animation lasts as long, and its size is
+            // what makes the veil come or go.
+            if self.dimmer.fading() && (!self.anim.active() || self.anim.only_resizes(|w| self.is_floating(w))) {
                 self.dimmer.tick();
                 self.share_veils();
             }

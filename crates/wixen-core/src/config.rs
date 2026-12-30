@@ -632,8 +632,8 @@ pub struct Config {
     /// `dim_floating_strength` (0..1).
     pub dim_behind_floating: bool,
     pub dim_floating_strength: f64,
-    /// `decoration:dim_floating_min_size` (0..100, percent of its monitor): a floating window
-    /// smaller than that darkens nothing.
+    /// `decoration:dim_floating_min_size` (0..100, percent of their monitor): floating windows all
+    /// smaller than that darken nothing.
     pub dim_floating_min_size: i32,
     pub ws_style: WsAnimStyle,
     pub preserve_split: bool,

@@ -3,7 +3,7 @@
 //! highest tiled window, that also blurs what is under it (`dim_blur`). (During animations the
 //! overlay draws them.)
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Once;
 use std::time::Instant;
 
@@ -85,6 +85,14 @@ pub struct VeilLook {
 }
 
 impl VeilLook {
+    /// `strength`: 0 (no change) to 1 (black).
+    pub fn new(strength: f64, blur: i32) -> Self {
+        VeilLook {
+            dark: (strength * 255.0).round() as u8,
+            blur,
+        }
+    }
+
     /// The opacity of the veil's window, once there: one that blurs hides what is under it, and
     /// is dark by itself.
     fn opacity(self) -> u8 {
@@ -207,6 +215,18 @@ impl Dimmer {
             v.to = to;
             v.start = None;
         }
+    }
+
+    /// The monitors veiled, those whose veil is fading out left out.
+    pub fn monitors(&self) -> HashSet<usize> {
+        self.veils
+            .iter()
+            .filter(|(_, v)| v.to > 0)
+            .filter_map(|(on, _)| match on {
+                On::Monitor(m) => Some(*m),
+                On::Window(_) => None,
+            })
+            .collect()
     }
 
     /// Some veil is fading (frames to draw).
