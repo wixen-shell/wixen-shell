@@ -15,21 +15,24 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   its tooltip gives the charge and the time left. The wheel changes the brightness of the built-in
   screen, and a right click opens a panel: brightness, Windows' power mode, keep the screen on, battery
   health. It is in the default configuration; in yours, add `power` to `modules_right` for example.
-- **Dashboard**: a left click on the bar, where it does nothing else, opens a panel with four tabs. The
-  calendar: time, date, number of the week, any month, how long you have been signed in. Performance:
-  the processor, the memory, the graphics card and the disk on dials and over the last minute, each core,
-  and other figures. Applications: the six that use the most of the processor or of the memory; a click
-  brings their window to the front. Network and disks: what is received and sent, the room left on each
-  disk, what is read and written. A tab only reads while it is open. What it reads fades in,
-  and goes to its next value little by little, unless `animate = false`. The panel comes out of the
-  section with the new `dashboard` module, which shows nothing itself. It is in the default
-  configuration; in yours, add `dashboard` to `modules_center` for example.
+- **Dashboard**: a left click on the section of the bar with the new `dashboard` module, which shows
+  nothing itself, opens a panel with four tabs, out of that section. The calendar: time, date, number
+  of the week, any month, how long you have been signed in. Performance: the processor, the memory,
+  the graphics card and the disk on dials and over the last minute, each core, and other figures.
+  Applications: the six that use the most of the processor or of the memory; a click brings their
+  window to the front. Network and disks: what is received and sent, the room left on each disk, what
+  is read and written. A tab only reads while it is open. What it reads fades in, and goes to its next
+  value little by little, unless `animate = false`. The module is in the default configuration; in
+  yours, add `dashboard` to `modules_center` for example.
 
 ### Changed
 
-- **Clicks on `volume`, `network`, `power` and `user`**: the right click opens their panel, as a menu
-  does. It opened Windows' settings, which the panel leads to already. The left click, which opened
-  the panel, only closes the one open.
+- **Clicks on `volume`, `network` and `power`**: the right click opens their panel, as a menu does. It
+  opened Windows' settings, which the panel leads to already. The left click, which opened the panel,
+  only closes the one open. `user` keeps the left click for its panel; its right click, which opened
+  Windows' settings too, only closes the panel open.
+- **Bar menus**: a right click opens them on the section with the `menus` module only, no longer anywhere
+  on the bar. A module with a panel of its own (`user`, `volume`...) does not turn the section it is in.
 - **Panels of the bar** (sound, network, battery, media, user): they come out of the bar, which seems
   to stretch down at that place: a single background, blur included, is behind both, with one border
   around them. They were windows of their own, a little below, that faded in: `joined_panels = false`

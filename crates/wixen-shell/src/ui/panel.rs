@@ -3,7 +3,8 @@
 //! mute, output device), power (battery, brightness, power mode, screen kept on), the media mini
 //! player (cover, progress, controls) and the user's (picture, names, role, lock / sleep / sign
 //! out / restart / shut down). Windows' own flyouts open at its (hidden) taskbar's edge instead.
-//! The dashboard ([`dashboard`]) has tabs, and opens on a left click where the bar does nothing else.
+//! The dashboard ([`dashboard`]) has tabs, and opens on a left click on the bar's section with its
+//! module.
 //! The bar's menus are panels too ([`crate::ui::menu`]): a submenu takes the place of the menu it is
 //! in, with a line to go back. Windows draws them with `bar:joined_panels` off.
 //! A panel or a menu that takes the place of another one glides there ([`Glide`]).

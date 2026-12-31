@@ -148,11 +148,11 @@ monitor's bar only, and goes from bar to bar with the focus.
 
 ### Panels
 
-A right click on `volume`, `network`, `power` or `user` opens a panel, and so does the mouse resting
-on `media`; a left click on those four only closes the panel that is open, or opens the
-[dashboard](#dashboard). A panel comes out of the bar, which seems to stretch down at that place: a single background is behind both, with one border
-around them. With `joined_panels = false`, panels are windows of their own, a little below the bar,
-that fade in:
+A right click on `volume`, `network` or `power`, or a left click on `user`, opens a panel, and so does
+the mouse resting on `media`. The other button only closes the panel that is open. A panel comes out
+of the bar, which seems to stretch down at that place: a single background is behind both, with one
+border around them. With `joined_panels = false`, panels are windows of their own, a little below the
+bar, that fade in:
 
 ```ini
 bar {
@@ -169,10 +169,11 @@ applications: they stay apart from the bar.
 
 ### Dashboard
 
-Put the `dashboard` module in a section of the bar: it shows nothing there, but a left click on the
-bar, where it does nothing else, opens a panel out of that section. Another one, `Escape` or a click
-elsewhere closes it. The workspaces, the layout, the snapshots, the minimized windows, the tray
-icons, the notifications, the media, the screen sharing and the wallpaper keep their left click.
+Put the `dashboard` module in a section of the bar: it shows nothing there, but a left click on that
+section, from its first module to its last, opens a panel out of it. Another one, `Escape` or a click
+elsewhere closes it. The modules of the section that have a click or a panel of their own keep them
+(the media and the volume for example): the clock, the date, the title, the processor, the memory,
+the disks and the gaps open the dashboard.
 
 ```ini
 bar {
@@ -219,10 +220,10 @@ On a computer without a battery, the module does not show.
 
 ## Bar menus
 
-Put the `menus` module in a section of the bar: a right click on the bar, where it does nothing
-else, turns that section into a menu bar, another one brings it back (it also comes back on its
-own a few seconds after the mouse leaves the bar). Modules with a right click of their own
-(volume, network, power, notifications, media, user, wallpaper, snapshots, tray icons) keep it.
+Put the `menus` module in a section of the bar: a right click on that section turns it into a menu
+bar, another one brings it back (it also comes back on its own a few seconds after the mouse leaves
+the bar). The modules of the section that have a right click or a panel of their own (volume, network,
+power, user, notifications, media, wallpaper, snapshots, tray icons) do not turn it.
 Each entry runs a dispatcher, like a key bind, and shows the key bound to the same action.
 
 ```ini

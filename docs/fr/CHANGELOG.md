@@ -17,22 +17,26 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   la luminosité de l'écran intégré, et un clic droit ouvre un panneau : luminosité, mode de performance de
   Windows, garder l'écran allumé, état de la batterie. Il est dans la configuration par défaut ; dans
   la vôtre, ajoutez `power` à `modules_right` par exemple.
-- **Tableau de bord** : un clic gauche sur la barre, là où il ne fait rien d'autre, ouvre un panneau à
-  quatre onglets. Le calendrier : heure, date, numéro de la semaine, n'importe quel mois, durée depuis
-  l'ouverture de votre session. Les performances : processeur, mémoire, carte graphique et disque sur des
-  jauges et pendant la dernière minute, activité de chaque cœur, et d'autres valeurs. Les applications :
-  les six qui utilisent le plus le processeur ou la mémoire ; un clic met leur fenêtre au premier plan.
-  Le réseau et les disques : ce qui est reçu et envoyé, l'espace libre de chaque disque, ce qui est lu et
-  écrit. Un onglet ne lit que quand il est ouvert. Ce qu'il lit apparaît en fondu et passe peu à peu à
-  sa valeur suivante, sauf avec `animate = false`. Le panneau sort de la section où se trouve le nouveau
-  module `dashboard`, qui n'affiche rien lui-même. Il est dans la configuration par défaut ; dans la
-  vôtre, ajoutez `dashboard` à `modules_center` par exemple.
+- **Tableau de bord** : un clic gauche sur la section de la barre où se trouve le nouveau module
+  `dashboard`, qui n'affiche rien lui-même, en fait sortir un panneau à quatre onglets. Le
+  calendrier : heure, date, numéro de la semaine, n'importe quel mois, durée depuis l'ouverture de votre session.
+  Les performances : processeur, mémoire, carte graphique et disque sur des jauges et pendant la
+  dernière minute, activité de chaque cœur, et d'autres valeurs. Les applications : les six qui
+  utilisent le plus le processeur ou la mémoire ; un clic met leur fenêtre au premier plan. Le réseau
+  et les disques : ce qui est reçu et envoyé, l'espace libre de chaque disque, ce qui est lu et écrit.
+  Un onglet ne lit que quand il est ouvert. Ce qu'il lit apparaît en fondu et passe peu à peu à sa
+  valeur suivante, sauf avec `animate = false`. Le module est dans la configuration par défaut ; dans
+  la vôtre, ajoutez `dashboard` à `modules_center` par exemple.
 
 ### Modifié
 
-- **Clics sur `volume`, `network`, `power` et `user`** : le clic droit ouvre leur panneau, comme un
-  menu. Il ouvrait les paramètres de Windows, auxquels le panneau mène déjà. Le clic gauche, qui
-  ouvrait le panneau, ne fait plus que fermer celui qui est ouvert.
+- **Clics sur `volume`, `network` et `power`** : le clic droit ouvre leur panneau, comme un menu. Il
+  ouvrait les paramètres de Windows, auxquels le panneau mène déjà. Le clic gauche, qui ouvrait le
+  panneau, ne fait plus que fermer celui qui est ouvert. `user` garde le clic gauche pour son panneau ;
+  son clic droit, qui ouvrait lui aussi les paramètres de Windows, ne fait que fermer le panneau ouvert.
+- **Menus de la barre** : un clic droit ne les affiche plus que sur la section où se trouve le module
+  `menus`, et non partout sur la barre. Un module qui a son propre panneau (`user`, `volume`...) ne
+  transforme pas la section où il est.
 - **Panneaux de la barre** (son, réseau, batterie, média, utilisateur) : ils sortent de la barre, qui
   semble s'étirer vers le bas à cet endroit : un seul fond, flou compris, est derrière les deux, avec
   une seule bordure autour. C'étaient des fenêtres à part, un peu en dessous, qui apparaissaient en

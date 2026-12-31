@@ -54,8 +54,9 @@ rebranchez. Les instantanés mémorisent ce qu'affichent tous vos écrans et le 
 touche.
 
 **La barre.** Vos espaces de travail, l'heure, le réseau, le volume, la batterie, la musique en
-cours, vos notifications… et un menu pour verrouiller ou éteindre. Un clic droit la transforme en barre
-de menus, que vous remplissez à votre goût ; un clic gauche ouvre le calendrier et l'activité de l'ordinateur.
+cours, vos notifications… et un menu pour verrouiller ou éteindre. Un clic droit sur l'heure met à sa
+place une barre de menus, que vous remplissez à votre goût ; un clic gauche ouvre le calendrier et
+l'activité de l'ordinateur.
 
 **Le lanceur.** Appuyez sur `Win` et tapez : applications, fenêtres ouvertes, calculs,
 recherches web. Il retient ce que vous utilisez le plus.

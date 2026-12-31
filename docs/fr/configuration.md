@@ -151,9 +151,9 @@ s'affiche que sur la barre de l'écran actif, et passe de barre en barre avec lu
 
 ### Panneaux
 
-Un clic droit sur `volume`, `network`, `power` ou `user` ouvre un panneau, de même que la souris posée
-sur `media` ; un clic gauche sur ces quatre modules ne fait que fermer le panneau ouvert, ou ouvre le
-[tableau de bord](#tableau-de-bord). Un panneau sort de la barre, qui semble s'étirer vers le bas à cet endroit : un seul fond est derrière les deux,
+Un clic droit sur `volume`, `network` ou `power`, ou un clic gauche sur `user`, ouvre un panneau, de
+même que la souris posée sur `media`. L'autre bouton ne fait que fermer le panneau ouvert. Un panneau
+sort de la barre, qui semble s'étirer vers le bas à cet endroit : un seul fond est derrière les deux,
 avec une seule bordure autour. Avec `joined_panels = false`, les panneaux sont des fenêtres à part, un
 peu sous la barre, qui apparaissent en fondu :
 
@@ -174,10 +174,10 @@ appartiennent à leurs applications : ils restent détachés de la barre.
 ### Tableau de bord
 
 Placez le module `dashboard` dans une section de la barre : il n'y affiche rien, mais un clic gauche sur
-la barre, là où il ne fait rien d'autre, fait sortir un panneau de cette section. Un autre clic gauche,
-`Échap` ou un clic ailleurs le ferme. Les espaces de travail, la disposition, les instantanés, les
-fenêtres réduites, les icônes de notification, les notifications, le média, le partage d'écran et le
-fond d'écran gardent leur clic gauche.
+cette section, de son premier module au dernier, en fait sortir un panneau. Un autre clic gauche,
+`Échap` ou un clic ailleurs le ferme. Les modules de la section qui ont un clic ou un panneau à eux les
+gardent (le média et le volume par exemple) : l'heure, la date, le titre, le processeur, la mémoire, les
+disques et les espaces ouvrent le tableau de bord.
 
 ```ini
 bar {
@@ -227,11 +227,11 @@ Sur un ordinateur sans batterie, le module ne s'affiche pas.
 
 ## Menus de la barre
 
-Placez le module `menus` dans une section de la barre : un clic droit sur la barre, là où il ne
-fait rien d'autre, transforme cette section en barre de menus, un autre la ramène (elle revient
-aussi d'elle-même quelques secondes après que la souris a quitté la barre). Les modules qui ont
-leur propre clic droit (volume, réseau, power, notifications, média, user, wallpaper, snapshots, icônes
-de la zone de notification) le gardent. Chaque entrée lance un
+Placez le module `menus` dans une section de la barre : un clic droit sur cette section la transforme en
+barre de menus, un autre la ramène (elle revient aussi d'elle-même quelques secondes après que la
+souris a quitté la barre). Les modules de la section qui ont un clic droit ou un panneau à eux (volume,
+réseau, power, user, notifications, média, wallpaper, snapshots, icônes de la zone de notification) ne
+la transforment pas. Chaque entrée lance un
 dispatcher, comme un raccourci, et affiche la touche liée à la même action.
 
 ```ini

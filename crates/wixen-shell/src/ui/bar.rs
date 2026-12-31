@@ -1956,8 +1956,7 @@ fn toggle_panel(panel: Panel, uri: &str) {
 /// Windows' power settings.
 pub(crate) const POWER_SETTINGS: &str = "ms-settings:powersleep";
 
-/// Clicks other than the left one on network / volume / power (which open Wixen-Shell's panels):
-/// middle click mutes, right click opens the matching Windows settings.
+/// The clicks on a module that open no panel ([`panel_of`]).
 fn module_click(module: &str, msg: u32) {
     let right = msg == WM_RBUTTONUP;
     match module {
@@ -2471,28 +2470,65 @@ thread_local! {
     static PRESSED: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
 }
 
-/// A left click there does nothing else: next to the modules, on those that only show something, or
-/// that wait for the right button.
+/// A left click there opens the dashboard, in its section: next to the modules, or on those that only
+/// show something. Not on those with a panel of their own, whichever button opens it.
 fn free_for_dashboard(hit: Option<&Hit>) -> bool {
-    matches!(
+    matches!(hit, None | Some(Hit::Module("cpu" | "ram" | "disks")))
+}
+
+/// A right click there turns the section to its menus, or back: where it does nothing else, and not
+/// on a module with a panel of its own.
+fn free_for_menus(hit: Option<&Hit>) -> bool {
+    !matches!(
         hit,
-        None | Some(Hit::Module(
-            "cpu" | "ram" | "disks" | "volume" | "network" | "power" | "user"
-        ))
+        Some(
+            Hit::Tray(_)
+                | Hit::Snapshot(_)
+                | Hit::Module(
+                    "volume" | "network" | "power" | "user" | "notifications" | "tray" | "media" | "wallpaper"
+                )
+        )
     )
 }
 
-/// The part of the screen (x0, x1) the dashboard comes out of on bar `h`: the section with its
-/// module. None: it has no such module.
-fn dashboard_span(h: HWND) -> Option<(i32, i32)> {
+/// The panel a click (`msg`) on `hit` opens, or closes. `joined`: the menus are panels too (Windows
+/// draws them otherwise).
+fn panel_of(hit: &Hit, msg: u32, joined: bool) -> Option<Kind> {
+    match (hit, msg) {
+        (Hit::Module("network"), WM_RBUTTONUP) => Some(Kind::Network),
+        (Hit::Module("volume"), WM_RBUTTONUP) => Some(Kind::Volume),
+        (Hit::Module("power"), WM_RBUTTONUP) => Some(Kind::Power),
+        (Hit::Module("user"), WM_LBUTTONUP) => Some(Kind::User),
+        (Hit::Module("wallpaper"), WM_RBUTTONUP) if joined => Some(Kind::Wallpaper),
+        (Hit::Menu(i), WM_LBUTTONUP) if joined => Some(Kind::Menu(*i)),
+        _ => None,
+    }
+}
+
+/// How wide a section is at least for the mouse: it may hold nothing but modules that show nothing.
+const SECTION_MIN: f32 = 80.0;
+
+/// `x` is on section `i` of a bar, by what its sections span: from its first module to its last, and a
+/// little around them, but not over another section.
+fn on_section(sections: &[(f32, f32); 3], i: usize, x: f32) -> bool {
+    let within = |(x0, x1): (f32, f32), room: f32| (x0 - room..=x1 + room).contains(&x);
+    let (x0, x1) = sections[i];
+    let room = MENU_PAD.max((SECTION_MIN - (x1 - x0)) / 2.0);
+    let others = || (0..3).any(|j| j != i && within(sections[j], 0.0));
+    within(sections[i], 0.0) || within(sections[i], room) && !others()
+}
+
+/// The part of the screen (x0, x1) that `section` of bar `h` spans, if `x` is on it. None too where the
+/// bar has no such section.
+fn section_under(h: HWND, x: f32, section: fn(&BarConfig, bool) -> Option<usize>) -> Option<(i32, i32)> {
     let (rect, primary, sections) = BARS.with(|b| {
         let b = b.borrow();
         let bar = b.get(&(h.0 as isize))?;
         Some((bar.rect, bar.state.primary, bar.sections))
     })?;
-    let section = SHARED.with(|s| s.borrow().as_ref()?.cfg.dashboard_section(primary))?;
-    let (x0, x1) = sections[section];
-    Some((rect.x + x0 as i32, rect.x + x1 as i32))
+    let i = SHARED.with(|s| section(&s.borrow().as_ref()?.cfg, primary))?;
+    let (x0, x1) = sections[i];
+    on_section(&sections, i, x).then_some((rect.x + x0 as i32, rect.x + x1 as i32))
 }
 
 /// `WM_xBUTTONUP` (`msg`): act on what the click lands on.
@@ -2501,27 +2537,17 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
     let x = (lp.0 & 0xFFFF) as i16 as f32;
     let hit = hit_span(h, x);
     let joined = SHARED.with(|s| s.borrow().as_ref().is_some_and(|sh| sh.cfg.joined_panels));
-    let panel = match &hit {
-        Some((_, Hit::Module(m), _)) if msg == WM_RBUTTONUP => match *m {
-            "network" => Some(Kind::Network),
-            "volume" => Some(Kind::Volume),
-            "power" => Some(Kind::Power),
-            "user" => Some(Kind::User),
-            // (Drawn by Windows otherwise.)
-            "wallpaper" if joined => Some(Kind::Wallpaper),
-            _ => None,
-        },
-        Some((_, Hit::Menu(i), _)) if msg == WM_LBUTTONUP && joined => Some(Kind::Menu(*i)),
-        _ => None,
-    };
-    if let (Some(kind), Some((_, _, span))) = (panel, &hit) {
-        return with_icon(h, *span, |icon| panel::toggle(kind, icon));
+    if let Some((_, on, span)) = &hit {
+        if let Some(kind) = panel_of(on, msg, joined) {
+            return with_icon(h, *span, |icon| panel::toggle(kind, icon));
+        }
     }
-    // A left click where it does nothing else opens the dashboard, or closes it. (A panel opened by a
-    // click is only closed; the mini player opens by itself.)
+    // A left click on the section with the `dashboard` module opens the dashboard, or closes it. (A panel
+    // opened by a click is only closed; the mini player opens by itself.)
+    let on = hit.as_ref().map(|(_, hit, _)| hit);
     let takes_over = matches!(panel::open_kind(), None | Some(Kind::Media | Kind::Dashboard));
-    if msg == WM_LBUTTONUP && pressed && takes_over && free_for_dashboard(hit.as_ref().map(|(_, hit, _)| hit)) {
-        if let Some(span) = dashboard_span(h) {
+    if msg == WM_LBUTTONUP && pressed && takes_over && free_for_dashboard(on) {
+        if let Some(span) = section_under(h, x, BarConfig::dashboard_section) {
             return with_icon(h, span, |icon| panel::toggle(Kind::Dashboard, icon));
         }
     }
@@ -2529,17 +2555,8 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
     if !matches!(&hit, Some((_, Hit::Module("media"), _))) {
         panel::hide();
     }
-    // A right click where it does nothing else turns the `menus` section to the menus, or back.
-    let own_right = matches!(
-        &hit,
-        Some((_, Hit::Tray(_) | Hit::Snapshot(_), _))
-            | Some((
-                _,
-                Hit::Module("volume" | "network" | "power" | "notifications" | "tray" | "media" | "user" | "wallpaper"),
-                _
-            ))
-    );
-    if msg == WM_RBUTTONUP && !own_right && has_menus(h) {
+    // A right click on the section with the `menus` module turns it to the menus, or back.
+    if msg == WM_RBUTTONUP && free_for_menus(on) && section_under(h, x, BarConfig::menus_section).is_some() {
         return show_menus(h, !menus_on(h));
     }
     match hit {
@@ -2646,16 +2663,6 @@ unsafe fn on_wheel(h: HWND, wp: WPARAM, lp: LPARAM) {
             }
         }
     }
-}
-
-/// The config has menus, and bar `h` a section with the `menus` module to show them.
-fn has_menus(h: HWND) -> bool {
-    let primary = BARS.with(|b| b.borrow().get(&(h.0 as isize)).is_some_and(|x| x.state.primary));
-    SHARED.with(|s| {
-        s.borrow()
-            .as_ref()
-            .is_some_and(|sh| sh.cfg.menus_section(primary).is_some())
-    })
 }
 
 /// Bar `h` shows its menus face.
@@ -3537,23 +3544,79 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_left_click_opens_the_dashboard_where_it_does_nothing_else() {
-        assert!(free_for_dashboard(None));
-        for m in ["cpu", "ram", "disks", "volume", "network", "power", "user"] {
-            assert!(
-                CLICKABLE.contains(&m) && free_for_dashboard(Some(&Hit::Module(m))),
-                "{m}"
-            );
+    fn clicks_of_a_section_are_for_what_has_none() {
+        let own = [
+            "volume",
+            "network",
+            "power",
+            "user",
+            "notifications",
+            "tray",
+            "media",
+            "wallpaper",
+        ];
+        // (Module, left click for the dashboard, right click for the menus.)
+        for m in CLICKABLE {
+            let dashboard = matches!(m, "cpu" | "ram" | "disks");
+            assert_eq!(free_for_dashboard(Some(&Hit::Module(m))), dashboard, "{m}");
+            assert_eq!(free_for_menus(Some(&Hit::Module(m))), !own.contains(&m), "{m}");
         }
-        for m in ["layout", "notifications", "tray", "media", "wallpaper", "share"] {
-            assert!(
-                CLICKABLE.contains(&m) && !free_for_dashboard(Some(&Hit::Module(m))),
-                "{m}"
-            );
-        }
-        for hit in [Hit::Workspace(0), Hit::Menu(0), Hit::Window(1), Hit::Snapshot(1)] {
+        assert!(own.iter().all(|m| CLICKABLE.contains(m)));
+        for (hit, menus) in [
+            (Hit::Workspace(0), true),
+            (Hit::Window(1), true),
+            // (On their titles: back to the modules.)
+            (Hit::Menu(0), true),
+            (Hit::Snapshot(1), false),
+        ] {
             assert!(!free_for_dashboard(Some(&hit)));
+            assert_eq!(free_for_menus(Some(&hit)), menus);
         }
+        assert!(free_for_dashboard(None) && free_for_menus(None));
+    }
+
+    #[test]
+    fn a_section_takes_the_clicks_on_it_only() {
+        let bar = [(10.0, 700.0), (900.0, 1020.0), (1600.0, 1910.0)];
+        let on = |sections, x| [0, 1, 2].map(|i| on_section(sections, i, x));
+        // From its first module to its last, and a little around.
+        for x in [900.0, 960.0, 1020.0, 893.0, 1027.0] {
+            assert_eq!(on(&bar, x), [false, true, false], "{x}");
+        }
+        for x in [720.0, 880.0, 1040.0, 1580.0] {
+            assert_eq!(on(&bar, x), [false; 3], "{x}");
+        }
+        // Against the next one: each its own.
+        let close = [(10.0, 895.0), (900.0, 1020.0), (1600.0, 1910.0)];
+        assert_eq!(on(&close, 894.0), [true, false, false]);
+        assert_eq!(on(&close, 901.0), [false, true, false]);
+        // With nothing to show, it can still be clicked.
+        let empty = [(10.0, 10.0), (960.0, 960.0), (1910.0, 1910.0)];
+        for (x, i) in [(0.0, 0), (45.0, 0), (925.0, 1), (995.0, 1), (1880.0, 2)] {
+            assert!(on_section(&empty, i, x), "{x}");
+        }
+        assert_eq!(on(&empty, 1100.0), [false; 3]);
+    }
+
+    #[test]
+    fn one_button_opens_the_panel_of_a_module() {
+        let (left, right) = (WM_LBUTTONUP, WM_RBUTTONUP);
+        for (m, msg, kind) in [
+            ("network", right, Kind::Network),
+            ("volume", right, Kind::Volume),
+            ("power", right, Kind::Power),
+            ("user", left, Kind::User),
+        ] {
+            for button in [left, right, WM_MBUTTONUP] {
+                let opens = (button == msg).then_some(kind);
+                assert_eq!(panel_of(&Hit::Module(m), button, true), opens, "{m}");
+                assert_eq!(panel_of(&Hit::Module(m), button, false), opens, "{m}");
+            }
+        }
+        // Windows draws the menus that do not come out of the bar.
+        assert_eq!(panel_of(&Hit::Menu(2), left, true), Some(Kind::Menu(2)));
+        assert_eq!(panel_of(&Hit::Menu(2), left, false), None);
+        assert_eq!(panel_of(&Hit::Module("wallpaper"), right, false), None);
     }
 
     #[test]

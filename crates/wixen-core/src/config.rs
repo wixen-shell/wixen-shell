@@ -363,8 +363,8 @@ impl BarConfig {
         self.section(primary, "menus").filter(|_| !self.menus.is_empty())
     }
 
-    /// The section the dashboard comes out of there, if a left click on the bar opens it: the first
-    /// with the `dashboard` module.
+    /// The section the dashboard comes out of there, with a left click on it: the first with the
+    /// `dashboard` module.
     pub fn dashboard_section(&self, primary: bool) -> Option<usize> {
         self.section(primary, "dashboard")
     }
