@@ -246,6 +246,11 @@ impl Tween {
         self.from + (self.to - self.from) * e
     }
 
+    /// It is at `v`, or on its way there.
+    pub(super) fn goes_to(&self, v: f32) -> bool {
+        self.to == v
+    }
+
     pub(super) fn done(&self, ms: f32) -> bool {
         self.progress(ms) >= 1.0 || self.from == self.to
     }

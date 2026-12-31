@@ -12,6 +12,8 @@
 //! hovered icon grows, and above it (or beside it, in a column) show its application's windows (`ui::peek`), or its name
 //! when it has none (`ui::label`). Past the screen's width, the others scroll (the wheel). At
 //! its end, past a separator, the buttons of `dock:button` (a dispatcher each).
+//! The launcher comes out of it (`launcher:joined_dock`, [`invite`], [`join`]): they have a single
+//! ground then, and the dock comes in and goes out with it.
 //! The pins live in
 //! `%APPDATA%\Wixen-Shell\dock-pins.txt`, one application id per line, in dock order.
 
@@ -41,6 +43,7 @@ use wixen_core::geom::{Direction, Insets, Rect};
 
 use crate::sys::win32;
 use crate::ui::gfx::{self, Canvas, Surface};
+use crate::ui::joint::{Ground, Sheet};
 use crate::ui::label::Anchor;
 use crate::ui::pane;
 
@@ -430,6 +433,10 @@ struct State {
     mag_at: Instant,
     /// Its icons moved since it was drawn.
     stale: bool,
+    /// Its ground is the one it shares with the launcher, `sheet`. Its window stays in its place:
+    /// what it shows comes in and goes out with that ground ([`away`]).
+    joined: bool,
+    sheet: Option<Sheet>,
 }
 
 /// Run `f` on dock `h`'s state unless it is already borrowed (re-entrant window messages).
@@ -693,15 +700,39 @@ fn to_edge(side: DockSide, r: Rect, work: Rect) -> Rect {
 fn offset(st: &State, v: f32) -> (i32, i32) {
     let left = |d: i32| ((1.0 - v) * d as f32).round() as i32;
     match st.motion {
+        _ if st.joined => (0, 0),
         Motion::Slide => (0, left(st.size.1 + st.bar.margin.0)),
         Motion::Glide(x, y) => (left(x), left(y)),
         Motion::Fade | Motion::Cross => (0, 0),
     }
 }
 
+/// On its common ground with the launcher, how far from its place it shows: it comes from under its
+/// screen edge, on any side (nothing is drawn past it).
+fn away(st: &State) -> (i32, i32) {
+    let margin = margins(st.side, &st.bar).0;
+    let left = |d: i32| ((1.0 - visible(st)) * (d + margin) as f32).round() as i32;
+    match st.side {
+        _ if !st.joined => (0, 0),
+        DockSide::Bottom => (0, left(st.size.1)),
+        DockSide::Left => (-left(st.size.0), 0),
+        DockSide::Right => (left(st.size.0), 0),
+    }
+}
+
+/// How it comes in and goes out, if nothing else is said.
+fn usual(st: &State) -> Motion {
+    if st.joined {
+        Motion::Slide
+    } else {
+        Motion::at(st.side)
+    }
+}
+
 /// Its opacity (0 to 255) for the shown fraction `v`.
 fn opacity(st: &State, v: f32) -> f32 {
     match st.motion {
+        _ if st.joined => 255.0,
         Motion::Fade | Motion::Cross => v * 255.0,
         Motion::Slide | Motion::Glide(..) => 255.0,
     }
@@ -775,6 +806,8 @@ fn create(key: &str, work: Rect, dpi: u32, look: Look) -> Option<HWND> {
             mag: Vec::new(),
             mag_at: Instant::now(),
             stale: false,
+            joined: false,
+            sheet: None,
         })
     });
     style(h, look);
@@ -811,9 +844,10 @@ fn present(h: HWND, key: &str, work: Rect, area: Rect, dpi: u32, look: Look, com
         place(st);
         // Elsewhere it appears afresh; otherwise it goes on from where it is.
         (st.from, st.motion) = match was {
+            Some(_) if st.joined && (elsewhere || restyle) => (1.0, Motion::Slide),
             Some(r) if elsewhere || restyle => (0.0, Motion::Glide(r.x - st.pos.0, r.y - st.pos.1)),
-            _ if elsewhere => (0.0, come.unwrap_or(Motion::at(st.side))),
-            _ => (v, come.unwrap_or(st.motion)),
+            _ if elsewhere => (0.0, come.unwrap_or(usual(st))),
+            _ => (v, come.unwrap_or(if st.joined { Motion::Slide } else { st.motion })),
         };
         (st.to, st.since) = (1.0, None);
         Some(restyle)
@@ -837,6 +871,162 @@ fn present(h: HWND, key: &str, work: Rect, area: Rect, dpi: u32, look: Look, com
         win32::show_topmost(h, r.x, r.y, r.w, r.h);
         let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
     }
+    told(h);
+}
+
+/// The launcher out of dock `h`, if any, follows what changed on it.
+fn told(h: HWND) {
+    if with(h, |st| st.joined) == Some(true) {
+        crate::ui::launcher::follow();
+    }
+}
+
+/// A dock as the launcher out of it finds it.
+#[derive(Clone, Copy, Debug)]
+pub struct Stand {
+    pub side: DockSide,
+    /// Its place, and the same out to its screen edge.
+    pub rect: Rect,
+    pub edge: Rect,
+    /// Radius of its corners (0: against the screen's edges).
+    pub corner: f32,
+    pub glass: Glass,
+    /// How far from its place it shows, on their common ground.
+    pub away: (i32, i32),
+    /// It has that ground already.
+    pub joined: bool,
+    /// It is on its way in, or out.
+    pub moving: bool,
+    pub leaves: bool,
+}
+
+/// How dock `h` stands; None once it is gone.
+pub fn stand(h: HWND) -> Option<Stand> {
+    with(h, |st| {
+        let rect = Rect::new(st.pos.0, st.pos.1, st.size.0, st.size.1);
+        let square = st.bar.margin == (0, 0);
+        Stand {
+            side: st.side,
+            rect,
+            edge: to_edge(st.side, rect, st.area),
+            corner: if square {
+                0.0
+            } else {
+                pane::CORNER * st.dpi as f32 / 96.0
+            },
+            glass: st.glass,
+            away: away(st),
+            joined: st.joined,
+            moving: st.from != st.to && elapsed(st) < 1.0,
+            leaves: st.leaving || st.to == 0.0,
+        }
+    })
+}
+
+/// The monitor (its key) dock `h` is on.
+pub fn monitor_of(h: HWND) -> Option<String> {
+    with(h, |st| st.key.clone())
+}
+
+/// The dock the launcher comes out of on monitor `key`: the one always shown there, if it is in
+/// sight; or the one that comes and goes, `come` being where it goes (work area, DPI): it comes in.
+pub fn invite(key: &str, come: Option<(Rect, u32, Look)>) -> Option<HWND> {
+    let Some((work, dpi, look)) = come else {
+        return ST.with(|s| {
+            let s = s.borrow();
+            let mut there = s.iter().filter(|st| st.key == key && st.fixed.is_some());
+            there.find(|st| !st.leaving && st.to == 1.0).map(|st| st.hwnd)
+        });
+    };
+    let h = roaming(|st| st.hwnd).or_else(|| create(key, work, dpi, look))?;
+    if with(h, |st| st.key != key && in_sight(st) > 0.0) == Some(true) {
+        // From another monitor: it comes in afresh.
+        crate::ui::launcher::leave(h);
+        with(h, |st| (st.from, st.to, st.since) = (0.0, 0.0, None));
+        // SAFETY: plain window call on our own window.
+        let _ = unsafe { ShowWindow(h, SW_HIDE) };
+    }
+    // Out of sight, it comes in with the launcher.
+    with(h, |st| st.joined |= in_sight(st) <= 0.0);
+    show(key, work, dpi, look);
+    roaming(|st| st.hwnd)
+}
+
+/// Dock `h` has a single ground with the launcher `out` of it, which stays within a rect of the
+/// screen; None: it has its own again. What changed since on the launcher shows in the same image.
+pub fn join(h: HWND, out: Option<(Rect, pane::Look, Ground)>) {
+    let was = with(h, |st| {
+        let was = st.joined;
+        if let Err(e) = share(st, out) {
+            tracing::warn!("dock: cannot join the launcher: {e}");
+            (st.joined, st.sheet) = (false, None);
+            if let Some(g) = &mut st.gfx {
+                g.bare(false);
+                g.slide((0.0, 0.0));
+            }
+        }
+        was
+    });
+    let _ = pane::commit();
+    // (No name nor view over the launcher.)
+    if was != with(h, |st| st.joined) {
+        update_label(h);
+    }
+}
+
+fn share(st: &mut State, out: Option<(Rect, pane::Look, Ground)>) -> windows::core::Result<()> {
+    let Some((room, look, ground)) = out else {
+        if !st.joined {
+            return Ok(());
+        }
+        // In its place, or out: not in between, where its window is not.
+        (st.from, st.since) = (st.to, None);
+        if st.to == 0.0 {
+            // SAFETY: plain window call on our own window.
+            let _ = unsafe { ShowWindow(st.hwnd, SW_HIDE) };
+        }
+        st.joined = false;
+        if let Some(g) = &mut st.gfx {
+            g.bare(false);
+            g.slide((0.0, 0.0));
+        }
+        return st.sheet.as_mut().map_or(Ok(()), |s| s.show(false));
+    };
+    let sheet = match &mut st.sheet {
+        Some(sheet) => sheet,
+        none => none.insert(Sheet::new(room)?),
+    };
+    sheet.lay_dock(st.hwnd, room, look, ground)?;
+    sheet.show(true)?;
+    st.joined = true;
+    pose(st);
+    Ok(())
+}
+
+/// What a dock joined to the launcher shows is on their ground, wherever that is.
+fn pose(st: &mut State) {
+    let (x, y) = away(st);
+    if let Some(g) = &mut st.gfx {
+        g.bare(true);
+        g.slide((x as f32, y as f32));
+    }
+}
+
+/// The dock `h` the launcher is out of right below `launcher`, and their ground below both. Returns
+/// the lowest of them.
+pub fn raise_under(h: HWND, launcher: HWND) -> HWND {
+    let sheet = with(h, |st| st.sheet.as_ref().filter(|s| s.shows()).map(Sheet::window)).flatten();
+    let mut lowest = launcher;
+    for w in std::iter::once(h).chain(sheet) {
+        // SAFETY: plain window calls on our own windows.
+        unsafe {
+            if IsWindowVisible(w).as_bool() {
+                let _ = SetWindowPos(w, Some(lowest), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                lowest = w;
+            }
+        }
+    }
+    lowest
 }
 
 /// Show the dock that comes and goes at the edge of `work` (monitor `key`), or keep it there.
@@ -853,6 +1043,7 @@ pub fn show(key: &str, work: Rect, dpi: u32, look: Look) {
 /// Dock `h` is no longer wanted: its space given back, it goes out, then for good. With a new
 /// one at the edge `next` of its monitor: how that one comes in, if not the usual way.
 fn let_go(h: HWND, next: Option<DockSide>) -> Option<Motion> {
+    crate::ui::launcher::leave(h);
     let come = with(h, |st| {
         (st.fixed, st.leaving, st.press) = (None, true, None);
         (next == Some(st.side) && in_sight(st) > 0.0).then_some(Motion::Cross)
@@ -937,7 +1128,7 @@ fn slide_out(h: HWND) {
         if st.to == 0.0 || st.press.is_some() {
             return false;
         }
-        (st.from, st.motion) = (in_sight(st), Motion::at(st.side));
+        (st.from, st.motion) = (in_sight(st), usual(st));
         (st.to, st.since) = (0.0, None);
         st.hover = None;
         true
@@ -949,6 +1140,7 @@ fn slide_out(h: HWND) {
         }
         update_label(h);
         crate::ui::peek::hide_now();
+        told(h);
     }
 }
 
@@ -1237,6 +1429,10 @@ pub fn raise() {
             }
         }
     }
+    // (The launcher with the dock it is out of: their ground goes below both.)
+    if ST.with(|s| s.try_borrow().is_ok_and(|g| g.iter().any(|st| st.joined))) {
+        crate::ui::launcher::raise();
+    }
 }
 
 /// `area` but what the dock takes of it, with its margin and room beside it: at least half of
@@ -1307,6 +1503,7 @@ fn relayout(h: HWND) {
     }
     with(h, |st| st.label_slot = None);
     update_label(h);
+    told(h);
 }
 
 fn tick(h: HWND) {
@@ -1574,7 +1771,7 @@ unsafe fn show_menu(h: HWND, i: usize) {
 /// some (`ui::peek`), else its name; or nothing.
 fn update_label(h: HWND) {
     let Some(what) = with(h, |st| {
-        let still = st.to == 1.0 && visible(st) >= 1.0 && st.drag.is_none();
+        let still = st.to == 1.0 && visible(st) >= 1.0 && st.drag.is_none() && !st.joined;
         let slot = st.hover.filter(|_| still);
         if slot == st.label_slot {
             return None;
@@ -2026,13 +2223,25 @@ fn paint(h: HWND) {
                 text: gfx::text_format(dw, font, DWRITE_FONT_WEIGHT_NORMAL, 12.5 * dpi, false)?,
             })
         });
-        let look = pane::Look::new(&st.bar, st.glass, st.bar.margin == (0, 0));
+        let look = pane::Look {
+            ground: Some((st.bar.background, st.glass.opacity)),
+            ..pane::Look::new(&st.bar, st.glass, st.bar.margin == (0, 0))
+        };
         let Some((rt, fresh)) = surface.and_then(|g| g.target(st.hwnd, st.size, look)) else {
             return;
         };
         if fresh {
-            // Bitmaps belonged to the previous target.
+            // Bitmaps belonged to the previous target, and the common ground to its device.
             st.bitmaps.clear();
+            st.sheet = None;
+        }
+        if st.joined {
+            // (Its ground is laid at the launcher's next step.)
+            if fresh {
+                crate::ui::launcher::follow();
+            }
+            pose(st);
+            let _ = pane::commit();
         }
         let Some(mut g) = st.gfx.take() else { return };
         if !g.show(unsafe { draw(st, &rt, &g) }) {
@@ -2062,12 +2271,6 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
     let line_at = |x: f32| on(x, (PAD + 12.0) * s, x + s.max(1.0), (PAD + CELL - 12.0) * s);
     rt.BeginDraw();
     rt.Clear(Some(&gfx::color(0, 0.0)));
-    canvas.fill(
-        gfx::rect(0.0, 0.0, st.size.0 as f32, st.size.1 as f32),
-        0.0,
-        c.background,
-        st.glass.opacity,
-    );
     let pins = pins();
     // While an icon is dragged, the others make room where it would land.
     let order: Vec<usize> = (0..pins.len()).collect();

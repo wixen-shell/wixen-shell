@@ -514,6 +514,9 @@ pub struct LauncherConfig {
     pub entries: Vec<(String, String)>,
     /// Its background (`launcher:blur`, `launcher:blur_size`, `launcher:opacity`).
     pub glass: Glass,
+    /// It comes out of the dock, on one ground with it; otherwise, or where no dock can be, it is a
+    /// window of its own.
+    pub joined_dock: bool,
 }
 
 impl Default for LauncherConfig {
@@ -522,6 +525,7 @@ impl Default for LauncherConfig {
             max_results: 8,
             entries: Vec::new(),
             glass: Glass::default(),
+            joined_dock: true,
         }
     }
 }
@@ -1499,6 +1503,7 @@ impl Parser<'_> {
     fn set_launcher(&mut self, key: &str, name: &str, v: &str) -> bool {
         match name {
             "max_results" => self.cfg.launcher.max_results = int!(self, key, v).clamp(3, 20) as usize,
+            "joined_dock" => self.cfg.launcher.joined_dock = boolean!(self, key, v),
             "entry" => match v.split_once(',') {
                 Some((title, command)) if !title.trim().is_empty() && !command.trim().is_empty() => {
                     let entry = (title.trim().to_string(), command.trim().to_string());
@@ -2209,6 +2214,13 @@ mod tests {
         assert!(p("").config.bar.joined_panels);
         let r = p("bar:joined_panels = false\n");
         assert!(!r.config.bar.joined_panels && r.diags.is_empty(), "{:?}", r.diags);
+    }
+
+    #[test]
+    fn launcher_joined_to_the_dock() {
+        assert!(p("").config.launcher.joined_dock);
+        let r = p("launcher:joined_dock = false\n");
+        assert!(!r.config.launcher.joined_dock && r.diags.is_empty(), "{:?}", r.diags);
     }
 
     #[test]

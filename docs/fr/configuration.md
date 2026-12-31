@@ -56,7 +56,7 @@ source = ~/wixen/binds.conf         # inclut un autre fichier (relatif à celui-
 | `dwindle` | La disposition en mosaïque : garder le sens de découpe, proportion de la découpe. |
 | `wixen` | Wixen-Shell lui-même : langue, mises à jour, focus et souris, couleurs, pointeurs de la souris, icônes du bureau. |
 | `bar` | Hauteur, police, formats de l'heure et de la date, et les modules affichés ; son [fond](#fond-des-panneaux) ; `joined_panels` (true par défaut) : les [panneaux que ses icônes ouvrent](#panneaux) et ses [menus](#menus-de-la-barre) sortent d'elle. |
-| `launcher` | Nombre de résultats (`max_results`) ; son [fond](#fond-des-panneaux) ; vos propres entrées (`entry`). |
+| `launcher` | Nombre de résultats (`max_results`) ; son [fond](#fond-des-panneaux) ; `joined_dock` (true par défaut) : il [sort du dock](#le-lanceur), d'un seul tenant avec lui ; vos propres entrées (`entry`). |
 | `dock` | Taille des icônes ; `position` (`bottom`, par défaut, `left` ou `right`) : le bord de l'écran où il se trouve ; sur un côté, c'est une colonne, alignée sur les côtés de la barre et sur le haut et le bas des fenêtres, qui apparaît et disparaît en fondu ; `extend` (false par défaut) : sur toute la longueur de ce bord, moins `gaps` à ses extrémités en mode détaché (toujours avec `panels_detached = false`), les applications (épinglées, puis les autres) à gauche et les boutons à droite (en haut et en bas sur un côté) ; `always_visible` (`off` : par défaut, affiché quand aucune fenêtre ne couvre sa place ou avec la souris sur son bord d'écran, où elle doit rester un instant si un autre moniteur le prolonge ; `primary` : toujours sur le moniteur principal ; `active` : toujours sur le moniteur qui a le focus, il le suit de l'un à l'autre un instant plus tard (150 ms), et sa place avec lui ; `all` : toujours sur chaque moniteur), sa place étant alors gardée libre de fenêtres, hors de vue sous une fenêtre plein écran ; `per_monitor` (false par défaut) : un dock n'affiche que les applications non épinglées qui ont une fenêtre sur son moniteur (ignoré avec `always_visible = primary`) ; `pinned_windows` (false par défaut) : les fenêtres épinglées sur tous les espaces (`pin`) comptent dans le dock (marques, applications non épinglées, fenêtres affichées au-dessus d'une icône) ; son [fond](#fond-des-panneaux) ; `button = Libellé, icône, dispatcher[, arguments]` (une ligne par bouton, dans l'ordre) : un bouton au bout du dock, derrière un séparateur, qui lance un dispatcher des raccourcis sur le moniteur du dock, son icône un code Segoe Fluent Icons (`E71D`) ou un fichier, son libellé affiché au survol (la configuration par défaut a la vue des espaces et le lanceur). Au-delà du bord de l'écran, les applications non épinglées défilent à la molette. |
 | `overview` | La vue des espaces : son [fond](#fond-des-panneaux). |
 | `menubar` | Les menus de la barre. |
@@ -349,6 +349,26 @@ bouton agrandir est celui de l'application, pas le mode focus). Pour connaître 
 lancez `wxm windows`.
 
 ## Le lanceur
+
+Le lanceur sort du dock, sur le moniteur utilisé : un seul fond, celui du lanceur, est derrière les
+deux, avec une seule bordure autour. Un dock hors de vue vient avec lui, et repart avec lui. Le plus
+petit des deux s'adapte : un dock moins large que le lanceur s'élargit tant qu'il est ouvert, sans que
+ses icônes bougent, et le lanceur sort au milieu d'un dock plus large.
+
+- Avec le dock en bas, le champ de recherche est juste au-dessus de lui, et les résultats montent à
+  partir de là : le meilleur est contre le champ, et `↑` va au suivant.
+- Avec le dock à gauche ou à droite, le lanceur sort sur le côté, son champ en haut et ses résultats
+  en dessous, comme d'habitude.
+
+On peut toujours cliquer sur les icônes du dock, mais elles ne montrent alors ni nom ni miniatures. Là
+où il n'y a pas de dock (une fenêtre est en plein écran, ou `dock:always_visible` le garde sur un autre
+moniteur), le lanceur est une fenêtre à part au milieu de l'écran. Pour qu'il le soit partout :
+
+```ini
+launcher {
+    joined_dock = false
+}
+```
 
 Vous pouvez y ajouter vos propres entrées :
 

@@ -6,6 +6,9 @@
 //! behind both, the [`Sheet`], with the blur, the colour and the line of the whole. The bar and the
 //! panel show only their contents meanwhile. The compositor draws all of the sheet: it takes over
 //! from the bar's own ground, and gives it back, within one image.
+//!
+//! The launcher comes out of the dock the same way (`launcher:joined_dock`, [`Ground`]), at the bottom of
+//! the screen or on a side: a dock shorter than it grows to its size, out of a longer one it has ears.
 
 use std::cell::Cell;
 
@@ -25,6 +28,7 @@ use windows::UI::Composition::{
     CompositionClip, CompositionGeometricClip, CompositionPath, CompositionPathGeometry, CompositionSpriteShape,
 };
 use windows_numerics::Vector2;
+use wixen_core::config::DockSide;
 use wixen_core::geom::Rect;
 
 use crate::sys::win32;
@@ -147,6 +151,126 @@ fn arc(sink: &ID2D1GeometrySink, x: f32, y: f32, radius: f32, sweep: D2D1_SWEEP_
     unsafe { sink.AddArc(&arc) };
 }
 
+/// The ground of a dock at `side` of the screen, and of the launcher out of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ground {
+    pub side: DockSide,
+    /// The dock's part, and the launcher's against it, within its length (empty: nothing is out).
+    pub dock: Rect,
+    pub out: Rect,
+    /// Radius of the dock's corners (0: it is against the screen's edges).
+    pub corner: f32,
+    /// Scaling of the monitor.
+    pub scale: f32,
+}
+
+/// What a part must leave of the length of what it comes out of, for an ear and a round corner at
+/// both ends.
+pub fn step(scale: f32) -> i32 {
+    (4.0 * RADIUS * scale).ceil() as i32
+}
+
+/// A corner of an edge, its radius, and whether it is an ear (the outside of its circle).
+type Turn = ((f32, f32), f32, bool);
+
+impl Ground {
+    /// The corners of its edge moved inside by `inset`, in pixels from `from`.
+    fn turns(&self, from: (i32, i32), inset: f32) -> Vec<Turn> {
+        let whole = self.points(from, 0.0);
+        let points = self.points(from, inset);
+        let n = whole.len();
+        let far = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() + (a.1 - b.1).abs();
+        (0..n)
+            .map(|i| {
+                let (at, r, ear) = whole[i];
+                // (Whole once there is room for it, beside the next ones.)
+                let room = far(at, whole[(i + 1) % n].0).min(far(at, whole[(i + n - 1) % n].0)) / 2.0;
+                let r = r.min(room);
+                (points[i].0, if ear { r + inset } else { (r - inset).max(0.0) }, ear)
+            })
+            .collect()
+    }
+
+    /// The same, with radii as large as they get.
+    fn points(&self, from: (i32, i32), a: f32) -> Vec<Turn> {
+        // As at the bottom of the screen: along the edge, then towards it.
+        let laid = |r: Rect| {
+            let (x, y) = ((r.x - from.0) as f32, (r.y - from.1) as f32);
+            let (right, bottom) = (x + r.w as f32, y + r.h as f32);
+            match self.side {
+                DockSide::Bottom => (x, y, right, bottom),
+                DockSide::Right => (y, x, bottom, right),
+                DockSide::Left => (y, -right, bottom, -x),
+            }
+        };
+        let turned = |(x, y): (f32, f32)| match self.side {
+            DockSide::Bottom => (x, y),
+            DockSide::Right => (y, x),
+            DockSide::Left => (-y, x),
+        };
+        let (l, t, r, b) = laid(self.dock);
+        let (ol, ot, or, _) = laid(self.out);
+        let shows = !self.out.is_empty() && t - ot > self.scale.floor();
+        // (A pixel is no room for an ear.)
+        let (ear_l, ear_r) = (shows && ol - l > 1.0, shows && r - or > 1.0);
+        let ear = RADIUS * self.scale;
+        let round = if (ear_l && ear_r) || self.corner == 0.0 {
+            ear
+        } else {
+            self.corner
+        };
+        let mut edge = vec![((l + a, b - a), self.corner, false)];
+        if ear_l || !shows {
+            edge.push(((l + a, t + a), self.corner, false));
+        }
+        if ear_l {
+            edge.push(((ol + a, t + a), ear, true));
+        }
+        if shows {
+            edge.push(((if ear_l { ol } else { l } + a, ot + a), round, false));
+            edge.push(((if ear_r { or } else { r } - a, ot + a), round, false));
+        }
+        if ear_r {
+            edge.push(((or - a, t + a), ear, true));
+        }
+        if ear_r || !shows {
+            edge.push(((r - a, t + a), self.corner, false));
+        }
+        edge.push(((r - a, b - a), self.corner, false));
+        edge.into_iter().map(|(p, r, ear)| (turned(p), r, ear)).collect()
+    }
+
+    /// Its edge moved inside by `inset`, in a window at `from`.
+    fn edge(&self, from: (i32, i32), inset: f32) -> Result<ID2D1PathGeometry1> {
+        use D2D1_SWEEP_DIRECTION_CLOCKWISE as CW;
+        use D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE as CCW;
+        let turns = self.turns(from, inset);
+        let n = turns.len();
+        // From corner `i` to the next one: the way, one pixel long.
+        let way = |i: usize| {
+            let (a, b) = (turns[i % n].0, turns[(i + 1) % n].0);
+            let (x, y) = (b.0 - a.0, b.1 - a.1);
+            let length = (x.abs() + y.abs()).max(f32::EPSILON);
+            (x / length, y / length)
+        };
+        let past = |i: usize| {
+            let (((x, y), r, _), (dx, dy)) = (turns[i % n], way(i));
+            (x + dx * r, y + dy * r)
+        };
+        let start = past(0);
+        path(point(start.0, start.1), |sink| {
+            for i in 1..=n {
+                let (((x, y), r, _), before) = (turns[i % n], way(i - 1));
+                let after = way(i);
+                to(sink, x - before.0 * r, y - before.1 * r);
+                let clockwise = before.0 * after.1 - before.1 * after.0 > 0.0;
+                let end = past(i);
+                arc(sink, end.0, end.1, r, if clockwise { CW } else { CCW });
+            }
+        })
+    }
+}
+
 /// A closed line from `start`.
 fn path(start: Vector2, draw: impl FnOnce(&ID2D1GeometrySink)) -> Result<ID2D1PathGeometry1> {
     let (factory, _) = gfx::factories().ok_or_else(|| Error::from(E_NOTIMPL))?;
@@ -236,7 +360,29 @@ impl Drop for Popup {
     }
 }
 
-/// The ground of a bar and of the panel out of it: a click-through window right below the bar's.
+/// What a sheet is the ground of, as last laid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Laid {
+    /// The bar at that screen rect, its corners of that radius, and its panel.
+    Bar(Rect, f32, Out),
+    Dock(Ground),
+}
+
+impl Laid {
+    /// Its edge moved inside by `inset`, in a window at `from`.
+    fn edge(&self, from: (i32, i32), inset: f32) -> Result<ID2D1PathGeometry1> {
+        match self {
+            Laid::Bar(rect, corner, out) => {
+                let size = (rect.w as f32, rect.h as f32);
+                out.shape.with_bar(size, *corner, (out.left - from.0) as f32, inset)
+            }
+            Laid::Dock(ground) => ground.edge(from, inset),
+        }
+    }
+}
+
+/// The ground of a bar and of the panel out of it, or of a dock and of the launcher: a click-through
+/// window right below theirs.
 pub struct Sheet {
     back: Backdrop,
     /// The whole, and the middle of the line around it.
@@ -245,13 +391,14 @@ pub struct Sheet {
     clip: CompositionGeometricClip,
     fill: CompositionSpriteShape,
     stroke: CompositionSpriteShape,
-    laid: Option<(Rect, f32, Look, Out)>,
+    /// With the rect of the window.
+    laid: Option<(Rect, Look, Laid)>,
     /// (After what is drawn on it: fields go in that order.)
     popup: Popup,
 }
 
 impl Sheet {
-    /// For the bar at screen rect `bar`; nothing shows yet.
+    /// For the bar, or the dock, at screen rect `bar`; nothing shows yet.
     pub fn new(bar: Rect) -> Result<Sheet> {
         win32::register_class(CLASS, Some(wndproc));
         // SAFETY: plain window creation; a layered window shows once its opacity is set.
@@ -309,31 +456,50 @@ impl Sheet {
     /// [`Sheet::show`] is called, from the next [`pane::commit`].)
     pub fn lay(&mut self, bar: HWND, rect: Rect, corner: f32, look: Look, out: Out) -> Result<bool> {
         // The window only grows under a panel that changes: its end is not seen before its shape's.
-        let room = self
-            .laid
-            .filter(|(r, ..)| *r == rect)
-            .map_or(out.room, |(.., o)| o.room.max(out.room));
-        let new = (rect, corner, look, Out { room, ..out });
+        let room = match self.laid {
+            Some((.., Laid::Bar(r, _, o))) if r == rect => o.room.max(out.room),
+            _ => out.room,
+        };
+        let window = Rect {
+            h: rect.h + room,
+            ..rect
+        };
+        let new = self.cover(bar, window, look, Laid::Bar(rect, corner, Out { room, ..out }))?;
+        SHOWN.set(self.popup.0 .0 as isize);
+        Ok(new)
+    }
+
+    /// The same for `dock` and the launcher, `ground` staying within `room`.
+    pub fn lay_dock(&mut self, dock: HWND, room: Rect, look: Look, ground: Ground) -> Result<bool> {
+        self.cover(dock, room, look, Laid::Dock(ground))
+    }
+
+    /// Its window.
+    pub fn window(&self) -> HWND {
+        self.popup.0
+    }
+
+    /// Lay the window at `window`, right below `above`, with that look and the edge of `laid`.
+    fn cover(&mut self, above: HWND, window: Rect, look: Look, laid: Laid) -> Result<bool> {
+        let new = (window, look, laid);
         if self.laid == Some(new) {
             return Ok(false);
         }
         let before = self.laid.replace(new);
         let h = self.popup.0;
-        let (w, height) = (rect.w as f32, rect.h as f32);
-        if before.is_none_or(|(r, .., o)| r != rect || o.room != room) {
-            let fresh = shown() != Some(h);
+        if before.is_none_or(|(r, ..)| r != window) {
             // SAFETY: plain calls about our own window.
             unsafe {
+                let fresh = !IsWindowVisible(h).as_bool();
                 let _ = KillTimer(Some(h), TIMER_GONE);
                 let flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
-                let _ = SetWindowPos(h, Some(bar), rect.x, rect.y, rect.w, rect.h + room, flags);
+                let _ = SetWindowPos(h, Some(above), window.x, window.y, window.w, window.h, flags);
                 if fresh {
                     // On the screen, empty, before the bar gives its own ground up: else Windows
                     // could show an image without either.
                     let _ = DwmFlush();
                 }
             }
-            SHOWN.set(h.0 as isize);
         }
         self.back.set_blur(look.blur)?;
         let line = self.back.scale().floor();
@@ -343,7 +509,7 @@ impl Sheet {
             // what was behind it when it first showed, and stretch its last line under the rest.
             blur.SetClip(&self.clip.cast::<CompositionClip>()?)?;
         }
-        if before.is_none_or(|(_, _, l, _)| l != look) {
+        if before.is_none_or(|(_, l, _)| l != look) {
             let (rgb, opacity) = look.ground.unwrap_or_default();
             let ground = c.CreateColorBrushWithColor(pane::color(rgb, opacity))?;
             self.fill.SetFillBrush(&ground)?;
@@ -354,8 +520,7 @@ impl Sheet {
             self.stroke.SetStrokeBrush(&border)?;
             self.stroke.SetStrokeThickness(line)?;
         }
-        let x = (out.left - rect.x) as f32;
-        let edge = |inset| composition_path(&out.shape.with_bar((w, height), corner, x, inset)?);
+        let edge = |inset| composition_path(&laid.edge((window.x, window.y), inset)?);
         self.area.SetPath(&edge(0.0)?)?;
         self.line.SetPath(&edge(line / 2.0)?)?;
         Ok(true)
@@ -454,6 +619,90 @@ mod tests {
                     "{height} at {scale}: {r:?}"
                 );
                 assert!(length < 2.0 * (bar.0 + bottom), "{height} at {scale}: {length}");
+            }
+        }
+    }
+
+    /// A dock 300 long and 60 thick at the middle of `side` of a 2000 x 1000 screen, and the launcher
+    /// `out` of it by 400, from `from` to `to` along it (from its start).
+    fn dock(side: DockSide, from: i32, to: i32, out: i32) -> Ground {
+        let (dock, out) = match side {
+            DockSide::Bottom => (
+                Rect::new(800, 930, 300, 60),
+                Rect::new(800 + from, 930 - out, to - from, out),
+            ),
+            DockSide::Left => (Rect::new(10, 350, 60, 300), Rect::new(70, 350 + from, out, to - from)),
+            DockSide::Right => (
+                Rect::new(1930, 350, 60, 300),
+                Rect::new(1930 - out, 350 + from, out, to - from),
+            ),
+        };
+        Ground {
+            side,
+            dock,
+            out,
+            corner: 8.0,
+            scale: 1.0,
+        }
+    }
+
+    #[test]
+    fn the_launcher_leaves_the_dock_on_any_side() {
+        for side in [DockSide::Bottom, DockSide::Left, DockSide::Right] {
+            // Whether the ground holds the point `x` along the dock, `y` out of it.
+            let at = |g: Ground, x: f32, y: f32| {
+                let all = g.edge((0, 0), 0.0).unwrap();
+                match side {
+                    DockSide::Bottom => holds(&all, 800.0 + x, 930.0 - y),
+                    DockSide::Left => holds(&all, 70.0 + y, 350.0 + x),
+                    DockSide::Right => holds(&all, 1930.0 - y, 350.0 + x),
+                }
+            };
+            // Out of a longer dock: ears on both sides, then round corners.
+            let g = dock(side, 100, 200, 400);
+            assert!(at(g, 150.0, 399.5) && !at(g, 150.0, 400.5) && !at(g, 101.0, 399.0));
+            assert!(at(g, 99.0, 1.0) && !at(g, 99.0, 11.0) && at(g, 201.0, 1.0) && !at(g, 201.0, 11.0));
+            assert!(at(g, 100.5, 200.0) && !at(g, 99.5, 200.0));
+            // The dock, its own corners kept, without a line between them.
+            assert!(at(g, 50.0, -0.5) && !at(g, 50.0, 0.5) && at(g, 150.0, 0.0) && at(g, 150.0, -59.5));
+            assert!(!at(g, 1.0, -1.0) && !at(g, 299.0, -59.0));
+            // As long as it: a single box.
+            let g = dock(side, 0, 300, 400);
+            assert!(at(g, 0.5, 0.0) && at(g, 299.5, 0.0) && at(g, 0.5, 200.0) && !at(g, 1.0, 399.0));
+            assert_eq!(g.turns((0, 0), 0.0).len(), 4);
+            // From its start: an ear at the other end.
+            let g = dock(side, 0, 200, 400);
+            assert!(at(g, 0.5, 0.0) && at(g, 0.5, 100.0) && at(g, 201.0, 1.0) && !at(g, 201.0, 11.0));
+            // Nothing out: the dock alone.
+            let g = dock(side, 100, 200, 0);
+            assert!(at(g, 150.0, -0.5) && !at(g, 150.0, 0.5) && !at(g, 1.0, -1.0));
+        }
+    }
+
+    #[test]
+    fn the_line_of_a_dock_never_leaves_it() {
+        for side in [DockSide::Bottom, DockSide::Left, DockSide::Right] {
+            // However little is out, however close the lengths are.
+            for (from, out) in (0..40).flat_map(|f| (0..40).map(move |o| (f, o))) {
+                let g = Ground {
+                    corner: if out % 2 == 0 { 8.0 } else { 0.0 },
+                    ..dock(side, from, 300 - from, out)
+                };
+                let edge = g.edge((0, 0), 0.5).unwrap();
+                // SAFETY: plain queries on a path of this test.
+                let (r, length) = unsafe {
+                    let r = edge.GetWidenedBounds(1.0, None, None, 0.01).unwrap();
+                    (r, edge.ComputeLength(None, 0.01).unwrap())
+                };
+                let all = g.dock.union(&g.out);
+                assert!(
+                    r.left > all.x as f32 - 0.1
+                        && r.top > all.y as f32 - 0.1
+                        && r.right < all.right() as f32 + 0.1
+                        && r.bottom < all.bottom() as f32 + 0.1,
+                    "{side:?} {from} {out}: {r:?}"
+                );
+                assert!(length < 2.0 * (all.w + all.h) as f32, "{side:?} {from} {out}: {length}");
             }
         }
     }

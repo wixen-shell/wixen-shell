@@ -957,7 +957,7 @@ fn join_bar() {
                     out.shape.height() - up - 1.0,
                 )
             });
-            g.slide(up);
+            g.slide((0.0, up));
             g.veil(st.glide.text(), ground);
         }
         // SAFETY: a plain query.

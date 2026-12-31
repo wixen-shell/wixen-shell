@@ -2,30 +2,39 @@
 //! system actions, a calculator and the web (`bind = SUPER, SPACE, launcher`).
 //!
 //! One popup window, created on first use and then shown / hidden, drawn with Direct2D over a
-//! translucent backdrop. Everything runs on the main thread; what the user picks is
-//! queued ([`drain`]) and carried out by the app (workspaces, focus, launching unelevated...).
+//! translucent backdrop, or out of the dock, on one ground with it ([`joined`]). Everything runs on
+//! the main thread; what the user picks is queued ([`drain`]) and carried out by the app
+//! (workspaces, focus, launching unelevated...).
 
 mod apps;
 pub mod items;
+mod joined;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::i18n::tr;
 use crate::sys::win32;
+use crate::ui::bar::Tween;
+use crate::ui::dock;
 use crate::ui::fade::{self, Fade};
 use crate::ui::gfx::{self, Canvas, Surface};
+use crate::ui::joint::Ground;
 use crate::ui::pane::{self, Look};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap, ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR};
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD,
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_TEXT_RANGE,
 };
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, CreateRectRgn, EndPaint, InvalidateRect, SetWindowRgn, UpdateWindow, PAINTSTRUCT,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::{BarConfig, LauncherConfig};
@@ -37,6 +46,7 @@ pub use apps::refresh as refresh_apps;
 /// Icons of shell items (also for the bar's minimized windows).
 pub(crate) use apps::{apps as app_list, downscale, icon, icon_soon, parsing_name, thumbnail, App};
 use items::{Do, IconSrc, Item, WinInfo};
+use joined::Place;
 
 /// What the app needs to open the launcher.
 pub struct OpenCtx {
@@ -52,6 +62,8 @@ pub struct OpenCtx {
     pub binds: Vec<Bind>,
     /// Workspaces of the focused monitor (Tab cycles through them).
     pub workspaces: usize,
+    /// The dock it comes out of ([`dock::invite`]); None: a window of its own.
+    pub dock: Option<HWND>,
 }
 
 /// Where to launch: the N-th workspace of the focused monitor, or a new one.
@@ -78,6 +90,10 @@ const TIMER_CARET: usize = 1;
 const TIMER_ANIM: usize = 2;
 const TIMER_FADE: usize = 3;
 const ANIM_MS: f32 = 150.0;
+/// Joined to a dock: how long it takes to come out of it, to go back in, and to change its height.
+const OUT_MS: f32 = 220.0;
+const IN_MS: f32 = 140.0;
+const GLIDE_MS: f32 = 150.0;
 
 // Layout, in DIPs (scaled by the monitor DPI).
 const WIDTH: f32 = 680.0;
@@ -125,7 +141,39 @@ struct State {
     pos: (i32, i32),
     size: (i32, i32),
     last_mouse: (i32, i32),
+    joined: Option<Joined>,
 }
+
+/// The launcher joined to a dock: its window is always as high as it gets, and shows only what is on
+/// their common ground, which changes little by little.
+struct Joined {
+    dock: HWND,
+    place: Place,
+    /// How far it is out of the dock (0 to 1), and how high.
+    out: Tween,
+    height: Tween,
+    /// How long it takes to go where `out` goes.
+    ms: f32,
+    /// The dock is on its way, on its own ground: the launcher comes out once it is there.
+    waits: bool,
+    /// What it shows: moved by that much, and only that part of it.
+    slide: (f32, f32),
+    part: D2D_RECT_F,
+    /// The window takes the mouse on that part only.
+    cut: bool,
+}
+
+impl Joined {
+    /// Come out of the dock (1), or go back in (0), from where it is, in `ms`.
+    fn go(&mut self, to: f32, ms: f32) {
+        self.out = Tween::fixed(self.out.value(self.ms));
+        self.out.set(to, ms);
+        self.ms = ms;
+    }
+}
+
+/// Its window (0: none yet), for the dock to tell it something at any time ([`follow`]).
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 thread_local! {
     static ST: RefCell<Option<State>> = const { RefCell::new(None) };
@@ -169,6 +217,7 @@ fn create_window() -> Option<HWND> {
     let h = win32::create_tool_popup(CLASS, w!("Wixen-Shell launcher"))?;
     pane::style_window(h, true);
     fade::set_layered(h, true);
+    WINDOW.store(h.0 as isize, Ordering::Relaxed);
     Some(h)
 }
 
@@ -198,6 +247,7 @@ pub fn open(ctx: OpenCtx) {
                     cfg: ctx.cfg.clone(),
                     binds: Vec::new(),
                     workspaces: 0,
+                    dock: None,
                 },
                 text: Vec::new(),
                 caret: 0,
@@ -218,8 +268,13 @@ pub fn open(ctx: OpenCtx) {
                 pos: (0, 0),
                 size: (0, 0),
                 last_mouse: (i32::MIN, i32::MIN),
+                joined: None,
             })
         });
+    }
+    if with(|st| st.joined.as_ref().map(|j| j.dock)).flatten() != ctx.dock {
+        // (Still on its way back into another dock, or fading out.)
+        hide_now();
     }
     apps::refresh(Duration::from_secs(120));
     let prev = unsafe { GetForegroundWindow() };
@@ -238,6 +293,9 @@ pub fn open(ctx: OpenCtx) {
         st.last_mouse = (i32::MIN, i32::MIN);
         refresh(st);
     });
+    if come_out() {
+        return;
+    }
     let Some((h, (x, y), (cw, ch), fade)) = with(|st| {
         let (w, hgt) = window_size(st);
         let work = st.ctx.work;
@@ -259,6 +317,251 @@ pub fn open(ctx: OpenCtx) {
         let _ = SetTimer(Some(h), TIMER_CARET, 530, None);
         let _ = SetTimer(Some(h), TIMER_ANIM, 10, None);
         let _ = InvalidateRect(Some(h), None, false);
+    }
+}
+
+// ── Joined to a dock ─────────────────────────────────────────────────────────────────────────
+
+/// Open the launcher out of its dock, if it has one. False: it is a window of its own.
+fn come_out() -> bool {
+    let at = with(|st| st.ctx.dock)
+        .flatten()
+        .and_then(|d| Some((d, dock::stand(d)?)));
+    let Some((h, place, new)) = with(|st| {
+        let Some((dock, at)) = at else {
+            // (Its style is that of the window it is again.)
+            pane::style_window(st.hwnd, true);
+            fade::set_layered(st.hwnd, true);
+            return None;
+        };
+        let place = Place::new(at.side, at.rect, st.ctx.work, st.scale(), st.ctx.cfg.max_results);
+        // (Closed a moment ago, it comes out again from where it is.)
+        let new = st.joined.is_none();
+        let j = st.joined.get_or_insert(Joined {
+            dock,
+            place,
+            out: Tween::fixed(0.0),
+            height: Tween::fixed(0.0),
+            ms: 0.0,
+            waits: true,
+            slide: (0.0, 0.0),
+            part: D2D_RECT_F::default(),
+            cut: false,
+        });
+        (j.place, j.waits) = (place, true);
+        st.size = (place.window.w, place.window.h);
+        (st.sel, st.top) = (0, 0);
+        let height = st.content_height() as f32;
+        let ms = st.glide_ms();
+        if let Some(j) = &mut st.joined {
+            if new {
+                j.height = Tween::fixed(height);
+            } else {
+                j.height.set(height, ms);
+            }
+        }
+        Some((st.hwnd, place, new))
+    })
+    .flatten() else {
+        return false;
+    };
+    let r = place.window;
+    if new {
+        // It draws nothing behind it, and comes out of the dock without fading.
+        pane::style_window(h, false);
+        fade::set_layered(h, false);
+    }
+    uncut();
+    win32::show_topmost(h, r.x, r.y, r.w, r.h);
+    crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(h));
+    // SAFETY: plain calls about our own window, outside any borrow: it paints.
+    unsafe {
+        let _ = SetTimer(Some(h), TIMER_CARET, 530, None);
+        let _ = InvalidateRect(Some(h), None, false);
+        let _ = UpdateWindow(h);
+    }
+    follow();
+    step();
+    true
+}
+
+/// The dock the launcher is out of, or one of them is to move: a step of it soon. (At any time, even
+/// from within the launcher.)
+pub fn follow() {
+    let h = WINDOW.load(Ordering::Relaxed);
+    if h != 0 {
+        // SAFETY: a timer on our own window.
+        unsafe { SetTimer(Some(HWND(h as *mut _)), TIMER_ANIM, 10, None) };
+    }
+}
+
+/// The dock it is out of, while it is open.
+pub fn joined_to() -> Option<HWND> {
+    with(|st| st.joined.as_ref().filter(|_| st.shown).map(|j| j.dock)).flatten()
+}
+
+/// Dock `h` goes away for good, or elsewhere: the launcher out of it closes at once.
+pub fn leave(h: HWND) {
+    if with(|st| st.joined.as_ref().map(|j| j.dock)).flatten() == Some(h) {
+        hide_now();
+    }
+}
+
+/// The whole window takes the mouse again: what shows of it is about to change.
+fn uncut() {
+    if let Some(Some(h)) = with(|st| {
+        let j = st.joined.as_mut()?;
+        std::mem::take(&mut j.cut).then_some(st.hwnd)
+    }) {
+        // SAFETY: plain window call on our own window.
+        unsafe { SetWindowRgn(h, None, false) };
+    }
+}
+
+/// A step of the launcher joined to a dock: their ground, and what shows of the launcher on it, as
+/// they are now, in one image.
+fn step() {
+    let Some((h, dock, shown)) = with(|st| Some((st.hwnd, st.joined.as_ref()?.dock, st.shown))).flatten() else {
+        return;
+    };
+    let Some(at) = dock::stand(dock) else {
+        hide_now();
+        return;
+    };
+    if shown && at.leaves {
+        // (An application went fullscreen over it...)
+        hide();
+        return;
+    }
+    let Some((window, ground, room, look, rest)) = with(|st| {
+        let (scale, animate, rows) = (st.scale(), st.ctx.bar.animate, st.ctx.cfg.max_results);
+        let place = Place::new(at.side, at.rect, st.ctx.work, scale, rows);
+        let before = st.joined.as_mut().map(|j| std::mem::replace(&mut j.place, place))?;
+        // (The dock got longer, or moved.)
+        let window = (before.window != place.window).then_some(place.window);
+        if window.is_some() {
+            st.size = (place.window.w, place.window.h);
+            ensure_visible(st);
+            let height = st.content_height() as f32;
+            st.joined.as_mut()?.height = Tween::fixed(height);
+        }
+        let j = st.joined.as_mut()?;
+        if j.waits && (at.joined || !at.moving) {
+            j.waits = false;
+            if st.shown {
+                j.go(1.0, if animate { OUT_MS } else { 0.0 });
+            }
+        }
+        let glide = if animate { GLIDE_MS } else { 0.0 };
+        let (out, height) = (j.out.value(j.ms), j.height.value(glide));
+        let (base, part) = place.ground(out, height);
+        j.slide = place.slide(out, height);
+        // On its ground only, inside its border.
+        let line = scale.floor();
+        let (x, y) = (
+            (part.x - place.window.x) as f32 - j.slide.0,
+            (part.y - place.window.y) as f32 - j.slide.1,
+        );
+        j.part = gfx::rect(
+            x + line,
+            y + line,
+            x + (part.w as f32 - line).max(line),
+            y + (part.h as f32 - line).max(line),
+        );
+        (j.slide.0, j.slide.1) = (j.slide.0 + at.away.0 as f32, j.slide.1 + at.away.1 as f32);
+        pose(st.joined.as_ref(), st.gfx.as_ref());
+        // Its own look once out, the dock's before.
+        let glass = st.ctx.cfg.glass;
+        let opacity = at.glass.opacity + (glass.opacity - at.glass.opacity) * out;
+        let look = Look {
+            ground: Some((st.ctx.bar.background, opacity)),
+            ..Look::new(&st.ctx.bar, glass, at.corner == 0.0)
+        };
+        let moved = |r: Rect| r.translate(at.away.0, at.away.1);
+        let ground = Ground {
+            side: at.side,
+            dock: moved(base),
+            out: moved(part),
+            corner: at.corner,
+            scale,
+        };
+        let j = st.joined.as_ref()?;
+        let rest = !j.waits && !at.moving && j.out.done(j.ms) && j.height.done(glide);
+        // (The dock on its own ground until it is there.)
+        let ground = (!j.waits || at.joined).then_some(ground);
+        Some((
+            window,
+            ground,
+            place.dock.union(&at.edge).union(&place.window),
+            look,
+            rest,
+        ))
+    })
+    .flatten() else {
+        return;
+    };
+    if let Some(r) = window {
+        uncut();
+        // SAFETY: plain window calls on our own window.
+        unsafe {
+            let _ = SetWindowPos(h, None, r.x, r.y, r.w, r.h, SWP_NOZORDER | SWP_NOACTIVATE);
+            let _ = InvalidateRect(Some(h), None, false);
+        }
+    }
+    if rest && !shown {
+        back_in();
+        return;
+    }
+    if let Some(ground) = ground {
+        dock::join(dock, Some((room, look, ground)));
+        // (The first time, or the dock put above the launcher.)
+        if window.is_some() || !at.joined {
+            raise();
+        }
+    }
+    if rest {
+        // SAFETY: a timer on our own window.
+        let _ = unsafe { KillTimer(Some(h), TIMER_ANIM) };
+        cut();
+    }
+}
+
+/// At rest, the window takes the mouse where the launcher shows only: around it, a click goes to the
+/// window there.
+fn cut() {
+    let Some(Some((h, r))) = with(|st| {
+        let height = st.content_height();
+        let (w, whole) = st.size;
+        let j = st.joined.as_mut().filter(|j| !j.cut && height < whole)?;
+        j.cut = true;
+        let top = if j.place.flipped() { whole - height } else { 0 };
+        Some((st.hwnd, Rect::new(0, top, w, height)))
+    }) else {
+        return;
+    };
+    // SAFETY: plain calls; the window owns the region once it took it.
+    unsafe { SetWindowRgn(h, Some(CreateRectRgn(r.x, r.y, r.right(), r.bottom())), false) };
+}
+
+/// The launcher is back in its dock: they are apart again.
+fn back_in() {
+    uncut();
+    let Some((h, Some(joined))) = with(|st| (st.hwnd, st.joined.take())) else {
+        return;
+    };
+    // SAFETY: plain calls about our own window.
+    unsafe {
+        let _ = KillTimer(Some(h), TIMER_ANIM);
+        let _ = ShowWindow(h, SW_HIDE);
+    }
+    dock::join(joined.dock, None);
+}
+
+/// What a launcher joined to a dock shows is where its last step put it.
+fn pose(joined: Option<&Joined>, gfx: Option<&Surface<Gfx>>) {
+    if let Some(g) = gfx {
+        g.slide(joined.map_or((0.0, 0.0), |j| j.slide));
+        g.veil(1.0, joined.map(|j| j.part));
     }
 }
 
@@ -287,6 +590,23 @@ pub fn hide() {
         let _ = KillTimer(Some(h), TIMER_CARET);
         let _ = KillTimer(Some(h), TIMER_ANIM);
     }
+    if with(|st| st.joined.is_some()) == Some(true) {
+        // Back into its dock (at once if no window takes the keyboard back).
+        if !fade::give_back(h, prev) {
+            back_in();
+            return;
+        }
+        uncut();
+        with(|st| {
+            let ms = if st.ctx.bar.animate { IN_MS } else { 0.0 };
+            if let Some(j) = &mut st.joined {
+                j.go(0.0, ms);
+            }
+        });
+        follow();
+        step();
+        return;
+    }
     let fade = fade.close(h, TIMER_FADE, prev);
     with(|st| st.fade = fade);
 }
@@ -294,33 +614,131 @@ pub fn hide() {
 /// Hide at once, even while fading out: something else takes the whole screen.
 pub fn hide_now() {
     hide();
-    if let Some(h) = with(|st| st.hwnd) {
-        // SAFETY: plain window call on our own window.
-        let _ = unsafe { ShowWindow(h, SW_HIDE) };
+    back_in();
+    if let Some(h) = with(|st| {
+        st.fade = Fade::default();
+        st.hwnd
+    }) {
+        // SAFETY: plain calls about our own window.
+        unsafe {
+            let _ = KillTimer(Some(h), TIMER_FADE);
+            let _ = ShowWindow(h, SW_HIDE);
+        }
     }
 }
 
-/// Back above the other topmost windows (the animation overlays), while it shows: its window then.
+/// Back above the other topmost windows (the animation overlays), while it shows, with the dock it is
+/// out of: the lowest of their windows then.
 pub fn raise() -> Option<HWND> {
-    with(|st| st.hwnd).filter(|h| win32::raise_shown(*h))
+    let h = with(|st| st.hwnd).filter(|h| win32::raise_shown(*h))?;
+    let dock = with(|st| st.joined.as_ref().map(|j| j.dock)).flatten();
+    Some(dock.map_or(h, |d| dock::raise_under(d, h)))
 }
 
 fn visible_rows(st: &State) -> usize {
-    st.items.len().min(st.ctx.cfg.max_results)
+    let room = st.joined.as_ref().map_or(usize::MAX, |j| j.place.rows);
+    st.items.len().min(st.ctx.cfg.max_results).min(room)
 }
 
-fn window_size(st: &State) -> (i32, i32) {
-    let s = st.ctx.dpi as f32 / 96.0;
-    let rows = visible_rows(st);
+/// Height of a launcher with `rows` rows.
+fn height(rows: usize, scale: f32) -> i32 {
     let list = if rows > 0 {
         1.0 + LIST_PAD * 2.0 + rows as f32 * ROW_H
     } else {
         0.0
     };
-    (
-        (WIDTH * s).round() as i32,
-        ((INPUT_H + list + FOOTER_H) * s).round() as i32,
-    )
+    ((INPUT_H + list + FOOTER_H) * scale).round() as i32
+}
+
+fn window_size(st: &State) -> (i32, i32) {
+    match &st.joined {
+        Some(j) => (j.place.window.w, j.place.window.h),
+        None => ((WIDTH * st.scale()).round() as i32, st.content_height()),
+    }
+}
+
+/// Where the parts of the launcher are in its window (pixels).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Parts {
+    /// Top of the field, of its first row, and from a row to the next: they go up from a field at the
+    /// bottom.
+    input: f32,
+    first: f32,
+    step: f32,
+    footer: f32,
+}
+
+impl Parts {
+    /// In a launcher `height` high that starts at `top` of its window.
+    fn new(top: f32, height: f32, flipped: bool, s: f32) -> Parts {
+        let bottom = top + height;
+        if flipped {
+            let input = bottom - INPUT_H * s;
+            Parts {
+                input,
+                first: input - 1.0 - (LIST_PAD + ROW_H) * s,
+                step: -ROW_H * s,
+                footer: top,
+            }
+        } else {
+            Parts {
+                input: top,
+                first: top + (INPUT_H + LIST_PAD) * s + 1.0,
+                step: ROW_H * s,
+                footer: bottom - FOOTER_H * s,
+            }
+        }
+    }
+
+    /// The row (0..`rows`) at `y`.
+    fn row_at(&self, y: f32, rows: usize) -> Option<usize> {
+        (0..rows).find(|i| {
+            let top = self.first + *i as f32 * self.step;
+            (top..top + self.step.abs()).contains(&y)
+        })
+    }
+}
+
+impl State {
+    /// Scaling of its monitor.
+    fn scale(&self) -> f32 {
+        self.ctx.dpi as f32 / 96.0
+    }
+
+    /// Its height for its rows.
+    fn content_height(&self) -> i32 {
+        let h = height(visible_rows(self), self.scale());
+        self.joined.as_ref().map_or(h, |j| j.place.fit(h))
+    }
+
+    /// Its field is at the bottom, against the dock: the rows go up from there.
+    fn flipped(&self) -> bool {
+        self.joined.as_ref().is_some_and(|j| j.place.flipped())
+    }
+
+    /// Which result is below another one: the next (1), or the one before (-1).
+    fn down(&self) -> i32 {
+        if self.flipped() {
+            -1
+        } else {
+            1
+        }
+    }
+
+    fn parts(&self) -> Parts {
+        let height = self.content_height();
+        let top = if self.flipped() { self.size.1 - height } else { 0 };
+        Parts::new(top as f32, height as f32, self.flipped(), self.scale())
+    }
+
+    /// How long its height takes to change, joined to a dock.
+    fn glide_ms(&self) -> f32 {
+        if self.ctx.bar.animate {
+            GLIDE_MS
+        } else {
+            0.0
+        }
+    }
 }
 
 /// Search again after the text changed.
@@ -341,14 +759,26 @@ fn refresh(st: &mut State) {
 
 /// Resize to the number of rows and repaint.
 fn relayout() {
-    let Some((h, size, changed)) = with(|st| {
+    let Some((h, size, changed, glides)) = with(|st| {
         let size = window_size(st);
         let changed = size != st.size;
         st.size = size;
-        (st.hwnd, size, changed)
+        let (height, ms) = (st.content_height() as f32, st.glide_ms());
+        let glides = st.joined.as_mut().is_some_and(|j| {
+            let new = !j.height.goes_to(height);
+            if new {
+                j.height.set(height, ms);
+            }
+            new
+        });
+        (st.hwnd, size, changed, glides)
     }) else {
         return;
     };
+    if glides {
+        uncut();
+        follow();
+    }
     unsafe {
         if changed {
             let _ = SetWindowPos(
@@ -629,15 +1059,15 @@ fn on_key(vk: u32) -> bool {
     const VK_DOWN: u32 = 0x28;
     const VK_DELETE: u32 = 0x2E;
     const VK_F4: u32 = 0x73;
-    let page = with(|st| visible_rows(st).max(1) as i32).unwrap_or(1);
+    let (page, down) = with(|st| (visible_rows(st).max(1) as i32, st.down())).unwrap_or((1, 1));
     match vk {
         VK_ESCAPE => hide(),
         VK_F4 if alt => hide(),
         VK_RETURN => execute(ctrl, shift, alt),
-        VK_UP => move_sel(-1),
-        VK_DOWN => move_sel(1),
-        VK_PRIOR => move_sel(-page),
-        VK_NEXT => move_sel(page),
+        VK_UP => move_sel(-down),
+        VK_DOWN => move_sel(down),
+        VK_PRIOR => move_sel(-page * down),
+        VK_NEXT => move_sel(page * down),
         VK_TAB => cycle_ws(shift),
         VK_LEFT | VK_RIGHT | VK_HOME | VK_END => {
             with(|st| {
@@ -711,14 +1141,8 @@ fn on_key(vk: u32) -> bool {
 
 fn row_at(y: i32) -> Option<usize> {
     with(|st| {
-        let s = st.ctx.dpi as f32 / 96.0;
-        let top = (INPUT_H + 1.0 + LIST_PAD) * s;
-        let y = y as f32 - top;
-        if y < 0.0 {
-            return None;
-        }
-        let i = (y / (ROW_H * s)) as usize;
-        (i < visible_rows(st)).then_some(st.top + i)
+        let i = st.parts().row_at(y as f32, visible_rows(st))?;
+        Some(st.top + i)
     })
     .flatten()
 }
@@ -788,6 +1212,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         fade.tick(h, TIMER_FADE);
                     }
                 }
+                TIMER_ANIM if with(|st| st.joined.is_some()) == Some(true) => step(),
                 TIMER_ANIM => {
                     let step = with(|st| {
                         let t = (st.opened.elapsed().as_secs_f32() * 1000.0 / ANIM_MS).min(1.0);
@@ -838,7 +1263,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16;
-            move_sel(if delta < 0 { 1 } else { -1 });
+            let down = with(|st| st.down()).unwrap_or(1);
+            move_sel(if delta < 0 { down } else { -down });
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_ACTIVATE as isize),
@@ -887,10 +1313,16 @@ fn paint() {
         }
         let scale = st.ctx.dpi as f32 / 96.0;
         let surface = Surface::ensure(&mut st.gfx, scale, &st.ctx.bar.font, make_gfx);
-        let look = Look::new(&st.ctx.bar, st.ctx.cfg.glass, false);
+        let look = match st.joined {
+            // (Its ground is the one it shares with the dock.)
+            Some(_) => Look::default(),
+            None => Look::new(&st.ctx.bar, st.ctx.cfg.glass, false),
+        };
         let Some((rt, fresh)) = surface.and_then(|g| g.target(st.hwnd, st.size, look)) else {
             return;
         };
+        pose(st.joined.as_ref(), st.gfx.as_ref());
+        let _ = pane::commit();
         if fresh {
             // Bitmaps belonged to the previous target.
             st.bitmaps.clear();
@@ -929,24 +1361,27 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
     };
     rt.BeginDraw();
     rt.Clear(Some(&gfx::color(0, 0.0)));
-    let background = gfx::rect(0.0, 0.0, frame.width, st.size.1 as f32);
-    frame
-        .canvas
-        .fill(background, 0.0, colors.background, st.ctx.cfg.glass.opacity);
+    if st.joined.is_none() {
+        let background = gfx::rect(0.0, 0.0, frame.width, st.size.1 as f32);
+        frame
+            .canvas
+            .fill(background, 0.0, colors.background, st.ctx.cfg.glass.opacity);
+    }
 
     let text: String = st.text.iter().collect();
-    draw_input(st, &frame, rt, &text);
+    let parts = st.parts();
+    draw_input(st, &frame, rt, &text, parts.input);
     let rows = visible_rows(st);
-    let y = draw_results(st, &frame, rt, rows);
-    draw_footer(st, &frame, y, rows, &text);
+    draw_results(st, &frame, rt, rows, parts);
+    draw_footer(st, &frame, parts, rows, &text);
     rt.EndDraw(None, None).is_ok()
 }
 
 /// The search box: icon, typed text with its caret and selection, mode and target chips.
-unsafe fn draw_input(st: &State, frame: &Frame, rt: &ID2D1RenderTarget, text: &str) {
+unsafe fn draw_input(st: &State, frame: &Frame, rt: &ID2D1RenderTarget, text: &str, y: f32) {
     let (p, g, c, s) = (&frame.canvas, frame.gfx, frame.colors, frame.scale);
     let pad = frame.pad;
-    let cy = INPUT_H * s / 2.0;
+    let cy = y + INPUT_H * s / 2.0;
     let icon_color = if text.is_empty() { c.dim } else { c.accent };
     let search_glyph = items::glyph::SEARCH.to_string();
     p.text_centered(
@@ -1007,7 +1442,7 @@ unsafe fn draw_input(st: &State, frame: &Frame, rt: &ID2D1RenderTarget, text: &s
     let shift = (caret_x - input_w + 4.0 * s).max(0.0);
     let top = (cy - m.height / 2.0).round();
     rt.PushAxisAlignedClip(
-        &gfx::rect(text_x - 2.0, 0.0, text_x + input_w, INPUT_H * s),
+        &gfx::rect(text_x - 2.0, y, text_x + input_w, y + INPUT_H * s),
         Default::default(),
     );
     if st.all_selected {
@@ -1021,24 +1456,24 @@ unsafe fn draw_input(st: &State, frame: &Frame, rt: &ID2D1RenderTarget, text: &s
     rt.PopAxisAlignedClip();
 }
 
-/// The visible result rows; returns the y below them.
-unsafe fn draw_results(st: &mut State, frame: &Frame, rt: &ID2D1RenderTarget, rows: usize) -> f32 {
-    let s = frame.scale;
-    let mut y = INPUT_H * s;
+/// The visible result rows, parted from the field by a line.
+unsafe fn draw_results(st: &mut State, frame: &Frame, rt: &ID2D1RenderTarget, rows: usize, parts: Parts) {
     if rows == 0 {
-        return y;
+        return;
     }
-    let separator = gfx::rect(0.0, y, frame.width, y + 1.0);
+    let line = if st.flipped() {
+        parts.input - 1.0
+    } else {
+        parts.input + INPUT_H * frame.scale
+    };
+    let separator = gfx::rect(0.0, line, frame.width, line + 1.0);
     frame.canvas.fill(separator, 0.0, frame.colors.text, 0.08);
-    y += 1.0 + LIST_PAD * s;
-    for index in st.top..st.top + rows {
-        let Some(item) = st.items.get(index).cloned() else {
+    for i in 0..rows {
+        let Some(item) = st.items.get(st.top + i).cloned() else {
             break;
         };
-        draw_row(st, frame, rt, index, &item, y);
-        y += ROW_H * s;
+        draw_row(st, frame, rt, st.top + i, &item, parts.first + i as f32 * parts.step);
     }
-    y + LIST_PAD * s
 }
 
 /// One result: highlight, icon, badge or Enter hint, title (matched letters in bold) and
@@ -1187,9 +1622,11 @@ unsafe fn highlight_matches(p: &Canvas, layout: &IDWriteTextLayout, item: &Item,
 }
 
 /// Footer: the prefixes (nothing typed) or the keys, and the number of results.
-fn draw_footer(st: &State, frame: &Frame, y: f32, rows: usize, text: &str) {
+fn draw_footer(st: &State, frame: &Frame, parts: Parts, rows: usize, text: &str) {
     let (p, g, c, s) = (&frame.canvas, frame.gfx, frame.colors, frame.scale);
-    p.fill(gfx::rect(0.0, y, frame.width, y + 1.0), 0.0, c.text, 0.08);
+    let y = parts.footer;
+    let line = if st.flipped() { y + FOOTER_H * s - 1.0 } else { y };
+    p.fill(gfx::rect(0.0, line, frame.width, line + 1.0), 0.0, c.text, 0.08);
     let cy = y + FOOTER_H * s / 2.0;
     let t = tr();
     let prefix_hints = [
@@ -1223,6 +1660,41 @@ fn draw_footer(st: &State, frame: &Frame, y: f32, rows: usize, text: &str) {
                 (cy - m.height / 2.0).round(),
             );
             p.draw_text(&layout, at, c.dim, 1.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn its_rows_go_up_from_a_field_at_the_bottom() {
+        for (rows, s) in [(1, 1.0), (3, 1.0), (8, 1.0), (8, 1.25), (5, 2.0)] {
+            let h = height(rows, s) as f32;
+            let down = Parts::new(0.0, h, false, s);
+            // In a window higher than it: it is at its bottom.
+            let up = Parts::new(100.0, h, true, s);
+            let (row, pad) = (ROW_H * s, LIST_PAD * s);
+            // (A height is a whole number of pixels.)
+            let near = |a: f32, b: f32| assert!((a - b).abs() < 2.0, "{rows} rows at {s}: {a} {b}");
+            assert_eq!((down.input, up.input), (0.0, 100.0 + h - INPUT_H * s));
+            assert_eq!(down.first, INPUT_H * s + 1.0 + pad);
+            assert_eq!(up.first + row + pad + 1.0, up.input);
+            // The last row is by the footer, at the other end from the field.
+            near(down.footer, down.first + rows as f32 * row + pad);
+            near(up.footer + FOOTER_H * s, up.first - (rows - 1) as f32 * row - pad);
+            assert_eq!((down.footer + FOOTER_H * s, up.footer), (h, 100.0));
+            for parts in [down, up] {
+                for i in 0..rows {
+                    let top = parts.first + i as f32 * parts.step;
+                    assert_eq!(parts.row_at(top + 0.5, rows), Some(i));
+                    assert_eq!(parts.row_at(top + row - 0.5, rows), Some(i));
+                }
+                // Neither on the field nor on the footer.
+                assert_eq!(parts.row_at(parts.input + 5.0, rows), None);
+                assert_eq!(parts.row_at(parts.footer + 5.0, rows), None);
+            }
         }
     }
 }

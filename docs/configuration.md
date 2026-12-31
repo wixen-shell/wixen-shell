@@ -55,7 +55,7 @@ source = ~/wixen/binds.conf         # include another file (relative to this one
 | `dwindle` | The tiling layout: keep the split direction, split ratio. |
 | `wixen` | Wixen-Shell itself: language, updates, focus and mouse, colours, mouse pointers, desktop icons. |
 | `bar` | Height, font, time and date formats, and the modules it shows; its [background](#background-of-the-panels); `joined_panels` (default true): the [panels its icons open](#panels) and its [menus](#bar-menus) come out of it. |
-| `launcher` | Number of results (`max_results`); its [background](#background-of-the-panels); your own entries (`entry`). |
+| `launcher` | Number of results (`max_results`); its [background](#background-of-the-panels); `joined_dock` (default true): it [comes out of the dock](#the-launcher), one with it; your own entries (`entry`). |
 | `dock` | Icon size; `position` (`bottom`, the default, `left` or `right`): the screen edge it is at; on a side it is a column, in line with the bar's sides and with the tops and bottoms of the windows, that fades in and out; `extend` (default false): all along that edge, but the gaps at its ends when detached (always with `panels_detached = false`), the applications (pinned, then the others) at its left and the buttons at its right (at its top and its bottom on a side); `always_visible` (`off`: the default, shown while no window covers its place or with the mouse on its screen edge, where it must rest a moment if another monitor is past it; `primary`: always on the main monitor; `active`: always on the monitor that has the focus, it follows it from one to another a moment later (150 ms), its place with it; `all`: always on each monitor), its place then kept free of windows, out of sight under a fullscreen window; `per_monitor` (default false): a dock shows only the applications not pinned that have a window on its monitor (ignored with `always_visible = primary`); `pinned_windows` (default false): the windows pinned to every workspace (`pin`) count on the dock (marks, applications not pinned, windows shown above an icon); its [background](#background-of-the-panels); `button = Label, icon, dispatcher[, args]` (one line per button, in order): a button at the end of the dock, past a separator, that runs a dispatcher of the keybinds on the dock's monitor, its icon a Segoe Fluent Icons code (`E71D`) or a file, its label shown on hover (the default configuration has the workspaces view and the launcher). Past the screen's edge, the applications not pinned scroll with the wheel. |
 | `overview` | The workspaces view: its [background](#background-of-the-panels). |
 | `menubar` | The bar's menus. |
@@ -338,6 +338,26 @@ pinned windows only), `fullscreen`, `focus`, `pin`, `maximize` (its maximize but
 application's, not the focus mode). To find a window's class and title, run `wxm windows`.
 
 ## The launcher
+
+The launcher comes out of the dock, on the monitor in use: a single background, the launcher's, is
+behind both, with one border around them. A dock out of sight comes with it, and leaves with it. The
+smaller of the two adapts: a dock narrower than the launcher widens while it is open, its icons where
+they were, and out of a wider one the launcher comes in the middle.
+
+- With the dock at the bottom, the search field is right above it, and the results go up from there:
+  the best one is next to the field, and `↑` goes to the next one.
+- With the dock on the left or the right, the launcher comes out sideways, its field at the top and
+  its results below, as usual.
+
+The dock's icons can still be clicked, but show neither names nor thumbnails meanwhile. Where there
+is no dock (a window is fullscreen, or `dock:always_visible` keeps it on another monitor), the
+launcher is a window of its own in the middle of the screen. To have it so everywhere:
+
+```ini
+launcher {
+    joined_dock = false
+}
+```
 
 You can add your own entries:
 

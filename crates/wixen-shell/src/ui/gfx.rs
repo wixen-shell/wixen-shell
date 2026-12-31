@@ -227,8 +227,13 @@ impl<F> Surface<F> {
     }
 
     /// [`Pane::slide`].
-    pub fn slide(&self, dy: f32) {
-        let _ = self.pane.as_ref().map(|p| p.slide(dy));
+    pub fn slide(&self, by: (f32, f32)) {
+        let _ = self.pane.as_ref().map(|p| p.slide(by));
+    }
+
+    /// [`Pane::bare`].
+    pub fn bare(&mut self, bare: bool) {
+        let _ = self.pane.as_mut().map(|p| p.bare(bare));
     }
 
     /// [`Pane::veil`].

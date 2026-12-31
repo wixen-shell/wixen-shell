@@ -175,7 +175,14 @@ impl App {
             })
             .collect();
         let workspaces = self.wm.monitors.get(m).map(|x| x.channel.len()).unwrap_or(1);
+        // (Open already, it closes.)
+        let dock = if launcher::is_open() {
+            None
+        } else {
+            self.launcher_dock(m)
+        };
         launcher::open(launcher::OpenCtx {
+            dock,
             initial,
             windows,
             work: dock::widen(&mon.key, mon.work),
@@ -185,6 +192,32 @@ impl App {
             binds: self.cfg.binds.clone(),
             workspaces,
         });
+    }
+
+    /// The dock the launcher comes out of on monitor `m` (`launcher:joined_dock`), brought there if
+    /// it is out of sight. None where there is none: it is always on another monitor, or a window is
+    /// fullscreen there.
+    fn launcher_dock(&self, m: usize) -> Option<windows::Win32::Foundation::HWND> {
+        let mon = self.mons.get(m)?;
+        let empty = dock::pins().is_empty() && self.wm.windows.is_empty();
+        if !self.cfg.launcher.joined_dock || self.classic || taskbar::is_peeking() || empty {
+            return None;
+        }
+        if self.fullscreen_on(m) || self.bars.app_fullscreen(&mon.key) || app_fullscreen(mon) {
+            return None;
+        }
+        // (It stays from then on: `dock_target`.)
+        let roams = self.cfg.dock_visible == DockVisible::Off;
+        dock::invite(&mon.key, roams.then(|| (mon.work, mon.dpi, self.dock_look())))
+    }
+
+    /// The workspace shown on monitor `m` has a window fullscreen.
+    fn fullscreen_on(&self, m: usize) -> bool {
+        self.wm
+            .monitors
+            .get(m)
+            .and_then(|ms| self.wm.workspaces.get(&ms.active_ws))
+            .is_some_and(|w| w.fullscreen.is_some())
     }
 
     /// Carry out what was chosen in the launcher.
@@ -404,12 +437,7 @@ impl App {
                 work: m.work,
                 dpi: m.dpi,
                 private,
-                hidden: self
-                    .wm
-                    .monitors
-                    .get(i)
-                    .and_then(|ms| self.wm.workspaces.get(&ms.active_ws))
-                    .is_some_and(|w| w.fullscreen.is_some())
+                hidden: self.fullscreen_on(i)
                     // (Nor does it say when an application is: it tells the bar.)
                     || (private && (self.bars.app_fullscreen(&m.key) || app_fullscreen(m))),
             })
@@ -451,6 +479,10 @@ impl App {
         {
             return None;
         }
+        // The launcher out of it keeps it on its monitor.
+        if let Some(key) = launcher::joined_to().and_then(dock::monitor_of) {
+            return self.mons.iter().position(|m| m.key == key);
+        }
         // The view of an application's windows keeps it on its monitor, its icon marked.
         if let Some(r) = crate::ui::peek::view_area() {
             let (cx, cy) = (r.x + r.w / 2, r.y + r.h / 2);
@@ -466,13 +498,8 @@ impl App {
         let (x, y) = win::cursor_pos();
         let edge = self.dock_called((x, y));
         let active = |m: usize| self.wm.monitors.get(m).map(|ms| ms.active_ws);
-        let fullscreen = |m: usize| {
-            active(m)
-                .and_then(|ws| self.wm.workspaces.get(&ws))
-                .is_some_and(|w| w.fullscreen.is_some())
-        };
         // (Not while dragging: the mouse there carries a window, it does not call the dock.)
-        if let Some(m) = edge.filter(|&m| !fullscreen(m) && dragged.is_none()) {
+        if let Some(m) = edge.filter(|&m| !self.fullscreen_on(m) && dragged.is_none()) {
             return Some(m);
         }
         if dragged.is_none()

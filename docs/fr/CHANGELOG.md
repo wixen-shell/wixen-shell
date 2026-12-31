@@ -37,6 +37,13 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **D'un menu ou d'un panneau de la barre à l'autre** : le fond glisse jusqu'à la place et à la taille
   du suivant, sous-menus compris, pendant que le texte passe en fondu. `animate = false` les change
   d'un coup.
+- **Lanceur** : il sort du dock, en bas de l'écran ou sur un côté : un seul fond, flou compris, est
+  derrière les deux, avec une seule bordure autour. Un dock hors de vue vient avec lui, et repart avec
+  lui ; un dock moins large que le lanceur s'élargit tant qu'il est ouvert. Avec le dock en bas, le
+  champ de recherche est contre lui et les résultats montent à partir de là, le meilleur en premier :
+  `↑` va au suivant. Sa hauteur glisse quand le nombre de résultats change. Il reste une fenêtre à part
+  au milieu de l'écran, comme avant, là où il n'y a pas de dock, ou partout avec
+  `joined_dock = false` dans la section `launcher`.
 - **Vue des fenêtres d'une application** (`appview`, `Mod+A`, ou un clic sur son icône du dock) :
   derrière elle, l'écran est assombri et flouté comme derrière une fenêtre flottante
   (`dim_floating_strength`, `dim_blur`, `dim_blur_size`), même avec `dim_behind_floating = false`. Il

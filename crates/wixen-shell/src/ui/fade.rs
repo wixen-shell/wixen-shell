@@ -92,16 +92,8 @@ impl Fade {
 
     /// [`Fade::close`], in `ms`.
     pub fn close_in(mut self, h: HWND, timer: usize, ms: f32, prev: HWND) -> Fade {
-        // SAFETY: plain window calls; a bad handle only fails.
-        unsafe {
-            if GetForegroundWindow() == h && IsWindowVisible(prev).as_bool() && !IsIconic(prev).as_bool() {
-                crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(prev));
-            }
-            if GetForegroundWindow() == h {
-                // That window is gone: hidden at once, Windows activates the next one.
-                let _ = ShowWindow(h, SW_HIDE);
-                return Fade::default();
-            }
+        if !give_back(h, prev) {
+            return Fade::default();
         }
         self.start(h, timer, self.value(), 0.0, ms);
         self
@@ -113,6 +105,22 @@ impl Fade {
             // SAFETY: plain window call on our own window.
             let _ = unsafe { ShowWindow(h, SW_HIDE) };
         }
+    }
+}
+
+/// The keyboard, if popup `h` has it, goes back to `prev`, the window that had it before. False if
+/// that one is gone: the popup is hidden at once, and Windows activates the next window.
+pub fn give_back(h: HWND, prev: HWND) -> bool {
+    // SAFETY: plain window calls; a bad handle only fails.
+    unsafe {
+        if GetForegroundWindow() == h && IsWindowVisible(prev).as_bool() && !IsIconic(prev).as_bool() {
+            crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(prev));
+        }
+        let kept = GetForegroundWindow() == h;
+        if kept {
+            let _ = ShowWindow(h, SW_HIDE);
+        }
+        !kept
     }
 }
 

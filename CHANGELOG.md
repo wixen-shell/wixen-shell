@@ -33,6 +33,13 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   scrolls with the wheel. The wallpaper menu has icons.
 - **From one menu or panel of the bar to another**: the background glides to the place and the size of
   the next one, submenus included, while the text fades. `animate = false` changes them at once.
+- **Launcher**: it comes out of the dock, at the bottom of the screen or on a side: a single
+  background, blur included, is behind both, with one border around them. A dock out of sight comes
+  with it, and leaves with it; a dock narrower than the launcher widens while it is open. With the dock
+  at the bottom, the search field is against it and the results go up from there, the best one first:
+  `↑` goes to the next one. Its height glides when the number of results changes. It is a window of its
+  own in the middle of the screen, as before, where there is no dock, or everywhere with
+  `joined_dock = false` in the `launcher` section.
 - **View of an application's windows** (`appview`, `Mod+A`, or a click on its dock icon): behind it,
   the screen darkens and blurs as behind a floating window (`dim_floating_strength`, `dim_blur`,
   `dim_blur_size`), even with `dim_behind_floating = false`. It was darkened much more, by 65 %, and

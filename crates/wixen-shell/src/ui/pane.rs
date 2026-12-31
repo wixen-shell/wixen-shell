@@ -477,9 +477,11 @@ impl Pane {
         self.back.bare(bare)
     }
 
-    /// Its picture is `dy` pixels lower in the window, which cuts it, from the next [`commit`].
-    pub fn slide(&self, dy: f32) -> Result<()> {
+    /// Its picture is that many pixels further right and lower in the window, which cuts it, from the
+    /// next [`commit`].
+    pub fn slide(&self, (dx, dy): (f32, f32)) -> Result<()> {
         self.picture.SetOffset(Vector3 {
+            X: dx,
             Y: dy,
             ..Default::default()
         })
