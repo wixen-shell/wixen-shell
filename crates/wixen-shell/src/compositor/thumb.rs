@@ -602,8 +602,8 @@ mod tests {
         let shown = ThumbOverlay::new(r, false).unwrap();
         ov.begin(&[(shown.hwnd(), r)], &[], &[]).unwrap();
         assert!(ov.set(0, r, [255, 0, 0]));
-        // (Placed again once if another test hides a window meanwhile: `HIDDEN`.)
-        assert!((0..2).any(|_| !ov.set(0, r, [255, 0, 0])));
+        // (Placed again each time another test hides a window meanwhile: `HIDDEN`.)
+        assert!((0..50).any(|_| !ov.set(0, r, [255, 0, 0])));
         for opacity in [254, 255, 254] {
             assert_eq!(ov.redrawn(0, 255), opacity);
             assert!(ov.set(0, r, [opacity, 0, 0]));

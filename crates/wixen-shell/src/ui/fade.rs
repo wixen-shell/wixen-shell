@@ -86,7 +86,12 @@ impl Fade {
 
     /// Fade popup `h` out. The keyboard, if it has it, goes back at once to `prev`, the window
     /// that had it before. Returns its new fade. (Outside any borrow of its state.)
-    pub fn close(mut self, h: HWND, timer: usize, prev: HWND) -> Fade {
+    pub fn close(self, h: HWND, timer: usize, prev: HWND) -> Fade {
+        self.close_in(h, timer, CLOSE_MS, prev)
+    }
+
+    /// [`Fade::close`], in `ms`.
+    pub fn close_in(mut self, h: HWND, timer: usize, ms: f32, prev: HWND) -> Fade {
         // SAFETY: plain window calls; a bad handle only fails.
         unsafe {
             if GetForegroundWindow() == h && IsWindowVisible(prev).as_bool() && !IsIconic(prev).as_bool() {
@@ -98,7 +103,7 @@ impl Fade {
                 return Fade::default();
             }
         }
-        self.start(h, timer, self.value(), 0.0, CLOSE_MS);
+        self.start(h, timer, self.value(), 0.0, ms);
         self
     }
 

@@ -55,7 +55,7 @@ source = ~/wixen/binds.conf         # inclut un autre fichier (relatif à celui-
 | `animations` | Animations actives ou non ; `resized` : ce qu'affiche une fenêtre qui change de taille grossit et rétrécit avec elle (`zoom`, par défaut), ou garde sa taille réelle pendant que la fenêtre s'ouvre ou se referme autour (`true_size`) ; `resized_hold` (0 à 1000 ms, 50 par défaut) : combien de temps elle montre d'abord son image d'avant, à sa taille réelle, pendant que son application la redessine (trop court, une partie est vide en chemin ; 0 : pas du tout) ; courbes `bezier`, lignes `animation` (durée, courbe, style) pour les fenêtres et les espaces de travail. Avec `popin N%`, une fenêtre s'ouvre à partir de N % de sa taille et se ferme en y revenant ; réduite, ou restaurée depuis Wixen-Shell, elle est aussi tirée vers son icône dans la barre (module `minimized`), d'autant plus que N est petit. `windowsMinimize` règle ces deux animations à part de l'ouverture et de la fermeture (sans elle : 250 ms, lente au début et à la fin, `popin 30%`). |
 | `dwindle` | La disposition en mosaïque : garder le sens de découpe, proportion de la découpe. |
 | `wixen` | Wixen-Shell lui-même : langue, mises à jour, focus et souris, couleurs, pointeurs de la souris, icônes du bureau. |
-| `bar` | Hauteur, police, formats de l'heure et de la date, et les modules affichés ; son [fond](#fond-des-panneaux). |
+| `bar` | Hauteur, police, formats de l'heure et de la date, et les modules affichés ; son [fond](#fond-des-panneaux) ; `joined_panels` (true par défaut) : les [panneaux que ses icônes ouvrent](#panneaux) et ses [menus](#menus-de-la-barre) sortent d'elle. |
 | `launcher` | Nombre de résultats (`max_results`) ; son [fond](#fond-des-panneaux) ; vos propres entrées (`entry`). |
 | `dock` | Taille des icônes ; `position` (`bottom`, par défaut, `left` ou `right`) : le bord de l'écran où il se trouve ; sur un côté, c'est une colonne, alignée sur les côtés de la barre et sur le haut et le bas des fenêtres, qui apparaît et disparaît en fondu ; `extend` (false par défaut) : sur toute la longueur de ce bord, moins `gaps` à ses extrémités en mode détaché (toujours avec `panels_detached = false`), les applications (épinglées, puis les autres) à gauche et les boutons à droite (en haut et en bas sur un côté) ; `always_visible` (`off` : par défaut, affiché quand aucune fenêtre ne couvre sa place ou avec la souris sur son bord d'écran, où elle doit rester un instant si un autre moniteur le prolonge ; `primary` : toujours sur le moniteur principal ; `active` : toujours sur le moniteur qui a le focus, il le suit de l'un à l'autre un instant plus tard (150 ms), et sa place avec lui ; `all` : toujours sur chaque moniteur), sa place étant alors gardée libre de fenêtres, hors de vue sous une fenêtre plein écran ; `per_monitor` (false par défaut) : un dock n'affiche que les applications non épinglées qui ont une fenêtre sur son moniteur (ignoré avec `always_visible = primary`) ; `pinned_windows` (false par défaut) : les fenêtres épinglées sur tous les espaces (`pin`) comptent dans le dock (marques, applications non épinglées, fenêtres affichées au-dessus d'une icône) ; son [fond](#fond-des-panneaux) ; `button = Libellé, icône, dispatcher[, arguments]` (une ligne par bouton, dans l'ordre) : un bouton au bout du dock, derrière un séparateur, qui lance un dispatcher des raccourcis sur le moniteur du dock, son icône un code Segoe Fluent Icons (`E71D`) ou un fichier, son libellé affiché au survol (la configuration par défaut a la vue des espaces et le lanceur). Au-delà du bord de l'écran, les applications non épinglées défilent à la molette. |
 | `overview` | La vue des espaces : son [fond](#fond-des-panneaux). |
@@ -87,8 +87,9 @@ Les options de la section `wixen` que vous changerez le plus probablement :
 
 Ce qui est derrière un panneau se voit au travers de sa couleur, flouté ou non. Ces options le
 règlent pour tout ce que Wixen-Shell dessine : la barre, le dock, le lanceur, la vue des espaces, et
-ce qui n'a pas de réglage propre (les panneaux de la barre, les étiquettes, les miniatures du dock,
-les fenêtres de bienvenue et de disposition).
+ce qui n'a pas de réglage propre (les étiquettes, les miniatures du dock, les fenêtres de bienvenue et
+de disposition). Les panneaux de la barre prennent celui de la barre, ou celui-ci avec
+`bar:joined_panels = false`.
 
 | Dans `general` | Défaut | Effet |
 |---|---|---|
@@ -147,13 +148,34 @@ bar {
 Quand la barre de l'écran principal et celles des autres écrans ont toutes `media`, il ne
 s'affiche que sur la barre de l'écran actif, et passe de barre en barre avec lui.
 
+### Panneaux
+
+Un clic droit sur `volume`, `network`, `power` ou `user` ouvre un panneau, de même que la souris posée
+sur `media` ; un clic gauche sur ces quatre modules ne fait que fermer le panneau ouvert. Un panneau
+sort de la barre, qui semble s'étirer vers le bas à cet endroit : un seul fond est derrière les deux,
+avec une seule bordure autour. Avec `joined_panels = false`, les panneaux sont des fenêtres à part, un
+peu sous la barre, qui apparaissent en fondu :
+
+```ini
+bar {
+    joined_panels = false
+}
+```
+
+Quand l'un est ouvert, un autre panneau ou menu qui prend sa place y glisse : le fond se déplace et
+change de taille, et le texte passe en fondu. `animate = false` affiche, change et ferme un panneau
+joint d'un coup.
+
+Les [menus de la barre](#menus-de-la-barre) et celui du module `wallpaper` sortent d'elle aussi ; avec
+`joined_panels = false`, c'est Windows qui les dessine. Les menus des icônes de notification
+appartiennent à leurs applications : ils restent détachés de la barre.
+
 ### Batterie et luminosité
 
 Le module `power` est fait pour les portables : une batterie qui se remplit, avec un éclair quand
 l'ordinateur est branché. Il prend la couleur d'alerte sous 20 %, ou quand la batterie se vide alors
 que l'ordinateur est branché. Son infobulle donne la charge et le temps restant. La molette au-dessus
-change la luminosité de l'écran intégré de 5 %, un clic droit ouvre les paramètres d'alimentation de
-Windows, et un clic ouvre un panneau :
+change la luminosité de l'écran intégré de 5 %, et un clic droit ouvre un panneau :
 
 - la batterie, et la puissance qu'elle gagne ou perd vraiment, mesurée sur sa charge : elle
   s'affiche au bout de quelques minutes ;
@@ -227,6 +249,13 @@ menubar {
     }
 }
 ```
+
+Quand un menu est ouvert, la souris sur un autre titre ouvre celui-là. Un sous-menu, ou un
+sous-dossier, prend la place du menu où il se trouve, avec une ligne en haut pour revenir ; un menu
+trop long pour l'écran défile avec la molette. Au clavier : les flèches vont de ligne en ligne et de
+menu en menu, une lettre va à la prochaine ligne qui commence par elle, Entrée choisit, Échap revient
+en arrière, puis ferme. Avec `joined_panels = false` dans la section `bar`, ce sont les menus de
+Windows, dont les sous-menus s'ouvrent à côté.
 
 Les menus par défaut sont écrits dans la langue choisie à l'installation.
 

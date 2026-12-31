@@ -522,8 +522,8 @@ fn update_thumbs(st: &State) {
     }
 }
 
-/// The whole monitor of work area `area`.
-fn monitor_of(area: Rect) -> Rect {
+/// The whole monitor of work area `area`, or of a bar.
+pub(super) fn monitor_of(area: Rect) -> Rect {
     let centre = POINT {
         x: area.x + area.w / 2,
         y: area.y + area.h / 2,
@@ -1095,7 +1095,7 @@ fn paint() {
         let look = match st.expanded {
             true => Look {
                 blur: dim.blur,
-                border: None,
+                ..Look::default()
             },
             false => Look::new(&st.bar, st.bar.panels, false),
         };

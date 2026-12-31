@@ -54,7 +54,7 @@ source = ~/wixen/binds.conf         # include another file (relative to this one
 | `animations` | Animations on or off; `resized`: what a window that changes size shows grows and shrinks with it (`zoom`, the default), or stays at its true size while the window opens or closes around it (`true_size`); `resized_hold` (0 to 1000 ms, default 50): how long such a window first shows its picture from before, at its true size, while its application draws it again (too short, a part of it is empty on the way; 0: not at all); `bezier` curves, `animation` lines (duration, curve, style) for windows and workspaces. With `popin N%`, a window opens from N % of its size and closes to it; minimized, or restored from Wixen-Shell, it is also drawn towards its icon in the bar (`minimized` module), the further the lower N. `windowsMinimize` sets both apart from the opening and the closing (not set: 250 ms, slow at both ends, `popin 30%`). |
 | `dwindle` | The tiling layout: keep the split direction, split ratio. |
 | `wixen` | Wixen-Shell itself: language, updates, focus and mouse, colours, mouse pointers, desktop icons. |
-| `bar` | Height, font, time and date formats, and the modules it shows; its [background](#background-of-the-panels). |
+| `bar` | Height, font, time and date formats, and the modules it shows; its [background](#background-of-the-panels); `joined_panels` (default true): the [panels its icons open](#panels) and its [menus](#bar-menus) come out of it. |
 | `launcher` | Number of results (`max_results`); its [background](#background-of-the-panels); your own entries (`entry`). |
 | `dock` | Icon size; `position` (`bottom`, the default, `left` or `right`): the screen edge it is at; on a side it is a column, in line with the bar's sides and with the tops and bottoms of the windows, that fades in and out; `extend` (default false): all along that edge, but the gaps at its ends when detached (always with `panels_detached = false`), the applications (pinned, then the others) at its left and the buttons at its right (at its top and its bottom on a side); `always_visible` (`off`: the default, shown while no window covers its place or with the mouse on its screen edge, where it must rest a moment if another monitor is past it; `primary`: always on the main monitor; `active`: always on the monitor that has the focus, it follows it from one to another a moment later (150 ms), its place with it; `all`: always on each monitor), its place then kept free of windows, out of sight under a fullscreen window; `per_monitor` (default false): a dock shows only the applications not pinned that have a window on its monitor (ignored with `always_visible = primary`); `pinned_windows` (default false): the windows pinned to every workspace (`pin`) count on the dock (marks, applications not pinned, windows shown above an icon); its [background](#background-of-the-panels); `button = Label, icon, dispatcher[, args]` (one line per button, in order): a button at the end of the dock, past a separator, that runs a dispatcher of the keybinds on the dock's monitor, its icon a Segoe Fluent Icons code (`E71D`) or a file, its label shown on hover (the default configuration has the workspaces view and the launcher). Past the screen's edge, the applications not pinned scroll with the wheel. |
 | `overview` | The workspaces view: its [background](#background-of-the-panels). |
@@ -86,8 +86,8 @@ The options of the `wixen` section you are most likely to touch:
 
 What is behind a panel shows through its colour, blurred or not. These options set it for
 everything Wixen-Shell draws: the bar, the dock, the launcher, the workspaces view, and what has no
-setting of its own (the bar's panels, the labels, the dock's thumbnails, the Welcome and layout
-windows).
+setting of its own (the labels, the dock's thumbnails, the Welcome and layout windows). The bar's
+panels take the bar's, or this one with `bar:joined_panels = false`.
 
 | In `general` | Default | Effect |
 |---|---|---|
@@ -145,12 +145,33 @@ bar {
 When both the main monitor's bar and the others' have `media`, it shows on the focused
 monitor's bar only, and goes from bar to bar with the focus.
 
+### Panels
+
+A right click on `volume`, `network`, `power` or `user` opens a panel, and so does the mouse resting
+on `media`; a left click on those four only closes the panel that is open. A panel comes out of the
+bar, which seems to stretch down at that place: a single background is behind both, with one border
+around them. With `joined_panels = false`, panels are windows of their own, a little below the bar,
+that fade in:
+
+```ini
+bar {
+    joined_panels = false
+}
+```
+
+While one is open, another panel or menu that takes its place glides there: the background moves and
+changes size, and the text fades. `animate = false` shows, changes and closes a joined panel at once.
+
+The [bar's menus](#bar-menus) and the one of the `wallpaper` module come out of the bar too; with
+`joined_panels = false`, Windows draws them. The menus of the notification-area icons belong to their
+applications: they stay apart from the bar.
+
 ### Battery and brightness
 
 The `power` module is for laptops: a battery that fills up, with a bolt while plugged in. It takes
 the warning colour under 20 %, or when the battery empties although the computer is plugged in.
 Its tooltip gives the charge and the time left. The wheel over it changes the brightness of the
-built-in screen by 5 %, a right click opens Windows' power settings, and a click opens a panel:
+built-in screen by 5 %, and a right click opens a panel:
 
 - the battery, and the power it really gains or loses, measured on its charge: it shows after a
   few minutes;
@@ -220,6 +241,13 @@ menubar {
     }
 }
 ```
+
+With a menu open, the mouse over another title opens that one. A submenu, or a subfolder, takes the
+place of the menu it is in, with a line at its top to go back; a menu too long for the screen scrolls
+with the wheel. With the keyboard: the arrows go from line to line and from menu to menu, a letter
+goes to the next line that begins with it, Enter chooses, Escape goes back, then closes. With
+`joined_panels = false` in the `bar` section, these are Windows' own menus, whose submenus open
+beside them.
 
 The default menus are written in the language chosen in the setup.
 

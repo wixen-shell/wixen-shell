@@ -163,8 +163,9 @@ impl Dimmer {
                 // (A layered window shows nothing until its opacity is set.)
                 let _ = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA);
                 crate::sys::win::never_fullscreen(Win::from_hwnd(h));
-                let back = (look.blur > 0 && !h.is_invalid())
-                    .then(|| Backdrop::new(h).and_then(|b| b.darken(look.dark as f32 / 255.0).map(|_| b)));
+                let back = (look.blur > 0 && !h.is_invalid()).then(|| {
+                    Backdrop::new(h).and_then(|mut b| b.set_ground(Some((0, look.dark as f32 / 255.0))).map(|_| b))
+                });
                 Veil {
                     h,
                     corners: u32::MAX,

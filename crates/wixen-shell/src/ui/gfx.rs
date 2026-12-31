@@ -226,6 +226,16 @@ impl<F> Surface<F> {
         let _ = self.pane.as_ref().map(|p| p.fade_blur(opacity));
     }
 
+    /// [`Pane::slide`].
+    pub fn slide(&self, dy: f32) {
+        let _ = self.pane.as_ref().map(|p| p.slide(dy));
+    }
+
+    /// [`Pane::veil`].
+    pub fn veil(&self, opacity: f32, part: Option<D2D_RECT_F>) {
+        let _ = self.pane.as_ref().map(|p| p.veil(opacity, part));
+    }
+
     /// Show what was drawn on the target (`drawn`: its `EndDraw` succeeded). Returns false when the
     /// device was lost (sleep, driver update): the next `target` makes a new one.
     pub fn show(&mut self, drawn: bool) -> bool {
@@ -395,6 +405,9 @@ pub mod glyph {
     pub const PREVIOUS: char = '\u{E892}';
     pub const NEXT: char = '\u{E893}';
     pub const OPEN: char = '\u{E8A7}';
+    /// The menu of the `wallpaper` module.
+    pub const BLOCKED: char = '\u{E733}';
+    pub const INFO: char = '\u{E946}';
     pub const PERSON: char = '\u{E77B}';
     pub const PHOTO: char = '\u{E91B}';
     /// The `share` module.

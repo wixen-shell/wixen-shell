@@ -13,11 +13,26 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Battery and brightness in the bar**: the new `power` module, for laptops. A battery that fills
   up, in the warning colour when it is low, or when it empties although the computer is plugged in;
   its tooltip gives the charge and the time left. The wheel changes the brightness of the built-in
-  screen, and a click opens a panel: brightness, Windows' power mode, keep the screen on, battery
+  screen, and a right click opens a panel: brightness, Windows' power mode, keep the screen on, battery
   health. It is in the default configuration; in yours, add `power` to `modules_right` for example.
 
 ### Changed
 
+- **Clicks on `volume`, `network`, `power` and `user`**: the right click opens their panel, as a menu
+  does. It opened Windows' settings, which the panel leads to already. The left click, which opened
+  the panel, only closes the one open.
+- **Panels of the bar** (sound, network, battery, media, user): they come out of the bar, which seems
+  to stretch down at that place: a single background, blur included, is behind both, with one border
+  around them. They were windows of their own, a little below, that faded in: `joined_panels = false`
+  in the `bar` section brings that back. Either way, they stay in front of the windows' animations, as
+  the bar does.
+- **Menus of the bar** (`menubar`, and the one of the `wallpaper` module): they come out of the bar as
+  its panels do, in its colours and font. Windows drew them: it still does with
+  `joined_panels = false`. A submenu, or a subfolder, takes the place of the menu it is in, with a
+  line to go back; subfolders are read once opened only, however deep. A menu too long for the screen
+  scrolls with the wheel. The wallpaper menu has icons.
+- **From one menu or panel of the bar to another**: the background glides to the place and the size of
+  the next one, submenus included, while the text fades. `animate = false` changes them at once.
 - **View of an application's windows** (`appview`, `Mod+A`, or a click on its dock icon): behind it,
   the screen darkens and blurs as behind a floating window (`dim_floating_strength`, `dim_blur`,
   `dim_blur_size`), even with `dim_behind_floating = false`. It was darkened much more, by 65 %, and

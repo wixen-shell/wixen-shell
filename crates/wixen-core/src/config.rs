@@ -325,6 +325,10 @@ pub struct BarConfig {
     pub secondary: [Option<Vec<String>>; 3],
     /// Animate the workspace pills and the tray accordion (`bar:animate`, off with `animations:enabled = no`).
     pub animate: bool,
+    /// The panels that open under its icons and its menus come out of it, joined to it
+    /// (`bar:joined_panels`); else the panels are windows of their own, a little below, and Windows
+    /// draws the menus.
+    pub joined_panels: bool,
     /// The menus (`menubar { ... }`) the section with the `menus` module turns to with a right click.
     pub menus: Vec<BarMenu>,
 }
@@ -495,6 +499,7 @@ impl Default for BarConfig {
             primary: Default::default(),
             secondary: Default::default(),
             animate: true,
+            joined_panels: true,
             menus: Vec::new(),
         }
     }
@@ -1399,6 +1404,7 @@ impl Parser<'_> {
         match name {
             "enabled" => self.cfg.bar.enabled = boolean!(self, key, v),
             "animate" => self.cfg.bar.animate = boolean!(self, key, v),
+            "joined_panels" => self.cfg.bar.joined_panels = boolean!(self, key, v),
             "height" => self.cfg.bar.height = int!(self, key, v).clamp(16, 120),
             "font" => self.cfg.bar.font = v.trim().to_string(),
             "font_size" => match v.trim().parse::<f32>() {
@@ -2196,6 +2202,13 @@ mod tests {
         assert!(r.diags[2].msg.contains("expected a folder"));
         assert!(r.diags[3].msg.contains("yes or no"));
         assert!(r.diags[4].msg.contains("name, date or type"));
+    }
+
+    #[test]
+    fn panels_joined_to_the_bar() {
+        assert!(p("").config.bar.joined_panels);
+        let r = p("bar:joined_panels = false\n");
+        assert!(!r.config.bar.joined_panels && r.diags.is_empty(), "{:?}", r.diags);
     }
 
     #[test]

@@ -13,8 +13,8 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, IsWindowVisible, LoadCursorW, RegisterClassExW, SendMessageTimeoutW, SetWindowPos, HWND_BROADCAST,
-    IDC_ARROW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_SHOWWINDOW, WM_SETTINGCHANGE, WNDCLASSEXW, WNDPROC,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    IDC_ARROW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WM_SETTINGCHANGE, WNDCLASSEXW,
+    WNDPROC, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// Let the next popup menu of `owner` (tray, dock) follow the system's dark mode, as Explorer's
@@ -170,6 +170,20 @@ pub fn show_topmost(h: HWND, x: i32, y: i32, w: i32, ht: i32) {
             dwm_set(h, DWMWA_CLOAK, &0u32);
         }
     }
+}
+
+/// Put `h` back above the other topmost windows (the animation overlays) while it shows; false: it
+/// does not.
+pub fn raise_shown(h: HWND) -> bool {
+    // SAFETY: plain window calls; a bad handle only fails.
+    unsafe {
+        if !IsWindowVisible(h).as_bool() {
+            return false;
+        }
+        let after = crate::sys::win::panels_after();
+        let _ = SetWindowPos(h, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    true
 }
 
 /// Set the DWM attribute `attr` of `h` to `value` (dark mode, corners, border colour, backdrop).

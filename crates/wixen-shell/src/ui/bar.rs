@@ -6,14 +6,16 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
 use crate::sys::win32::{self, wide};
 use crate::ui::gfx::{self, color, glyph, Canvas};
-use crate::ui::pane::{Look, Pane};
+use crate::ui::joint::{self, Out, Sheet};
+use crate::ui::menu::{self, Entry, Source, Then};
+use crate::ui::pane::{self, Look, Pane};
+use crate::ui::panel::{self, Kind};
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_FORMAT_FLAGS};
@@ -37,7 +39,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::Vector2;
 use wixen_core::actions::WallpaperCmd;
 use wixen_core::config::BarConfig;
-use wixen_core::config::FolderSort;
 use wixen_core::geom::Rect;
 
 use crate::sys::monitor::Monitor;
@@ -143,6 +144,8 @@ struct Bar {
     titles: Vec<TitleFade>,
     /// How shown the `media` module is (0..1): it fades in and out with the playback.
     media: Tween,
+    /// The ground it shares with the panel out of it, once there was one.
+    sheet: Option<Sheet>,
     /// Fingerprint of what is on screen (None: draw at the next paint).
     drawn: Option<u64>,
     /// Explorer's taskbar the bar is registered with: a new one (Explorer restarted) forgot it.
@@ -165,9 +168,48 @@ impl Bar {
     /// Its pane no longer draws: the next painting makes another.
     fn lose_pane(&mut self) {
         self.drawn = None;
+        // (The next one has its own ground, until the panel joins it again.)
+        self.sheet = None;
         if let Some(pane) = self.pane.take() {
             pane.lost();
         }
+    }
+
+    /// Bar `h` shares its ground with panel `out` of it; None: it has its own.
+    fn join(&mut self, h: HWND, cfg: &BarConfig, out: Option<Out>) -> windows::core::Result<()> {
+        let Some(pane) = &mut self.pane else { return Ok(()) };
+        let Some(out) = out else {
+            return match &mut self.sheet {
+                Some(sheet) if sheet.shows() => {
+                    pane.bare(false)?;
+                    sheet.show(false)
+                }
+                _ => Ok(()),
+            };
+        };
+        let sheet = match &mut self.sheet {
+            Some(sheet) => sheet,
+            none => none.insert(Sheet::new(self.rect)?),
+        };
+        // SAFETY: a plain query.
+        let scale = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(h) }.max(96) as f32 / 96.0;
+        let corner = if square(cfg) { 0.0 } else { pane::CORNER * scale };
+        sheet.lay(h, self.rect, corner, look(cfg), out)?;
+        pane.bare(true)?;
+        sheet.show(true)
+    }
+}
+
+/// A bar against the screen's edges has square corners and no border.
+fn square(cfg: &BarConfig) -> bool {
+    cfg.margin == (0, 0)
+}
+
+/// How a bar looks around its picture.
+fn look(cfg: &BarConfig) -> Look {
+    Look {
+        ground: Some((cfg.background, cfg.glass.opacity)),
+        ..Look::new(cfg, cfg.glass, square(cfg))
     }
 }
 
@@ -176,14 +218,14 @@ const ANIM_MS: f32 = 220.0;
 
 /// A value easing towards its target (cubic ease-out).
 #[derive(Clone, Copy, Debug)]
-struct Tween {
+pub(super) struct Tween {
     from: f32,
     to: f32,
     start: Instant,
 }
 
 impl Tween {
-    fn fixed(v: f32) -> Self {
+    pub(super) fn fixed(v: f32) -> Self {
         Self {
             from: v,
             to: v,
@@ -198,18 +240,18 @@ impl Tween {
         (self.start.elapsed().as_secs_f32() * 1000.0 / ms).clamp(0.0, 1.0)
     }
 
-    fn value(&self, ms: f32) -> f32 {
+    pub(super) fn value(&self, ms: f32) -> f32 {
         let t = self.progress(ms);
         let e = 1.0 - (1.0 - t).powi(3);
         self.from + (self.to - self.from) * e
     }
 
-    fn done(&self, ms: f32) -> bool {
+    pub(super) fn done(&self, ms: f32) -> bool {
         self.progress(ms) >= 1.0 || self.from == self.to
     }
 
     /// New target; starts from where the value is now (`ms` 0: there at once).
-    fn set(&mut self, to: f32, ms: f32) {
+    pub(super) fn set(&mut self, to: f32, ms: f32) {
         if ms <= 0.0 {
             *self = Self::fixed(to);
         } else if to != self.to {
@@ -1481,7 +1523,7 @@ unsafe fn paint(h: HWND, at_once: bool) {
         BARS.with(|b| {
             let mut b = b.borrow_mut();
             let Some(bar) = b.get_mut(&hk) else { return };
-            let look = Look::new(&sh.cfg, sh.cfg.glass, sh.cfg.margin == (0, 0));
+            let look = look(&sh.cfg);
             let size = (bar.rect.w, bar.rect.h);
             if bar.pane.as_mut().is_some_and(|p| p.fit(size, look).is_err()) {
                 bar.lose_pane();
@@ -1600,7 +1642,7 @@ unsafe fn paint(h: HWND, at_once: bool) {
             }
             bar.drawn = Some(sig);
             rt.BeginDraw();
-            rt.Clear(Some(&color(sh.cfg.background, sh.cfg.glass.opacity)));
+            rt.Clear(Some(&color(0, 0.0)));
             // Left edge of a section `w` wide: left, centred, right.
             let place = |i: usize, w: f32| match i {
                 0 => pad,
@@ -1834,16 +1876,45 @@ fn hit_span(h: HWND, x: f32) -> Option<(usize, Hit, (i32, i32))> {
     })
 }
 
-/// Open (or close) a panel under the module at screen span `span` of bar `h`.
-fn toggle_panel_under(h: HWND, kind: crate::ui::panel::Kind, span: (i32, i32)) {
-    let Some(rect) = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect)) else {
+/// Call `f` with the icon spanning screen x `span` of bar `h`.
+fn with_icon(h: HWND, span: (i32, i32), f: impl FnOnce(&panel::Icon)) {
+    let Some(bar_rect) = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect)) else {
         return;
     };
     let Some(cfg) = SHARED.with(|s| s.borrow().as_ref().map(|sh| sh.cfg.clone())) else {
         return;
     };
-    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(h) }.max(96);
-    crate::ui::panel::toggle(kind, span, rect, &cfg, dpi);
+    f(&panel::Icon {
+        on: h,
+        bar_rect,
+        bar: &cfg,
+        // SAFETY: a plain query.
+        dpi: unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(h) }.max(96),
+        span,
+    });
+}
+
+/// Panel `out` is out of bar `h` (None: nothing is): a single ground is behind both. The other bars
+/// have their own. What changed since on the panel shows in the same image.
+pub fn join(h: HWND, out: Option<Out>) {
+    SHARED.with(|s| {
+        BARS.with(|b| {
+            // (Bars being changed: at the panel's next image.)
+            let (Ok(s), Ok(mut b)) = (s.try_borrow(), b.try_borrow_mut()) else {
+                return;
+            };
+            let Some(sh) = s.as_ref() else { return };
+            for (k, x) in b.iter_mut() {
+                let bar = HWND(*k as *mut _);
+                if let Err(e) = x.join(bar, &sh.cfg, out.filter(|_| bar == h)) {
+                    tracing::warn!("bar: cannot join its panel: {e}");
+                    x.sheet = None;
+                    let _ = x.pane.as_mut().map(|p| p.bare(false));
+                }
+            }
+        })
+    });
+    let _ = pane::commit();
 }
 
 fn uses_module(name: &str) -> bool {
@@ -1907,9 +1978,6 @@ fn module_click(module: &str, msg: u32) {
             crate::sys::audio::toggle_mute();
             refresh_soon();
         }
-        "volume" => open_uri("ms-settings:sound"),
-        "network" => open_uri("ms-settings:network-status"),
-        "power" => open_uri(POWER_SETTINGS),
         "notifications" if !right => toggle_panel(Panel::Notifications, "ms-actioncenter:"),
         // The chevron of the tray accordion (icons have their own hits).
         "tray" => {
@@ -1922,43 +1990,26 @@ fn module_click(module: &str, msg: u32) {
         "media" => crate::sys::media::toggle(),
         "share" if msg == WM_LBUTTONUP => crate::sys::share::stop(),
         "user" if msg == WM_MBUTTONUP => crate::ui::launcher::items::Sys::Lock.run(),
-        "user" => open_uri("ms-settings:yourinfo"),
         "wallpaper" if msg == WM_MBUTTONUP => crate::sys::wallpaper::command(WallpaperCmd::Favorite),
         "wallpaper" => crate::sys::wallpaper::command(WallpaperCmd::Next),
         _ => {}
     }
 }
 
-/// The `wallpaper` module's menu, under its span `span` of bar `h`.
+/// The `wallpaper` module's menu, drawn by Windows, under its span `span` of bar `h`.
 fn wallpaper_menu(h: HWND, span: (i32, i32)) {
     let Some(bottom) = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect.bottom())) else {
         return;
     };
-    let (favorite, paused) = crate::sys::wallpaper::shown().map_or((false, false), |(p, paused)| (p.favorite, paused));
-    use WallpaperCmd::*;
-    let items = [
-        Some(Next),
-        Some(Previous),
-        None,
-        Some(Favorite),
-        Some(Ban),
-        Some(Info),
-        None,
-        Some(Pause),
-        Some(Folder),
-    ];
+    let entries = Source::Wallpaper.entries();
     // SAFETY: a menu of our own, gone before returning; the foreground goes back as it was.
     let cmd = unsafe {
         let Ok(popup) = CreatePopupMenu() else { return };
-        for (k, item) in items.iter().enumerate() {
-            match item {
-                None => {
+        for (k, entry) in entries.iter().enumerate() {
+            match entry {
+                Entry::Item(item) => menu_append(popup, MF_STRING, k + 1, &item.label, None),
+                _ => {
                     let _ = AppendMenuW(popup, MF_SEPARATOR, 0, None);
-                }
-                Some(c) => {
-                    let on = matches!(c, Favorite) && favorite || matches!(c, Pause) && paused;
-                    let text = wide((crate::i18n::tr().wallpaper_item)(c, on));
-                    let _ = AppendMenuW(popup, MF_STRING, k + 1, PCWSTR(text.as_ptr()));
                 }
             }
         }
@@ -1982,8 +2033,10 @@ fn wallpaper_menu(h: HWND, span: (i32, i32)) {
         }
         cmd.0 as usize
     };
-    if let Some(Some(c)) = cmd.checked_sub(1).and_then(|k| items.get(k)) {
-        crate::sys::wallpaper::command(c.clone());
+    if let Some(Entry::Item(item)) = cmd.checked_sub(1).and_then(|k| entries.get(k)) {
+        if let Then::Run(action) = &item.then {
+            menu_chosen(h, action.clone());
+        }
     }
 }
 
@@ -2006,14 +2059,7 @@ fn media_hovered(h: HWND) {
         return;
     }
     if let Some((_, Hit::Module("media"), span)) = hit_span(h, pt.x as f32) {
-        let Some(rect) = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect)) else {
-            return;
-        };
-        let Some(cfg) = SHARED.with(|s| s.borrow().as_ref().map(|sh| sh.cfg.clone())) else {
-            return;
-        };
-        let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(h) }.max(96);
-        crate::ui::panel::hover(crate::ui::panel::Kind::Media, span, rect, &cfg, dpi);
+        with_icon(h, span, |icon| panel::hover(Kind::Media, icon));
     }
 }
 
@@ -2074,7 +2120,11 @@ pub fn steady(h: HWND) -> bool {
 static DRAWN: AtomicBool = AtomicBool::new(false);
 
 pub fn set_drawn(on: bool) {
-    if DRAWN.swap(on, Ordering::Relaxed) && !on {
+    let was = DRAWN.swap(on, Ordering::Relaxed);
+    if on && !was {
+        // (Drawn with their own ground, not the one shared with a panel.)
+        panel::close_now();
+    } else if was && !on {
         raise();
     }
 }
@@ -2085,13 +2135,13 @@ pub fn drawn() -> bool {
 
 /// What the animation overlays go right below: the launcher and the bars, first put back above
 /// everything, so that an overlay never covers them, not even for a frame. (Always on top, or they
-/// would not be.) Windows' taskbar, under them, when it shows.
+/// would not be.) Windows' taskbar, under them, when it shows, or their ground shared with a panel.
 pub fn overlays_after() -> HWND {
     // (The first one raised is the lowest.)
     let launcher = crate::ui::launcher::raise();
     raise();
     let first = APPBARS.lock().unwrap().first().map(|h| HWND(*h as *mut _));
-    let under = crate::sys::taskbar::shown().or(launcher).or(first);
+    let under = crate::sys::taskbar::shown().or(launcher).or(joint::shown()).or(first);
     // (The bars drawn in the overlays stay under them.)
     under.filter(|_| !drawn()).or(launcher).unwrap_or(HWND_TOPMOST)
 }
@@ -2140,21 +2190,20 @@ pub fn raise() {
     if drawn() {
         return;
     }
+    let bars: Vec<HWND> = APPBARS.lock().unwrap().iter().map(|h| HWND(*h as *mut _)).collect();
+    // SAFETY: plain window call on our own window; a hidden one stays hidden.
+    let put = |h, after| unsafe {
+        let _ = SetWindowPos(h, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    };
     let after = crate::sys::win::panels_after();
-    for h in APPBARS.lock().unwrap().iter() {
-        // SAFETY: plain window call on our own window; a hidden bar stays hidden.
-        unsafe {
-            let _ = SetWindowPos(
-                HWND(*h as *mut _),
-                Some(after),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
-        }
+    for h in &bars {
+        put(*h, after);
     }
+    // (The first one raised is the lowest.)
+    if let (Some(ground), Some(lowest)) = (joint::shown(), bars.first()) {
+        put(ground, *lowest);
+    }
+    panel::raise();
 }
 
 /// The bar's margin (top, sides) of the current config (from `general:gaps`).
@@ -2275,6 +2324,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some((_, Hit::Window(id), span)) => {
                     let title = crate::sys::win::Win::from_id(id).title();
                     text_label(h, Some(title).filter(|t| !t.trim().is_empty()), span)
+                }
+                Some((_, Hit::Menu(i), _)) => {
+                    tray_label(h, None);
+                    if panel::other_menu(h, i) {
+                        show_menu(h, i);
+                    }
                 }
                 _ => tray_label(h, None),
             }
@@ -2423,17 +2478,26 @@ unsafe fn on_timer(h: HWND, timer: usize) {
 fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
     let x = (lp.0 & 0xFFFF) as i16 as f32;
     let hit = hit_span(h, x);
-    // A click elsewhere on the bar closes an open panel.
+    let joined = SHARED.with(|s| s.borrow().as_ref().is_some_and(|sh| sh.cfg.joined_panels));
     let panel = match &hit {
-        Some((_, Hit::Module("network"), _)) => Some(crate::ui::panel::Kind::Network),
-        Some((_, Hit::Module("volume"), _)) => Some(crate::ui::panel::Kind::Volume),
-        Some((_, Hit::Module("power"), _)) => Some(crate::ui::panel::Kind::Power),
-        Some((_, Hit::Module("user"), _)) => Some(crate::ui::panel::Kind::User),
+        Some((_, Hit::Module(m), _)) if msg == WM_RBUTTONUP => match *m {
+            "network" => Some(Kind::Network),
+            "volume" => Some(Kind::Volume),
+            "power" => Some(Kind::Power),
+            "user" => Some(Kind::User),
+            // (Drawn by Windows otherwise.)
+            "wallpaper" if joined => Some(Kind::Wallpaper),
+            _ => None,
+        },
+        Some((_, Hit::Menu(i), _)) if msg == WM_LBUTTONUP && joined => Some(Kind::Menu(*i)),
         _ => None,
     };
-    let media = matches!(&hit, Some((_, Hit::Module("media"), _)));
-    if (msg != WM_LBUTTONUP || panel.is_none()) && !media {
-        crate::ui::panel::hide();
+    if let (Some(kind), Some((_, _, span))) = (panel, &hit) {
+        return with_icon(h, *span, |icon| panel::toggle(kind, icon));
+    }
+    // A click elsewhere on the bar closes an open panel.
+    if !matches!(&hit, Some((_, Hit::Module("media"), _))) {
+        panel::hide();
     }
     // A right click where it does nothing else turns the `menus` section to the menus, or back.
     let own_right = matches!(
@@ -2460,9 +2524,6 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
         }),
         Some((_, Hit::Window(id), _)) if msg == WM_LBUTTONUP => push(BarEvent::Restore(id)),
         Some((_, Hit::Window(id), _)) if msg == WM_MBUTTONUP => push(BarEvent::Close(id)),
-        Some((_, Hit::Module(_), span)) if msg == WM_LBUTTONUP && panel.is_some() => {
-            toggle_panel_under(h, panel.unwrap(), span)
-        }
         Some((_, Hit::Module("wallpaper"), span)) if msg == WM_RBUTTONUP => wallpaper_menu(h, span),
         Some((_, Hit::Module(m), _)) => module_click(m, msg),
         Some((_, Hit::Tray(key), span)) => tray_click(h, msg, &key, span),
@@ -2472,7 +2533,7 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
                 && MENU_CLOSED
                     .take()
                     .is_some_and(|(j, t)| j == i && t.elapsed().as_millis() < 500) => {}
-        Some((monitor, Hit::Menu(i), span)) if msg == WM_LBUTTONUP => open_menu(h, monitor, i, span),
+        Some((_, Hit::Menu(i), span)) if msg == WM_LBUTTONUP => open_menu(h, i, span),
         _ => {}
     }
 }
@@ -2586,17 +2647,31 @@ fn show_menus(h: HWND, on: bool) {
     }
 }
 
-/// The highlighted title of bar `h` (the menu open).
-fn set_open_menu(h: HWND, open: Option<usize>) {
+/// The title of bar `h` whose menu is open: highlighted, and no other.
+pub fn set_open_menu(h: HWND, open: Option<usize>) {
     BARS.with(|b| {
-        if let Some(bar) = b.borrow_mut().get_mut(&(h.0 as isize)) {
-            bar.open_menu = open;
+        // (Bars being changed: they are drawn afterwards.)
+        let Ok(mut b) = b.try_borrow_mut() else { return };
+        for (k, bar) in b.iter_mut() {
+            let open = open.filter(|_| *k == h.0 as isize);
+            if std::mem::replace(&mut bar.open_menu, open) != open {
+                // SAFETY: a plain call on our own window.
+                let _ = unsafe { InvalidateRect(Some(HWND(*k as *mut _)), None, false) };
+            }
         }
     });
-    // SAFETY: plain calls on our own window; painted now, before the menu's modal loop.
-    unsafe {
-        let _ = InvalidateRect(Some(h), None, false);
-        let _ = windows::Win32::Graphics::Gdi::UpdateWindow(h);
+}
+
+/// Open menu `i` of the menus face of bar `h` in a panel, in place of the one open there.
+pub fn show_menu(h: HWND, i: usize) {
+    let span = BARS.with(|b| {
+        let b = b.borrow();
+        let bar = b.get(&(h.0 as isize))?;
+        let zone = bar.hits.iter().find(|z| z.hit == Hit::Menu(i))?;
+        Some((bar.rect.x + zone.left as i32, bar.rect.x + zone.right as i32))
+    });
+    if let Some(span) = span {
+        with_icon(h, span, |icon| panel::show(Kind::Menu(i), icon));
     }
 }
 
@@ -2630,42 +2705,6 @@ unsafe extern "system" fn menu_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
         }
     }
     CallNextHookEx(None, code, wp, lp)
-}
-
-/// The program an `exec` command runs: its first word, unquoted.
-fn program(cmd: &str) -> &str {
-    let cmd = cmd.trim_start();
-    match cmd.strip_prefix('"') {
-        Some(rest) => rest.split('"').next().unwrap_or(rest),
-        None => cmd.split_whitespace().next().unwrap_or(""),
-    }
-}
-
-/// What the shell shows the icon of for a menu item's action: the program an `exec` runs
-/// (found on the PATH), or the app opening its URI.
-fn icon_source(action: &wixen_core::actions::Action) -> Option<String> {
-    let wixen_core::actions::Action::Exec(cmd) = action else {
-        return None;
-    };
-    let prog = program(cmd);
-    // shortcut: only the URIs of the default menus have an app; add others here as they come.
-    let apps = [
-        (
-            "ms-settings:",
-            "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel",
-        ),
-        ("windowsdefender:", "Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI"),
-    ];
-    if let Some((_, app)) = apps.iter().find(|(uri, _)| prog.starts_with(uri)) {
-        return Some(format!("shell:AppsFolder\\{app}"));
-    }
-    let name = wide(prog);
-    let mut buf = [0u16; 1024];
-    // SAFETY: plain call filling a local buffer.
-    let n = unsafe {
-        windows::Win32::Storage::FileSystem::SearchPathW(None, PCWSTR(name.as_ptr()), w!(".exe"), Some(&mut buf), None)
-    } as usize;
-    (n > 0 && n < buf.len()).then(|| String::from_utf16_lossy(&buf[..n]))
 }
 
 thread_local! {
@@ -2749,32 +2788,28 @@ unsafe fn glyph_bitmap(c: char, size: u32, rgb: u32) -> Option<windows::Win32::G
     drawn.then_some(bmp)
 }
 
-/// The icon of a menu entry as a 32-bit bitmap for its menu, `size` pixels square: its `icon`
-/// (a glyph in the menus' text colour, or a file's icon), else what its `action` runs.
-fn item_icon(
-    icon: Option<&wixen_core::config::MenuIcon>,
-    action: Option<&wixen_core::actions::Action>,
-    size: u32,
-) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
+/// The icon of `item` as a 32-bit bitmap for its menu, `size` pixels square (a glyph in the menus'
+/// text colour).
+fn item_icon(item: &menu::Item, size: u32) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
     use wixen_core::config::MenuIcon;
     // The menus follow the apps' light / dark mode (see `dark_menus`).
     let dark = crate::sys::win32::get_dword(
         w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
         w!("AppsUseLightTheme"),
     ) == Some(0);
-    let key = (format!("{icon:?} {action:?} {dark}"), size);
+    let action = match &item.then {
+        Then::Run(action) => Some(action),
+        Then::Open(_) => None,
+    };
+    let key = (format!("{:?} {action:?} {dark}", item.icon), size);
     if let Some(hit) = ITEM_ICONS.with(|c| c.borrow().get(&key).copied()) {
         return hit.map(|b| windows::Win32::Graphics::Gdi::HBITMAP(b as *mut _));
     }
-    let picture = |src: String| crate::ui::launcher::icon(&src, size);
-    let bmp = match icon {
+    let bmp = match item.picture() {
         // SAFETY: a bitmap of our own, kept with the others.
-        Some(MenuIcon::Glyph(c)) => unsafe { glyph_bitmap(*c, size, if dark { 0xFFFFFF } else { 0x000000 }) },
-        Some(MenuIcon::File(f)) => picture(expand_env(f)).and_then(|ic| icon_dib(ic.size, &ic.bgra)),
-        None => action
-            .and_then(icon_source)
-            .and_then(picture)
-            .and_then(|ic| icon_dib(ic.size, &ic.bgra)),
+        Some(MenuIcon::Glyph(c)) => unsafe { glyph_bitmap(c, size, if dark { 0xFFFFFF } else { 0x000000 }) },
+        Some(MenuIcon::File(f)) => crate::ui::launcher::icon(&f, size).and_then(|ic| icon_dib(ic.size, &ic.bgra)),
+        None => None,
     };
     ITEM_ICONS.with(|c| c.borrow_mut().insert(key, bmp.map(|b| b.0 as isize)));
     bmp
@@ -2818,10 +2853,9 @@ fn title_under_cursor(h: HWND) -> Option<usize> {
     }
 }
 
-/// Open menu `i` of the menus face of bar `h` (on `monitor`) under its title, at screen span
-/// `span`; hovering another title meanwhile opens that one instead. The chosen item's action goes
-/// to the window manager, and the bar shows its modules again.
-fn open_menu(h: HWND, monitor: usize, i: usize, span: (i32, i32)) {
+/// Open menu `i` of the menus face of bar `h`, drawn by Windows, under its title, at screen span
+/// `span`; hovering another title meanwhile opens that one instead.
+fn open_menu(h: HWND, i: usize, span: (i32, i32)) {
     let Some(bottom) = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect.bottom())) else {
         return;
     };
@@ -2831,7 +2865,7 @@ fn open_menu(h: HWND, monitor: usize, i: usize, span: (i32, i32)) {
     let previous = unsafe { GetForegroundWindow() };
     let mut next = Some((i, span));
     let mut chosen = None;
-    // The entries that can be chosen, the command of each its index + 1.
+    // The actions that can be chosen, the command of each its index + 1.
     let mut choices = Vec::new();
     while let Some((i, span)) = next.take() {
         let Some(menu) = SHARED.with(|s| s.borrow().as_ref().and_then(|sh| sh.cfg.menus.get(i).cloned())) else {
@@ -2844,9 +2878,10 @@ fn open_menu(h: HWND, monitor: usize, i: usize, span: (i32, i32)) {
             let icon_size = windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXSMICON, dpi).max(16) as u32;
             let Ok(popup) = CreatePopupMenu() else { break };
             choices.clear();
-            menu_entries(popup, &menu.items, icon_size, &mut choices);
-            menu_style(popup);
+            menu_entries(popup, &Source::Menu(menu.items), 0, icon_size, &mut choices);
             set_open_menu(h, Some(i));
+            // (Before the menu's modal loop.)
+            let _ = windows::Win32::Graphics::Gdi::UpdateWindow(h);
             win32::dark_menus(h);
             let _ = SetForegroundWindow(h);
             let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96) as i32;
@@ -2881,13 +2916,20 @@ fn open_menu(h: HWND, monitor: usize, i: usize, span: (i32, i32)) {
         let _ = unsafe { SetForegroundWindow(previous) };
     }
     set_open_menu(h, None);
-    if let Some(item) = chosen {
-        push(BarEvent::Menu {
-            monitor,
-            action: item.action,
-        });
-        show_menus(h, false);
+    if let Some(action) = chosen {
+        menu_chosen(h, action);
     }
+}
+
+/// `action` was chosen in a menu of bar `h`: it goes to the window manager, and the bar shows its
+/// modules again.
+pub fn menu_chosen(h: HWND, action: wixen_core::actions::Action) {
+    if let wixen_core::actions::Action::Wallpaper(c) = action {
+        crate::sys::wallpaper::command(c);
+    } else if let Some(monitor) = bar_monitor(h) {
+        push(BarEvent::Menu { monitor, action });
+    }
+    show_menus(h, false);
 }
 
 /// Append `text` to `popup` (`id`: its command, or the submenu of an `MF_POPUP`), with `icon`.
@@ -2913,56 +2955,50 @@ unsafe fn menu_append(
     }
 }
 
-/// A submenu's icon without its own: Segoe Fluent's menu glyph (☰).
-const SUBMENU_ICON: wixen_core::config::MenuIcon = wixen_core::config::MenuIcon::Glyph('\u{E700}');
-
-/// Append menu `entries` to `popup`, `choices` getting those that can be chosen (the command of
-/// each its index + 1).
+/// Fill `popup` with the lines of `source` (a folder `depth` deep in the one of the configuration),
+/// `choices` getting the actions that can be chosen (the command of each its index + 1).
 unsafe fn menu_entries(
     popup: HMENU,
-    entries: &[wixen_core::config::MenuEntry],
+    source: &Source,
+    depth: usize,
     icon_size: u32,
-    choices: &mut Vec<wixen_core::config::MenuItem>,
+    choices: &mut Vec<wixen_core::actions::Action>,
 ) {
-    use wixen_core::config::MenuEntry;
-    if entries.is_empty() {
-        return menu_append(popup, MF_STRING | MF_GRAYED, 0, crate::i18n::tr().folder_empty, None);
-    }
-    for entry in entries {
-        match entry {
-            MenuEntry::Separator => {
+    // All of it is read before the menu shows: a large tree would hold the bar.
+    const MAX_DEPTH: usize = 4;
+    for entry in source.entries() {
+        let item = match entry {
+            Entry::Separator => {
                 let _ = AppendMenuW(popup, MF_SEPARATOR, 0, None);
+                continue;
             }
-            MenuEntry::Item(item) => {
-                // After a tab: right-aligned, as Windows shows the shortcuts in its menus.
-                let text = match item.keys.as_str() {
-                    "" => item.label.clone(),
-                    keys => format!("{}\t{keys}", item.label),
-                };
-                choices.push(item.clone());
-                menu_append(
-                    popup,
-                    MF_STRING,
-                    choices.len(),
-                    &text,
-                    item_icon(item.icon.as_ref(), Some(&item.action), icon_size),
-                );
+            Entry::Note(text) => {
+                menu_append(popup, MF_STRING | MF_GRAYED, 0, text, None);
+                continue;
             }
-            MenuEntry::Folder(f) => menu_folder(popup, Path::new(&expand_env(&f.path)), f, 0, icon_size, choices),
-            MenuEntry::Submenu(m) => {
+            Entry::Item(item) => item,
+        };
+        let icon = item_icon(&item, icon_size);
+        let action = match item.then {
+            Then::Run(action) => action,
+            Then::Open(Source::Folder(path, _)) if depth >= MAX_DEPTH => menu::open_file(&path),
+            Then::Open(source) => {
+                let depth = depth + matches!(source, Source::Folder(..)) as usize;
                 let Ok(sub) = CreatePopupMenu() else { continue };
-                menu_entries(sub, &m.items, icon_size, choices);
-                menu_style(sub);
-                menu_append(
-                    popup,
-                    MF_POPUP,
-                    sub.0 as usize,
-                    &m.title,
-                    item_icon(Some(m.icon.as_ref().unwrap_or(&SUBMENU_ICON)), None, icon_size),
-                );
+                menu_entries(sub, &source, depth, icon_size, choices);
+                menu_append(popup, MF_POPUP, sub.0 as usize, &item.label, icon);
+                continue;
             }
-        }
+        };
+        // After a tab: right-aligned, as Windows shows the shortcuts in its menus.
+        let text = match item.keys.as_str() {
+            "" => item.label,
+            keys => format!("{}\t{keys}", item.label),
+        };
+        choices.push(action);
+        menu_append(popup, MF_STRING, choices.len(), &text, icon);
     }
+    menu_style(popup);
 }
 
 /// The icons in the check marks' column, not in one of their own.
@@ -2974,129 +3010,6 @@ unsafe fn menu_style(popup: HMENU) {
         ..Default::default()
     };
     let _ = SetMenuInfo(popup, &style);
-}
-
-/// The menu entries of folder `dir`: its subfolders, then its files, in `folder`'s order; hidden,
-/// system and excluded ones left out.
-fn folder_entries(
-    dir: &Path,
-    folder: &wixen_core::config::MenuFolder,
-) -> std::io::Result<Vec<(String, std::path::PathBuf, bool)>> {
-    use std::os::windows::fs::MetadataExt;
-    const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
-    let mut entries: Vec<_> = std::fs::read_dir(dir)?
-        .flatten()
-        .filter_map(|e| {
-            let meta = e.metadata().ok()?;
-            let name = e.file_name().to_string_lossy().into_owned();
-            let excluded = folder.exclude.iter().any(|p| name_matches(&name, p));
-            (meta.file_attributes() & HIDDEN_OR_SYSTEM == 0 && !excluded).then(|| {
-                // Newest first: the negated modification time.
-                let key = match folder.sort {
-                    FolderSort::Name => (0, String::new()),
-                    FolderSort::Date => (-(meta.last_write_time() as i64), String::new()),
-                    FolderSort::Type => (0, file_ext(&name).to_lowercase()),
-                };
-                (!meta.is_dir(), key, name.to_lowercase(), name, e.path())
-            })
-        })
-        .collect();
-    entries.sort_unstable_by(|a, b| (a.0, &a.1, &a.2).cmp(&(b.0, &b.1, &b.2)));
-    Ok(entries
-        .into_iter()
-        .map(|(file, _, _, name, path)| (name, path, !file))
-        .collect())
-}
-
-/// `name` matches `pattern` (`*` and `?` wildcards, any case), as in the Explorer.
-fn name_matches(name: &str, pattern: &str) -> bool {
-    let (name, pattern) = (wide(name), wide(pattern));
-    // SAFETY: two null-terminated strings alive for the call.
-    unsafe { windows::Win32::UI::Shell::PathMatchSpecW(PCWSTR(name.as_ptr()), PCWSTR(pattern.as_ptr())).as_bool() }
-}
-
-/// A file name's extension, empty without one (".gitignore" has none).
-fn file_ext(name: &str) -> &str {
-    match name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() => ext,
-        _ => "",
-    }
-}
-
-/// What opening file `path` from a menu runs: a PowerShell script in a PowerShell window that
-/// stays open after it, anything else as from the Explorer.
-fn open_file_command(path: &str) -> String {
-    if file_ext(path).eq_ignore_ascii_case("ps1") {
-        format!("powershell.exe -NoProfile -ExecutionPolicy Bypass -NoExit -File \"{path}\"")
-    } else {
-        format!("\"{path}\"")
-    }
-}
-
-/// A file's name in a menu: without its extension unless `extensions`, a shortcut's never.
-fn file_label(name: &str, extensions: bool) -> &str {
-    match file_ext(name) {
-        "" => name,
-        ext if !extensions || ext.eq_ignore_ascii_case("lnk") => &name[..name.len() - ext.len() - 1],
-        _ => name,
-    }
-}
-
-/// Append folder `dir`'s entries to `popup`, its subfolders as submenus (`depth` deep already);
-/// a file opens as from the Explorer, `choices` getting its entry.
-unsafe fn menu_folder(
-    popup: HMENU,
-    dir: &Path,
-    folder: &wixen_core::config::MenuFolder,
-    depth: usize,
-    icon_size: u32,
-    choices: &mut Vec<wixen_core::config::MenuItem>,
-) {
-    use wixen_core::config::{MenuIcon, MenuItem};
-    // Built before the menu shows: a large tree would hold the bar.
-    const MAX_DEPTH: usize = 4;
-    const MAX_ENTRIES: usize = 300;
-    let entries = match folder_entries(dir, folder) {
-        Ok(e) => e,
-        Err(e) => {
-            tracing::warn!("bar: menu folder {}: {e}", dir.display());
-            return menu_append(popup, MF_STRING | MF_GRAYED, 0, crate::i18n::tr().folder_missing, None);
-        }
-    };
-    if entries.is_empty() {
-        return menu_append(popup, MF_STRING | MF_GRAYED, 0, crate::i18n::tr().folder_empty, None);
-    }
-    for (name, path, is_dir) in entries.into_iter().take(MAX_ENTRIES) {
-        let path_str = path.to_string_lossy().into_owned();
-        let item = MenuItem {
-            label: String::new(),
-            action: wixen_core::actions::Action::Exec(open_file_command(&path_str)),
-            keys: String::new(),
-            icon: Some(MenuIcon::File(path_str)),
-        };
-        let icon = item_icon(item.icon.as_ref(), Some(&item.action), icon_size);
-        match CreatePopupMenu() {
-            Ok(sub) if is_dir && depth < MAX_DEPTH => {
-                menu_folder(sub, &path, folder, depth + 1, icon_size, choices);
-                menu_style(sub);
-                menu_append(popup, MF_POPUP, sub.0 as usize, &name, icon);
-            }
-            sub => {
-                if let Ok(sub) = sub {
-                    let _ = DestroyMenu(sub);
-                }
-                let label = if is_dir {
-                    &name
-                } else {
-                    file_label(&name, folder.extensions)
-                };
-                // An & would underline the next letter.
-                let label = label.replace('&', "&&");
-                choices.push(item);
-                menu_append(popup, MF_STRING, choices.len(), &label, icon);
-            }
-        }
-    }
 }
 
 /// `WM_APPBAR`: a notification of the shell about the appbars.
@@ -3192,6 +3105,9 @@ fn update_hidden(h: HWND) {
         })
     });
     if let Some(hidden) = changed {
+        if hidden {
+            panel::leave(h);
+        }
         // SAFETY: plain window calls on our own window.
         unsafe {
             if !hidden {
@@ -3328,7 +3244,7 @@ fn make_shared(cfg: &BarConfig) -> Option<Shared> {
 
 /// Release Direct2D / DirectWrite objects while the libraries are still loaded (call at exit).
 pub fn release_graphics() {
-    crate::ui::panel::release_graphics();
+    panel::release_graphics();
     BARS.with(|b| b.borrow_mut().clear());
     SHARED.with(|s| *s.borrow_mut() = None);
 }
@@ -3410,6 +3326,7 @@ impl Bars {
                 if cur.x == want.x && cur.w == want.w && cur.h == want.h && !margin_changed {
                     continue;
                 }
+                panel::leave(HWND(*h as *mut _));
                 set_rect(*h, want);
                 BARS.with(|b| {
                     if let Some(x) = b.borrow_mut().get_mut(h) {
@@ -3461,6 +3378,7 @@ impl Bars {
                             mins: Vec::new(),
                             titles: Vec::new(),
                             media: Tween::fixed(0.0),
+                            sheet: None,
                             drawn: None,
                             taskbar: taskbar_now(),
                             menus_on: false,
@@ -3561,6 +3479,7 @@ impl Bars {
     pub fn remove(&mut self) {
         for (_, _, h) in self.bars.drain(..) {
             let hwnd = HWND(h as *mut _);
+            panel::leave(hwnd);
             let mut abd = APPBARDATA {
                 cbSize: std::mem::size_of::<APPBARDATA>() as u32,
                 hWnd: hwnd,
@@ -3608,68 +3527,42 @@ mod tests {
     }
 
     #[test]
-    fn a_menu_files_label() {
-        assert_eq!(super::file_label("notes.txt", false), "notes");
-        assert_eq!(super::file_label("notes.txt", true), "notes.txt");
-        assert_eq!(super::file_label("Outil.lnk", true), "Outil");
-        assert_eq!(super::file_label("a.tar.gz", false), "a.tar");
-        assert_eq!(super::file_label(".gitignore", false), ".gitignore");
-        assert_eq!(super::file_label("README", false), "README");
-    }
-
-    #[test]
-    fn a_menu_runs_powershell_scripts() {
-        assert_eq!(
-            super::open_file_command(r"C:\s\Do it.PS1"),
-            r#"powershell.exe -NoProfile -ExecutionPolicy Bypass -NoExit -File "C:\s\Do it.PS1""#
-        );
-        assert_eq!(super::open_file_command(r"C:\s\a.txt"), r#""C:\s\a.txt""#);
-    }
-
-    #[test]
-    fn a_menu_folder_sorts_its_entries() {
-        use wixen_core::config::FolderSort;
-        let dir = std::env::temp_dir().join(format!("wixen-menu-sort-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("zsub")).unwrap();
-        for (i, name) in ["b.txt", "a.ps1", "c.md"].iter().enumerate() {
-            std::fs::write(dir.join(name), "").unwrap();
-            // Distinct modification times: the last written is the newest.
-            let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000 + i as u64 * 60);
-            std::fs::File::options()
-                .write(true)
-                .open(dir.join(name))
-                .unwrap()
-                .set_modified(t)
-                .unwrap();
-        }
-        let names = |sort, exclude: &[&str]| -> Vec<String> {
-            let folder = wixen_core::config::MenuFolder {
-                path: String::new(),
-                extensions: false,
-                sort,
-                exclude: exclude.iter().map(|p| p.to_string()).collect(),
-            };
-            super::folder_entries(&dir, &folder)
-                .unwrap()
-                .into_iter()
-                .map(|e| e.0)
-                .collect()
+    fn windows_draws_the_same_menus() {
+        let text = "bind = SUPER, Q, killactive\nmenubar {\nmenu = M\nitem = Close, killactive,\nitem = ---\n\
+                    submenu {\ntitle = Sub\nitem = Lock, exec, x\n}\nmenu = Empty\n}\n";
+        let read = |_: &std::path::Path| Err(std::io::ErrorKind::NotFound.into());
+        let parsed = wixen_core::config::parse(text, std::path::Path::new("test.conf"), &read);
+        let menus = parsed.config.bar.menus;
+        let filled = |i: usize| {
+            let mut choices = Vec::new();
+            // SAFETY: menus of our own, gone before returning.
+            unsafe {
+                let popup = CreatePopupMenu().unwrap();
+                menu_entries(popup, &Source::Menu(menus[i].items.clone()), 0, 16, &mut choices);
+                let text = |menu: HMENU, at: u32| {
+                    let mut buf = [0u16; 64];
+                    let n = GetMenuStringW(menu, at, Some(&mut buf), MF_BYPOSITION);
+                    String::from_utf16_lossy(&buf[..n as usize])
+                };
+                let mut lines: Vec<_> = (0..GetMenuItemCount(Some(popup)))
+                    .map(|at| (text(popup, at as u32), GetMenuItemID(popup, at)))
+                    .collect();
+                let sub = GetSubMenu(popup, 2);
+                if !sub.is_invalid() {
+                    lines.push((text(sub, 0), GetMenuItemID(sub, 0)));
+                }
+                let _ = DestroyMenu(popup);
+                (lines, choices.len())
+            }
         };
-        assert_eq!(names(FolderSort::Name, &[]), ["zsub", "a.ps1", "b.txt", "c.md"]);
-        assert_eq!(names(FolderSort::Date, &[]), ["zsub", "c.md", "a.ps1", "b.txt"]);
-        assert_eq!(names(FolderSort::Type, &[]), ["zsub", "c.md", "a.ps1", "b.txt"]);
-        // Any case, files and folders.
-        assert_eq!(names(FolderSort::Name, &["*.PS1", "ZSub", "?.md"]), ["b.txt"]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_menu_items_program_is_its_commands_first_word() {
-        assert_eq!(program("taskmgr"), "taskmgr");
-        assert_eq!(program("  wt cmd /k ipconfig /all"), "wt");
-        assert_eq!(program(r#""C:\Program Files\x.exe" -a"#), r"C:\Program Files\x.exe");
-        assert_eq!(program(""), "");
+        let (lines, choices) = filled(0);
+        // The command of a line that can be chosen: its place in the choices, from 1.
+        assert_eq!(choices, 2, "{:?}", parsed.diags);
+        assert_eq!(lines[0], ("Close\tWin+Q".into(), 1));
+        assert_eq!(lines[1], (String::new(), 0));
+        assert_eq!(lines[2], ("Sub".into(), u32::MAX));
+        assert_eq!(lines[3], ("Lock".into(), 2));
+        assert_eq!(filled(1), (vec![(crate::i18n::tr().folder_empty.into(), 0)], 0));
     }
 
     #[test]

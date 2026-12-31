@@ -768,6 +768,8 @@ impl Animator {
                     let bar = class == "WixenBar" && crate::ui::bar::drawn() && crate::ui::bar::steady(w.hwnd());
                     (!is_shell_class(&class) || bar || self.monitor_veils.contains_key(w))
                         && !crate::ui::preview::is_preview(&class)
+                        // (Above the overlays with the bars.)
+                        && !crate::ui::panel::is_panel(&class)
                 }
             })
             .collect();

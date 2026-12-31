@@ -14,12 +14,29 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Batterie et luminosité dans la barre** : le nouveau module `power`, pour les portables. Une
   batterie qui se remplit, dans la couleur d'alerte quand elle est faible, ou quand elle se vide alors
   que l'ordinateur est branché ; son infobulle donne la charge et le temps restant. La molette change
-  la luminosité de l'écran intégré, et un clic ouvre un panneau : luminosité, mode de performance de
+  la luminosité de l'écran intégré, et un clic droit ouvre un panneau : luminosité, mode de performance de
   Windows, garder l'écran allumé, état de la batterie. Il est dans la configuration par défaut ; dans
   la vôtre, ajoutez `power` à `modules_right` par exemple.
 
 ### Modifié
 
+- **Clics sur `volume`, `network`, `power` et `user`** : le clic droit ouvre leur panneau, comme un
+  menu. Il ouvrait les paramètres de Windows, auxquels le panneau mène déjà. Le clic gauche, qui
+  ouvrait le panneau, ne fait plus que fermer celui qui est ouvert.
+- **Panneaux de la barre** (son, réseau, batterie, média, utilisateur) : ils sortent de la barre, qui
+  semble s'étirer vers le bas à cet endroit : un seul fond, flou compris, est derrière les deux, avec
+  une seule bordure autour. C'étaient des fenêtres à part, un peu en dessous, qui apparaissaient en
+  fondu : `joined_panels = false` dans la section `bar` y revient. Dans les deux cas, ils restent
+  devant les animations des fenêtres, comme la barre.
+- **Menus de la barre** (`menubar`, et celui du module `wallpaper`) : ils sortent de la barre comme ses
+  panneaux, avec ses couleurs et sa police. C'est Windows qui les dessinait : il le fait toujours avec
+  `joined_panels = false`. Un sous-menu, ou un sous-dossier, prend la place du menu où il se trouve,
+  avec une ligne pour revenir ; les sous-dossiers ne sont lus qu'une fois ouverts, quelle que soit leur
+  profondeur. Un menu trop long pour l'écran défile avec la molette. Le menu du fond d'écran a des
+  icônes.
+- **D'un menu ou d'un panneau de la barre à l'autre** : le fond glisse jusqu'à la place et à la taille
+  du suivant, sous-menus compris, pendant que le texte passe en fondu. `animate = false` les change
+  d'un coup.
 - **Vue des fenêtres d'une application** (`appview`, `Mod+A`, ou un clic sur son icône du dock) :
   derrière elle, l'écran est assombri et flouté comme derrière une fenêtre flottante
   (`dim_floating_strength`, `dim_blur`, `dim_blur_size`), même avec `dim_behind_floating = false`. Il
