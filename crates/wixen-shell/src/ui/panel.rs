@@ -3,6 +3,7 @@
 //! mute, output device), power (battery, brightness, power mode, screen kept on), the media mini
 //! player (cover, progress, controls) and the user's (picture, names, role, lock / sleep / sign
 //! out / restart / shut down). Windows' own flyouts open at its (hidden) taskbar's edge instead.
+//! The dashboard ([`dashboard`]) has tabs, and opens on a left click where the bar does nothing else.
 //! The bar's menus are panels too ([`crate::ui::menu`]): a submenu takes the place of the menu it is
 //! in, with a line to go back. Windows draws them with `bar:joined_panels` off.
 //! A panel or a menu that takes the place of another one glides there ([`Glide`]).
@@ -24,7 +25,7 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    ID2D1Bitmap, ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
@@ -40,6 +41,7 @@ use wixen_core::config::{BarConfig, MenuIcon};
 use wixen_core::geom::Rect;
 
 use crate::i18n::tr;
+use crate::sys::apps::By;
 use crate::sys::net::Link;
 use crate::sys::power::{self, Mode};
 use crate::sys::win32;
@@ -49,6 +51,8 @@ use crate::ui::gfx::{self, glyph, Canvas, Surface};
 use crate::ui::joint::{self, Out, Shape};
 use crate::ui::menu::{self, Entry, Source, Then};
 use crate::ui::pane::{self, Look};
+
+mod dashboard;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -61,6 +65,8 @@ pub enum Kind {
     Menu(usize),
     /// The `wallpaper` module's menu.
     Wallpaper,
+    /// The calendar and how busy the computer is, on tabs.
+    Dashboard,
 }
 
 impl Kind {
@@ -121,6 +127,7 @@ enum Row {
     },
     /// The title of a submenu: back to the menu it is in.
     Back(String),
+    Dashboard(dashboard::Block),
 }
 
 impl Row {
@@ -140,6 +147,7 @@ impl Row {
             Row::Sep => 9.0,
             Row::Player(..) => 178.0,
             Row::Item { .. } | Row::Back(_) => 32.0,
+            Row::Dashboard(block) => block.height(),
         }
     }
 }
@@ -161,6 +169,12 @@ enum Hit {
     System(crate::ui::launcher::items::Sys),
     /// The line of a menu, by its place in the rows.
     Item(usize),
+    /// A tab of the dashboard; in its calendar, that many months further (0: back to this one).
+    Tab(dashboard::Tab),
+    Month(i64),
+    /// The dashboard's applications in that order; the window of one of them, to the front.
+    Sort(By),
+    Window(u64),
 }
 
 /// Clickable areas of a drawing.
@@ -178,11 +192,15 @@ const KEYS_GAP: f32 = 28.0;
 const CHEVRON: f32 = 20.0;
 const CLASS: PCWSTR = w!("WixenPanel");
 const WM_PANEL_HIDE: u32 = WM_APP + 80;
+/// Something the dashboard shows was read again.
+const WM_PANEL_READ: u32 = WM_APP + 81;
 const TIMER_REFRESH: usize = 1;
 /// Checks whether the mouse is still over the hover panel (or its module).
 const TIMER_LEAVE: usize = 2;
 const TIMER_FADE: usize = 3;
 const TIMER_GLIDE: usize = 4;
+/// Something in the dashboard goes to its new place, or value.
+const TIMER_EASE: usize = 5;
 /// How long a panel joined to the bar takes to come out of it, and to go back.
 const OUT_MS: f32 = 220.0;
 const IN_MS: f32 = 140.0;
@@ -195,6 +213,9 @@ const COME_MS: f32 = 140.0;
 const PLAYER_MS: u32 = 500;
 
 struct Gfx {
+    /// The dashboard's clock, and the figures of its dials.
+    big: IDWriteTextFormat,
+    figure: IDWriteTextFormat,
     header: IDWriteTextFormat,
     text: IDWriteTextFormat,
     small: IDWriteTextFormat,
@@ -237,12 +258,17 @@ impl Glide {
 
     /// Go to `r`, from where it is now.
     fn to(&mut self, r: Rect) {
-        for (tween, v) in self.ground.iter_mut().zip([r.x, r.w, r.h]) {
-            tween.set(v as f32, GLIDE_MS);
-        }
+        self.stretch(r);
         if !self.waits {
             self.text.set(0.0, COME_MS);
             self.waits = true;
+        }
+    }
+
+    /// The same for the ground alone: the text stays.
+    fn stretch(&mut self, r: Rect) {
+        for (tween, v) in self.ground.iter_mut().zip([r.x, r.w, r.h]) {
+            tween.set(v as f32, GLIDE_MS);
         }
     }
 
@@ -340,7 +366,10 @@ impl State {
 
     /// Find the place of the window for its rows, under its icon.
     fn fit(&mut self) {
-        let width = self.menu_width().unwrap_or(WIDTH);
+        let width = match self.kind {
+            Some(Kind::Dashboard) => dashboard::WIDTH,
+            _ => self.menu_width().unwrap_or(WIDTH),
+        };
         let (w, h) = panel_size(&self.rows, width, self.bar.joined_panels, self.scale);
         let (x, y) = place(w, self.icon, self.bar_rect, &self.bar, self.scale);
         self.goal = Rect::new(x, y, w, h.min(self.bottom - y));
@@ -551,6 +580,10 @@ fn build(kind: Kind) -> Vec<Row> {
             rows
         }
         Kind::Menu(_) | Kind::Wallpaper => with(|st| menu_rows(&st.levels)).unwrap_or_default(),
+        Kind::Dashboard => {
+            let time_format = with(|st| st.bar.time_format.clone());
+            dashboard::rows(&time_format.unwrap_or_default())
+        }
     }
 }
 
@@ -786,8 +819,10 @@ fn open(kind: Kind, icon: &Icon, hovered: bool) {
             })
         });
     }
-    if kind == Kind::Network {
-        crate::sys::net::refresh_now();
+    match kind {
+        Kind::Network => crate::sys::net::refresh_now(),
+        Kind::Dashboard => dashboard::opened(),
+        _ => dashboard::left(),
     }
     let source = match kind {
         Kind::Menu(i) => bar.menus.get(i).map(|m| Source::Menu(m.items.clone())),
@@ -800,7 +835,7 @@ fn open(kind: Kind, icon: &Icon, hovered: bool) {
         at: 0,
         scroll: 0.0,
     });
-    with(|st| st.levels = Vec::from_iter(menu));
+    with(|st| (st.levels, st.bar) = (Vec::from_iter(menu), bar.clone()));
     mouse_moved();
     let rows = build(kind);
     let screen = crate::ui::peek::monitor_of(bar_rect);
@@ -811,7 +846,6 @@ fn open(kind: Kind, icon: &Icon, hovered: bool) {
         if fg != st.hwnd {
             st.prev_fg = fg;
         }
-        st.bar = bar.clone();
         let scale = icon.dpi as f32 / 96.0;
         st.scale = scale;
         // In place of another one open under the same bar.
@@ -883,6 +917,8 @@ fn open(kind: Kind, icon: &Icon, hovered: bool) {
 
 /// A step of the glide of window `h`.
 fn glide(h: HWND) {
+    // (Seen before the last step, for that one to be made at rest.)
+    let done = with(|st| st.glide.done()) != Some(false);
     // (Not once closed: it goes back into the bar from where it is.)
     if with(|st| st.kind.is_some() && st.glide.step()) == Some(true) {
         settle();
@@ -895,7 +931,7 @@ fn glide(h: HWND) {
     }
     // SAFETY: plain calls about our own window.
     unsafe {
-        if with(|st| st.glide.done()) != Some(false) || !IsWindowVisible(h).as_bool() {
+        if done || !IsWindowVisible(h).as_bool() {
             let _ = KillTimer(Some(h), TIMER_GLIDE);
         }
     }
@@ -1019,6 +1055,7 @@ pub fn hide() {
         let _ = KillTimer(Some(h), TIMER_LEAVE);
         let _ = ReleaseCapture();
     }
+    dashboard::left();
     crate::ui::bar::set_open_menu(on, None);
     let fade = match ms {
         Some(ms) => fade.close_in(h, TIMER_FADE, ms, prev),
@@ -1042,39 +1079,45 @@ fn refresh() {
 
 /// Its rows changed: go to the place they take, little by little (`glide`) or at once.
 fn lay(glide: bool) {
-    let Some((h, glides)) = with(|st| {
+    let Some((h, glides, waits, moves)) = with(|st| {
         st.fit();
+        let at = |r: Rect| (r.x, r.y, r.w);
+        let moves = st.goal != st.placed;
         // (On its way already: there instead.)
         let glides = st.glide.waits || glide && st.glides();
-        if glides {
+        // Another tab of the dashboard, in the same place: its tabs stay, and what is below fades in
+        // by itself. The window has its new height at once, only the ground goes to it.
+        let stays = !st.glide.waits && st.kind == Some(Kind::Dashboard) && at(st.goal) == at(st.placed);
+        if glides && stays {
+            st.glide.stretch(st.goal);
+        } else if glides {
             st.glide.to(st.goal);
-        } else if st.goal != st.placed {
+        } else if moves {
             st.glide = Glide::at(st.goal);
         }
-        (st.hwnd, glides)
+        (st.hwnd, glides, st.glide.waits, moves)
     }) else {
         return;
     };
     if glides {
         // SAFETY: a timer on our own window.
         unsafe { SetTimer(Some(h), TIMER_GLIDE, 15, None) };
-    } else {
+    } else if moves {
+        // (Waits for the screen: the ground would stop on its way.)
+        blank();
+    }
+    if !waits {
         settle();
+        join_bar();
     }
 }
 
 /// The window goes to the place of its rows, which are drawn there.
 fn settle() {
-    let Some((h, r, moves, bare)) = with(|st| (st.hwnd, st.goal, st.goal != st.placed, st.glide.bare)) else {
+    let Some((h, r, moves)) = with(|st| (st.hwnd, st.goal, std::mem::replace(&mut st.placed, st.goal) != st.goal))
+    else {
         return;
     };
-    if moves {
-        // (Waits for the screen: the ground would stop on its way.)
-        if !bare {
-            blank();
-        }
-        with(|st| st.placed = r);
-    }
     // SAFETY: plain calls about our own window, outside any borrow: it paints.
     unsafe {
         if moves {
@@ -1098,6 +1141,46 @@ fn show_level(at: Option<usize>, scroll: f32, mouse: bool) {
         st.hover = at.filter(|i| *i < st.rows.len()).map(Hit::Item);
     });
     lay(true);
+}
+
+/// What the dashboard shows was read again, on another thread.
+fn read_again() {
+    let h = HWND(WINDOW.load(Ordering::Relaxed) as *mut _);
+    // SAFETY: a message to our own window.
+    unsafe {
+        let _ = PostMessageW(Some(h), WM_PANEL_READ, WPARAM(0), LPARAM(0));
+    }
+}
+
+/// Show another tab of the dashboard.
+fn show_tab(tab: dashboard::Tab) {
+    if !dashboard::show(tab) {
+        return;
+    }
+    let rows = build(Kind::Dashboard);
+    with(|st| (st.rows, st.hover, st.by_mouse) = (rows, None, true));
+    lay(true);
+}
+
+/// Go `by` months further in the dashboard's calendar (0: back to this one).
+fn turn_month(by: i64) {
+    if dashboard::turn(by) {
+        refresh();
+    }
+}
+
+/// A key pressed in the dashboard, by its virtual code.
+fn dashboard_key(vk: usize) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    match VIRTUAL_KEY(vk as u16) {
+        VK_LEFT => show_tab(dashboard::next(-1)),
+        VK_RIGHT => show_tab(dashboard::next(1)),
+        VK_UP | VK_PRIOR => turn_month(-1),
+        VK_DOWN | VK_NEXT => turn_month(1),
+        VK_HOME => turn_month(0),
+        VK_ESCAPE => hide(),
+        _ => {}
+    }
 }
 
 /// Highlight what is under the mouse, once what is there has changed.
@@ -1352,6 +1435,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             glide(h);
             LRESULT(0)
         }
+        WM_TIMER if wp.0 == TIMER_EASE => {
+            // (Drawn again as long as something moves: it asks for the next one.)
+            let _ = KillTimer(Some(h), TIMER_EASE);
+            let _ = InvalidateRect(Some(h), None, false);
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == TIMER_FADE => {
             if let Some(fade) = with(|st| st.fade) {
                 fade.tick(h, TIMER_FADE);
@@ -1409,6 +1498,16 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     hide();
                     sys.run();
                 }
+                Some(Hit::Tab(tab)) => show_tab(tab),
+                Some(Hit::Month(by)) => turn_month(by),
+                Some(Hit::Sort(by)) => {
+                    dashboard::sort(by);
+                    refresh();
+                }
+                Some(Hit::Window(id)) => {
+                    hide();
+                    crate::ui::bar::show_window(id);
+                }
                 // Once released, as in any menu.
                 Some(Hit::Item(_)) | None => {}
             }
@@ -1463,6 +1562,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     Some(app) => crate::sys::audio::step_app(&app, step),
                     None => return LRESULT(0),
                 },
+                Some(Kind::Dashboard) => {
+                    match dashboard::wheel(delta.into()) {
+                        0 => {}
+                        by => turn_month(by),
+                    }
+                    return LRESULT(0);
+                }
                 Some(k) if k.is_menu() => {
                     // Three lines a notch.
                     scroll_menu(-3.0 * 32.0 * delta as f32 / WHEEL_DELTA as f32);
@@ -1475,6 +1581,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_KEYDOWN if in_menu() => {
             menu_key(wp.0);
+            LRESULT(0)
+        }
+        WM_KEYDOWN if open_kind() == Some(Kind::Dashboard) => {
+            dashboard_key(wp.0);
             LRESULT(0)
         }
         WM_CHAR if in_menu() => {
@@ -1516,6 +1626,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             DefWindowProcW(h, msg, wp, lp)
         }
+        WM_PANEL_READ => {
+            if open_kind() == Some(Kind::Dashboard) {
+                refresh();
+            }
+            LRESULT(0)
+        }
         WM_PANEL_HIDE => {
             if GetForegroundWindow() != h && with(|st| st.dragging) != Some(true) {
                 hide();
@@ -1553,6 +1669,8 @@ fn make_gfx(dw: &IDWriteFactory, font: &str, scale: f32) -> Option<Gfx> {
     let format =
         |family: &str, weight: DWRITE_FONT_WEIGHT, size: f32| gfx::text_format(dw, family, weight, size * scale, true);
     Some(Gfx {
+        big: format(font, DWRITE_FONT_WEIGHT_SEMI_BOLD, 30.0)?,
+        figure: format(font, DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0)?,
         header: format(font, DWRITE_FONT_WEIGHT_SEMI_BOLD, 14.0)?,
         text: format(font, DWRITE_FONT_WEIGHT_NORMAL, 13.5)?,
         small: format(font, DWRITE_FONT_WEIGHT_NORMAL, 12.0)?,
@@ -1574,6 +1692,14 @@ impl<'a> std::ops::Deref for Painter<'a> {
 }
 
 impl Painter<'_> {
+    /// The same, for what is drawn at `opacity` times its own.
+    fn faded(&self, opacity: f32) -> Painter<'_> {
+        Painter {
+            canvas: self.canvas.faded(opacity),
+            glyph_format: self.glyph_format,
+        }
+    }
+
     /// Text right-aligned on `right`, vertically centred on `cy`; returns its width.
     fn text_right(&self, text: &str, format: &IDWriteTextFormat, right: f32, cy: f32, rgb: u32, alpha: f32) -> f32 {
         let Some((_, metrics)) = self.layout(text, format, 1000.0) else {
@@ -1581,6 +1707,15 @@ impl Painter<'_> {
         };
         let width = metrics.widthIncludingTrailingWhitespace;
         self.text_centered(text, format, (right - width, cy), 1000.0, rgb, alpha)
+    }
+
+    /// Text centred on `at`, at most `max_width` wide.
+    fn text_mid(&self, text: &str, format: &IDWriteTextFormat, at: (f32, f32), max_width: f32, rgb: u32, alpha: f32) {
+        if let Some((layout, metrics)) = self.layout(text, format, max_width) {
+            let left = at.0 - metrics.widthIncludingTrailingWhitespace.min(max_width) / 2.0;
+            let top = (at.1 - metrics.height / 2.0).round();
+            self.draw_text(&layout, (left, top), rgb, alpha);
+        }
     }
 
     /// Icon glyph centred in a `size` box at (x, cy); `back` dimmed behind it.
@@ -1626,6 +1761,10 @@ fn paint() {
             let _ = unsafe { InvalidateRect(Some(st.hwnd), None, false) };
         }
         st.gfx = Some(g);
+        if st.kind == Some(Kind::Dashboard) && dashboard::moves() {
+            // SAFETY: a timer on our own window.
+            unsafe { SetTimer(Some(st.hwnd), TIMER_EASE, 15, None) };
+        }
     });
 }
 
@@ -1830,6 +1969,29 @@ impl Player<'_> {
     }
 }
 
+/// The icon of `file`, `size` pixels wide; None while it loads, or nothing if it has none.
+unsafe fn icon(p: &Painter, file: &str, size: f32) -> Option<Option<ID2D1Bitmap>> {
+    let icon = crate::ui::launcher::icon_soon(file, size.round() as u32, || {
+        let h = HWND(WINDOW.load(Ordering::Relaxed) as *mut _);
+        let _ = InvalidateRect(Some(h), None, false);
+    });
+    icon.map(|icon| icon.and_then(|i| gfx::bitmap(&p.rt, i.size, &i.bgra)))
+}
+
+/// Draw `icon` around `center`.
+unsafe fn draw_icon(p: &Painter, icon: &ID2D1Bitmap, center: (f32, f32)) {
+    let d = icon.GetPixelSize().width as f32;
+    let (left, top) = ((center.0 - d / 2.0).round(), (center.1 - d / 2.0).round());
+    let to = gfx::rect(left, top, left + d, top + d);
+    p.rt.DrawBitmap(
+        icon,
+        Some(&to),
+        p.opacity(),
+        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+        None,
+    );
+}
+
 /// A line of a menu, `row`, between x `at.0` and `at.2`, vertically centred on `at.1`.
 unsafe fn draw_line(p: &Painter, g: &Gfx, c: &BarConfig, row: &Row, at: (f32, f32, f32), s: f32) {
     let (x, cy, right) = at;
@@ -1850,15 +2012,8 @@ unsafe fn draw_line(p: &Painter, g: &Gfx, c: &BarConfig, row: &Row, at: (f32, f3
     match icon {
         Some(MenuIcon::Glyph(icon)) => p.glyph(*icon, None, x, cy, 24.0 * s, c.text),
         Some(MenuIcon::File(file)) => {
-            let icon = crate::ui::launcher::icon_soon(file, (MENU_ICON * s).round() as u32, || {
-                let h = HWND(WINDOW.load(Ordering::Relaxed) as *mut _);
-                let _ = InvalidateRect(Some(h), None, false);
-            });
-            if let Some(b) = icon.flatten().and_then(|i| gfx::bitmap(&p.rt, i.size, &i.bgra)) {
-                let d = b.GetPixelSize().width as f32;
-                let (left, top) = ((x + 12.0 * s - d / 2.0).round(), (cy - d / 2.0).round());
-                let to = gfx::rect(left, top, left + d, top + d);
-                p.rt.DrawBitmap(&b, Some(&to), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+            if let Some(icon) = self::icon(p, file, MENU_ICON * s).flatten() {
+                draw_icon(p, &icon, (x + 12.0 * s, cy));
             }
         }
         None => {}
@@ -1879,7 +2034,7 @@ unsafe fn draw_line(p: &Painter, g: &Gfx, c: &BarConfig, row: &Row, at: (f32, f3
 unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool {
     let s = g.scale;
     let c = st.bar.clone();
-    let p = Painter {
+    let mut p = Painter {
         canvas: Canvas::new(rt.clone(), &g.dw),
         glyph_format: &g.glyph,
     };
@@ -2070,6 +2225,20 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
                 }
                 hits.extend(player_hits);
             }
+            Row::Dashboard(block) => {
+                let pen = dashboard::Pen {
+                    p: &p,
+                    g,
+                    c: &c,
+                    hover: st.hover.as_ref(),
+                    s,
+                };
+                hits.extend(block.draw(pen, (x, y, w - x)));
+                // What is below the tabs comes in when another one is shown.
+                if let Some(come) = block.leads(pen) {
+                    p.canvas = p.canvas.faded(come);
+                }
+            }
             Row::Item { .. } | Row::Back(_) => {
                 let r = inner(y, rh);
                 if row.chosen() {
@@ -2172,6 +2341,12 @@ mod menu_tests {
         assert!(!glide.step() && !glide.done());
         wait(GLIDE_MS as u64 + 5);
         assert!(glide.done() && glide.ground() == (0, 300, 500.0) && glide.text() == 1.0);
+        // Taller in the same place: its text stays, and the window need not wait.
+        let (mut glide, taller) = (Glide::at(a), Rect::new(100, 40, 200, 500));
+        glide.stretch(taller);
+        assert!(!glide.done() && !glide.waits && glide.text() == 1.0 && glide.ground().2 < 400.0);
+        wait(GLIDE_MS as u64 + 5);
+        assert!(!glide.step() && glide.done() && glide.ground() == (100, 200, 500.0));
     }
 
     #[test]

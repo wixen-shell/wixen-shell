@@ -353,6 +353,92 @@ pub struct Texts {
     pub power_settings: &'static str,
     pub on: &'static str,
     pub off: &'static str,
+
+    // ── Bar: dashboard ──
+    /// In the order of `dashboard::Tab::ALL`.
+    pub dashboard_tabs: [&'static str; 4],
+    pub week_n: fn(u32) -> String,
+    /// The Nth day of the year.
+    pub day_n: fn(u32) -> String,
+    /// Followed by how long, on the right (`duration`).
+    pub signed_in_for: &'static str,
+    /// From seconds.
+    pub duration: fn(u32) -> String,
+    pub processor: &'static str,
+    pub memory: &'static str,
+    pub graphics_card: &'static str,
+    pub disk: &'static str,
+    pub cores: &'static str,
+    pub processes: &'static str,
+    pub threads: &'static str,
+    pub handles: &'static str,
+    pub memory_available: &'static str,
+    pub memory_cached: &'static str,
+    pub memory_committed: &'static str,
+    /// The highest a measure was, already in words.
+    pub peak: fn(&str) -> String,
+    /// A number of things.
+    pub count: fn(u32) -> String,
+    /// A processor's speed, from GHz.
+    pub gigahertz: fn(f64) -> String,
+    /// From a share (0..1), with a decimal below 10 %.
+    pub percent: fn(f32) -> String,
+    /// From bytes, and from bytes a second.
+    pub size: fn(u64) -> String,
+    pub rate: fn(u64) -> String,
+    /// The applications that ask the most of the computer.
+    pub greediest: &'static str,
+    pub received: &'static str,
+    pub sent: &'static str,
+    /// Followed by what was received and sent, on the right (`received_sent`).
+    pub since_opened: &'static str,
+    pub received_sent: fn(u64, u64) -> String,
+    /// What is free on a disk and the whole of it, from bytes.
+    pub disk_free: fn(u64, u64) -> String,
+    /// Followed by what is read and written, on the right (`read_written`).
+    pub disk_activity: &'static str,
+    pub read_written: fn(u64, u64) -> String,
+    /// The memory used and the whole of it, from bytes.
+    pub memory_used: fn(u64, u64) -> String,
+    /// Under the graphs.
+    pub last_minute: &'static str,
+    pub task_manager: &'static str,
+}
+
+/// "9.4" from bytes, in GB as Windows counts them.
+fn gigabytes(bytes: u64) -> String {
+    format!("{:.1}", bytes as f64 / (1u64 << 30) as f64)
+}
+
+/// "84 MB", "9.4 GB" from bytes, as Windows counts them, in one of `units` (from KB up).
+fn size(bytes: u64, units: [&str; 4]) -> String {
+    let (mut value, mut unit) = (bytes as f64 / 1024.0, 0);
+    while value >= 999.5 && unit < 3 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    let digits = usize::from(unit > 0 && value < 9.95);
+    format!("{value:.digits$} {}", units[unit])
+}
+
+/// "0.4 %", "12 %" from a share (0..1).
+fn percent(share: f32) -> String {
+    let value = share * 100.0;
+    let digits = usize::from(value < 9.95);
+    format!("{value:.digits$} %")
+}
+
+/// `n` in groups of three digits, `between` them.
+fn count(n: u32, between: char) -> String {
+    let digits = n.to_string();
+    let mut grouped = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            grouped.push(between);
+        }
+        grouped.push(digit);
+    }
+    grouped
 }
 
 #[cfg(test)]
@@ -397,5 +483,44 @@ mod tests {
         let health = |cycles| Health { percent: 88, cycles };
         assert_eq!((fr.battery_health_value)(health(126)), "88 %, 126 cycles");
         assert_eq!((en.battery_health_value)(health(0)), "88 %");
+    }
+
+    #[test]
+    fn memory() {
+        let (used, all) = (10_093_173_146, 16_857_772_032);
+        assert_eq!((super::fr::TEXTS.memory_used)(used, all), "9,4 sur 15,7 Go");
+        assert_eq!((super::en::TEXTS.memory_used)(used, all), "9.4 of 15.7 GB");
+    }
+
+    #[test]
+    fn figures() {
+        let (en, fr) = (&super::en::TEXTS, &super::fr::TEXTS);
+        let sizes = [
+            0,
+            143_360,
+            1_023_000,
+            3_355_443,
+            88_080_384,
+            195_421_011_968,
+            2_199_023_255_552,
+        ];
+        let expected = ["0 KB", "140 KB", "999 KB", "3.2 MB", "84 MB", "182 GB", "2.0 TB"];
+        assert_eq!(sizes.map(en.size), expected);
+        assert_eq!([(fr.size)(1_048_000), (fr.rate)(3_355_443)], ["1,0 Mo", "3,2 Mo/s"]);
+        assert_eq!(
+            [0.0, 0.0042, 0.0996, 0.31, 1.0].map(en.percent),
+            ["0.0 %", "0.4 %", "10 %", "31 %", "100 %"]
+        );
+        assert_eq!((fr.percent)(0.0042), "0,4 %");
+        assert_eq!(
+            [7, 312, 3_120, 1_234_567].map(en.count),
+            ["7", "312", "3,120", "1,234,567"]
+        );
+        assert_eq!((fr.count)(98_304), "98\u{202f}304");
+        assert_eq!([(en.gigahertz)(1.444), (fr.gigahertz)(4.5)], ["1.44 GHz", "4,50 GHz"]);
+        assert_eq!(
+            (fr.disk_free)(195_421_011_968, 510_027_366_400),
+            "182 Go libres sur 475 Go"
+        );
     }
 }

@@ -341,7 +341,45 @@ pub static TEXTS: Texts = Texts {
     power_settings: "Power settings",
     on: "on",
     off: "off",
+
+    dashboard_tabs: ["Calendar", "Performance", "Applications", "Network and disks"],
+    week_n: |n| format!("Week {n}"),
+    day_n: |n| format!("Day {n}"),
+    signed_in_for: "Signed in for",
+    duration,
+    processor: "Processor",
+    memory: "Memory",
+    graphics_card: "Graphics card",
+    disk: "Disk",
+    cores: "Cores",
+    processes: "Processes",
+    threads: "Threads",
+    handles: "Handles",
+    memory_available: "Memory available",
+    memory_cached: "Memory cached",
+    memory_committed: "Memory committed",
+    peak: |most| format!("peak {most}"),
+    count: |n| super::count(n, ','),
+    gigahertz: |v| format!("{v:.2} GHz"),
+    percent: super::percent,
+    size,
+    rate: |bytes| format!("{}/s", size(bytes)),
+    greediest: "Most demanding",
+    received: "Received",
+    sent: "Sent",
+    since_opened: "Since this tab was opened",
+    received_sent: |received, sent| format!("{} received, {} sent", size(received), size(sent)),
+    disk_free: |free, all| format!("{} free of {}", size(free), size(all)),
+    disk_activity: "Disk activity",
+    read_written: |read, written| format!("Read {}/s · Write {}/s", size(read), size(written)),
+    memory_used: |used, all| format!("{} of {} GB", super::gigabytes(used), super::gigabytes(all)),
+    last_minute: "Last 60 seconds",
+    task_manager: "Task Manager",
 };
+
+fn size(bytes: u64) -> String {
+    super::size(bytes, ["KB", "MB", "GB", "TB"])
+}
 
 /// "1 h 50 min", "3 h", "8 min".
 fn duration(secs: u32) -> String {

@@ -276,6 +276,15 @@ impl<'a> Canvas<'a> {
         Canvas { opacity, ..self }
     }
 
+    /// The same, for what is drawn at `opacity` times its own.
+    pub fn faded(&self, opacity: f32) -> Canvas<'a> {
+        Canvas {
+            rt: self.rt.clone(),
+            dw: self.dw,
+            opacity: self.opacity * opacity,
+        }
+    }
+
     pub fn opacity(&self) -> f32 {
         self.opacity
     }
@@ -341,6 +350,57 @@ impl<'a> Canvas<'a> {
         };
         // SAFETY: plain drawing call with values that outlive it.
         unsafe { self.rt.FillEllipse(&ellipse, &brush) };
+    }
+
+    /// Draw a part of the circle of `radius` around `center`, with a line `width` pixels wide and round
+    /// ends: from the first of `turns` on, the second further clockwise (0 is its right, 0.25 its bottom).
+    pub fn arc(&self, center: (f32, f32), radius: f32, turns: (f32, f32), width: f32, rgb: u32, alpha: f32) {
+        let (Some(brush), Some((factory, _))) = (self.brush(rgb, alpha), factories()) else {
+            return;
+        };
+        let at = |turns: f32| Vector2 {
+            X: center.0 + radius * (turns * std::f32::consts::TAU).cos(),
+            Y: center.1 + radius * (turns * std::f32::consts::TAU).sin(),
+        };
+        use windows::Win32::Graphics::Direct2D::Common::{D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D_SIZE_F};
+        use windows::Win32::Graphics::Direct2D::{
+            D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND,
+            D2D1_STROKE_STYLE_PROPERTIES1, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+        };
+        // (A whole turn would end where it begins: nothing.)
+        let (from, length) = (turns.0, turns.1.clamp(0.0, 0.9999));
+        let caps = D2D1_STROKE_STYLE_PROPERTIES1 {
+            startCap: D2D1_CAP_STYLE_ROUND,
+            endCap: D2D1_CAP_STYLE_ROUND,
+            ..Default::default()
+        };
+        let arc = D2D1_ARC_SEGMENT {
+            point: at(from + length),
+            size: D2D_SIZE_F {
+                width: radius,
+                height: radius,
+            },
+            rotationAngle: 0.0,
+            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            arcSize: if length > 0.5 {
+                D2D1_ARC_SIZE_LARGE
+            } else {
+                D2D1_ARC_SIZE_SMALL
+            },
+        };
+        // SAFETY: COM calls on a path of our own, closed before it is drawn.
+        unsafe {
+            let Ok(path) = factory.CreatePathGeometry() else { return };
+            let Ok(sink) = path.Open() else { return };
+            sink.BeginFigure(at(from), D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddArc(&arc);
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            if sink.Close().is_ok() {
+                if let Ok(style) = factory.CreateStrokeStyle(&caps, None) {
+                    self.rt.DrawGeometry(&path, &brush, width, &style);
+                }
+            }
+        }
     }
 
     /// `text` laid out with `format` in a box `max_width` wide, and its size.
@@ -427,6 +487,12 @@ pub mod glyph {
     pub const MODES: [char; 3] = ['\u{EC48}', '\u{EC49}', '\u{EC4A}'];
     pub const CUP: char = '\u{EC32}';
     pub const HEALTH: char = '\u{E95E}';
+    /// The dashboard: its tabs, how long the session has been open.
+    pub const CALENDAR: char = '\u{E787}';
+    pub const SPEED: char = '\u{EC4A}';
+    pub const CLOCK: char = '\u{E917}';
+    pub const APPS: char = '\u{E71D}';
+    pub const TRAFFIC: char = '\u{E968}';
 
     /// A battery filled by tenths, with a bolt while `plugged` in, else a leaf while the energy
     /// saver is on (`saver`).

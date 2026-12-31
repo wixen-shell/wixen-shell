@@ -220,7 +220,7 @@ impl WindowRule {
 }
 
 /// Modules the top bar can show.
-pub const BAR_MODULES: [&str; 21] = [
+pub const BAR_MODULES: [&str; 22] = [
     "workspaces",
     "layout",
     "snapshots",
@@ -240,6 +240,7 @@ pub const BAR_MODULES: [&str; 21] = [
     "user",
     "space",
     "menus",
+    "dashboard",
     "wallpaper",
     "share",
 ];
@@ -359,12 +360,17 @@ impl BarConfig {
     /// The section (0 left, 1 centre, 2 right) that turns to the menus on the main monitor or
     /// another: the first with the `menus` module, if there are menus.
     pub fn menus_section(&self, primary: bool) -> Option<usize> {
-        if self.menus.is_empty() {
-            return None;
-        }
-        self.modules(primary)
-            .iter()
-            .position(|s| s.iter().any(|m| m == "menus"))
+        self.section(primary, "menus").filter(|_| !self.menus.is_empty())
+    }
+
+    /// The section the dashboard comes out of there, if a left click on the bar opens it: the first
+    /// with the `dashboard` module.
+    pub fn dashboard_section(&self, primary: bool) -> Option<usize> {
+        self.section(primary, "dashboard")
+    }
+
+    fn section(&self, primary: bool, module: &str) -> Option<usize> {
+        self.modules(primary).iter().position(|s| s.iter().any(|m| m == module))
     }
 }
 
@@ -2325,6 +2331,11 @@ mod tests {
         assert!(!media("secondary {\n modules_left = clock\n }").media_follows_focus());
         assert!(!media("primary {\n modules_left = clock\n }").media_follows_focus());
         assert_eq!(p("bar:secondary:modules_top = clock\n").diags.len(), 1);
+        // The dashboard comes out of the section with its module, if any.
+        let r = p("bar {\n modules_center = clock dashboard\n secondary {\n modules_center = clock\n }\n}\n");
+        assert!(r.diags.is_empty(), "{:?}", r.diags);
+        assert_eq!(r.config.bar.dashboard_section(true), Some(1));
+        assert_eq!(r.config.bar.dashboard_section(false), None);
     }
 
     #[test]

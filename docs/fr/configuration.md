@@ -130,7 +130,8 @@ bar {
 
 Les modules : `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`, `date`, `cpu`,
 `ram`, `disks`, `tray`, `network`, `volume`, `power`, `notifications`, `media`, `user`, `wallpaper`,
-`share` (avec qui vous partagez votre écran, voir [Partage d'écran](#partage-décran)), `menus`, et `space` pour ajouter un espace (répétez-le pour l'élargir). Les couleurs suivent
+`share` (avec qui vous partagez votre écran, voir [Partage d'écran](#partage-décran)), `menus`, `dashboard`
+(voir [Tableau de bord](#tableau-de-bord)), et `space` pour ajouter un espace (répétez-le pour l'élargir). Les couleurs suivent
 Windows : couleur d'accent, mode clair ou sombre.
 
 Un bloc `primary` donne ses propres listes à la barre de l'écran principal, un bloc `secondary` à
@@ -151,8 +152,8 @@ s'affiche que sur la barre de l'écran actif, et passe de barre en barre avec lu
 ### Panneaux
 
 Un clic droit sur `volume`, `network`, `power` ou `user` ouvre un panneau, de même que la souris posée
-sur `media` ; un clic gauche sur ces quatre modules ne fait que fermer le panneau ouvert. Un panneau
-sort de la barre, qui semble s'étirer vers le bas à cet endroit : un seul fond est derrière les deux,
+sur `media` ; un clic gauche sur ces quatre modules ne fait que fermer le panneau ouvert, ou ouvre le
+[tableau de bord](#tableau-de-bord). Un panneau sort de la barre, qui semble s'étirer vers le bas à cet endroit : un seul fond est derrière les deux,
 avec une seule bordure autour. Avec `joined_panels = false`, les panneaux sont des fenêtres à part, un
 peu sous la barre, qui apparaissent en fondu :
 
@@ -169,6 +170,41 @@ joint d'un coup.
 Les [menus de la barre](#menus-de-la-barre) et celui du module `wallpaper` sortent d'elle aussi ; avec
 `joined_panels = false`, c'est Windows qui les dessine. Les menus des icônes de notification
 appartiennent à leurs applications : ils restent détachés de la barre.
+
+### Tableau de bord
+
+Placez le module `dashboard` dans une section de la barre : il n'y affiche rien, mais un clic gauche sur
+la barre, là où il ne fait rien d'autre, fait sortir un panneau de cette section. Un autre clic gauche,
+`Échap` ou un clic ailleurs le ferme. Les espaces de travail, la disposition, les instantanés, les
+fenêtres réduites, les icônes de notification, les notifications, le média, le partage d'écran et le
+fond d'écran gardent leur clic gauche.
+
+```ini
+bar {
+    modules_center = clock date dashboard
+}
+```
+
+Il a quatre onglets, et s'ouvre sur le dernier affiché :
+
+- **Calendrier** : l'heure, la date, le numéro de la semaine et du jour, puis un mois. Les flèches, la
+  molette ou `↑` `↓` mènent à un autre mois, un clic sur son nom ou `Origine` ramène à celui-ci. Les
+  jours et les semaines suivent les paramètres régionaux de Windows. En dessous, depuis combien de
+  temps votre session est ouverte.
+- **Performances** : le processeur, la mémoire, la carte graphique et le disque, sur des jauges et
+  pendant la dernière minute ; l'activité de chaque cœur ; la mémoire disponible, les processus et
+  d'autres valeurs. La fréquence du processeur, la mémoire de la carte graphique et le débit des disques
+  sont sous les jauges.
+- **Applications** : les six qui utilisent le plus le processeur, ou la mémoire : cliquez sur le nom de
+  la colonne. Tous les processus d'une application comptent ensemble. Un clic sur l'une d'elles, si elle
+  a une fenêtre, la met au premier plan.
+- **Réseau et disques** : ce qui est reçu et envoyé, en ce moment et depuis l'ouverture de l'onglet,
+  l'espace libre de chaque disque, et ce qui est lu et écrit.
+
+Un onglet ne lit ce qu'il affiche que quand il est ouvert : sauf pour le processeur et la mémoire, ses
+courbes commencent à ce moment-là.
+
+`←` et `→` passent d'un onglet à l'autre.
 
 ### Batterie et luminosité
 

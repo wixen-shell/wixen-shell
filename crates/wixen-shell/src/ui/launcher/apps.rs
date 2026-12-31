@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use windows::core::{Interface, GUID, PCWSTR, PWSTR};
+use windows::core::{Interface, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{PROPERTYKEY, SIZE};
 use windows::Win32::Graphics::Gdi::{
     DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
@@ -255,15 +255,22 @@ pub fn thumbnail(path: &str, size: u32) -> Option<Icon> {
 unsafe fn shell_image(parsing: &str, ask: u32, size: u32, flags: SIIGBF) -> Option<Icon> {
     let wide = crate::sys::win32::wide(parsing);
     let f: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
-    let hbm = f
-        .GetImage(
-            SIZE {
-                cx: ask as i32,
-                cy: ask as i32,
-            },
-            flags,
-        )
-        .ok()?;
+    /// "Not available yet" (`E_PENDING`, among the links of web pages in the windows crate).
+    const PENDING: HRESULT = HRESULT(0x8000_000A_u32 as i32);
+    let size_asked = SIZE {
+        cx: ask as i32,
+        cy: ask as i32,
+    };
+    let mut image = f.GetImage(size_asked, flags);
+    // Asked for while others are, it may not be ready yet: a moment later, it is.
+    for _ in 0..20 {
+        if !matches!(&image, Err(e) if e.code() == PENDING) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        image = f.GetImage(size_asked, flags);
+    }
+    let hbm = image.ok()?;
     let icon = bitmap_pixels(hbm, size);
     let _ = DeleteObject(hbm.into());
     icon

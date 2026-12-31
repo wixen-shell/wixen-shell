@@ -1,21 +1,22 @@
 //! The signed-in user, for the bar's `user` module and its panel: the account picture (as a disc),
-//! the display name, the account (`DOMAIN\name`) and whether it is an administrator.
+//! the display name, the account (`DOMAIN\name`), whether it is an administrator, and since when.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Security::Authentication::Identity::{
-    GetUserNameExW, NameDisplay, NameSamCompatible, EXTENDED_NAME_FORMAT,
+    GetUserNameExW, LsaFreeReturnBuffer, LsaGetLogonSessionData, NameDisplay, NameSamCompatible, EXTENDED_NAME_FORMAT,
+    SECURITY_LOGON_SESSION_DATA,
 };
 use windows::Win32::Security::{
-    CreateWellKnownSid, EqualSid, GetTokenInformation, TokenGroups, WinBuiltinAdministratorsSid, PSID, TOKEN_GROUPS,
-    TOKEN_QUERY,
+    CreateWellKnownSid, EqualSid, GetTokenInformation, TokenGroups, TokenStatistics, WinBuiltinAdministratorsSid, PSID,
+    TOKEN_GROUPS, TOKEN_QUERY, TOKEN_STATISTICS,
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
@@ -94,6 +95,32 @@ fn is_admin() -> bool {
             .iter()
             .any(|g| EqualSid(g.Sid, sid).is_ok())
     }
+}
+
+/// How long ago the user signed in. (Not since Windows started: with its fast startup, a computer
+/// shut down in the evening only hibernates, and goes on counting the next day.)
+pub fn signed_in_for() -> Option<Duration> {
+    static AT: OnceLock<Option<SystemTime>> = OnceLock::new();
+    // SAFETY: the token handle is closed; what LSA returns is read, then given back to it.
+    let read = || unsafe {
+        let mut tok = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok).ok()?;
+        let mut stats = TOKEN_STATISTICS::default();
+        let mut n = std::mem::size_of_val(&stats) as u32;
+        let to = Some(&mut stats as *mut _ as *mut c_void);
+        let ok = GetTokenInformation(tok, TokenStatistics, to, n, &mut n).is_ok();
+        let _ = CloseHandle(tok);
+        let mut data: *mut SECURITY_LOGON_SESSION_DATA = std::ptr::null_mut();
+        if !ok || LsaGetLogonSessionData(&stats.AuthenticationId, &mut data).is_err() || data.is_null() {
+            return None;
+        }
+        let at = (*data).LogonTime;
+        let _ = LsaFreeReturnBuffer(data as *const c_void);
+        // Tenths of a microsecond since 1601, 11 644 473 600 s before 1970.
+        let since_1970 = u64::try_from(at).ok()?.checked_sub(116_444_736_000_000_000)?;
+        Some(SystemTime::UNIX_EPOCH + Duration::from_micros(since_1970 / 10))
+    };
+    AT.get_or_init(read).and_then(|at| at.elapsed().ok())
 }
 
 /// Sizes Windows saves the account picture at (`ImageN` values).

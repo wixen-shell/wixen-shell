@@ -127,7 +127,8 @@ bar {
 
 The modules: `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`, `date`, `cpu`,
 `ram`, `disks`, `tray`, `network`, `volume`, `power`, `notifications`, `media`, `user`, `wallpaper`,
-`share` (who you share your screen with, see [Screen sharing](#screen-sharing)), `menus`, and `space` to add a gap (repeat it for a wider one). Colours follow Windows: the
+`share` (who you share your screen with, see [Screen sharing](#screen-sharing)), `menus`, `dashboard`
+(see [Dashboard](#dashboard)), and `space` to add a gap (repeat it for a wider one). Colours follow Windows: the
 accent colour, light or dark mode.
 
 A `primary` block gives the main monitor's bar its own lists, a `secondary` block the other
@@ -148,8 +149,8 @@ monitor's bar only, and goes from bar to bar with the focus.
 ### Panels
 
 A right click on `volume`, `network`, `power` or `user` opens a panel, and so does the mouse resting
-on `media`; a left click on those four only closes the panel that is open. A panel comes out of the
-bar, which seems to stretch down at that place: a single background is behind both, with one border
+on `media`; a left click on those four only closes the panel that is open, or opens the
+[dashboard](#dashboard). A panel comes out of the bar, which seems to stretch down at that place: a single background is behind both, with one border
 around them. With `joined_panels = false`, panels are windows of their own, a little below the bar,
 that fade in:
 
@@ -165,6 +166,38 @@ changes size, and the text fades. `animate = false` shows, changes and closes a 
 The [bar's menus](#bar-menus) and the one of the `wallpaper` module come out of the bar too; with
 `joined_panels = false`, Windows draws them. The menus of the notification-area icons belong to their
 applications: they stay apart from the bar.
+
+### Dashboard
+
+Put the `dashboard` module in a section of the bar: it shows nothing there, but a left click on the
+bar, where it does nothing else, opens a panel out of that section. Another one, `Escape` or a click
+elsewhere closes it. The workspaces, the layout, the snapshots, the minimized windows, the tray
+icons, the notifications, the media, the screen sharing and the wallpaper keep their left click.
+
+```ini
+bar {
+    modules_center = clock date dashboard
+}
+```
+
+It has four tabs, and opens on the one it was on:
+
+- **Calendar**: the time, the date, the number of the week and of the day, then a month. The arrows,
+  the wheel or `↑` `↓` go to another month, a click on its name or `Home` back to this one. The days
+  and the weeks follow Windows' regional settings. Below, how long you have been signed in.
+- **Performance**: the processor, the memory, the graphics card and the disk, on dials and over the
+  last minute; how busy each core is; the memory left, the processes and other figures. The processor's
+  speed, the graphics card's memory and what goes through the disks are under the dials.
+- **Applications**: the six that use the most of the processor, or of the memory: click the name of the
+  column. All the processes of an application count together. A click on one with a window brings it to
+  the front.
+- **Network and disks**: what is received and sent, now and since the tab was opened, the room left on
+  each disk, and what is read and written.
+
+A tab reads what it shows only while it is open: apart from the processor and the memory, its lines
+begin then.
+
+`←` and `→` go from one tab to the other.
 
 ### Battery and brightness
 

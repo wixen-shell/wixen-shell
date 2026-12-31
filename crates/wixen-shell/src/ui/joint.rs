@@ -271,8 +271,8 @@ impl Ground {
     }
 }
 
-/// A closed line from `start`.
-fn path(start: Vector2, draw: impl FnOnce(&ID2D1GeometrySink)) -> Result<ID2D1PathGeometry1> {
+/// The closed shape that `draw` goes round, from `start`.
+pub fn path(start: Vector2, draw: impl FnOnce(&ID2D1GeometrySink)) -> Result<ID2D1PathGeometry1> {
     let (factory, _) = gfx::factories().ok_or_else(|| Error::from(E_NOTIMPL))?;
     // SAFETY: COM calls on a path of our own, closed before it is used.
     unsafe {

@@ -19,13 +19,10 @@ use crate::ui::panel::{self, Kind};
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_FORMAT_FLAGS};
-use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D_RECT_F, D2D_SIZE_F,
-};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Bitmap, ID2D1Factory, ID2D1RenderTarget, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
-    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_CAP_STYLE_ROUND, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
-    D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    ID2D1Bitmap, ID2D1Factory, ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_ELLIPSE,
+    D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL,
@@ -129,6 +126,8 @@ struct Bar {
     pane: Option<Pane>,
     /// Clickable areas: (x0, x1, what).
     hits: Vec<HitZone>,
+    /// What its sections (left, centre, right) span: (x0, x1).
+    sections: [(f32, f32); 3],
     hidden: bool,
     /// The shell reports a fullscreen app (game, video...) on this monitor.
     app_fullscreen: bool,
@@ -434,7 +433,8 @@ pub fn remove_all_appbars() {
     }
 }
 
-fn format_now(time: bool, picture: &str) -> String {
+/// The time, or the date, as `picture` says.
+pub fn format_now(time: bool, picture: &str) -> String {
     let pic = wide(picture);
     let mut buf = [0u16; 128];
     let n = unsafe {
@@ -612,7 +612,8 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim, align: f32)
         }
         // Zero wide: the module gaps around it make one more gap.
         "space" => vec![Item::Space(0.0)],
-        // Nothing: it marks the section a right click turns to the menus.
+        // Nothing: they mark the section a right click turns to the menus, and the one the dashboard
+        // comes out of on a left click.
         _ => vec![],
     }
 }
@@ -1477,43 +1478,9 @@ impl Painter<'_> {
             self.canvas.rt.DrawEllipse(&ring, &br, METER_STROKE, None);
         }
         let frac = frac.clamp(0.0, 1.0) as f32;
-        let Some(br) = self.canvas.brush(if frac > 0.85 { c.warning } else { c.accent }, 1.0) else {
-            return x + METER_W;
-        };
-        if frac >= 0.999 {
-            self.canvas.rt.DrawEllipse(&ring, &br, METER_STROKE, None);
-        } else if frac > 0.0 {
-            let end = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * frac;
-            let caps = D2D1_STROKE_STYLE_PROPERTIES {
-                startCap: D2D1_CAP_STYLE_ROUND,
-                endCap: D2D1_CAP_STYLE_ROUND,
-                ..Default::default()
-            };
-            let style = self.sh.d2d.CreateStrokeStyle(&caps, None).ok();
-            let Ok(path) = self.sh.d2d.CreatePathGeometry() else {
-                return x + METER_W;
-            };
-            if let Ok(sink) = path.Open() {
-                sink.BeginFigure(Vector2 { X: cx, Y: cy - r }, D2D1_FIGURE_BEGIN_HOLLOW);
-                sink.AddArc(&D2D1_ARC_SEGMENT {
-                    point: Vector2 {
-                        X: cx + r * end.cos(),
-                        Y: cy + r * end.sin(),
-                    },
-                    size: D2D_SIZE_F { width: r, height: r },
-                    rotationAngle: 0.0,
-                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                    arcSize: if frac > 0.5 {
-                        D2D1_ARC_SIZE_LARGE
-                    } else {
-                        D2D1_ARC_SIZE_SMALL
-                    },
-                });
-                sink.EndFigure(D2D1_FIGURE_END_OPEN);
-                if sink.Close().is_ok() {
-                    self.canvas.rt.DrawGeometry(&path, &br, METER_STROKE, style.as_ref());
-                }
-            }
+        if frac > 0.0 {
+            let color = if frac > 0.85 { c.warning } else { c.accent };
+            self.canvas.arc((cx, cy), r, (-0.25, frac), METER_STROKE, color, 1.0);
         }
         x + METER_W
     }
@@ -1662,7 +1629,9 @@ unsafe fn paint(h: HWND, at_once: bool) {
                 let shift = if turning { (face * hgt).round() } else { 0.0 };
                 if !turning || face < 1.0 {
                     rt.SetTransform(&translation(-shift));
-                    let x = place(i, items_width(sh, part));
+                    let w = items_width(sh, part);
+                    let x = place(i, w);
+                    bar.sections[i] = (x, x + w);
                     let part_hits = draw_items(&rt, sh, part, x, hgt, &mut bar.icons, 1.0);
                     if !(turning && menus) {
                         hits.extend(part_hits);
@@ -1670,8 +1639,11 @@ unsafe fn paint(h: HWND, at_once: bool) {
                 }
                 if turning && face > 0.0 {
                     rt.SetTransform(&translation(hgt - shift));
-                    let menu_hits = draw_menus(&rt, sh, place(i, menus_width(sh)), hgt, bar.open_menu);
+                    let w = menus_width(sh);
+                    let x = place(i, w);
+                    let menu_hits = draw_menus(&rt, sh, x, hgt, bar.open_menu);
                     if menus {
+                        bar.sections[i] = (x, x + w);
                         hits.extend(menu_hits);
                     }
                 }
@@ -1924,6 +1896,16 @@ pub fn join(h: HWND, out: Option<Out>) {
 
 fn uses_module(name: &str) -> bool {
     SHARED.with(|s| s.borrow().as_ref().is_some_and(|sh| sh.cfg.uses(name)))
+}
+
+/// What the bar last read of the computer.
+pub fn stats() -> Option<Stats> {
+    SHARED.with(|s| s.borrow().as_ref().map(|sh| sh.stats.clone()))
+}
+
+/// Bring window `id` to the front, its workspace shown.
+pub fn show_window(id: u64) {
+    push(BarEvent::Show(id));
 }
 
 /// Open a Windows settings / shell page (never elevated).
@@ -2364,6 +2346,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             LRESULT(0)
         }
+        WM_LBUTTONDOWN => {
+            PRESSED.set(h.0 as isize);
+            LRESULT(0)
+        }
         WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
             // The icon's menu or window takes over (no label again until another icon).
             crate::ui::label::hide();
@@ -2479,8 +2465,39 @@ unsafe fn on_timer(h: HWND, timer: usize) {
     let _ = InvalidateRect(Some(h), None, false);
 }
 
+thread_local! {
+    /// The bar the left button was pressed on: a release alone (of something dragged there from
+    /// elsewhere) does not open the dashboard.
+    static PRESSED: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+/// A left click there does nothing else: next to the modules, on those that only show something, or
+/// that wait for the right button.
+fn free_for_dashboard(hit: Option<&Hit>) -> bool {
+    matches!(
+        hit,
+        None | Some(Hit::Module(
+            "cpu" | "ram" | "disks" | "volume" | "network" | "power" | "user"
+        ))
+    )
+}
+
+/// The part of the screen (x0, x1) the dashboard comes out of on bar `h`: the section with its
+/// module. None: it has no such module.
+fn dashboard_span(h: HWND) -> Option<(i32, i32)> {
+    let (rect, primary, sections) = BARS.with(|b| {
+        let b = b.borrow();
+        let bar = b.get(&(h.0 as isize))?;
+        Some((bar.rect, bar.state.primary, bar.sections))
+    })?;
+    let section = SHARED.with(|s| s.borrow().as_ref()?.cfg.dashboard_section(primary))?;
+    let (x0, x1) = sections[section];
+    Some((rect.x + x0 as i32, rect.x + x1 as i32))
+}
+
 /// `WM_xBUTTONUP` (`msg`): act on what the click lands on.
 fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
+    let pressed = msg == WM_LBUTTONUP && PRESSED.take() == h.0 as isize;
     let x = (lp.0 & 0xFFFF) as i16 as f32;
     let hit = hit_span(h, x);
     let joined = SHARED.with(|s| s.borrow().as_ref().is_some_and(|sh| sh.cfg.joined_panels));
@@ -2499,6 +2516,14 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
     };
     if let (Some(kind), Some((_, _, span))) = (panel, &hit) {
         return with_icon(h, *span, |icon| panel::toggle(kind, icon));
+    }
+    // A left click where it does nothing else opens the dashboard, or closes it. (A panel opened by a
+    // click is only closed; the mini player opens by itself.)
+    let takes_over = matches!(panel::open_kind(), None | Some(Kind::Media | Kind::Dashboard));
+    if msg == WM_LBUTTONUP && pressed && takes_over && free_for_dashboard(hit.as_ref().map(|(_, hit, _)| hit)) {
+        if let Some(span) = dashboard_span(h) {
+            return with_icon(h, span, |icon| panel::toggle(Kind::Dashboard, icon));
+        }
     }
     // A click elsewhere on the bar closes an open panel.
     if !matches!(&hit, Some((_, Hit::Module("media"), _))) {
@@ -3375,6 +3400,7 @@ impl Bars {
                             state: BarState::default(),
                             pane: None,
                             hits: Vec::new(),
+                            sections: [(0.0, 0.0); 3],
                             hidden: false,
                             app_fullscreen: false,
                             icons: HashMap::new(),
@@ -3509,6 +3535,26 @@ impl Drop for Bars {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_left_click_opens_the_dashboard_where_it_does_nothing_else() {
+        assert!(free_for_dashboard(None));
+        for m in ["cpu", "ram", "disks", "volume", "network", "power", "user"] {
+            assert!(
+                CLICKABLE.contains(&m) && free_for_dashboard(Some(&Hit::Module(m))),
+                "{m}"
+            );
+        }
+        for m in ["layout", "notifications", "tray", "media", "wallpaper", "share"] {
+            assert!(
+                CLICKABLE.contains(&m) && !free_for_dashboard(Some(&Hit::Module(m))),
+                "{m}"
+            );
+        }
+        for hit in [Hit::Workspace(0), Hit::Menu(0), Hit::Window(1), Hit::Snapshot(1)] {
+            assert!(!free_for_dashboard(Some(&hit)));
+        }
+    }
 
     #[test]
     fn a_change_made_at_once_leaves_no_fade_behind() {

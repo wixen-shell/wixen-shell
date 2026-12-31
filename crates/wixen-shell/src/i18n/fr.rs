@@ -346,7 +346,48 @@ pub static TEXTS: Texts = Texts {
     power_settings: "Paramètres d'alimentation",
     on: "activé",
     off: "désactivé",
+
+    dashboard_tabs: ["Calendrier", "Performances", "Applications", "Réseau et disques"],
+    week_n: |n| format!("Semaine {n}"),
+    day_n: |n| format!("Jour {n}"),
+    signed_in_for: "Session ouverte depuis",
+    duration,
+    processor: "Processeur",
+    memory: "Mémoire",
+    graphics_card: "Carte graphique",
+    disk: "Disque",
+    cores: "Cœurs",
+    processes: "Processus",
+    threads: "Threads",
+    handles: "Descripteurs",
+    memory_available: "Mémoire disponible",
+    memory_cached: "Mémoire en cache",
+    memory_committed: "Mémoire validée",
+    peak: |most| format!("pic {most}"),
+    count: |n| super::count(n, '\u{202f}'),
+    gigahertz: |v| format!("{v:.2} GHz").replace('.', ","),
+    percent: |share| super::percent(share).replace('.', ","),
+    size,
+    rate: |bytes| format!("{}/s", size(bytes)),
+    greediest: "Les plus gourmandes",
+    received: "Réception",
+    sent: "Envoi",
+    since_opened: "Depuis l'ouverture de l'onglet",
+    received_sent: |received, sent| format!("{} reçus, {} envoyés", size(received), size(sent)),
+    disk_free: |free, all| format!("{} libres sur {}", size(free), size(all)),
+    disk_activity: "Activité des disques",
+    read_written: |read, written| format!("Lecture {}/s · Écriture {}/s", size(read), size(written)),
+    memory_used: |used, all| {
+        let [used, all] = [used, all].map(|b| super::gigabytes(b).replace('.', ","));
+        format!("{used} sur {all} Go")
+    },
+    last_minute: "60 dernières secondes",
+    task_manager: "Gestionnaire des tâches",
 };
+
+fn size(bytes: u64) -> String {
+    super::size(bytes, ["Ko", "Mo", "Go", "To"]).replace('.', ",")
+}
 
 /// "1 h 50", "3 h", "8 min".
 fn duration(secs: u32) -> String {

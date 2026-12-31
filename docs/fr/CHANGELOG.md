@@ -17,6 +17,16 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   la luminosité de l'écran intégré, et un clic droit ouvre un panneau : luminosité, mode de performance de
   Windows, garder l'écran allumé, état de la batterie. Il est dans la configuration par défaut ; dans
   la vôtre, ajoutez `power` à `modules_right` par exemple.
+- **Tableau de bord** : un clic gauche sur la barre, là où il ne fait rien d'autre, ouvre un panneau à
+  quatre onglets. Le calendrier : heure, date, numéro de la semaine, n'importe quel mois, durée depuis
+  l'ouverture de votre session. Les performances : processeur, mémoire, carte graphique et disque sur des
+  jauges et pendant la dernière minute, activité de chaque cœur, et d'autres valeurs. Les applications :
+  les six qui utilisent le plus le processeur ou la mémoire ; un clic met leur fenêtre au premier plan.
+  Le réseau et les disques : ce qui est reçu et envoyé, l'espace libre de chaque disque, ce qui est lu et
+  écrit. Un onglet ne lit que quand il est ouvert. Ce qu'il lit apparaît en fondu et passe peu à peu à
+  sa valeur suivante, sauf avec `animate = false`. Le panneau sort de la section où se trouve le nouveau
+  module `dashboard`, qui n'affiche rien lui-même. Il est dans la configuration par défaut ; dans la
+  vôtre, ajoutez `dashboard` à `modules_center` par exemple.
 
 ### Modifié
 
@@ -131,6 +141,8 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   qu'elle reçoit le focus, et Wixen-Shell ne remettait sa couleur que si le focus venait d'une autre
   fenêtre. Elle a aussi cette couleur dès le démarrage de Wixen-Shell, et non plus la couleur inactive
   jusqu'au premier changement de focus.
+- **Lanceur** : une icône demandée pendant que Windows en préparait d'autres pouvait manquer une
+  demi-minute. Elle est redemandée aussitôt.
 
 ## [0.6.2] - 2026-12-24
 

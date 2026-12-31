@@ -15,6 +15,15 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   its tooltip gives the charge and the time left. The wheel changes the brightness of the built-in
   screen, and a right click opens a panel: brightness, Windows' power mode, keep the screen on, battery
   health. It is in the default configuration; in yours, add `power` to `modules_right` for example.
+- **Dashboard**: a left click on the bar, where it does nothing else, opens a panel with four tabs. The
+  calendar: time, date, number of the week, any month, how long you have been signed in. Performance:
+  the processor, the memory, the graphics card and the disk on dials and over the last minute, each core,
+  and other figures. Applications: the six that use the most of the processor or of the memory; a click
+  brings their window to the front. Network and disks: what is received and sent, the room left on each
+  disk, what is read and written. A tab only reads while it is open. What it reads fades in,
+  and goes to its next value little by little, unless `animate = false`. The panel comes out of the
+  section with the new `dashboard` module, which shows nothing itself. It is in the default
+  configuration; in yours, add `dashboard` to `modules_center` for example.
 
 ### Changed
 
@@ -117,6 +126,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   the launcher. An application that colours its own border does so each time it gets the focus, and
   Wixen-Shell set its colour back only when the focus came from another window. It also has that
   colour as soon as Wixen-Shell starts, no longer the inactive one until the focus changes.
+- **Launcher**: an icon asked for while Windows was busy with others could be missing for half a
+  minute. It is asked for again right away.
 
 ## [0.6.2] - 2026-12-24
 
