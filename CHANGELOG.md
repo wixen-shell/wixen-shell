@@ -109,6 +109,14 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Dock, launcher, panels**: they no longer draw themselves again at each step of their slide or
   fade, and the dock's icons keep still while windows move: each drawing took time from the windows'
   images. Called by holding `Win`, the dock comes once they are in place.
+- **Accent colour taken from the wallpaper** (`auto_accent_color`): it is there as soon as Wixen-Shell
+  starts again, after an update for example. Windows' own colour, blue by default, showed until the
+  next wallpaper, as Windows looks for a colour only then. It still does the first time, or when the
+  wallpaper changed while Wixen-Shell was not running.
+- **Border of the focused window**: it keeps the colour of `active_border` after the lock screen or
+  the launcher. An application that colours its own border does so each time it gets the focus, and
+  Wixen-Shell set its colour back only when the focus came from another window. It also has that
+  colour as soon as Wixen-Shell starts, no longer the inactive one until the focus changes.
 
 ## [0.6.2] - 2026-12-24
 

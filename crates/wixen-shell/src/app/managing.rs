@@ -871,6 +871,8 @@ impl App {
             }
         }
         self.apply(true);
+        // (`apply` only places the windows: the focused one would keep the inactive border.)
+        self.update_borders();
     }
 
     /// Forget a managed window (closed / hidden). When it was the last one shown on its monitor,

@@ -20,6 +20,14 @@ impl App {
             .unwrap_or_else(|| "built-in".into());
         info!("config loaded from {where_}: {} error(s)", errors.len());
         let banner_area = self.mons.iter().find(|m| m.primary).unwrap_or(&self.mons[0]).work;
+        // Windows' accent colour first: the colours below are read from it.
+        if !self.only_test && !self.classic {
+            if first {
+                // Left changed by a Wixen-Shell that was killed.
+                crate::sys::accent::recover();
+            }
+            crate::sys::accent::apply(&loaded.parsed.config);
+        }
         // Colours follow Windows (accent colour, light / dark mode).
         let theme = crate::sys::theme::read();
         self.theme = theme;
@@ -80,7 +88,6 @@ impl App {
             effects::recover();
             taskbar::recover();
             crate::sys::cursors::recover();
-            crate::sys::accent::recover();
         }
         // (Classic Windows mode: Windows keeps its own settings until Wixen-Shell takes over again.)
         if !self.classic {

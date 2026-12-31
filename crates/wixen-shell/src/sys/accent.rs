@@ -5,7 +5,9 @@
 //! Both are registry values. What they were is saved in a file before they change, and put back
 //! on exit, or by the next start after a hard kill. Going back to a colour chosen by hand puts that
 //! colour back too (Windows keeps the last automatic one otherwise). Windows takes a new automatic
-//! colour only when the wallpaper changes: turned on here, it shows from the next wallpaper.
+//! colour only when the wallpaper changes: the one there was is kept in another file when it goes,
+//! and put back at the next start if the wallpaper is still the same. Without it (the first start,
+//! another wallpaper since), it shows from the next wallpaper.
 
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -24,7 +26,7 @@ const DWM: PCWSTR = w!(r"Software\Microsoft\Windows\DWM");
 const ACCENT: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent");
 
 /// The registry values saved and put back (indices below).
-const VALUES: [(PCWSTR, PCWSTR); 8] = [
+const VALUES: [(PCWSTR, PCWSTR); 10] = [
     (DESKTOP, w!("AutoColorization")),
     (DWM, w!("ColorPrevalence")),
     // Where Windows keeps the accent colour (from the wallpaper or chosen by hand).
@@ -34,11 +36,18 @@ const VALUES: [(PCWSTR, PCWSTR); 8] = [
     (ACCENT, w!("AccentColorMenu")),
     (ACCENT, w!("StartColorMenu")),
     (ACCENT, w!("AccentPalette")),
+    // Never changed: the wallpaper, and the colour Windows found in it.
+    (DESKTOP, w!("WallPaper")),
+    (DESKTOP, w!("ImageColor")),
 ];
 
 /// A setting: the value turned on (1), then the values saved with it.
 const AUTO_COLOR: &[usize] = &[0, 2, 3, 4, 5, 6, 7];
 const TITLE_BARS: &[usize] = &[1];
+/// The accent colour, and the wallpaper it was taken from.
+const COLORS: &[usize] = &[2, 3, 4, 5, 6, 7];
+const PALETTE: usize = 7;
+const WALLPAPER: &[usize] = &[8, 9];
 
 /// A registry value as read: its type and bytes (None: it did not exist).
 type Raw = Option<(u32, Vec<u8>)>;
@@ -50,9 +59,15 @@ fn saved_file() -> PathBuf {
     crate::conf::default_path().with_file_name("accent.saved")
 }
 
+/// The automatic colour as it last was, and its wallpaper.
+fn auto_file() -> PathBuf {
+    crate::conf::default_path().with_file_name("accent-auto.saved")
+}
+
 fn read(i: usize) -> Raw {
     let (key, name) = VALUES[i];
-    let mut data = [0u8; 64];
+    // (Room for the path of the wallpaper.)
+    let mut data = [0u8; 1024];
     let mut size = data.len() as u32;
     let mut ty = REG_VALUE_TYPE(0);
     // SAFETY: the pointers and size describe `ty` and `data`, which outlive the call.
@@ -130,6 +145,44 @@ fn save_file(saved: &[(usize, Raw)]) {
     }
 }
 
+/// Write the values of `saved` back. The automatic colour they replace is kept first, for
+/// [`bring_back_auto`]: not the colour from before, still there when Windows has taken none from the
+/// wallpaper, nor one chosen by hand since.
+fn put_back(saved: &[(usize, Raw)]) {
+    let (key, name) = VALUES[AUTO_COLOR[0]];
+    let replaced = saved.iter().any(|(i, v)| *i == PALETTE && read(*i) != *v);
+    if replaced && get_dword(key, name) == Some(1) {
+        let auto: Vec<(usize, Raw)> = COLORS.iter().chain(WALLPAPER).map(|&i| (i, read(i))).collect();
+        if let Err(e) = crate::conf::write_atomic(&auto_file(), format_saved(&auto)) {
+            tracing::warn!("accent: cannot keep the automatic colour: {e}");
+        }
+    }
+    for (i, v) in saved {
+        write(*i, v);
+    }
+}
+
+/// The colours of `kept` if they were taken from the wallpaper there is (`now`), else none.
+fn colors_for(kept: Vec<(usize, Raw)>, now: impl Fn(usize) -> Raw) -> Vec<(usize, Raw)> {
+    let same = WALLPAPER.iter().all(|&i| kept.contains(&(i, now(i))));
+    kept.into_iter().filter(|(i, _)| same && COLORS.contains(i)).collect()
+}
+
+/// The automatic colour just turned on: Windows waits for another wallpaper to take one, so the
+/// one kept for this wallpaper comes back.
+fn bring_back_auto() {
+    let Ok(text) = std::fs::read_to_string(auto_file()) else {
+        return;
+    };
+    let colors = colors_for(parse_saved(&text), read);
+    for (i, v) in &colors {
+        write(*i, v);
+    }
+    if !colors.is_empty() {
+        tracing::info!("accent: the colour of this wallpaper is back");
+    }
+}
+
 /// Turn `setting` on (its values saved first), or put it back as it was. True if it changed.
 fn set(setting: &[usize], on: bool, saved: &mut Vec<(usize, Raw)>) -> bool {
     let (key, name) = VALUES[setting[0]];
@@ -139,16 +192,17 @@ fn set(setting: &[usize], on: bool, saved: &mut Vec<(usize, Raw)>) -> bool {
         // Saved before changing anything, for a start after a hard kill.
         save_file(saved);
         set_dword(key, name, Some(1));
+        if setting == AUTO_COLOR {
+            bring_back_auto();
+        }
         return true;
     }
     if !on && changed_by_us {
-        saved.retain(|(i, v)| {
-            let mine = setting.contains(i);
-            if mine {
-                write(*i, v);
-            }
-            !mine
-        });
+        let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(saved)
+            .into_iter()
+            .partition(|(i, _)| setting.contains(i));
+        put_back(&mine);
+        *saved = others;
         save_file(saved);
         return true;
     }
@@ -176,9 +230,8 @@ pub fn restore() {
     if saved.is_empty() {
         return;
     }
-    for (i, v) in saved.drain(..) {
-        write(i, &v);
-    }
+    put_back(&saved);
+    saved.clear();
     save_file(&saved);
     broadcast_setting(w!("ImmersiveColorSet"));
 }
@@ -188,9 +241,7 @@ pub fn recover() {
     let Ok(text) = std::fs::read_to_string(saved_file()) else {
         return;
     };
-    for (i, v) in parse_saved(&text) {
-        write(i, &v);
-    }
+    put_back(&parse_saved(&text));
     let _ = std::fs::remove_file(saved_file());
     broadcast_setting(w!("ImmersiveColorSet"));
     tracing::info!("accent: settings put back after an unclean exit");
@@ -209,6 +260,26 @@ mod tests {
         ];
         assert_eq!(parse_saved(&format_saved(&saved)), saved);
         // Unreadable lines and unknown indices are not put back.
-        assert_eq!(parse_saved("0=4:0g\n9=4:00\nx=absent\n1=4:010\n"), vec![]);
+        assert_eq!(parse_saved("0=4:0g\n10=4:00\nx=absent\n1=4:010\n"), vec![]);
+    }
+
+    #[test]
+    fn the_automatic_colour_comes_back_for_its_wallpaper_only() {
+        let (picture, color) = (Some((1, vec![b'a', 0, 0, 0])), Some((4, vec![8, 0x55, 0xc0, 0xaf])));
+        let colors = vec![(2, Some((4, vec![1, 2, 3, 0xff]))), (7, None)];
+        let mut kept = colors.clone();
+        kept.extend([(8, picture.clone()), (9, color.clone())]);
+        let now = |picture: &Raw, color: &Raw| {
+            let (picture, color) = (picture.clone(), color.clone());
+            move |i| if i == 8 { picture.clone() } else { color.clone() }
+        };
+        // Through the file, and without the wallpaper: it is never written.
+        let kept = parse_saved(&format_saved(&kept));
+        assert_eq!(colors_for(kept.clone(), now(&picture, &color)), colors);
+        // Another picture, or the same file with something else in it.
+        assert_eq!(colors_for(kept.clone(), now(&None, &color)), vec![]);
+        assert_eq!(colors_for(kept, now(&picture, &None)), vec![]);
+        // A file without its wallpaper is not trusted.
+        assert_eq!(colors_for(colors, now(&picture, &color)), vec![]);
     }
 }

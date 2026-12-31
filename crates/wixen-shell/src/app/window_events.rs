@@ -643,9 +643,11 @@ impl App {
             if hidden_ws {
                 self.warp_cursor_to(id);
             }
-            // Windows / the app may finish raising the activated window after this event:
-            // put the floating windows back on top now and again a moment later.
+            // Windows / the app may finish raising the activated window, or colour its border,
+            // after this event: put the floating windows back on top, and our colour back, now and
+            // again a moment later.
             self.raise_floating();
+            self.recolor_focused();
             self.schedule_raise();
         } else if !self.take_in(w) {
             self.lift_refused(w);

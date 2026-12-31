@@ -122,6 +122,15 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   leur fondu, et les icônes du dock restent immobiles tant que des fenêtres bougent : chaque dessin
   prenait du temps aux images des fenêtres. Appelé en maintenant `Win`, le dock arrive une fois
   qu'elles sont en place.
+- **Couleur d'accent tirée du fond d'écran** (`auto_accent_color`) : elle est là dès que Wixen-Shell
+  redémarre, après une mise à jour par exemple. La couleur propre à Windows, bleue par défaut, restait
+  jusqu'au fond d'écran suivant, car Windows ne cherche une couleur qu'à ce moment-là. C'est encore le
+  cas la première fois, ou quand le fond d'écran a changé pendant que Wixen-Shell ne tournait pas.
+- **Bordure de la fenêtre active** : elle garde la couleur d'`active_border` après l'écran de
+  verrouillage ou le lanceur. Une application qui colore sa propre bordure le fait à chaque fois
+  qu'elle reçoit le focus, et Wixen-Shell ne remettait sa couleur que si le focus venait d'une autre
+  fenêtre. Elle a aussi cette couleur dès le démarrage de Wixen-Shell, et non plus la couleur inactive
+  jusqu'au premier changement de focus.
 
 ## [0.6.2] - 2026-12-24
 

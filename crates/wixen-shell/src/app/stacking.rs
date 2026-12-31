@@ -5,7 +5,8 @@ use super::*;
 /// Floating windows kept above the tiled ones.
 #[derive(Default)]
 pub(super) struct Stacking {
-    /// Delayed passes putting floating windows back on top after an activation.
+    /// Delayed passes putting floating windows back on top after an activation, and the focused
+    /// window's border colour back.
     pub(super) raise_at: Vec<Instant>,
     pub(super) timer: usize,
     /// `raise_floating` was asked during an animation: done when it is over.
@@ -222,6 +223,7 @@ impl App {
         if due {
             self.raise_floating();
             self.raise_held();
+            self.recolor_focused();
         }
         if self.stacking.raise_at.is_empty() {
             stop_timer(&mut self.stacking.timer);

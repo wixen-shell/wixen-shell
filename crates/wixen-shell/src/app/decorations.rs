@@ -61,9 +61,13 @@ fn blend(from: u32, to: u32, progress: f64) -> u32 {
 }
 
 impl App {
-    /// Windows' border colour for a window: the accent one on the focused window from
+    /// Windows' border colour for `window`: the accent one on the focused window from
     /// `active_border = 1` (above 1, inside Wixen-Shell's thicker border), the inactive one else.
-    pub(super) fn border_color_for(&self, active: bool) -> BorderColor {
+    /// None in fullscreen.
+    fn border_color_for(&self, window: Win, active: bool) -> BorderColor {
+        if self.borders.square.contains(&window) {
+            return BorderColor::Hidden;
+        }
         let configured = if active && self.cfg.active_border_size >= 1 {
             self.cfg.active_border
         } else {
@@ -78,11 +82,7 @@ impl App {
     /// The border of `window` to its active colour, fading in as the thicker border does, or to
     /// its inactive one at once.
     pub(super) fn fade_border(&mut self, window: Win, active: bool) {
-        let target = if self.borders.square.contains(&window) {
-            BorderColor::Hidden
-        } else {
-            self.border_color_for(active)
-        };
+        let target = self.border_color_for(window, active);
         self.borders.fades.retain(|fade| fade.window != window);
         let (BorderColor::Rgb(to), true) = (&target, active && self.cfg.active_border_size >= 1) else {
             self.borders.colors.remove(&window);
@@ -315,7 +315,7 @@ impl App {
         if !window.exists() {
             return;
         }
-        let color = self.border_color_for(active);
+        let color = self.border_color_for(window, active);
         if let BorderColor::Rgb(rgb) = color {
             self.borders.colors.insert(window, rgb);
         }
@@ -416,6 +416,20 @@ impl App {
             win::set_corner_preference(window, self.corner_preference(window));
             recovery::decorated(window);
             self.fade_border(window, self.borders.focus == Some(window));
+        }
+    }
+
+    /// Set the focused window's border colour again. Some applications set their own each time they
+    /// are activated, also when the focus only went to the lock screen or the launcher and came back:
+    /// no other window had it, so `update_borders` has nothing to do. (Windows does not tell which
+    /// colour a border has.)
+    pub(super) fn recolor_focused(&self) {
+        let Some(window) = self.borders.focus.filter(|w| self.wm.is_managed(w.id())) else {
+            return;
+        };
+        // (A fade still running sets it with each frame.)
+        if self.borders.fades.iter().all(|fade| fade.window != window) {
+            win::set_border_color(window, self.border_color_for(window, true));
         }
     }
 
