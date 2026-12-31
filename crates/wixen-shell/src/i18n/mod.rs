@@ -224,6 +224,13 @@ pub struct Texts {
     pub favorite_wallpaper: &'static str,
     /// Last line of the `wallpaper` module's tooltip while its changes are paused.
     pub wallpaper_paused: &'static str,
+    /// The gallery: all the pictures, the favorites, those never to be shown again.
+    pub wallpaper_filters: [&'static str; 3],
+    /// The line of that module's menu with the pictures downloaded ahead.
+    pub wallpaper_upcoming: &'static str,
+    /// Under that module, for a moment: why the picture asked for did not come.
+    pub wallpaper_offline: &'static str,
+    pub wallpaper_none: &'static str,
     pub wikipedia: &'static str,
     pub wikipedia_search_url: &'static str,
     /// (query, site)

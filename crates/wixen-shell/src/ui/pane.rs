@@ -8,12 +8,13 @@
 use std::cell::RefCell;
 
 use windows::core::{implement, Interface, Result, GUID, HSTRING, PCWSTR};
-use windows::Foundation::{IPropertyValue, PropertyValue};
+use windows::Foundation::{IPropertyValue, PropertyValue, Size};
+use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::Graphics::Effects::{
     IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl,
 };
 use windows::System::DispatcherQueueController;
-use windows::Win32::Foundation::{E_INVALIDARG, E_NOTIMPL, HMODULE, HWND};
+use windows::Win32::Foundation::{E_INVALIDARG, E_NOTIMPL, HMODULE, HWND, POINT};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BORDER_MODE_HARD, D2D1_PIXEL_FORMAT, D2D_RECT_F,
 };
@@ -36,7 +37,9 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
-use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
+use windows::Win32::System::WinRT::Composition::{
+    ICompositionDrawingSurfaceInterop, ICompositorDesktopInterop, ICompositorInterop,
+};
 use windows::Win32::System::WinRT::Graphics::Direct2D::{
     IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl, GRAPHICS_EFFECT_PROPERTY_MAPPING,
 };
@@ -51,7 +54,7 @@ use windows::UI::Composition::{
     CompositionClip, CompositionEffectSourceParameter, CompositionStretch, CompositionSurfaceBrush, Compositor,
     ContainerVisual, ShapeVisual, SpriteVisual,
 };
-use windows_numerics::{Vector2, Vector3};
+use windows_numerics::{Matrix3x2, Vector2, Vector3};
 use wixen_core::config::{BarConfig, Glass};
 
 use crate::sys::win32;
@@ -241,6 +244,42 @@ impl Backdrop {
         (&self.gpu.compositor, &self.root, self.blur.as_ref())
     }
 
+    /// A picture of `size` pixels for its visuals, as `draw` draws it (from (0, 0)), shown at that
+    /// size from their top left corner.
+    pub(super) fn picture(
+        &self,
+        size: (u32, u32),
+        draw: impl FnOnce(&ID2D1DeviceContext) -> Result<()>,
+    ) -> Result<CompositionSurfaceBrush> {
+        let c = &self.gpu.compositor;
+        // SAFETY: COM calls with initialised arguments, alive for the calls.
+        unsafe {
+            let device = c.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&self.gpu.d2d)?;
+            let surface = device.CreateDrawingSurface(
+                Size {
+                    Width: size.0 as f32,
+                    Height: size.1 as f32,
+                },
+                DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                DirectXAlphaMode::Premultiplied,
+            )?;
+            let drawing: ICompositionDrawingSurfaceInterop = surface.cast()?;
+            // (It may be a part of a larger one.)
+            let mut at = POINT::default();
+            let rt: ID2D1DeviceContext = drawing.BeginDraw(None, &mut at)?;
+            rt.SetDpi(96.0, 96.0);
+            rt.SetTransform(&Matrix3x2::translation(at.x as f32, at.y as f32));
+            let drawn = draw(&rt);
+            drawing.EndDraw()?;
+            drawn?;
+            let brush = c.CreateSurfaceBrushWithSurface(&surface)?;
+            brush.SetStretch(CompositionStretch::None)?;
+            brush.SetHorizontalAlignmentRatio(0.0)?;
+            brush.SetVerticalAlignmentRatio(0.0)?;
+            Ok(brush)
+        }
+    }
+
     /// Scaling of its monitor.
     pub(super) fn scale(&self) -> f32 {
         // SAFETY: a plain query.
@@ -344,7 +383,7 @@ impl Backdrop {
     }
 
     /// A visual as large as the window.
-    fn sprite(&self) -> Result<SpriteVisual> {
+    pub(super) fn sprite(&self) -> Result<SpriteVisual> {
         let v = self.gpu.compositor.CreateSpriteVisual()?;
         v.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
         Ok(v)

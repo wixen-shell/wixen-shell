@@ -189,9 +189,9 @@ fn create() -> Option<Shelf> {
     })
 }
 
-/// Right above the desktop (Explorer's Progman and its WorkerW): the window to place the shelf
-/// after, or None if it is already there.
-fn above_desktop(me: HWND) -> Option<HWND> {
+/// Right above the desktop (Explorer's Progman and its WorkerW, and the picture coming in over
+/// them): the window to place `me` after, or None if it is already there.
+pub(super) fn above_desktop(me: HWND) -> Option<HWND> {
     // SAFETY: plain window queries.
     unsafe {
         let mut desk = GetShellWindow();
@@ -206,7 +206,10 @@ fn above_desktop(me: HWND) -> Option<HWND> {
             if prev.is_invalid() {
                 return Some(HWND_TOP);
             }
-            if !matches!(Win::from_hwnd(prev).class().as_str(), "Progman" | "WorkerW") {
+            if !matches!(
+                Win::from_hwnd(prev).class().as_str(),
+                "Progman" | "WorkerW" | "WixenScene"
+            ) {
                 return Some(prev);
             }
             desk = prev;

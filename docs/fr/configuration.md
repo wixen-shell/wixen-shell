@@ -310,7 +310,9 @@ wallpaper {
     github = dharmx/walls   # avec source = github : owner/repo ou owner/repo/dossier, séparés par des virgules
     interval = daily        # daily, weekly, ou une durée comme 2h, 45m (0 : seulement à la demande)
     lock_screen = true      # la même image sur l'écran de verrouillage
-    keep = 100              # images gardées dans l'historique (les favoris le sont toujours)
+    keep = 100              # images gardées dans l'historique (les favoris le sont toujours), et parmi les exclues
+    preload = 3             # nouvelles images téléchargées d'avance (1 à 10)
+    min_size = 75           # pas de nouvelle image moins large ou moins haute, en pourcentage de l'écran principal
 }
 ```
 
@@ -320,6 +322,26 @@ ne plus afficher, en savoir plus, pause, ouvrir le dossier). Son info-bulle vous
 montre l'image. Le dispatcher `wallpaper` fait de même depuis un raccourci, un menu ou `wxm`,
 et `*` dans le lanceur liste vos favoris.
 
+Les images suivantes sont téléchargées d'avance (`preload`, 3 par défaut) : un clic ne les attend pas.
+« À venir », dans le menu du module, en donne la liste : chacune peut être affichée tout de suite, ou
+jamais. Quand aucune n'est prête, un anneau tourne autour de l'icône du module jusqu'à l'arrivée de la
+suivante ; si aucune n'arrive, la raison s'affiche dessous pendant quelques secondes.
+
+La galerie les montre toutes, dans une bande posée sur le fond d'écran lui-même : à gauche les images
+déjà affichées, au milieu celle du bureau, à droite celles à venir, avec un anneau sur celle en cours
+de téléchargement. Laissez la souris sur l'icône en bas à droite du bureau, sur l'écran principal, ou
+cliquez dessus ; la bande s'ouvre au-dessus des fenêtres, et se replie un instant après le départ de
+la souris. La molette la fait défiler, et un clic affiche une image, qui arrive depuis cet endroit
+(`grow`) ; celles à venir avant elle sont passées, et restent à sa gauche. Sur une image, deux
+boutons l'ajoutent aux favoris ou l'excluent : elle ne sera plus jamais affichée. Au-dessus de la
+bande, les favoris seuls, ou les images exclues, où le bouton en fait revenir une. Les `keep`
+dernières exclues peuvent revenir ; les plus anciennes restent seulement exclues.
+
+`wallpaper gallery` (un raccourci, le menu du module ou le lanceur) l'ouvre de n'importe où,
+avec le clavier : flèches, Début, Fin et Page haut / bas pour se déplacer, Entrée pour afficher,
+Espace pour les favoris, Suppr pour exclure ou faire revenir, Haut / Bas pour les autres listes, Échap
+pour fermer.
+
 Avec `source = github`, chaque nouvelle image est tirée au hasard parmi les fichiers JPEG et PNG
 des dépôts `github` (publics), dans le dossier donné et ses sous-dossiers, ou tout le dépôt.
 `dharmx/walls/nature` ne prend que le dossier `nature` de `dharmx/walls` ; un lien copié depuis
@@ -327,8 +349,28 @@ GitHub (`https://github.com/dharmx/walls`) marche aussi. Son info-bulle montre l
 son dossier et son dépôt, et « en savoir plus » ouvre le fichier sur GitHub. La liste des fichiers
 de chaque dépôt est téléchargée à nouveau une fois par jour.
 
+Une nouvelle image est écartée si sa largeur ou sa hauteur est inférieure à `min_size` pour cent de
+celle de l'écran principal (0 à 100, 75 par défaut ; 0 : quelle que soit sa taille) : agrandie à tout
+l'écran, elle serait floue. À 75 sur un écran de 1920 x 1080, cela donne 1440 x 810. Les miniatures
+que contiennent certains dépôts sont ainsi écartées. Les images déjà dans l'historique et les favoris
+restent.
+
+L'image suivante arrive par-dessus celle affichée, comme le dit
+`animation = wallpaper, 1, 900, smooth, grow` dans la section `animations` (active ou non, durée,
+courbe, style) :
+
+- `grow` (par défaut) : dans un cercle qui s'ouvre depuis l'icône du module dans la barre ;
+- `wipe` : derrière un front incliné qui traverse l'écran ;
+- `zoom` : elle se met en place pendant qu'elle apparaît en fondu ;
+- `fade` : en fondu ;
+- `random` : l'un de ceux-ci à chaque fois.
+
+Sans animation, l'image change d'un coup. Quand le bureau affiche ses icônes
+(`hide_desktop_icons = false`), c'est le fondu de Windows qui sert, quel que soit le style : l'effet
+les cacherait.
+
 Les images sont gardées dans `%APPDATA%\Wixen-Shell\wallpapers`, les favoris dans son dossier
-`favorites`.
+`favorites`, les exclues dans `excluded`.
 
 ## Raccourcis
 
@@ -363,7 +405,7 @@ lanceur (`:`) et `wxm dispatch` :
 | `savesnapshot N`, `snapshot N`, `deletesnapshot N` | Mémorise, réaffiche, oublie ce qu'affiche chaque écran. |
 | `overview`, `appview`, `dock N`, `focusurgent` | Vue d'ensemble, fenêtres de l'application active, N-ième application du dock, fenêtre qui demande l'attention. |
 | `toggletaskbar`, `toggleclassic`, `reload`, `exit` | Afficher ou cacher la barre des tâches de Windows (sans dock entre-temps), Windows classique, rechargement, quitter. |
-| `wallpaper next\|prev\|favorite\|ban\|info\|pause\|folder` | Image suivante / précédente, la mettre en favori, ne plus l'afficher, en savoir plus, suspendre le changement, ouvrir le dossier. |
+| `wallpaper next\|prev\|gallery\|favorite\|ban\|info\|pause\|folder` | Image suivante / précédente, ouvrir ou fermer la galerie, mettre l'image en favori, ne plus l'afficher, en savoir plus, suspendre le changement, ouvrir le dossier. |
 
 ## Règles de fenêtres
 

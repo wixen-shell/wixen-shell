@@ -552,6 +552,40 @@ pub struct WallpaperConfig {
     pub lock_screen: bool,
     /// Pictures kept in the history (favorites are always kept).
     pub keep: usize,
+    /// The least width and height of a new picture (0..100, percent of the main monitor's; 0: any).
+    pub min_size: i32,
+    /// New pictures downloaded ahead (1..10).
+    pub preload: usize,
+    /// `animation = wallpaper`: how the next picture comes in.
+    pub anim: AnimSpec,
+    pub effect: WallpaperEffect,
+}
+
+/// Style of `animation = wallpaper`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WallpaperEffect {
+    /// A circle that opens from the bar's icon.
+    Grow,
+    /// A slanted front that crosses the screen.
+    Wipe,
+    /// It fades in while it shrinks to its place.
+    Zoom,
+    Fade,
+    /// One of these each time.
+    Random,
+}
+
+impl WallpaperEffect {
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "grow" => Self::Grow,
+            "wipe" => Self::Wipe,
+            "zoom" => Self::Zoom,
+            "fade" => Self::Fade,
+            "random" => Self::Random,
+            _ => return None,
+        })
+    }
 }
 
 /// `interval = daily | weekly | 1h | 30m | 30`: when the wallpaper changes by itself.
@@ -599,6 +633,10 @@ impl Default for WallpaperConfig {
             interval: WallpaperInterval::Minutes(60),
             lock_screen: true,
             keep: 100,
+            min_size: 75,
+            preload: 3,
+            anim: default_anim("wallpaper"),
+            effect: WallpaperEffect::Grow,
         }
     }
 }
@@ -1024,7 +1062,7 @@ fn first_int(v: &str) -> Option<i32> {
 const RULE_PREFIXES: [&str; 4] = ["class:", "title:", "wclass:", "floating:"];
 
 /// The animations, each falling back to its parent when not set.
-const ANIMATIONS: [&str; 8] = [
+const ANIMATIONS: [&str; 9] = [
     "global",
     "windows",
     "windowsIn",
@@ -1033,6 +1071,7 @@ const ANIMATIONS: [&str; 8] = [
     "windowsMinimize",
     "windowsCycle",
     "workspaces",
+    "wallpaper",
 ];
 
 fn anim_parent(name: &str) -> Option<&'static str> {
@@ -1053,6 +1092,7 @@ fn default_anim(name: &str) -> AnimSpec {
         "windowsIn" => (410.0, CubicBezier::new(0.23, 1.0, 0.32, 1.0), 0.6),
         "windowsOut" => (149.0, CubicBezier::LINEAR, 0.6),
         "windowsMinimize" => (250.0, SMOOTH, 0.3),
+        "wallpaper" => return AnimSpec::new(900.0, SMOOTH),
         _ => return AnimSpec::default(),
     };
     AnimSpec {
@@ -1556,6 +1596,8 @@ impl Parser<'_> {
             },
             "lock_screen" => self.cfg.wallpaper.lock_screen = boolean!(self, key, v),
             "keep" => self.cfg.wallpaper.keep = int!(self, key, v).clamp(5, 10_000) as usize,
+            "min_size" => self.cfg.wallpaper.min_size = int!(self, key, v).clamp(0, 100),
+            "preload" => self.cfg.wallpaper.preload = int!(self, key, v).clamp(1, 10) as usize,
             _ => return false,
         }
         true
@@ -1855,11 +1897,13 @@ impl Parser<'_> {
         if let Some(s) = &style {
             let ok = match p[0] {
                 "workspaces" => s == "slide" || s == "slidevert",
+                "wallpaper" => WallpaperEffect::parse(s).is_some(),
                 name => name.starts_with("windows") && s.split_whitespace().next() == Some("popin"),
             };
             if !ok {
                 return self.error(format!(
-                    "animation {}: bad style '{s}' (windows: popin N%, workspaces: slide or slidevert)",
+                    "animation {}: bad style '{s}' (windows: popin N%, workspaces: slide or slidevert, \
+                     wallpaper: grow, wipe, zoom, fade or random)",
                     p[0]
                 ));
             }
@@ -2118,6 +2162,20 @@ impl Parser<'_> {
             Some("slidevert") => WsAnimStyle::SlideVert,
             _ => WsAnimStyle::Slide,
         };
+        // Not set: on where `global` is, but with its own duration and curve.
+        let anim = self.anim_spec("wallpaper");
+        let style = self.anims.get("wallpaper").map(|e| e.style.as_deref());
+        self.cfg.wallpaper.effect = style
+            .flatten()
+            .and_then(WallpaperEffect::parse)
+            .unwrap_or(WallpaperEffect::Grow);
+        self.cfg.wallpaper.anim = match style {
+            Some(_) => anim,
+            None => AnimSpec {
+                enabled: anim.enabled,
+                ..default_anim("wallpaper")
+            },
+        };
     }
 }
 
@@ -2357,12 +2415,34 @@ mod tests {
         assert!(w.from_github && !w.favorites_only && r.diags.len() == 2);
         assert_eq!(w.github, ["dharmx/walls/nature", "a-b/c.d"]);
         assert_eq!(p("wallpaper:interval = monthly\n").diags.len(), 1);
-        assert!(w.lock_screen);
+        assert!(w.lock_screen && w.min_size == 75 && w.preload == 3);
+        assert_eq!(p("wallpaper:preload = 0\n").config.wallpaper.preload, 1);
+        assert_eq!(p("wallpaper:min_size = 120\n").config.wallpaper.min_size, 100);
         assert_eq!(p("wallpaper:source = bing\nwallpaper:nope = 1\n").diags.len(), 2);
         assert_eq!(
             p("bar:modules_right = wallpaper\n").config.bar.modules_right,
             ["wallpaper"]
         );
+    }
+
+    #[test]
+    fn wallpaper_animation() {
+        let of = |text: &str| {
+            let r = p(text);
+            assert!(r.diags.is_empty(), "{:?}", r.diags);
+            (r.config.wallpaper.anim, r.config.wallpaper.effect)
+        };
+        let own = default_anim("wallpaper");
+        // Not set, it does not take the duration of `global`, but is off with it.
+        assert_eq!(of("animation = global, 1, 300, linear\n"), (own, WallpaperEffect::Grow));
+        assert!(!of("animation = global, 0\n").0.enabled && !of("animations:enabled = false\n").0.enabled);
+        let (anim, effect) = of("animation = wallpaper, 1, 1200, linear, wipe\n");
+        assert_eq!(
+            (anim.duration_ms, anim.curve, effect),
+            (1200.0, CubicBezier::LINEAR, WallpaperEffect::Wipe)
+        );
+        assert_eq!(of("animation = wallpaper, 1, 700, linear\n").1, WallpaperEffect::Grow);
+        assert_eq!(p("animation = wallpaper, 1, 700, linear, popin 60%\n").diags.len(), 1);
     }
 
     #[test]

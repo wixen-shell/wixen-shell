@@ -48,6 +48,9 @@ pub enum Source {
     Folder(PathBuf, MenuFolder),
     /// The `wallpaper` module's menu.
     Wallpaper,
+    /// The wallpapers to come, then what can be done with one (its id).
+    Upcoming,
+    Picture(String),
 }
 
 impl Source {
@@ -58,6 +61,11 @@ impl Source {
             Source::Menu(entries) => entries.iter().flat_map(lines).collect(),
             Source::Folder(dir, folder) => folder_lines(dir, folder),
             Source::Wallpaper => wallpaper(),
+            Source::Upcoming => upcoming(),
+            Source::Picture(id) => vec![
+                wallpaper_line(WallpaperCmd::Show(id.clone()), false, glyph::PHOTO),
+                wallpaper_line(WallpaperCmd::Ban(Some(id.clone())), false, glyph::BLOCKED),
+            ],
         }
     }
 }
@@ -143,23 +151,55 @@ fn folder_lines(dir: &Path, folder: &MenuFolder) -> Vec<Entry> {
     entries.into_iter().take(MAX_ENTRIES).map(line).collect()
 }
 
+fn wallpaper_line(cmd: WallpaperCmd, on: bool, icon: char) -> Entry {
+    Entry::Item(Item {
+        label: (tr().wallpaper_item)(&cmd, on).into(),
+        keys: String::new(),
+        icon: Some(MenuIcon::Glyph(icon)),
+        then: Then::Run(Action::Wallpaper(cmd)),
+    })
+}
+
+/// The wallpapers to come, the next one first.
+fn upcoming() -> Vec<Entry> {
+    let line = |p: &crate::sys::wallpaper::Picture| {
+        let name = if p.title.is_empty() { &p.id } else { &p.title };
+        Entry::Item(Item {
+            // (An & would underline the next letter.)
+            label: name.replace('&', "&&"),
+            keys: String::new(),
+            icon: Some(MenuIcon::Glyph(glyph::PHOTO)),
+            then: Then::Open(Source::Picture(p.id.clone())),
+        })
+    };
+    let lines: Vec<Entry> = crate::sys::wallpaper::album().ahead.iter().map(line).collect();
+    match lines.is_empty() {
+        true => vec![Entry::Note(tr().folder_empty)],
+        false => lines,
+    }
+}
+
 fn wallpaper() -> Vec<Entry> {
     use WallpaperCmd::*;
     let (favorite, paused) = crate::sys::wallpaper::shown().map_or((false, false), |(p, paused)| (p.favorite, paused));
-    let item = |cmd: WallpaperCmd, on: bool, icon: char| {
-        Entry::Item(Item {
-            label: (tr().wallpaper_item)(&cmd, on).into(),
-            keys: String::new(),
-            icon: Some(MenuIcon::Glyph(icon)),
-            then: Then::Run(Action::Wallpaper(cmd)),
-        })
-    };
+    let item = wallpaper_line;
     vec![
         item(Next, false, glyph::NEXT),
         item(Previous, false, glyph::PREVIOUS),
+        Entry::Item(Item {
+            label: tr().wallpaper_upcoming.into(),
+            keys: String::new(),
+            icon: Some(MenuIcon::Glyph(glyph::PHOTO)),
+            then: Then::Open(Source::Upcoming),
+        }),
+        item(Gallery, false, glyph::TILES),
         Entry::Separator,
-        item(Favorite, favorite, if favorite { more::STAR_FILL } else { more::STAR }),
-        item(Ban, false, glyph::BLOCKED),
+        item(
+            Favorite(None),
+            favorite,
+            if favorite { more::STAR_FILL } else { more::STAR },
+        ),
+        item(Ban(None), false, glyph::BLOCKED),
         item(Info, false, glyph::INFO),
         Entry::Separator,
         item(Pause, paused, if paused { glyph::PLAY } else { glyph::PAUSE }),
@@ -320,6 +360,26 @@ mod tests {
             [Entry::Note(tr().folder_missing)]
         );
         assert_eq!(Source::Menu(Vec::new()).entries(), [Entry::Note(tr().folder_empty)]);
+    }
+
+    #[test]
+    fn a_wallpaper_to_come_can_be_shown_or_banned() {
+        let does: Vec<_> = Source::Picture("7".into())
+            .entries()
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Item(i) => Some(i.then),
+                _ => None,
+            })
+            .collect();
+        let run = |c| Then::Run(Action::Wallpaper(c));
+        assert_eq!(
+            does,
+            [
+                run(WallpaperCmd::Show("7".into())),
+                run(WallpaperCmd::Ban(Some("7".into())))
+            ]
+        );
     }
 
     #[test]

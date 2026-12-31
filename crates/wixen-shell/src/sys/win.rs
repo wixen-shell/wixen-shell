@@ -427,6 +427,8 @@ pub fn is_shell_class(class: &str) -> bool {
             | "WixenAlert"
             | "WixenDim"
             | "WixenRing"
+            | "WixenScene"
+            | "WixenGallery"
             | "WixenBar"
             | "WixenJoint"
             | "WixenBlack"

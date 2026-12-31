@@ -3,12 +3,12 @@
 //!
 //! Modules: workspaces (click / scroll), title, clock, date, cpu, ram, disks, media, power...
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::sys::win32::{self, wide};
 use crate::ui::gfx::{self, color, glyph, Canvas};
@@ -506,6 +506,8 @@ enum Item {
     Avatar(u64, Vec<u8>),
     /// Items over a thin progress line filled to this fraction (0..1).
     Underline(f32, Vec<Item>),
+    /// An arc around the middle of the items, turned by this fraction of a turn: they wait.
+    Ring(f32, Vec<Item>),
     /// A snapshot's pill: its number, filled with the accent when its workspaces are shown.
     Snapshot(u8, bool),
 }
@@ -531,6 +533,9 @@ const PILL_ACTIVE: f32 = 26.0;
 const METER_W: f32 = 14.0;
 const METER_STROKE: f32 = 2.5;
 const MODULE_GAP: f32 = 18.0;
+/// Radius of the ring around an icon that waits, and how long it does before that shows.
+const RING_R: f32 = 13.0;
+const RING_DELAY: Duration = Duration::from_millis(300);
 
 /// Space after a pill: a pill appearing (narrower than a dot) brings its gap in with it.
 fn pill_gap(w: f32) -> f32 {
@@ -608,7 +613,13 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim, align: f32)
                 Some((_, true)) => c.dim,
                 _ => c.text,
             };
-            vec![Item::icon(glyph::PHOTO, color)]
+            let icon = vec![Item::icon(glyph::PHOTO, color)];
+            match crate::sys::wallpaper::awaited().filter(|t| *t >= RING_DELAY) {
+                // A turn a second, in steps: no more than 30 pictures of the bar for it.
+                Some(t) if c.animate => vec![Item::Ring((t.as_millis() * 30 / 1000 % 30) as f32 / 30.0, icon)],
+                Some(_) => vec![Item::Ring(0.0, icon)],
+                None => icon,
+            }
         }
         // Zero wide: the module gaps around it make one more gap.
         "space" => vec![Item::Space(0.0)],
@@ -940,7 +951,7 @@ fn items_width(sh: &Shared, items: &[Item]) -> f32 {
             Item::Space(s) => *s,
             Item::Art(..) => crate::sys::media::ART as f32,
             Item::Avatar(..) => AVATAR,
-            Item::Underline(_, inner) => items_width(sh, inner),
+            Item::Underline(_, inner) | Item::Ring(_, inner) => items_width(sh, inner),
             Item::Snapshot(n, _) => snapshot_width(sh, *n),
         })
         .sum()
@@ -1037,8 +1048,8 @@ fn hash_items(hs: &mut std::collections::hash_map::DefaultHasher, items: &[Item]
             Item::Art(stamp, _) => (14u8, stamp).hash(hs),
             Item::Avatar(stamp, _) => (17u8, stamp).hash(hs),
             Item::Snapshot(n, on) => (16u8, n, on).hash(hs),
-            Item::Underline(f, inner) => {
-                (15u8, f.to_bits()).hash(hs);
+            Item::Underline(f, inner) | Item::Ring(f, inner) => {
+                (15u8, matches!(it, Item::Ring(..)), f.to_bits()).hash(hs);
                 hash_items(hs, inner);
                 4u8.hash(hs);
             }
@@ -1180,6 +1191,16 @@ impl Painter<'_> {
             Item::Art(stamp, px) => self.picture(x, "media:", crate::sys::media::ART, *stamp, px),
             Item::Avatar(stamp, px) => self.picture(x, "user:", AVATAR as u32, *stamp, px),
             Item::Underline(frac, inner) => self.underline(x, *frac, inner, hits),
+            Item::Ring(turn, inner) => {
+                let end = self.run(inner, x, hits);
+                let (at, r) = (
+                    ((x + end) / 2.0, self.height / 2.0),
+                    RING_R.min(self.height / 2.0 - 2.0),
+                );
+                self.canvas
+                    .arc(at, r, (*turn, 0.3), 2.0, self.sh.cfg.accent, self.alpha);
+                end
+            }
             Item::Snapshot(n, on) => self.snapshot(x, *n, *on, hits),
         }
     }
@@ -1566,7 +1587,8 @@ unsafe fn paint(h: HWND, at_once: bool) {
                 .iter()
                 .map(|m| &m.fade)
                 .chain(bar.titles.iter().map(|t| &t.fade));
-            let moving = !bar.tray.done(ms) || !bar.media.done(ms) || !bar.face.done(ms);
+            let waiting = sh.cfg.uses("wallpaper") && crate::sys::wallpaper::awaited().is_some();
+            let moving = !bar.tray.done(ms) || !bar.media.done(ms) || !bar.face.done(ms) || waiting;
             if bar.pills.iter().chain(fading).any(|t| !t.done(ms)) || moving {
                 SetTimer(Some(h), TIMER_ANIM, 15, None);
             } else {
@@ -1650,6 +1672,12 @@ unsafe fn paint(h: HWND, at_once: bool) {
             }
             rt.SetTransform(&translation(0.0));
             bar.hits = hits;
+            // The next wallpaper opens from its icon.
+            let icon = bar.hits.iter().find(|z| z.hit == Hit::Module("wallpaper"));
+            if let Some(z) = icon.filter(|_| bar.state.primary) {
+                let middle = ((z.left + z.right) / 2.0) as i32;
+                crate::ui::scene::come_from((bar.rect.x + middle, bar.rect.center().1));
+            }
             let drawn = rt.EndDraw(None, None).is_ok();
             if !drawn || bar.pane.as_ref().is_some_and(|p| p.present().is_err()) {
                 // Device lost (sleep, driver update): recreated and drawn again right away,
@@ -1794,6 +1822,30 @@ fn text_label(h: HWND, tip: Option<String>, span: (i32, i32)) {
         return;
     }
     label_under(h, tip, span);
+}
+
+/// Why the wallpaper asked for did not come, under its module of bar `h` for a few seconds.
+fn wallpaper_note(h: HWND) {
+    thread_local! {
+        static NOTED: Cell<bool> = const { Cell::new(false) };
+    }
+    let why = crate::sys::wallpaper::missed();
+    if why.is_some() == NOTED.get() {
+        return;
+    }
+    let at = BARS.with(|b| {
+        let bars = b.borrow();
+        let zone = bars
+            .get(&(h.0 as isize))?
+            .hits
+            .iter()
+            .find(|z| z.hit == Hit::Module("wallpaper"))?;
+        Some((zone.left + zone.right) / 2.0)
+    });
+    if let Some((.., span)) = at.and_then(|x| hit_span(h, x)) {
+        NOTED.set(why.is_some());
+        text_label(h, why.map(str::to_string), span);
+    }
 }
 
 /// Show `tip` centred under screen span `span` of bar `h` (hide the label without it).
@@ -1976,7 +2028,7 @@ fn module_click(module: &str, msg: u32) {
         "media" => crate::sys::media::toggle(),
         "share" if msg == WM_LBUTTONUP => crate::sys::share::stop(),
         "user" if msg == WM_MBUTTONUP => crate::ui::launcher::items::Sys::Lock.run(),
-        "wallpaper" if msg == WM_MBUTTONUP => crate::sys::wallpaper::command(WallpaperCmd::Favorite),
+        "wallpaper" if msg == WM_MBUTTONUP => crate::sys::wallpaper::command(WallpaperCmd::Favorite(None)),
         "wallpaper" => crate::sys::wallpaper::command(WallpaperCmd::Next),
         _ => {}
     }
@@ -1987,27 +2039,21 @@ fn wallpaper_menu(h: HWND, span: (i32, i32)) {
     let Some(bottom) = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect.bottom())) else {
         return;
     };
-    let entries = Source::Wallpaper.entries();
+    let mut choices = Vec::new();
     // SAFETY: a menu of our own, gone before returning; the foreground goes back as it was.
     let cmd = unsafe {
         let Ok(popup) = CreatePopupMenu() else { return };
-        for (k, entry) in entries.iter().enumerate() {
-            match entry {
-                Entry::Item(item) => menu_append(popup, MF_STRING, k + 1, &item.label, None),
-                _ => {
-                    let _ = AppendMenuW(popup, MF_SEPARATOR, 0, None);
-                }
-            }
-        }
+        let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96);
+        let icon_size = windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXSMICON, dpi).max(16) as u32;
+        menu_entries(popup, &Source::Wallpaper, 0, icon_size, &mut choices);
         let previous = GetForegroundWindow();
         win32::dark_menus(h);
         let _ = SetForegroundWindow(h);
-        let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96) as i32;
         let cmd = TrackPopupMenu(
             popup,
             TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
             span.0,
-            bottom + 4 * dpi / 96,
+            bottom + 4 * dpi as i32 / 96,
             Some(0),
             h,
             None,
@@ -2019,10 +2065,8 @@ fn wallpaper_menu(h: HWND, span: (i32, i32)) {
         }
         cmd.0 as usize
     };
-    if let Some(Entry::Item(item)) = cmd.checked_sub(1).and_then(|k| entries.get(k)) {
-        if let Then::Run(action) = &item.then {
-            menu_chosen(h, action.clone());
-        }
+    if let Some(action) = cmd.checked_sub(1).and_then(|k| choices.get(k).cloned()) {
+        menu_chosen(h, action);
     }
 }
 
@@ -2305,7 +2349,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         true => format!("{}\n{}", p.caption(), crate::i18n::tr().wallpaper_paused),
                         false => p.caption(),
                     });
-                    text_label(h, tip, span)
+                    text_label(h, crate::sys::wallpaper::missed().map(str::to_string).or(tip), span)
                 }
                 Some((_, Hit::Window(id), span)) => {
                     let title = crate::sys::win::Win::from_id(id).title();
@@ -2430,6 +2474,7 @@ unsafe fn on_timer(h: HWND, timer: usize) {
     if timer == TIMER_SOON {
         let _ = KillTimer(Some(h), TIMER_SOON);
     }
+    wallpaper_note(h);
     // The window playing, found by the media thread (which woke the bars).
     if let Some(id) = crate::sys::media::take_shown() {
         push(BarEvent::Show(id));

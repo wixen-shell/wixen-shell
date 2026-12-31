@@ -122,7 +122,8 @@ pub struct ThumbOverlay {
     area: Rect,
     /// No wallpaper nor black behind the windows: what is under the overlay shows.
     clear: bool,
-    bg: Option<isize>,
+    /// The desktop, the wallpaper coming in over it, and the gallery on it.
+    bg: Vec<isize>,
     thumbs: Vec<Thumb>,
     wins: Vec<(Win, Over)>,
     visible: bool,
@@ -262,7 +263,7 @@ impl ThumbOverlay {
             hwnd,
             area,
             clear,
-            bg: None,
+            bg: Vec::new(),
             thumbs: Vec::new(),
             wins: Vec::new(),
             visible: false,
@@ -287,28 +288,35 @@ impl ThumbOverlay {
     /// was drawn goes once the new thumbnails are all in place over it, and an unchanged list
     /// only updates them.
     pub fn begin(&mut self, scene: &[(Win, Rect)], over: &[Over], alphas: &[[u8; 3]]) -> Result<()> {
-        if self.has(scene, over) && (self.bg.is_some() || self.clear) {
+        if self.has(scene, over) && (!self.bg.is_empty() || self.clear) {
             self.place(scene, alphas);
             return Ok(());
         }
         let old_thumbs = std::mem::take(&mut self.thumbs);
-        let old_bg = self.bg.take();
+        let old_bg = std::mem::take(&mut self.bg);
         self.wins = listed(scene, over).collect();
         unsafe {
-            if let (Ok(progman), false) = (FindWindowW(w!("Progman"), None), self.clear) {
-                if let Ok(id) = DwmRegisterThumbnail(self.hwnd, progman) {
-                    let pr = Win::from_hwnd(progman).window_rect();
-                    let src = self.area.translate(-pr.x, -pr.y);
+            let progman = FindWindowW(w!("Progman"), None).ok().map(Win::from_hwnd);
+            let on_it = [crate::ui::scene::window(), crate::ui::gallery::window()];
+            let desktop = progman.into_iter().chain(on_it.into_iter().flatten());
+            for desk in desktop.filter(|_| !self.clear) {
+                let pr = desk.window_rect();
+                let shown = pr.intersection(&self.area);
+                // (The gallery, on another monitor.)
+                if shown.is_empty() {
+                    continue;
+                }
+                if let Ok(id) = DwmRegisterThumbnail(self.hwnd, desk.hwnd()) {
                     let p = DWM_THUMBNAIL_PROPERTIES {
                         dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_VISIBLE | DWM_TNP_OPACITY,
-                        rcDestination: to_rect(Rect::new(0, 0, self.area.w, self.area.h)),
-                        rcSource: to_rect(src),
+                        rcDestination: to_rect(shown.translate(-self.area.x, -self.area.y)),
+                        rcSource: to_rect(shown.translate(-pr.x, -pr.y)),
                         opacity: 255,
                         fVisible: BOOL(0),
                         fSourceClientAreaOnly: BOOL(0),
                     };
                     let _ = DwmUpdateThumbnailProperties(id, &p);
-                    self.bg = Some(id);
+                    self.bg.push(id);
                 }
             }
             for (w, over) in &self.wins {
@@ -360,15 +368,15 @@ impl ThumbOverlay {
             }
             self.place(scene, alphas);
             // Only now: over what was drawn, the wallpaper would show alone until then.
-            if let Some(id) = self.bg {
+            for id in &self.bg {
                 let p = DWM_THUMBNAIL_PROPERTIES {
                     dwFlags: DWM_TNP_VISIBLE,
                     fVisible: BOOL(1),
                     ..Default::default()
                 };
-                let _ = DwmUpdateThumbnailProperties(id, &p);
+                let _ = DwmUpdateThumbnailProperties(*id, &p);
             }
-            if let Some(id) = old_bg {
+            for id in old_bg {
                 let _ = DwmUnregisterThumbnail(id);
             }
             unregister(old_thumbs.into_iter().flat_map(|t| t.drawn).flatten());
@@ -496,7 +504,7 @@ impl ThumbOverlay {
     pub fn end(&mut self) {
         self.wins.clear();
         unsafe {
-            if let Some(id) = self.bg.take() {
+            for id in self.bg.drain(..) {
                 let _ = DwmUnregisterThumbnail(id);
             }
         }

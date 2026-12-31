@@ -128,7 +128,12 @@ pub fn layout(
 
 /// A premultiplied BGRA `size` × `size` picture as a bitmap of `rt` (None if `px` is not that size).
 pub fn bitmap(rt: &ID2D1RenderTarget, size: u32, px: &[u8]) -> Option<ID2D1Bitmap> {
-    if px.len() != (size * size * 4) as usize {
+    picture(rt, (size, size), px)
+}
+
+/// The same, `width` × `height`.
+pub fn picture(rt: &ID2D1RenderTarget, (width, height): (u32, u32), px: &[u8]) -> Option<ID2D1Bitmap> {
+    if px.len() != (width * height * 4) as usize {
         return None;
     }
     let props = D2D1_BITMAP_PROPERTIES {
@@ -139,13 +144,10 @@ pub fn bitmap(rt: &ID2D1RenderTarget, size: u32, px: &[u8]) -> Option<ID2D1Bitma
         dpiX: 96.0,
         dpiY: 96.0,
     };
-    let size_u = D2D_SIZE_U {
-        width: size,
-        height: size,
-    };
-    // SAFETY: `px` holds `size` rows of `size * 4` bytes, copied by the call.
+    let size = D2D_SIZE_U { width, height };
+    // SAFETY: `px` holds `height` rows of `width * 4` bytes, copied by the call.
     unsafe {
-        rt.CreateBitmap(size_u, Some(px.as_ptr() as *const _), size * 4, &props)
+        rt.CreateBitmap(size, Some(px.as_ptr() as *const _), width * 4, &props)
             .ok()
     }
 }
@@ -472,6 +474,8 @@ pub mod glyph {
     pub const OPEN: char = '\u{E8A7}';
     /// The menu of the `wallpaper` module.
     pub const BLOCKED: char = '\u{E733}';
+    /// No longer never shown again.
+    pub const UNDO: char = '\u{E7A7}';
     pub const INFO: char = '\u{E946}';
     pub const PERSON: char = '\u{E77B}';
     pub const PHOTO: char = '\u{E91B}';

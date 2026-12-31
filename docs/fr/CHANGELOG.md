@@ -27,6 +27,32 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   Un onglet ne lit que quand il est ouvert. Ce qu'il lit apparaît en fondu et passe peu à peu à sa
   valeur suivante, sauf avec `animate = false`. Le module est dans la configuration par défaut ; dans
   la vôtre, ajoutez `dashboard` à `modules_center` par exemple.
+- **Fonds d'écran trop petits pour l'écran** : une nouvelle image est écartée si sa largeur ou sa
+  hauteur est inférieure à `min_size` pour cent de celle de l'écran principal, 75 par défaut, même dans
+  une configuration qui ne le contient pas (section `wallpaper` ; 0 : quelle que soit sa taille).
+  Certains dépôts GitHub contiennent une miniature de chaque image, qui s'affichait floue sur tout
+  l'écran. Seul le début d'une telle image est téléchargé, une seule fois. L'historique et les favoris
+  ne changent pas.
+- **Transitions du fond d'écran** : le fond d'écran suivant arrive avec un effet, `animation = wallpaper`
+  dans la section `animations` : un cercle qui s'ouvre depuis son icône dans la barre (`grow`, par
+  défaut, y compris dans une configuration qui ne l'a pas), un front qui traverse l'écran (`wipe`),
+  `zoom`, `fade`, ou l'un d'eux à chaque fois (`random`). Le fondu de Windows reste là où le bureau
+  affiche ses icônes.
+- **Fonds d'écran téléchargés d'avance** : trois par défaut (`preload` dans la section `wallpaper`, de 1
+  à 10), au lieu d'un, et sans faire attendre les clics pendant ce temps. « À venir », dans le menu du
+  module `wallpaper` de la barre, en donne la liste : chacun peut être affiché tout de suite, ou jamais.
+  Quand aucun n'est prêt, un anneau tourne autour de l'icône du module jusqu'à l'arrivée du suivant ; si
+  aucun n'arrive, la raison s'affiche dessous. `wallpaper ban` accepte aussi l'identifiant d'une image,
+  comme `wallpaper show`.
+- **Galerie des fonds d'écran** : une icône en bas à droite du bureau ouvre une bande posée sur le fond
+  d'écran, sans cadre, avec les images déjà affichées, celle du bureau et celles à venir ; elle s'ouvre
+  au-dessus des fenêtres et se replie un instant après le départ de la souris. Un clic affiche une
+  image, qui arrive depuis cet endroit ; celles à venir avant elle sont passées et restent à sa gauche ;
+  deux boutons l'ajoutent aux favoris ou l'excluent. Les favoris seuls et les images exclues ont leur
+  liste, et une image exclue peut revenir : son fichier est maintenant gardé dans le dossier `excluded`,
+  pour les `keep` dernières. `wallpaper gallery` l'ouvre de n'importe où, avec le clavier.
+  `wallpaper favorite` accepte l'identifiant d'une image, et `wallpaper restore` en fait revenir une
+  exclue.
 
 ### Modifié
 

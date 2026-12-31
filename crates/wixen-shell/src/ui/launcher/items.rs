@@ -178,8 +178,9 @@ fn commands() -> Vec<Item> {
         [
             (Next, "next"),
             (Previous, "prev"),
-            (Favorite, "favorite"),
-            (Ban, "ban"),
+            (Gallery, "gallery"),
+            (Favorite(None), "favorite"),
+            (Ban(None), "ban"),
             (Info, "info"),
             (Pause, "pause"),
             (Folder, "folder"),
@@ -791,9 +792,8 @@ mod tests {
             id: id.into(),
             title: title.into(),
             place: "Islande".into(),
-            copyright: String::new(),
-            link: String::new(),
             favorite: true,
+            ..Default::default()
         };
         crate::sys::wallpaper::set_test_favorites(vec![pic("1", "Soleil couchant"), pic("2", "Un temple")]);
         let show = |id: &str| Do::Action(Action::Wallpaper(WallpaperCmd::Show(id.into())));

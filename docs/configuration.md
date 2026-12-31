@@ -299,7 +299,9 @@ wallpaper {
     github = dharmx/walls   # with source = github: owner/repo or owner/repo/folder, separated by commas
     interval = daily        # daily, weekly, or a duration like 2h, 45m (0: only when you ask)
     lock_screen = true      # the same picture on the lock screen
-    keep = 100              # pictures kept in the history (favorites always are)
+    keep = 100              # pictures kept in the history (favorites always are), and among the excluded ones
+    preload = 3             # new pictures downloaded ahead (1 to 10)
+    min_size = 75           # no new picture narrower or lower than that, in percent of the main monitor
 }
 ```
 
@@ -309,6 +311,25 @@ again, learn more, pause, open the folder). Its tooltip tells you what the pictu
 `wallpaper` dispatcher does the same from a key bind, a menu or `wxm`, and `*` in the launcher
 lists your favorites.
 
+The next pictures are downloaded ahead (`preload`, 3 by default), so a click does not wait for them.
+"Coming up", in the module's menu, lists them: each can be shown right away, or never. When none is
+ready, a ring turns around the module's icon until the next one is there; if none comes, the reason
+shows under it for a few seconds.
+
+The gallery shows them all, in a strip laid on the wallpaper itself: the pictures already shown on
+the left, the one on the desktop in the middle, those to come on the right, with a ring on the one
+being downloaded. Leave the mouse on the icon in the bottom right corner of the desktop, on the main
+monitor, or click it; the strip opens above the windows, and folds a moment after the mouse has left.
+The wheel moves along it, and a click shows a picture, which comes in from there (`grow`); those to
+come before it are passed over, and stay on its left. Over a picture, two buttons add it to the
+favorites or exclude it: it is never shown again. Above the strip, the favorites alone, or the
+excluded pictures, where the button brings one back. The last `keep` excluded pictures can come back;
+the older ones only stay excluded.
+
+`wallpaper gallery` (a key bind, the module's menu or the launcher) opens it from anywhere, with
+the keyboard: arrows, Home, End and Page Up / Down to move, Enter to show, Space for the favorites,
+Delete to exclude or bring back, Up / Down for the other lists, Escape to close.
+
 With `source = github`, each new picture is picked at random among the JPEG and PNG files of the
 `github` repositories (public ones), in the folder given and its subfolders, or the whole
 repository. `dharmx/walls/nature` takes only the `nature` folder of `dharmx/walls`; a link
@@ -316,8 +337,25 @@ copied from GitHub (`https://github.com/dharmx/walls`) works too. Its tooltip sh
 name, folder and repository, and "learn more" opens the file on GitHub. The list of files of each
 repository is downloaded again once a day.
 
+A new picture is left out if its width or its height is below `min_size` percent of the main
+monitor's (0 to 100, default 75; 0: whatever its size): it would be blurred, enlarged to the whole
+screen. At 75 on a 1920 x 1080 monitor, that is 1440 x 810. This keeps out the thumbnails some
+repositories hold. The pictures already in the history and the favorites stay.
+
+The next picture comes in over the one shown, as `animation = wallpaper, 1, 900, smooth, grow` says
+in the `animations` section (on or off, duration, curve, style):
+
+- `grow` (default): in a circle that opens from the module's icon in the bar;
+- `wipe`: behind a slanted front that crosses the screen;
+- `zoom`: it settles in place while it fades in;
+- `fade`: it fades in;
+- `random`: one of these each time.
+
+Off, the picture changes at once. Where the desktop shows its icons (`hide_desktop_icons = false`),
+Windows' own fade is used, whatever the style: the effect would hide them.
+
 The pictures are kept in `%APPDATA%\Wixen-Shell\wallpapers`, the favorites in its `favorites`
-folder.
+folder, the excluded ones in `excluded`.
 
 ## Key binds
 
@@ -352,7 +390,7 @@ A dispatcher is an action. The same ones work in key binds, bar menus, the launc
 | `savesnapshot N`, `snapshot N`, `deletesnapshot N` | Remember, show again, forget what every monitor shows. |
 | `overview`, `appview`, `dock N`, `focusurgent` | Overview, windows of the focused application, N-th dock application, window asking for attention. |
 | `toggletaskbar`, `toggleclassic`, `reload`, `exit` | Show the Windows taskbar or hide it again (no dock meanwhile), classic Windows, reload, quit. |
-| `wallpaper next\|prev\|favorite\|ban\|info\|pause\|folder` | Next / previous picture, star it, never show it again, learn more, pause the changes, open the folder. |
+| `wallpaper next\|prev\|gallery\|favorite\|ban\|info\|pause\|folder` | Next / previous picture, open or close the gallery, star the picture, never show it again, learn more, pause the changes, open the folder. |
 
 ## Window rules
 

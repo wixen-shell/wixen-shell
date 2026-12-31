@@ -44,7 +44,7 @@ use wixen_core::launcher::History;
 
 pub use apps::refresh as refresh_apps;
 /// Icons of shell items (also for the bar's minimized windows).
-pub(crate) use apps::{apps as app_list, downscale, icon, icon_soon, parsing_name, thumbnail, App};
+pub(crate) use apps::{apps as app_list, downscale, icon, icon_soon, parsing_name, preview, thumbnail, App, Preview};
 use items::{Do, IconSrc, Item, WinInfo};
 use joined::Place;
 

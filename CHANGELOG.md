@@ -24,6 +24,28 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   is read and written. A tab only reads while it is open. What it reads fades in, and goes to its next
   value little by little, unless `animate = false`. The module is in the default configuration; in
   yours, add `dashboard` to `modules_center` for example.
+- **Wallpapers too small for the screen**: a new picture is left out if its width or its height is
+  below `min_size` percent of the main monitor's, 75 by default, also in a configuration without it
+  (`wallpaper` section; 0: whatever its size). Some GitHub repositories hold a thumbnail of each
+  picture, shown blurred over the whole screen. Only the beginning of such a picture is downloaded,
+  once. The history and the favorites stay as they are.
+- **Wallpaper transitions**: the next wallpaper comes in with an effect, `animation = wallpaper` in the
+  `animations` section: a circle that opens from its icon in the bar (`grow`, the default, also in a
+  configuration without it), a front that crosses the screen (`wipe`), `zoom`, `fade`, or one of them
+  each time (`random`). Windows' own fade stays where the desktop shows its icons.
+- **Wallpapers downloaded ahead**: three by default (`preload` in the `wallpaper` section, 1 to 10), in
+  place of one, and without holding the clicks meanwhile. "Coming up", in the menu of the bar's
+  `wallpaper` module, lists them: each can be shown right away, or never. When none is ready, a ring
+  turns around the module's icon until the next one is there; if none comes, the reason shows under it.
+  `wallpaper ban` takes the id of a picture too, as `wallpaper show` does.
+- **Wallpapers gallery**: an icon in the bottom right corner of the desktop opens a strip laid on the
+  wallpaper, without a frame, with the pictures already shown, the one on the desktop and those to come;
+  it opens above the windows and folds a moment after the mouse has left. A click shows a picture,
+  which comes in from there; those to come before it are passed over and stay on its left. Two
+  buttons over it add it to the favorites or exclude it. The favorites alone and the excluded pictures
+  have their own list, and an excluded picture can come back: its file is now kept in the `excluded`
+  folder, for the last `keep` ones. `wallpaper gallery` opens it from anywhere, with the keyboard.
+  `wallpaper favorite` takes the id of a picture, and `wallpaper restore` brings an excluded one back.
 
 ### Changed
 

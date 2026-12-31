@@ -1413,6 +1413,8 @@ pub fn widen(key: &str, area: Rect) -> Rect {
 /// Back above everything (the animation overlays and the always-on-top floating windows) but the
 /// window moved with the mouse.
 pub fn raise() {
+    // (Under the dock, which stays in sight.)
+    crate::ui::gallery::raise();
     let after = crate::sys::win::panels_after();
     // (The cards, or the view over the whole monitor, under the dock: its icons stay in sight.)
     let leaving: Vec<HWND> = ST.with(|s| {
@@ -1460,6 +1462,12 @@ pub fn room(area: Rect) -> Rect {
         },
         DockSide::Right => Rect { w, ..area },
     }
+}
+
+/// The dock that comes and goes takes some of `r`, once shown, out to its edge.
+pub fn covers(r: Rect) -> bool {
+    let taken = |st: &mut State| to_edge(st.side, Rect::new(st.pos.0, st.pos.1, st.size.0, st.size.1), st.area);
+    roaming(taken).is_some_and(|dock| dock.intersects(&r))
 }
 
 /// Where the mouse keeps the dock shown, or on its monitor: around it, out to its edge.

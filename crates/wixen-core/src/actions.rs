@@ -29,17 +29,22 @@ pub enum WallpaperCmd {
     Next,
     /// `prev`: back in the history.
     Previous,
-    /// `favorite`: star the picture shown, or unstar it.
-    Favorite,
-    /// `ban`: never show the picture shown again, and go to the next.
-    Ban,
+    /// `favorite [ID]`: star the picture shown, or unstar it; or that one, shown or to come.
+    Favorite(Option<String>),
+    /// `ban [ID]`: never show the picture shown again, and go to the next; or that one, shown or to
+    /// come.
+    Ban(Option<String>),
+    /// `restore ID`: this banned picture is back among those already shown.
+    Restore(String),
+    /// `gallery`: the pictures in a strip over the windows, or put away.
+    Gallery,
     /// `info`: open the page about the picture shown.
     Info,
     /// `pause`: stop changing the picture on a timer, or start again.
     Pause,
     /// `folder`: open the folder of the pictures.
     Folder,
-    /// `show ID`: show this picture again (a favorite, from the launcher).
+    /// `show ID`: show this picture (a favorite, from the launcher, or one to come).
     Show(String),
 }
 
@@ -232,15 +237,17 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         "wallpaper" => Action::Wallpaper(match arg.split_once(' ').unwrap_or((arg, "")) {
             ("" | "next", _) => WallpaperCmd::Next,
             ("prev", _) => WallpaperCmd::Previous,
-            ("favorite", _) => WallpaperCmd::Favorite,
-            ("ban", _) => WallpaperCmd::Ban,
+            ("favorite", id) => WallpaperCmd::Favorite(Some(id.trim().to_string()).filter(|id| !id.is_empty())),
+            ("ban", id) => WallpaperCmd::Ban(Some(id.trim().to_string()).filter(|id| !id.is_empty())),
+            ("restore", id) if !id.trim().is_empty() => WallpaperCmd::Restore(id.trim().to_string()),
+            ("gallery", _) => WallpaperCmd::Gallery,
             ("info", _) => WallpaperCmd::Info,
             ("pause", _) => WallpaperCmd::Pause,
             ("folder", _) => WallpaperCmd::Folder,
             ("show", id) if !id.trim().is_empty() => WallpaperCmd::Show(id.trim().to_string()),
             _ => {
                 return Err(format!(
-                    "bad wallpaper command '{arg}' (next, prev, favorite, ban, info, pause, folder or show ID)"
+                    "bad wallpaper command '{arg}' (next, prev, gallery, favorite [ID], ban [ID], restore ID, info, pause, folder or show ID)"
                 ))
             }
         }),
@@ -295,12 +302,26 @@ mod tests {
         assert_eq!(parse("deletesnapshot", "3"), Ok(Action::DeleteSnapshot(3)));
         assert!(parse("snapshot", "0").is_err() && parse("snapshot", "").is_err());
         assert_eq!(parse("wallpaper", ""), Ok(Action::Wallpaper(WallpaperCmd::Next)));
-        assert_eq!(parse("wallpaper", "ban"), Ok(Action::Wallpaper(WallpaperCmd::Ban)));
+        assert_eq!(
+            parse("wallpaper", "ban"),
+            Ok(Action::Wallpaper(WallpaperCmd::Ban(None)))
+        );
+        assert_eq!(
+            parse("wallpaper", "ban 123"),
+            Ok(Action::Wallpaper(WallpaperCmd::Ban(Some("123".into()))))
+        );
         assert_eq!(
             parse("wallpaper", "show 123"),
             Ok(Action::Wallpaper(WallpaperCmd::Show("123".into())))
         );
-        assert!(parse("wallpaper", "show").is_err() && parse("wallpaper", "nope").is_err());
+        let does = |arg| parse("wallpaper", arg);
+        assert_eq!(does("gallery"), Ok(Action::Wallpaper(WallpaperCmd::Gallery)));
+        assert_eq!(does("favorite"), Ok(Action::Wallpaper(WallpaperCmd::Favorite(None))));
+        assert_eq!(
+            does("restore 123"),
+            Ok(Action::Wallpaper(WallpaperCmd::Restore("123".into())))
+        );
+        assert!(["show", "restore", "nope"].iter().all(|arg| does(arg).is_err()));
         assert!(parse("nope", "").is_err());
     }
 }

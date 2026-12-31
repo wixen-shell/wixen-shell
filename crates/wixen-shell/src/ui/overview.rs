@@ -650,7 +650,7 @@ fn desk_bitmap(st: &mut State, rt: &ID2D1RenderTarget) -> Option<ID2D1Bitmap> {
 }
 
 /// `h` drawn into memory by DWM (PrintWindow, PW_RENDERFULLCONTENT): BGRA, `w` × `hgt`.
-fn print_window(h: HWND, w: i32, hgt: i32) -> Option<Vec<u8>> {
+pub(super) fn print_window(h: HWND, w: i32, hgt: i32) -> Option<Vec<u8>> {
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject, BITMAPINFO,
         BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,

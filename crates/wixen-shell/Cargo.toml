@@ -85,6 +85,7 @@ features = [
     "Win32_UI_WindowsAndMessaging",
     "Foundation_Collections",
     "Foundation_Numerics",
+    "Graphics_DirectX",
     "Graphics_Effects",
     "Graphics_Imaging",
     "Media_Control",

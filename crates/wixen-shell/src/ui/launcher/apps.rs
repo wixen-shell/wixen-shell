@@ -251,8 +251,30 @@ pub fn thumbnail(path: &str, size: u32) -> Option<Icon> {
     unsafe { shell_image(path, size * 2, size, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK) }
 }
 
+/// The pixels of a picture (BGRA), its width and height.
+pub type Preview = (Vec<u8>, u32, u32);
+
+/// The picture of image file `path`, whole, at most `size` pixels wide and high; not cached. Must run
+/// on a COM-initialised thread.
+pub fn preview(path: &str, size: u32) -> Option<Preview> {
+    // SAFETY: a bitmap of our own, released once read.
+    unsafe {
+        let hbm = shell_bitmap(path, size, SIIGBF_THUMBNAILONLY)?;
+        let read = pixels(hbm);
+        let _ = DeleteObject(hbm.into());
+        read.map(|(px, w, h)| (px, w as u32, h as u32))
+    }
+}
+
 /// The shell's image of `parsing`, asked at `ask` pixels, as a `size` square.
 unsafe fn shell_image(parsing: &str, ask: u32, size: u32, flags: SIIGBF) -> Option<Icon> {
+    let hbm = shell_bitmap(parsing, ask, flags)?;
+    let icon = bitmap_pixels(hbm, size);
+    let _ = DeleteObject(hbm.into());
+    icon
+}
+
+unsafe fn shell_bitmap(parsing: &str, ask: u32, flags: SIIGBF) -> Option<HBITMAP> {
     let wide = crate::sys::win32::wide(parsing);
     let f: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
     /// "Not available yet" (`E_PENDING`, among the links of web pages in the windows crate).
@@ -270,15 +292,22 @@ unsafe fn shell_image(parsing: &str, ask: u32, size: u32, flags: SIIGBF) -> Opti
         std::thread::sleep(Duration::from_millis(10));
         image = f.GetImage(size_asked, flags);
     }
-    let hbm = image.ok()?;
-    let icon = bitmap_pixels(hbm, size);
-    let _ = DeleteObject(hbm.into());
-    icon
+    image.ok()
 }
 
 /// Read a 32-bit HBITMAP as top-down BGRA scaled to `size` × `size` (its middle square when it is
 /// not square).
 unsafe fn bitmap_pixels(hbm: HBITMAP, size: u32) -> Option<Icon> {
+    let (px, w, h) = pixels(hbm)?;
+    let (px, side) = middle_square(&px, w, h);
+    Some(Icon {
+        size,
+        bgra: downscale(&px, side, side, size as usize),
+    })
+}
+
+/// The pixels of a 32-bit HBITMAP, top-down premultiplied BGRA, its width and height.
+unsafe fn pixels(hbm: HBITMAP) -> Option<(Vec<u8>, usize, usize)> {
     let mut bm = BITMAP::default();
     if GetObjectW(
         hbm.into(),
@@ -335,11 +364,7 @@ unsafe fn bitmap_pixels(hbm: HBITMAP, size: u32) -> Option<Icon> {
             }
         }
     }
-    let (px, side) = middle_square(&px, w, h);
-    Some(Icon {
-        size,
-        bgra: downscale(&px, side, side, size as usize),
-    })
+    Some((px, w, h))
 }
 
 /// The middle square of a `w` × `h` BGRA picture, and its side.

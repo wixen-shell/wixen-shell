@@ -136,6 +136,11 @@ fn show_desktop_icons(show: bool) {
     }
 }
 
+/// Whether the desktop shows its icons.
+pub fn desktop_icons_shown() -> bool {
+    desktop_icons().is_some_and(|h| Win::from_hwnd(h).is_visible())
+}
+
 /// Hide the desktop icons for this session (Windows' own setting is left as it is).
 pub fn hide_desktop_icons() {
     show_desktop_icons(false);
