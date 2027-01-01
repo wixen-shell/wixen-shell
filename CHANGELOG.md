@@ -40,7 +40,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   `wallpaper ban` takes the id of a picture too, as `wallpaper show` does.
 - **Wallpapers button on the desktop**: it fades in when the mouse comes near a corner of the main
   monitor, at the bottom right by default (`corner` in the `wallpaper` section; `none`: no button). A
-  click brings out previous, next, favorite, never show again and the gallery around it.
+  click brings out previous, next, favorite, never show again and the gallery around it. They are as
+  opaque as the dock (`dock:opacity`), without its blur.
 - **Wallpapers gallery**: a strip laid on the wallpaper, without a frame, with the pictures already
   shown, the one on the desktop and those to come, opened by the button of the desktop; it opens above
   the windows and folds a moment after the mouse has left. More pictures are downloaded as you go

@@ -67,6 +67,8 @@ struct Corner {
     corner: ScreenCorner,
     dpi: u32,
     bar: BarConfig,
+    /// Of the buttons' ground.
+    opacity: f32,
     /// The mouse is near, or left less than [`STAY`] ago (`leaving`).
     near: bool,
     leaving: bool,
@@ -125,6 +127,7 @@ impl Corner {
             corner: ScreenCorner::BottomRight,
             dpi: 96,
             bar: BarConfig::default(),
+            opacity: 1.0,
             near: false,
             leaving: false,
             open: false,
@@ -201,7 +204,10 @@ impl Corner {
         for (i, sign) in signs.into_iter().enumerate().rev() {
             let p = if i == 0 { p.faded(1.0) } else { p.faded(out) };
             let (at, on) = (self.spot(i, AROUND * out), self.hit == Some(i));
-            p.fill_circle(at, self.radius(i), 0, if on { 0.9 } else { 0.65 });
+            p.fill_circle(at, self.radius(i), 0, self.opacity);
+            if on {
+                p.fill_circle(at, self.radius(i), WHITE, 0.18);
+            }
             let format = if i == 0 { big } else { small };
             mark(&p, &sign.to_string(), format, at, WHITE, if on { 1.0 } else { 0.9 });
         }
@@ -242,8 +248,9 @@ pub fn refresh() {
 }
 
 /// In that corner of the main monitor: its rectangle, its work area and its DPI (None: nowhere), with
-/// the bar's look. Called again whenever something may have changed.
-pub fn update(on: Option<(Rect, Rect, u32)>, corner: Option<ScreenCorner>, bar: &BarConfig) {
+/// the bar's look and the dock's `opacity` (not its blur: it would not show on so small a place). Called
+/// again whenever something may have changed.
+pub fn update(on: Option<(Rect, Rect, u32)>, corner: Option<ScreenCorner>, bar: &BarConfig, opacity: f32) {
     let Some(((screen, work, dpi), corner)) = on.zip(corner).filter(|_| wallpaper::enabled()) else {
         return hide();
     };
@@ -253,7 +260,7 @@ pub fn update(on: Option<(Rect, Rect, u32)>, corner: Option<ScreenCorner>, bar: 
         WINDOW.store(h.0 as isize, Ordering::Relaxed);
     }
     let moved = with(|c| {
-        (c.screen, c.corner, c.dpi) = (screen, corner, dpi);
+        (c.screen, c.corner, c.dpi, c.opacity) = (screen, corner, dpi, opacity);
         if c.bar != *bar {
             c.bar = bar.clone();
         }

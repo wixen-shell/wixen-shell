@@ -299,7 +299,8 @@ impl App {
         let main = main.filter(|_| self.bars_allowed && !self.classic);
         let main = main.map(|m| (m.rect, m.work, m.dpi));
         crate::ui::gallery::update(main, &self.cfg.bar);
-        crate::ui::corner::update(main, self.cfg.wallpaper.corner, &self.cfg.bar);
+        let (corner, opacity) = (self.cfg.wallpaper.corner, self.cfg.dock_glass.opacity);
+        crate::ui::corner::update(main, corner, &self.cfg.bar, opacity);
     }
 
     /// The minimized windows shown in the middle of each monitor whose shown workspace has no

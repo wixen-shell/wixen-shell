@@ -320,7 +320,8 @@ shows under it for a few seconds.
 On the desktop, a button fades in when the mouse comes near a corner of the main monitor (`corner`, at
 the bottom right by default; `none`: no button). A click on it brings five others out around it: the
 previous picture, the next one, add it to the favorites (or remove it), never show it again, and the
-gallery. They stay out while the mouse is near.
+gallery. They stay out while the mouse is near. They are as opaque as the dock (`dock:opacity`), without its
+blur.
 
 The gallery shows all the pictures, in a strip laid on the wallpaper itself: the pictures already shown on
 the left, the one on the desktop in the middle, those to come on the right, with a ring on the one

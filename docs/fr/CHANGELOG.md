@@ -47,6 +47,7 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Bouton des fonds d'écran sur le bureau** : il apparaît en fondu quand la souris approche d'un coin de
   l'écran principal, en bas à droite par défaut (`corner` dans la section `wallpaper` ; `none` : pas de
   bouton). Un clic en fait sortir, autour de lui : précédent, suivant, favori, ne plus afficher et galerie.
+  Ils ont l'opacité du dock (`dock:opacity`), sans son flou.
 - **Galerie des fonds d'écran** : une bande posée sur le fond d'écran, sans cadre, avec les images déjà
   affichées, celle du bureau et celles à venir, ouverte par le bouton du bureau ; elle s'ouvre au-dessus
   des fenêtres et se replie un instant après le départ de la souris. D'autres images sont téléchargées à

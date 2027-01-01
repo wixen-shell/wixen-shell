@@ -331,7 +331,8 @@ suivante ; si aucune n'arrive, la raison s'affiche dessous pendant quelques seco
 Sur le bureau, un bouton apparaît en fondu quand la souris approche d'un coin de l'écran principal
 (`corner`, en bas à droite par défaut ; `none` : pas de bouton). Un clic dessus en fait sortir cinq
 autres autour de lui : image précédente, image suivante, ajouter aux favoris (ou retirer), ne plus
-afficher, et la galerie. Ils restent là tant que la souris est proche.
+afficher, et la galerie. Ils restent là tant que la souris est proche. Ils ont l'opacité du dock
+(`dock:opacity`), sans son flou.
 
 La galerie montre toutes les images, dans une bande posée sur le fond d'écran lui-même : à gauche les images
 déjà affichées, au milieu celle du bureau, à droite celles à venir, avec un anneau sur celle en cours
