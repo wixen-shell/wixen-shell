@@ -931,6 +931,7 @@ impl App {
     }
 
     pub(super) fn on_hover(&mut self, (x, y): (i32, i32)) {
+        crate::ui::corner::mouse(x, y);
         // One walk of the z-order for both.
         let target = self.hover_target(x, y);
         self.track_close_button(target, x, y);

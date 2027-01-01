@@ -122,7 +122,7 @@ pub struct ThumbOverlay {
     area: Rect,
     /// No wallpaper nor black behind the windows: what is under the overlay shows.
     clear: bool,
-    /// The desktop, the wallpaper coming in over it, and the gallery on it.
+    /// The desktop, the wallpaper coming in over it, and the wallpapers' button on it.
     bg: Vec<isize>,
     thumbs: Vec<Thumb>,
     wins: Vec<(Win, Over)>,
@@ -297,12 +297,12 @@ impl ThumbOverlay {
         self.wins = listed(scene, over).collect();
         unsafe {
             let progman = FindWindowW(w!("Progman"), None).ok().map(Win::from_hwnd);
-            let on_it = [crate::ui::scene::window(), crate::ui::gallery::window()];
+            let on_it = [crate::ui::scene::window(), crate::ui::corner::window()];
             let desktop = progman.into_iter().chain(on_it.into_iter().flatten());
             for desk in desktop.filter(|_| !self.clear) {
                 let pr = desk.window_rect();
                 let shown = pr.intersection(&self.area);
-                // (The gallery, on another monitor.)
+                // (The button, on another monitor.)
                 if shown.is_empty() {
                     continue;
                 }

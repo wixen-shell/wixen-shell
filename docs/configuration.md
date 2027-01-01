@@ -299,8 +299,9 @@ wallpaper {
     github = dharmx/walls   # with source = github: owner/repo or owner/repo/folder, separated by commas
     interval = daily        # daily, weekly, or a duration like 2h, 45m (0: only when you ask)
     lock_screen = true      # the same picture on the lock screen
-    keep = 100              # pictures kept in the history (favorites always are), and among the excluded ones
-    preload = 3             # new pictures downloaded ahead (1 to 10)
+    keep = 50               # pictures kept in the history (favorites always are), and among the excluded ones
+    preload = 4             # new pictures downloaded ahead (1 to 10)
+    corner = bottom_right   # where the button of the desktop comes up: top_left, top_right, bottom_left, bottom_right or none
     min_size = 75           # no new picture narrower or lower than that, in percent of the main monitor
 }
 ```
@@ -311,16 +312,21 @@ again, learn more, pause, open the folder). Its tooltip tells you what the pictu
 `wallpaper` dispatcher does the same from a key bind, a menu or `wxm`, and `*` in the launcher
 lists your favorites.
 
-The next pictures are downloaded ahead (`preload`, 3 by default), so a click does not wait for them.
+The next pictures are downloaded ahead (`preload`, 4 by default), so a click does not wait for them.
 "Coming up", in the module's menu, lists them: each can be shown right away, or never. When none is
 ready, a ring turns around the module's icon until the next one is there; if none comes, the reason
 shows under it for a few seconds.
 
-The gallery shows them all, in a strip laid on the wallpaper itself: the pictures already shown on
+On the desktop, a button fades in when the mouse comes near a corner of the main monitor (`corner`, at
+the bottom right by default; `none`: no button). A click on it brings five others out around it: the
+previous picture, the next one, add it to the favorites (or remove it), never show it again, and the
+gallery. They stay out while the mouse is near.
+
+The gallery shows all the pictures, in a strip laid on the wallpaper itself: the pictures already shown on
 the left, the one on the desktop in the middle, those to come on the right, with a ring on the one
-being downloaded. Leave the mouse on the icon in the bottom right corner of the desktop, on the main
-monitor, or click it; the strip opens above the windows, and folds a moment after the mouse has left.
-The wheel moves along it, and a click shows a picture, which comes in from there (`grow`); those to
+being downloaded. The strip opens above the windows, and folds a moment after the mouse has left it, or
+with a click elsewhere. The wheel moves along it, and more pictures are downloaded as you go towards
+those to come, up to 20 of them. A click shows a picture, which comes in from there (`grow`); those to
 come before it are passed over, and stay on its left. Over a picture, two buttons add it to the
 favorites or exclude it: it is never shown again. Above the strip, the favorites alone, or the
 excluded pictures, where the button brings one back. The last `keep` excluded pictures can come back;

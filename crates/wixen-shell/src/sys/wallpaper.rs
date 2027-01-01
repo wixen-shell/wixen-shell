@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -255,6 +255,8 @@ enum Msg {
     Cmd(WallpaperCmd),
     /// The download ahead is over.
     Fetched(Fetched),
+    /// The gallery is further among those to come ([`look_ahead`]).
+    More,
 }
 
 struct Fetched {
@@ -328,6 +330,23 @@ pub fn missed() -> Option<&'static str> {
         Miss::Network => t.wallpaper_offline,
         Miss::Nothing => t.wallpaper_none,
     })
+}
+
+/// The most pictures to come there are, however far the gallery goes.
+const MOST_AHEAD: usize = 20;
+/// How many of them the gallery has gone over.
+static SEEN: AtomicUsize = AtomicUsize::new(0);
+
+/// The gallery has gone over the first `seen` pictures to come: others are downloaded after them.
+pub fn look_ahead(seen: usize) {
+    if SEEN.swap(seen, Ordering::Relaxed) < seen {
+        send(Msg::More);
+    }
+}
+
+/// How many pictures to come there should be.
+fn wanted(preload: usize, seen: usize) -> usize {
+    (preload + seen).min(MOST_AHEAD)
 }
 
 /// Turned on in the configuration.
@@ -513,6 +532,7 @@ fn run(rx: Receiver<Msg>) {
                     }
                 }
             }
+            Some(Msg::More) => {}
             None => match &cfg {
                 Some(cf) if next.is_some_and(|d| d <= now()) => step(&mut st, cf, 1),
                 // Another try, a few minutes after one that failed.
@@ -524,7 +544,8 @@ fn run(rx: Receiver<Msg>) {
         // The next new pictures, downloaded now rather than when asked for.
         if let Some(c) = cfg
             .as_ref()
-            .filter(|c| more && !busy && !c.favorites_only && st.ahead.len() < c.preload)
+            .filter(|c| more && !busy && !c.favorites_only)
+            .filter(|c| st.ahead.len() < wanted(c.preload, SEEN.load(Ordering::Relaxed)))
         {
             let (mut st, c) = (st.clone(), c.clone());
             let fetch = move || {
@@ -549,6 +570,7 @@ fn run(rx: Receiver<Msg>) {
         publish(&st, busy);
         crate::ui::bar::wake();
         crate::ui::gallery::refresh();
+        crate::ui::corner::refresh();
     }
 }
 
@@ -1171,6 +1193,11 @@ mod tests {
         let secs = |due| wait(due, 1000).as_secs();
         assert_eq!((secs(None), secs(Some(1005)), secs(Some(9999))), (300, 5, 300));
         assert_eq!((secs(Some(1000)), secs(Some(0))), (60, 60));
+    }
+
+    #[test]
+    fn more_to_come_as_the_gallery_goes_over_them() {
+        assert_eq!((wanted(4, 0), wanted(4, 3), wanted(4, 100)), (4, 7, MOST_AHEAD));
     }
 
     #[test]

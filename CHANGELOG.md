@@ -33,14 +33,18 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   `animations` section: a circle that opens from its icon in the bar (`grow`, the default, also in a
   configuration without it), a front that crosses the screen (`wipe`), `zoom`, `fade`, or one of them
   each time (`random`). Windows' own fade stays where the desktop shows its icons.
-- **Wallpapers downloaded ahead**: three by default (`preload` in the `wallpaper` section, 1 to 10), in
+- **Wallpapers downloaded ahead**: four by default (`preload` in the `wallpaper` section, 1 to 10), in
   place of one, and without holding the clicks meanwhile. "Coming up", in the menu of the bar's
   `wallpaper` module, lists them: each can be shown right away, or never. When none is ready, a ring
   turns around the module's icon until the next one is there; if none comes, the reason shows under it.
   `wallpaper ban` takes the id of a picture too, as `wallpaper show` does.
-- **Wallpapers gallery**: an icon in the bottom right corner of the desktop opens a strip laid on the
-  wallpaper, without a frame, with the pictures already shown, the one on the desktop and those to come;
-  it opens above the windows and folds a moment after the mouse has left. A click shows a picture,
+- **Wallpapers button on the desktop**: it fades in when the mouse comes near a corner of the main
+  monitor, at the bottom right by default (`corner` in the `wallpaper` section; `none`: no button). A
+  click brings out previous, next, favorite, never show again and the gallery around it.
+- **Wallpapers gallery**: a strip laid on the wallpaper, without a frame, with the pictures already
+  shown, the one on the desktop and those to come, opened by the button of the desktop; it opens above
+  the windows and folds a moment after the mouse has left. More pictures are downloaded as you go
+  towards those to come, up to 20 of them. A click shows a picture,
   which comes in from there; those to come before it are passed over and stay on its left. Two
   buttons over it add it to the favorites or exclude it. The favorites alone and the excluded pictures
   have their own list, and an excluded picture can come back: its file is now kept in the `excluded`
@@ -49,6 +53,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Changed
 
+- **Wallpapers history**: the last 50 pictures are kept by default, no longer 100. In a configuration
+  without `keep` in its `wallpaper` section, the files of the older ones are deleted; the favorites stay.
 - **Clicks on `volume`, `network` and `power`**: the right click opens their panel, as a menu does. It
   opened Windows' settings, which the panel leads to already. The left click, which opened the panel,
   only closes the one open. `user` keeps the left click for its panel; its right click, which opened

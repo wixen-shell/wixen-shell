@@ -38,15 +38,19 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   défaut, y compris dans une configuration qui ne l'a pas), un front qui traverse l'écran (`wipe`),
   `zoom`, `fade`, ou l'un d'eux à chaque fois (`random`). Le fondu de Windows reste là où le bureau
   affiche ses icônes.
-- **Fonds d'écran téléchargés d'avance** : trois par défaut (`preload` dans la section `wallpaper`, de 1
+- **Fonds d'écran téléchargés d'avance** : quatre par défaut (`preload` dans la section `wallpaper`, de 1
   à 10), au lieu d'un, et sans faire attendre les clics pendant ce temps. « À venir », dans le menu du
   module `wallpaper` de la barre, en donne la liste : chacun peut être affiché tout de suite, ou jamais.
   Quand aucun n'est prêt, un anneau tourne autour de l'icône du module jusqu'à l'arrivée du suivant ; si
   aucun n'arrive, la raison s'affiche dessous. `wallpaper ban` accepte aussi l'identifiant d'une image,
   comme `wallpaper show`.
-- **Galerie des fonds d'écran** : une icône en bas à droite du bureau ouvre une bande posée sur le fond
-  d'écran, sans cadre, avec les images déjà affichées, celle du bureau et celles à venir ; elle s'ouvre
-  au-dessus des fenêtres et se replie un instant après le départ de la souris. Un clic affiche une
+- **Bouton des fonds d'écran sur le bureau** : il apparaît en fondu quand la souris approche d'un coin de
+  l'écran principal, en bas à droite par défaut (`corner` dans la section `wallpaper` ; `none` : pas de
+  bouton). Un clic en fait sortir, autour de lui : précédent, suivant, favori, ne plus afficher et galerie.
+- **Galerie des fonds d'écran** : une bande posée sur le fond d'écran, sans cadre, avec les images déjà
+  affichées, celle du bureau et celles à venir, ouverte par le bouton du bureau ; elle s'ouvre au-dessus
+  des fenêtres et se replie un instant après le départ de la souris. D'autres images sont téléchargées à
+  mesure que vous avancez vers celles à venir, jusqu'à 20. Un clic affiche une
   image, qui arrive depuis cet endroit ; celles à venir avant elle sont passées et restent à sa gauche ;
   deux boutons l'ajoutent aux favoris ou l'excluent. Les favoris seuls et les images exclues ont leur
   liste, et une image exclue peut revenir : son fichier est maintenant gardé dans le dossier `excluded`,
@@ -56,6 +60,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **Historique des fonds d'écran** : les 50 dernières images sont gardées par défaut, et non plus 100.
+  Dans une configuration sans `keep` dans sa section `wallpaper`, les fichiers des plus anciennes sont
+  supprimés ; les favoris restent.
 - **Clics sur `volume`, `network` et `power`** : le clic droit ouvre leur panneau, comme un menu. Il
   ouvrait les paramètres de Windows, auxquels le panneau mène déjà. Le clic gauche, qui ouvrait le
   panneau, ne fait plus que fermer celui qui est ouvert. `user` garde le clic gauche pour son panneau ;

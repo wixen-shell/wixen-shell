@@ -3,6 +3,7 @@
 
 pub mod alert;
 pub mod bar;
+pub mod corner;
 pub mod dim;
 pub mod dock;
 pub mod fade;

@@ -208,6 +208,7 @@ impl App {
         overview::hide_now();
         crate::ui::shelf::hide_all();
         crate::ui::gallery::hide();
+        crate::ui::corner::hide();
         self.bars.remove();
         recovery::restore_all();
         self.classic = true;

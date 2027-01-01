@@ -32,6 +32,7 @@ impl App {
         dock::release_graphics();
         crate::ui::shelf::release_graphics();
         crate::ui::gallery::release_graphics();
+        crate::ui::corner::release_graphics();
         crate::ui::notes::close();
         crate::ui::guide::close();
         self.dimmer = Default::default();

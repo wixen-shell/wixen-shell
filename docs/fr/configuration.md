@@ -310,8 +310,9 @@ wallpaper {
     github = dharmx/walls   # avec source = github : owner/repo ou owner/repo/dossier, séparés par des virgules
     interval = daily        # daily, weekly, ou une durée comme 2h, 45m (0 : seulement à la demande)
     lock_screen = true      # la même image sur l'écran de verrouillage
-    keep = 100              # images gardées dans l'historique (les favoris le sont toujours), et parmi les exclues
-    preload = 3             # nouvelles images téléchargées d'avance (1 à 10)
+    keep = 50               # images gardées dans l'historique (les favoris le sont toujours), et parmi les exclues
+    preload = 4             # nouvelles images téléchargées d'avance (1 à 10)
+    corner = bottom_right   # où apparaît le bouton du bureau : top_left, top_right, bottom_left, bottom_right ou none
     min_size = 75           # pas de nouvelle image moins large ou moins haute, en pourcentage de l'écran principal
 }
 ```
@@ -322,17 +323,22 @@ ne plus afficher, en savoir plus, pause, ouvrir le dossier). Son info-bulle vous
 montre l'image. Le dispatcher `wallpaper` fait de même depuis un raccourci, un menu ou `wxm`,
 et `*` dans le lanceur liste vos favoris.
 
-Les images suivantes sont téléchargées d'avance (`preload`, 3 par défaut) : un clic ne les attend pas.
+Les images suivantes sont téléchargées d'avance (`preload`, 4 par défaut) : un clic ne les attend pas.
 « À venir », dans le menu du module, en donne la liste : chacune peut être affichée tout de suite, ou
 jamais. Quand aucune n'est prête, un anneau tourne autour de l'icône du module jusqu'à l'arrivée de la
 suivante ; si aucune n'arrive, la raison s'affiche dessous pendant quelques secondes.
 
-La galerie les montre toutes, dans une bande posée sur le fond d'écran lui-même : à gauche les images
+Sur le bureau, un bouton apparaît en fondu quand la souris approche d'un coin de l'écran principal
+(`corner`, en bas à droite par défaut ; `none` : pas de bouton). Un clic dessus en fait sortir cinq
+autres autour de lui : image précédente, image suivante, ajouter aux favoris (ou retirer), ne plus
+afficher, et la galerie. Ils restent là tant que la souris est proche.
+
+La galerie montre toutes les images, dans une bande posée sur le fond d'écran lui-même : à gauche les images
 déjà affichées, au milieu celle du bureau, à droite celles à venir, avec un anneau sur celle en cours
-de téléchargement. Laissez la souris sur l'icône en bas à droite du bureau, sur l'écran principal, ou
-cliquez dessus ; la bande s'ouvre au-dessus des fenêtres, et se replie un instant après le départ de
-la souris. La molette la fait défiler, et un clic affiche une image, qui arrive depuis cet endroit
-(`grow`) ; celles à venir avant elle sont passées, et restent à sa gauche. Sur une image, deux
+de téléchargement. La bande s'ouvre au-dessus des fenêtres, et se replie un instant après le départ de
+la souris, ou d'un clic ailleurs. La molette la fait défiler, et d'autres images sont téléchargées à
+mesure que vous avancez vers celles à venir, jusqu'à 20. Un clic affiche une image, qui arrive depuis
+cet endroit (`grow`) ; celles à venir avant elle sont passées, et restent à sa gauche. Sur une image, deux
 boutons l'ajoutent aux favoris ou l'excluent : elle ne sera plus jamais affichée. Au-dessus de la
 bande, les favoris seuls, ou les images exclues, où le bouton en fait revenir une. Les `keep`
 dernières exclues peuvent revenir ; les plus anciennes restent seulement exclues.

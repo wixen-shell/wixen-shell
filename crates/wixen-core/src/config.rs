@@ -74,14 +74,27 @@ pub enum CursorTheme {
     Dark,
 }
 
-/// `wixen:urgent_popup`: corner of the focused monitor where a window asking for attention
-/// shows its thumbnail.
+/// A corner of the screen: `wixen:urgent_popup`, `wallpaper:corner`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenCorner {
     TopLeft,
     TopRight,
     BottomLeft,
     BottomRight,
+}
+
+impl ScreenCorner {
+    /// `none` is no corner at all; None: neither that nor a corner.
+    fn parse(s: &str) -> Option<Option<Self>> {
+        Some(match s.trim() {
+            "top_left" => Some(Self::TopLeft),
+            "top_right" => Some(Self::TopRight),
+            "bottom_left" => Some(Self::BottomLeft),
+            "bottom_right" => Some(Self::BottomRight),
+            "none" => None,
+            _ => return None,
+        })
+    }
 }
 
 /// `wixen:overflow`: where a window goes when its workspace has no room for one more tile.
@@ -556,6 +569,8 @@ pub struct WallpaperConfig {
     pub min_size: i32,
     /// New pictures downloaded ahead (1..10).
     pub preload: usize,
+    /// Where the button of the desktop comes up (None: nowhere).
+    pub corner: Option<ScreenCorner>,
     /// `animation = wallpaper`: how the next picture comes in.
     pub anim: AnimSpec,
     pub effect: WallpaperEffect,
@@ -632,9 +647,10 @@ impl Default for WallpaperConfig {
             github: Vec::new(),
             interval: WallpaperInterval::Minutes(60),
             lock_screen: true,
-            keep: 100,
+            keep: 50,
             min_size: 75,
-            preload: 3,
+            preload: 4,
+            corner: Some(ScreenCorner::BottomRight),
             anim: default_anim("wallpaper"),
             effect: WallpaperEffect::Grow,
         }
@@ -1128,6 +1144,23 @@ macro_rules! boolean {
     };
 }
 
+/// `$v` as a corner of the screen, or none; otherwise like [`int`].
+macro_rules! corner {
+    ($parser:expr, $key:expr, $v:expr) => {
+        match ScreenCorner::parse($v) {
+            Some(corner) => corner,
+            None => {
+                $parser.error(format!(
+                    "{}: expected top_left, top_right, bottom_left, bottom_right or none, got '{}'",
+                    $key,
+                    $v.trim()
+                ));
+                return true;
+            }
+        }
+    };
+}
+
 /// `$v` as a number between 0 and 1; otherwise like [`int`].
 macro_rules! fraction {
     ($parser:expr, $key:expr, $v:expr) => {
@@ -1398,16 +1431,7 @@ impl Parser<'_> {
             "accent_title_bars" => self.cfg.accent_title_bars = boolean!(self, key, v),
             // Removed: the taskbar is always hidden (still accepted, so that older configs load).
             "hide_taskbar" | "taskbar_per_workspace" | "taskbar_where_window_open" => {}
-            "urgent_popup" => match v.trim() {
-                "top_left" => self.cfg.urgent_popup = Some(ScreenCorner::TopLeft),
-                "top_right" => self.cfg.urgent_popup = Some(ScreenCorner::TopRight),
-                "bottom_left" => self.cfg.urgent_popup = Some(ScreenCorner::BottomLeft),
-                "bottom_right" => self.cfg.urgent_popup = Some(ScreenCorner::BottomRight),
-                "none" => self.cfg.urgent_popup = None,
-                other => self.error(format!(
-                    "{key}: expected top_left, top_right, bottom_left, bottom_right or none, got '{other}'"
-                )),
-            },
+            "urgent_popup" => self.cfg.urgent_popup = corner!(self, key, v),
             "overflow" => match v.trim() {
                 "float" => self.cfg.overflow = Overflow::Float,
                 "workspace" => self.cfg.overflow = Overflow::Workspace,
@@ -1598,6 +1622,7 @@ impl Parser<'_> {
             "keep" => self.cfg.wallpaper.keep = int!(self, key, v).clamp(5, 10_000) as usize,
             "min_size" => self.cfg.wallpaper.min_size = int!(self, key, v).clamp(0, 100),
             "preload" => self.cfg.wallpaper.preload = int!(self, key, v).clamp(1, 10) as usize,
+            "corner" => self.cfg.wallpaper.corner = corner!(self, key, v),
             _ => return false,
         }
         true
@@ -2415,7 +2440,14 @@ mod tests {
         assert!(w.from_github && !w.favorites_only && r.diags.len() == 2);
         assert_eq!(w.github, ["dharmx/walls/nature", "a-b/c.d"]);
         assert_eq!(p("wallpaper:interval = monthly\n").diags.len(), 1);
-        assert!(w.lock_screen && w.min_size == 75 && w.preload == 3);
+        assert!(w.lock_screen && w.min_size == 75 && w.preload == 4);
+        assert_eq!(w.corner, Some(ScreenCorner::BottomRight));
+        let r = p("wallpaper {\n corner = top_left\n corner = middle\n}\n");
+        assert_eq!(
+            (r.config.wallpaper.corner, r.diags.len()),
+            (Some(ScreenCorner::TopLeft), 1)
+        );
+        assert_eq!(p("wallpaper:corner = none\n").config.wallpaper.corner, None);
         assert_eq!(p("wallpaper:preload = 0\n").config.wallpaper.preload, 1);
         assert_eq!(p("wallpaper:min_size = 120\n").config.wallpaper.min_size, 100);
         assert_eq!(p("wallpaper:source = bing\nwallpaper:nope = 1\n").diags.len(), 2);

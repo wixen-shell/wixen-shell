@@ -297,7 +297,9 @@ impl App {
         self.update_shelf();
         let main = self.mons.iter().find(|m| m.primary);
         let main = main.filter(|_| self.bars_allowed && !self.classic);
-        crate::ui::gallery::update(main.map(|m| (m.rect, m.work, m.dpi)), &self.cfg.bar);
+        let main = main.map(|m| (m.rect, m.work, m.dpi));
+        crate::ui::gallery::update(main, &self.cfg.bar);
+        crate::ui::corner::update(main, self.cfg.wallpaper.corner, &self.cfg.bar);
     }
 
     /// The minimized windows shown in the middle of each monitor whose shown workspace has no

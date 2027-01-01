@@ -1,11 +1,10 @@
 //! The wallpapers' gallery: the pictures already shown, the one on the desktop and those to come, in a
-//! strip laid on the wallpaper itself, without a frame. An icon in the bottom right corner of the
-//! desktop opens it when the mouse stays there, and it folds once the mouse has left; the `wallpaper
-//! gallery` dispatcher opens it above the windows, with the keyboard.
+//! strip laid on the wallpaper itself, without a frame, above all the windows. The `wallpaper gallery`
+//! dispatcher opens it, with the keyboard, as does the button of the desktop (`corner`); it folds once
+//! the mouse has left it, or another window has the keyboard.
 //!
-//! One window on the main monitor. Folded, it is right above the desktop and below every other, cut to
-//! its icon: the rest of the desktop stays free for the mouse. Open, it is above them all, the floating
-//! ones too. Main thread only, but for the pictures, read on a thread of their own.
+//! One window on the main monitor. Main thread only, but for the pictures, read on a thread of their
+//! own.
 // shortcut: on the main monitor only; one window per monitor, as the shelf, if it is asked for.
 
 use std::cell::RefCell;
@@ -22,9 +21,9 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    IDWriteTextFormat, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    IDWriteTextFormat, IDWriteTextLayout, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
 };
-use windows::Win32::Graphics::Gdi::{BeginPaint, CreateRectRgn, EndPaint, InvalidateRect, SetWindowRgn, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -40,12 +39,11 @@ use crate::sys::win::{self, Win};
 use crate::sys::win32;
 use crate::ui::gfx::{self, glyph, Canvas, Surface};
 use crate::ui::launcher::items::glyph as more;
-use crate::ui::{dock, fade, launcher, pane, scene, shelf};
+use crate::ui::{dock, fade, launcher, pane, scene};
 
 const CLASS: PCWSTR = w!("WixenGallery");
 const TIMER_FRAME: usize = 1;
-const TIMER_OPEN: usize = 2;
-const TIMER_FOLD: usize = 3;
+const TIMER_FOLD: usize = 2;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// A picture was read.
 const WM_READ: u32 = WM_APP + 1;
@@ -54,8 +52,7 @@ const WM_LEFT: u32 = WM_APP + 2;
 /// The pictures there are changed.
 const WM_ALBUM: u32 = WM_APP + 3;
 
-/// How long the mouse stays on the icon before the strip opens, and away before it folds (ms).
-const OPEN_DELAY: u32 = 150;
+/// How long the mouse is away before it folds (ms).
 const FOLD_DELAY: u32 = 600;
 /// How long it takes to open or fold, and a picture to appear once read (seconds).
 const OPEN_TIME: f32 = 0.25;
@@ -72,13 +69,12 @@ const TITLE_H: f32 = 50.0;
 const MARGIN: f32 = 10.0;
 const GAP: f32 = 14.0;
 const RADIUS: f32 = 10.0;
-/// Side of the buttons over a picture, and of the place of the folded gallery's icon.
+/// Side of the buttons over a picture.
 const BUTTON: f32 = 28.0;
-const ICON: f32 = 44.0;
 /// Pictures kept in memory on each side of the middle one while folded.
 const KEPT: usize = 8;
 
-const WHITE: u32 = 0xFF_FFFF;
+pub(super) const WHITE: u32 = 0xFF_FFFF;
 const ALL: usize = 0;
 const FAVORITES: usize = 1;
 
@@ -86,7 +82,6 @@ struct Formats {
     title: IDWriteTextFormat,
     text: IDWriteTextFormat,
     glyph: IDWriteTextFormat,
-    icon: IDWriteTextFormat,
 }
 
 struct Tile {
@@ -98,7 +93,6 @@ struct Tile {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hit {
-    Icon,
     Filter(usize),
     Tile(usize),
     /// Its buttons: a favorite or not; never shown again, or back.
@@ -112,8 +106,6 @@ struct Gallery {
     /// Its place on the screen, down to the bottom, and in it that of its contents, beside the dock.
     rect: Rect,
     room: Rect,
-    /// The place of its icon while folded, in the window.
-    icon: Rect,
     /// Width of a picture for its height: the screen's.
     aspect: f32,
     scale: f32,
@@ -135,11 +127,8 @@ struct Gallery {
     open: bool,
     /// From 0, folded, to 1.
     shown: f32,
-    /// Open with the keyboard, which `before` had.
-    over: bool,
+    /// The window that had the keyboard.
     before: HWND,
-    /// Windows are under the strip.
-    covers: bool,
     /// The last step of what moves (None: nothing does).
     stepped: Option<Instant>,
 }
@@ -148,18 +137,12 @@ thread_local! {
     static ST: RefCell<Option<Gallery>> = const { RefCell::new(None) };
 }
 
-/// Its window, once there is one; the same while it is part of the desktop.
+/// Its window, once there is one.
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
-static BELOW: AtomicIsize = AtomicIsize::new(0);
 
 /// Run `f` on the gallery unless there is none, or it is already borrowed (re-entrant messages).
 fn with<R>(f: impl FnOnce(&mut Gallery) -> R) -> Option<R> {
     ST.with(|s| s.try_borrow_mut().ok()?.as_mut().map(f))
-}
-
-/// The window, while it is part of the desktop: what the desktop looks like.
-pub fn window() -> Option<Win> {
-    Some(BELOW.load(Ordering::Relaxed)).filter(|h| *h != 0).map(Win)
 }
 
 // ── The pictures, read on a thread ───────────────────────────────────────────────────────────
@@ -225,7 +208,7 @@ fn inside(r: D2D_RECT_F, (x, y): (i32, i32)) -> bool {
 }
 
 /// `t` (0 to 1) slower and slower.
-fn ease(t: f32) -> f32 {
+pub(super) fn ease(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
@@ -244,7 +227,6 @@ impl Gallery {
             gfx: None,
             rect: Rect::new(0, 0, 0, 0),
             room: Rect::new(0, 0, 0, 0),
-            icon: Rect::new(0, 0, 0, 0),
             aspect: 1.0,
             scale: 1.0,
             bar: BarConfig::default(),
@@ -259,9 +241,7 @@ impl Gallery {
             wheel: 0,
             open: false,
             shown: 0.0,
-            over: false,
             before: HWND::default(),
-            covers: false,
             stepped: None,
         }
     }
@@ -359,17 +339,22 @@ impl Gallery {
         })
     }
 
-    /// Only its icon shows.
+    /// How many of the pictures to come are before the middle of the strip, or in it.
+    fn seen(&self) -> usize {
+        match self.open && self.filter == ALL {
+            true => (self.goal + 1).saturating_sub(self.album.history.len()),
+            false => 0,
+        }
+    }
+
+    /// Nothing of it shows.
     fn folded(&self) -> bool {
         !self.open && self.shown == 0.0
     }
 
     /// What is under the mouse.
     fn hit(&self) -> Option<Hit> {
-        let at = self.mouse?;
-        if !self.open {
-            return self.icon.contains(at.0, at.1).then_some(Hit::Icon);
-        }
+        let at = self.mouse.filter(|_| self.open)?;
         if let Some(i) = self.filters.iter().position(|r| inside(*r, at)) {
             return Some(Hit::Filter(i));
         }
@@ -453,15 +438,11 @@ pub fn update(on: Option<(Rect, Rect, u32)>, bar: &BarConfig) {
     let height = SHADE + FILTERS_H + TILE_H * BIG + TITLE_H + MARGIN;
     let top = (room.bottom() - (height * s) as i32).max(screen.y);
     let rect = Rect::new(screen.x, top, screen.w, screen.bottom() - top);
-    let (side, edge) = ((ICON * s) as i32, (MARGIN * s) as i32);
-    let corner = |r: Rect| Rect::new(r.right() - edge - side, r.bottom() - edge - side, side, side);
-    // (Above the dock only if it goes that far.)
-    let icon = Some(corner(work)).filter(|r| !dock::covers(*r)).unwrap_or(corner(room));
-    let (room, icon) = (room.translate(-rect.x, -rect.y), icon.translate(-rect.x, -rect.y));
+    let room = room.translate(-rect.x, -rect.y);
     let album = wallpaper::album();
     let Some((h, moved, changed)) = with(|g| {
-        let moved = (g.rect, g.room, g.icon, g.scale) != (rect, room, icon, s);
-        (g.rect, g.room, g.icon, g.scale) = (rect, room, icon, s);
+        let moved = (g.rect, g.room, g.scale) != (rect, room, s);
+        (g.rect, g.room, g.scale) = (rect, room, s);
         g.aspect = screen.w as f32 / screen.h.max(1) as f32;
         let same = Arc::ptr_eq(&g.album, &album) && g.bar == *bar;
         if !same {
@@ -482,16 +463,13 @@ pub fn update(on: Option<(Rect, Rect, u32)>, bar: &BarConfig) {
 
 /// Not there any more (turned off, classic Windows).
 pub fn hide() {
-    let h = with(|g| {
-        (g.open, g.over, g.shown, g.mouse) = (false, false, 0.0, None);
-        // (Placed again when it comes back.)
-        let there = std::mem::replace(&mut g.rect, Rect::new(0, 0, 0, 0)).w != 0;
-        there.then_some(g.hwnd)
+    let there = with(|g| {
+        let there = !g.folded();
+        (g.open, g.shown, g.mouse) = (false, 0.0, None);
+        there
     });
-    if let Some(h) = h.flatten() {
-        BELOW.store(0, Ordering::Relaxed);
-        // SAFETY: a plain call on our own window.
-        let _ = unsafe { ShowWindow(h, SW_HIDE) };
+    if there == Some(true) {
+        place();
     }
 }
 
@@ -500,45 +478,41 @@ pub fn release_graphics() {
     ST.with(|s| s.borrow_mut().take());
 }
 
-/// Back above the windows and the animation overlays while it is open (see `dock::raise`).
+/// Back above the windows and the animation overlays while it is open (see `dock::raise`). Not while it
+/// folds: a window brought in front of it meanwhile would flash.
 pub fn raise() {
-    if let Some(h) = with(|g| (!g.folded()).then_some(g.hwnd)).flatten() {
+    if let Some(h) = with(|g| g.open.then_some(g.hwnd)).flatten() {
         win32::raise_shown(h);
     }
 }
 
-/// Put the window at its place: folded, right above the desktop and cut to its icon; else above the
-/// windows, under the dock and the bar.
+/// Put the window at its place, above the windows, under the dock and the bar; folded, hide it.
 fn place() {
-    let Some((h, r, icon)) = with(|g| (g.hwnd, g.rect, g.folded().then_some(g.icon))) else {
+    let Some((h, r, folded)) = with(|g| (g.hwnd, g.rect, g.folded())) else {
         return;
     };
-    BELOW.store(if icon.is_some() { h.0 as isize } else { 0 }, Ordering::Relaxed);
-    // SAFETY: plain calls on our own window, outside the borrow (they send messages); the region is
-    // Windows' once given.
+    // SAFETY: plain calls on our own window, outside the borrow (they send messages).
     unsafe {
-        let region = icon.map(|r| CreateRectRgn(r.x, r.y, r.right(), r.bottom()));
-        SetWindowRgn(h, region, false);
+        if folded {
+            let _ = ShowWindow(h, SW_HIDE);
+            return;
+        }
         let flags = SWP_SHOWWINDOW | SWP_NOACTIVATE;
-        let after = if icon.is_some() {
-            shelf::above_desktop(h)
-        } else {
-            Some(win::panels_after())
-        };
-        let _ = match after {
-            Some(after) => SetWindowPos(h, Some(after), r.x, r.y, r.w, r.h, flags),
-            None => SetWindowPos(h, None, r.x, r.y, r.w, r.h, flags | SWP_NOZORDER),
-        };
+        let _ = SetWindowPos(h, Some(win::panels_after()), r.x, r.y, r.w, r.h, flags);
     }
-    if icon.is_none() {
-        dock::raise();
-        crate::ui::bar::raise();
-    }
+    dock::raise();
+    crate::ui::bar::raise();
 }
 
 /// Something changed: draw it, and what moves from there on.
 fn wake(h: HWND) {
-    with(|g| _ = g.stepped.get_or_insert_with(Instant::now));
+    let seen = with(|g| {
+        g.stepped.get_or_insert_with(Instant::now);
+        g.seen()
+    });
+    if let Some(seen) = seen {
+        wallpaper::look_ahead(seen);
+    }
     // SAFETY: plain calls on our own window.
     unsafe {
         SetTimer(Some(h), TIMER_FRAME, 15, None);
@@ -572,8 +546,7 @@ fn frame(h: HWND) {
         let _ = InvalidateRect(Some(h), None, false);
     }
     if folded {
-        with(|g| {
-            g.over = false;
+        let before = with(|g| {
             // Only what shows first the next time.
             let near = g.goal.saturating_sub(KEPT)..=g.goal + KEPT;
             let kept: Vec<&str> = near
@@ -581,57 +554,49 @@ fn frame(h: HWND) {
                 .collect();
             g.pictures
                 .retain(|id, picture| picture.is_some() && kept.contains(&&**id));
+            g.before
         });
+        // (Not before: Windows puts the window it goes back to above the strip.)
+        fade::give_back(h, before.unwrap_or_default());
         place();
     }
 }
 
 fn open(h: HWND) {
-    let rect = with(|g| g.rect).unwrap_or_default();
-    // shortcut: those there when it opens; look again while it is open if one coming then matters.
-    let under = |w: Win| w.window_rect().intersects(&rect) && w.is_app_window() && !w.is_minimized();
-    let covers = win::enum_windows().into_iter().any(under);
     with(|g| {
-        (g.open, g.covers) = (true, covers);
+        g.open = true;
         if g.shown == 0.0 {
             g.show_filter(ALL);
         }
     });
     place();
-    if with(|g| g.over) == Some(true) {
-        win::focus_window(Win::from_hwnd(h));
-    }
+    win::focus_window(Win::from_hwnd(h));
     wake(h);
 }
 
-/// Fold it; the keyboard goes back at once to the window that had it.
+/// Fold it; once it is, the keyboard goes back to the window that had it (see `frame`).
 fn fold(h: HWND) {
-    // SAFETY: timers of our own window.
-    unsafe {
-        let _ = KillTimer(Some(h), TIMER_OPEN);
-        let _ = KillTimer(Some(h), TIMER_FOLD);
+    // SAFETY: a timer of our own window.
+    let _ = unsafe { KillTimer(Some(h), TIMER_FOLD) };
+    if with(|g| std::mem::take(&mut g.open)) == Some(true) {
+        wake(h);
     }
-    let Some(before) = with(|g| std::mem::take(&mut g.open).then_some(g.over.then_some(g.before))).flatten() else {
-        return;
-    };
-    if let Some(before) = before {
-        // (Hidden at once if no window takes it: `place` shows it again, folded.)
-        fade::give_back(h, before);
-    }
-    wake(h);
 }
 
 /// `wallpaper gallery`: open it above the windows, or fold it.
 pub fn toggle() {
-    let Some((h, there)) = with(|g| (g.hwnd, g.open && g.over)).filter(|_| wallpaper::enabled()) else {
+    let Some((h, open_now)) = with(|g| (g.hwnd, g.open)).filter(|_| wallpaper::enabled()) else {
         return;
     };
-    if there {
+    if open_now {
         return fold(h);
     }
     // SAFETY: a plain query.
     let before = unsafe { GetForegroundWindow() };
-    with(|g| (g.over, g.before) = (true, before));
+    // (Opened again while it folds, it still has the keyboard.)
+    if before != h {
+        with(|g| g.before = before);
+    }
     open(h);
 }
 
@@ -639,7 +604,6 @@ pub fn toggle() {
 fn act(h: HWND, hit: Option<Hit>) {
     let picture = |i: usize| with(|g| g.tiles.get(i)?.picture.clone()).flatten();
     let command = match hit {
-        Some(Hit::Icon) => return open(h),
         None => return fold(h),
         Some(Hit::Filter(i)) => {
             with(|g| g.show_filter(i));
@@ -718,9 +682,9 @@ fn take(h: HWND) {
 
 // ── Drawing ──────────────────────────────────────────────────────────────────────────────────
 
-/// The wallpaper darkens down to the bottom of the window (`size`); windows (`covers`) do more, for what
-/// they hold not to be read through the strip.
-fn shade(p: &Canvas, size: (i32, i32), covers: bool) {
+/// What is under the strip darkens a little down to the bottom of the window (`size`), the most from
+/// `title` on, where the title is.
+fn shade(p: &Canvas, size: (i32, i32), title: f32) {
     let stop = |position, alpha: f32| D2D1_GRADIENT_STOP {
         position,
         color: gfx::color(0, alpha * p.opacity()),
@@ -734,8 +698,14 @@ fn shade(p: &Canvas, size: (i32, i32), covers: bool) {
     };
     // SAFETY: drawing calls with initialised arguments, alive for the calls.
     unsafe {
-        let [a, b, c] = if covers { [0.9, 0.95, 0.96] } else { [0.42, 0.6, 0.68] };
-        let stops = [stop(0.0, 0.0), stop(0.28, a), stop(0.7, b), stop(1.0, c)];
+        let title = (title / size.1 as f32).clamp(0.5, 1.0);
+        let stops = [
+            stop(0.0, 0.0),
+            stop(0.28, 0.3),
+            stop(title - 0.15, 0.47),
+            stop(title, 0.65),
+            stop(1.0, 0.7),
+        ];
         let stops =
             p.rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP);
         let brush = stops.and_then(|s| p.rt.CreateLinearGradientBrush(&props, None, &s));
@@ -779,13 +749,24 @@ fn draw_picture(p: &Canvas, bitmap: &ID2D1Bitmap, to: D2D_RECT_F, radius: f32, o
     }
 }
 
-/// `text` centred on `at`, with a dark outline: readable on any picture.
-fn mark(p: &Canvas, text: &str, format: &IDWriteTextFormat, at: (f32, f32), rgb: u32, alpha: f32) {
-    let Some((layout, m)) = p.layout(text, format, 1000.0) else {
-        return;
-    };
-    let (x, y) = ((at.0 - m.width / 2.0).round(), (at.1 - m.height / 2.0).round());
-    let d = (m.height / 18.0).round().max(1.0);
+/// `text` centred on `at`, with a dark outline.
+pub(super) fn mark(p: &Canvas, text: &str, format: &IDWriteTextFormat, at: (f32, f32), rgb: u32, alpha: f32) {
+    if let Some((layout, m)) = p.layout(text, format, 1000.0) {
+        outlined(
+            p,
+            &layout,
+            m.height,
+            (at.0 - m.width / 2.0, at.1 - m.height / 2.0),
+            rgb,
+            alpha,
+        );
+    }
+}
+
+/// `text`, `height` high, from `at` on, with a dark outline: readable on any picture.
+fn outlined(p: &Canvas, text: &IDWriteTextLayout, height: f32, (x, y): (f32, f32), rgb: u32, alpha: f32) {
+    let (x, y) = (x.round(), y.round());
+    let d = (height / 18.0).round().max(1.0);
     for (dx, dy) in [
         (-d, 0.0),
         (d, 0.0),
@@ -796,9 +777,9 @@ fn mark(p: &Canvas, text: &str, format: &IDWriteTextFormat, at: (f32, f32), rgb:
         (-d, d),
         (d, d),
     ] {
-        p.draw_text(&layout, (x + dx, y + dy), 0, alpha * 0.3);
+        p.draw_text(text, (x + dx, y + dy), 0, alpha * 0.3);
     }
-    p.draw_text(&layout, (x, y), rgb, alpha);
+    p.draw_text(text, (x, y), rgb, alpha);
 }
 
 fn paint(h: HWND) {
@@ -810,7 +791,6 @@ fn paint(h: HWND) {
                 title: gfx::text_format(dw, font, DWRITE_FONT_WEIGHT_SEMI_BOLD, 15.0 * s, true)?,
                 text: gfx::text_format(dw, font, DWRITE_FONT_WEIGHT_NORMAL, 12.0 * s, true)?,
                 glyph: gfx::text_format(dw, gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, 13.0 * s, false)?,
-                icon: gfx::text_format(dw, gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, 20.0 * s, false)?,
             })
         })?;
         let size = (g.rect.w, g.rect.h);
@@ -825,13 +805,6 @@ fn paint(h: HWND) {
             rt.Clear(Some(&gfx::color(0, 0.0)));
             let p = Canvas::new(rt.clone(), &surface.dw);
             let shown = ease(g.shown);
-            if shown < 1.0 {
-                let (r, on) = (g.icon, g.hit() == Some(Hit::Icon));
-                let at = (r.x as f32 + r.w as f32 / 2.0, r.y as f32 + r.h as f32 / 2.0);
-                let alpha = if on { 1.0 } else { 0.8 };
-                let icon = glyph::PHOTO.to_string();
-                mark(&p.faded(1.0 - shown), &icon, &surface.icon, at, WHITE, alpha);
-            }
             let missing = if shown > 0.0 {
                 g.draw(&p.faded(shown), surface, size)
             } else {
@@ -861,7 +834,7 @@ impl Gallery {
         };
         let current = self.current();
         let middle = self.room.x as f32 + self.room.w as f32 / 2.0;
-        shade(p, size, self.covers);
+        shade(p, size, self.bottom());
 
         let mut missing = Vec::new();
         for (i, tile) in self.tiles.iter().enumerate() {
@@ -896,7 +869,11 @@ impl Gallery {
             }
             if let Some((bitmap, _)) = bitmap {
                 let clear = hovered == Some(i) || i == self.goal || current == Some(i);
-                draw_picture(&p, bitmap, r, radius, if clear { there } else { 0.8 * there });
+                draw_picture(&p, bitmap, r, radius, there);
+                // (Darker rather than see-through: a window may be under it.)
+                if !clear {
+                    p.fill(r, radius, 0, 0.2 * there);
+                }
             }
             if current == Some(i) {
                 p.stroke(r, radius, 2.0 * s, accent, 1.0);
@@ -932,7 +909,7 @@ impl Gallery {
         let write = |text: &str, format, center: f32, top: f32, alpha| {
             if let Some((layout, m)) = p.layout(text, format, right - left) {
                 let x = (center - m.width / 2.0).min(right - m.width).max(left);
-                p.draw_text(&layout, (x.round(), top.round()), WHITE, alpha);
+                outlined(p, &layout, m.height, (x, top), WHITE, alpha);
             }
         };
         let top = self.bottom() + 8.0 * s;
@@ -954,7 +931,7 @@ impl Gallery {
                 .into_iter()
                 .filter(|x| !x.is_empty())
                 .collect();
-            write(&about.join(" · "), &f.text, center, top + 21.0 * s, 0.75);
+            write(&about.join(" · "), &f.text, center, top + 21.0 * s, 0.85);
         } else if self.tiles.is_empty() {
             let y = self.bottom() - TILE_H * BIG * s / 2.0;
             write(t.folder_empty, &f.text, middle, y, 0.75);
@@ -973,27 +950,33 @@ impl Gallery {
                 )
             })
             .collect();
-        let gap = 24.0 * s;
-        let width: f32 = texts.iter().map(|(_, m)| m.width + gap).sum::<f32>() - gap;
-        let (mut x, y) = (middle - width / 2.0, self.bottom() - (TILE_H * BIG + FILTERS_H) * s);
+        let (gap, edge) = (24.0 * s, 8.0 * s);
+        let width: f32 = texts.iter().map(|(_, m)| m.width + gap).sum();
+        let height = texts.iter().map(|(_, m)| m.height).fold(0.0, f32::max);
+        // In a frame, as the bar's panels: read over anything.
+        let (left, y) = (
+            (middle - width / 2.0).round(),
+            self.bottom() - (TILE_H * BIG + FILTERS_H) * s,
+        );
+        let y = y.round();
+        let frame = gfx::rect(left - edge, y - edge, left + width + edge, y + height + edge);
+        let (ground, ink) = (self.bar.background, self.bar.text);
+        p.fill(frame, RADIUS * s, ground, self.bar.panels.opacity.max(0.94));
+        p.stroke(frame, RADIUS * s, s, gfx::mix(ground, ink, 0.18), 1.0);
+        let mut x = left;
         for (i, (layout, m)) in texts.iter().enumerate() {
             let alpha = match (self.filter == i, hit == Some(Hit::Filter(i))) {
                 (true, _) => 1.0,
                 (_, true) => 0.9,
                 _ => 0.7,
             };
-            p.draw_text(layout, (x.round(), y.round() + 1.0), 0, 0.5);
-            p.draw_text(layout, (x.round(), y.round()), WHITE, alpha);
+            let text = (x + gap / 2.0).round();
+            p.draw_text(layout, (text, y), ink, alpha);
             if self.filter == i {
-                let line = gfx::rect(x, y + m.height + 3.0 * s, x + m.width, y + m.height + 5.0 * s);
+                let line = gfx::rect(text, y + m.height + 2.0 * s, text + m.width, y + m.height + 4.0 * s);
                 p.fill(line, s, accent, 1.0);
             }
-            self.filters[i] = gfx::rect(
-                x - gap / 2.0,
-                y - 8.0 * s,
-                x + m.width + gap / 2.0,
-                y + m.height + 8.0 * s,
-            );
+            self.filters[i] = gfx::rect(x, frame.top, x + m.width + gap, frame.bottom);
             x += m.width + gap;
         }
 
@@ -1017,14 +1000,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let _ = EndPaint(h, &ps);
         }
         WM_ERASEBKGND => return LRESULT(1),
-        // As part of the desktop, it leaves the keyboard where it is.
-        WM_MOUSEACTIVATE if with(|g| g.over) == Some(true) => return LRESULT(MA_ACTIVATE as isize),
-        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE => return LRESULT(MA_ACTIVATE as isize),
         WM_ACTIVATE if (wp.0 & 0xFFFF) as u32 == WA_INACTIVE => {
             let _ = PostMessageW(Some(h), WM_LEFT, WPARAM(0), LPARAM(0));
         }
         WM_LEFT => {
-            if GetForegroundWindow() != h && with(|g| g.over) == Some(true) {
+            if GetForegroundWindow() != h {
                 fold(h);
             }
         }
@@ -1036,12 +1017,6 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_TIMER => match wp.0 {
             TIMER_FRAME => frame(h),
-            TIMER_OPEN => {
-                let _ = KillTimer(Some(h), TIMER_OPEN);
-                if with(|g| g.hit()).flatten() == Some(Hit::Icon) {
-                    open(h);
-                }
-            }
             _ => fold(h),
         },
         WM_MOUSEMOVE => {
@@ -1058,17 +1033,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 g.mouse = Some(point());
                 (before, g.hit())
             });
-            if let Some((before, now)) = hits.filter(|(before, now)| before != now) {
-                if now == Some(Hit::Icon) {
-                    SetTimer(Some(h), TIMER_OPEN, OPEN_DELAY, None);
-                } else if before == Some(Hit::Icon) {
-                    let _ = KillTimer(Some(h), TIMER_OPEN);
-                }
+            if hits.is_some_and(|(before, now)| before != now) {
                 let _ = InvalidateRect(Some(h), None, false);
             }
         }
         WM_MOUSELEAVE => {
-            let _ = KillTimer(Some(h), TIMER_OPEN);
             if with(|g| (g.mouse, g.wheel) = (None, 0)).and(with(|g| g.open)) == Some(true) {
                 SetTimer(Some(h), TIMER_FOLD, FOLD_DELAY, None);
             }
@@ -1091,7 +1060,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             });
             wake(h);
         }
-        WM_KEYDOWN => key(h, VIRTUAL_KEY(wp.0 as u16)),
+        // (Nothing more while it folds.)
+        WM_KEYDOWN if with(|g| g.open) == Some(true) => key(h, VIRTUAL_KEY(wp.0 as u16)),
         _ => return DefWindowProcW(h, msg, wp, lp),
     }
     LRESULT(0)
@@ -1162,15 +1132,31 @@ mod tests {
     }
 
     #[test]
+    fn counts_the_pictures_to_come_gone_over() {
+        let mut g = Gallery::new(HWND::default());
+        g.fill(album(&["a", "b"], 1, &["c", "d"]));
+        assert_eq!((g.goal, g.seen()), (1, 0));
+        g.open = true;
+        g.go(-1);
+        assert_eq!(g.seen(), 0);
+        g.go(3);
+        assert_eq!(g.seen(), 2);
+        // The one being downloaded too; none of them in the other lists.
+        g.go(5);
+        assert_eq!(g.seen(), 3);
+        g.show_filter(FAVORITES);
+        assert_eq!(g.seen(), 0);
+    }
+
+    #[test]
     fn finds_what_is_under_the_mouse() {
         let mut g = Gallery::new(HWND::default());
         (g.rect, g.aspect) = (Rect::new(0, 700, 1920, 380), 16.0 / 9.0);
         g.room = Rect::new(0, -700, 1920, 1000);
         g.fill(album(&["a", "b", "c"], 1, &[]));
         let middle = |r: D2D_RECT_F| (((r.left + r.right) / 2.0) as i32, ((r.top + r.bottom) / 2.0) as i32);
-        g.icon = Rect::new(1866, 326, 44, 44);
-        g.mouse = Some((1870, 330));
-        assert_eq!(g.hit(), Some(Hit::Icon));
+        g.mouse = Some(middle(g.tile(1)));
+        assert_eq!(g.hit(), None);
         (g.open, g.shown) = (true, 1.0);
         g.at = 1.0;
         for i in 0..3 {
