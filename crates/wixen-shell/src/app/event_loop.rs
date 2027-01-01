@@ -20,12 +20,16 @@ pub(super) struct MinSizeCheck {
 
 impl App {
     pub(super) fn shutdown(&mut self) {
+        let mut steps = recovery::Steps::start();
         // (In classic Windows mode the session was saved on entering it.)
         if !self.only_test && !self.classic {
             session::save(&self.wm);
         }
+        steps.done("session");
         self.anim.finish_now();
+        steps.done("animation");
         self.bars.remove();
+        steps.done("bars");
         bar::release_graphics();
         overview::release_graphics();
         launcher::release_graphics();
@@ -38,11 +42,15 @@ impl App {
         self.dimmer = Default::default();
         self.borders.ring = Default::default();
         crate::ui::pane::release_graphics();
+        steps.done("panels");
         veil::stop();
+        steps.done("veils");
         recovery::restore_all();
+        steps.done("everything put back");
         // Now, not by the thread-local destructors at exit: that call to Explorer deadlocks.
         shellcloak::release();
         self.parked.clear();
+        steps.done("explorer released");
         info!("bye");
     }
 

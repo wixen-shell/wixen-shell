@@ -1,6 +1,7 @@
 //! Small Win32 helpers shared by the windows Wixen-Shell draws (bar, panels, launcher,
 //! overview, notifications...) and by the settings it changes (registry, broadcasts).
 
+use std::collections::BTreeSet;
 use std::ffi::c_void;
 
 use windows::core::{w, PCWSTR};
@@ -12,9 +13,10 @@ use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, IsWindowVisible, LoadCursorW, RegisterClassExW, SendMessageTimeoutW, SetWindowPos, HWND_BROADCAST,
-    IDC_ARROW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WM_SETTINGCHANGE, WNDCLASSEXW,
-    WNDPROC, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, FindWindowExW, GetShellWindow, GetWindowThreadProcessId, IsWindow, IsWindowVisible, LoadCursorW,
+    RegisterClassExW, SendMessageTimeoutW, SetWindowPos, IDC_ARROW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_SHOWWINDOW, WM_SETTINGCHANGE, WNDCLASSEXW, WNDPROC, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// Let the next popup menu of `owner` (tray, dock) follow the system's dark mode, as Explorer's
@@ -90,24 +92,49 @@ pub fn set_dword(key: PCWSTR, value: PCWSTR, v: Option<u32>) {
     }
 }
 
-/// Tell Explorer to re-read its taskbar settings (what the Settings app does).
-pub fn broadcast_tray() {
-    broadcast_setting(w!("TraySettings"));
+/// Tell Explorer to re-read its taskbar settings, as the Settings app does. Explorer only: the windows of the
+/// other programs have no use for it, and those slow to answer held Wixen-Shell for 10 s when it stopped for
+/// an update, until the setup killed it.
+pub fn tell_explorer_tray() {
+    let mut explorer = 0;
+    // SAFETY: plain queries; without Explorer, 0 stays, which is no window's process.
+    unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut explorer)) };
+    tell_setting(w!("TraySettings"), Some(explorer), 1000);
 }
 
 /// Tell every window that the settings `area` changed (WM_SETTINGCHANGE), as the Settings app does.
-pub fn broadcast_setting(area: PCWSTR) {
-    // SAFETY: `area` is a static, null-terminated string (`w!`).
+/// `patience`: how long to wait for a program that does not answer, in ms; it then does not get it.
+pub fn broadcast_setting(area: PCWSTR, patience: u32) {
+    tell_setting(area, None, patience);
+}
+
+/// WM_SETTINGCHANGE to the windows of the process `only`, or to all of them. Not HWND_BROADCAST, which waits
+/// for each window of a program that does not answer: here, once for all those of a thread. (It cannot be
+/// sent without waiting: the text it points to would be gone.)
+fn tell_setting(area: PCWSTR, only: Option<u32>, patience: u32) {
+    // SAFETY: `area` is a static, null-terminated string (`w!`); a window gone meanwhile is refused.
     unsafe {
-        let _ = SendMessageTimeoutW(
-            HWND_BROADCAST,
-            WM_SETTINGCHANGE,
-            WPARAM(0),
-            LPARAM(area.as_ptr() as isize),
-            SMTO_ABORTIFHUNG,
-            1000,
-            None,
-        );
+        let mut windows = Vec::new();
+        while let Ok(h) = FindWindowExW(None, windows.last().copied(), None, None) {
+            // (Their order may change meanwhile.)
+            if h.is_invalid() || windows.contains(&h) {
+                break;
+            }
+            windows.push(h);
+        }
+        let mut mute = BTreeSet::new();
+        for h in windows {
+            let mut pid = 0;
+            let thread = GetWindowThreadProcessId(h, Some(&mut pid));
+            if mute.contains(&thread) || only.is_some_and(|only| only != pid) {
+                continue;
+            }
+            let text = LPARAM(area.as_ptr() as isize);
+            let sent = SendMessageTimeoutW(h, WM_SETTINGCHANGE, WPARAM(0), text, SMTO_ABORTIFHUNG, patience, None);
+            if sent.0 == 0 && IsWindow(Some(h)).as_bool() {
+                mute.insert(thread);
+            }
+        }
     }
 }
 
@@ -196,5 +223,82 @@ pub fn dwm_set<T>(h: HWND, attr: DWMWINDOWATTRIBUTE, value: &T) {
             value as *const T as *const c_void,
             std::mem::size_of::<T>() as u32,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc::channel;
+    use std::time::{Duration, Instant};
+
+    use windows::Win32::Foundation::LRESULT;
+    use windows::Win32::UI::WindowsAndMessaging::{DefWindowProcW, PeekMessageW, MSG, PM_REMOVE};
+
+    use super::*;
+
+    static TOLD: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "system" fn count(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if msg == WM_SETTINGCHANGE {
+            TOLD.fetch_add(1, Ordering::SeqCst);
+        }
+        DefWindowProcW(h, msg, wp, lp)
+    }
+
+    /// `n` invisible windows, of a thread that answers until the sender returned is dropped, or never.
+    fn windows(n: usize, answers: bool) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+        let (stop, stopped) = channel::<()>();
+        let (made, ready) = channel();
+        let thread = std::thread::spawn(move || unsafe {
+            let class = w!("wixen-test-settings");
+            register_class(class, Some(count));
+            for _ in 0..n {
+                CreateWindowExW(
+                    Default::default(),
+                    class,
+                    None,
+                    WS_POPUP,
+                    0,
+                    0,
+                    1,
+                    1,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+            }
+            made.send(()).unwrap();
+            let wait = Duration::from_millis(if answers { 2 } else { 60_000 });
+            while stopped.recv_timeout(wait) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                let mut msg = MSG::default();
+                let _ = PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE);
+            }
+        });
+        ready.recv().unwrap();
+        (stop, thread)
+    }
+
+    #[test]
+    fn a_program_that_does_not_answer_is_waited_for_once() {
+        let mute = windows(10, false);
+        let others = windows(3, true);
+        let begun = Instant::now();
+        // (This process only: the others are left alone.)
+        tell_setting(w!("WixenTest"), Some(std::process::id()), 300);
+        let took = begun.elapsed();
+        assert_eq!(TOLD.load(Ordering::SeqCst), 3, "the windows that answer are told");
+        assert!(took >= Duration::from_millis(250), "the mute ones were asked: {took:?}");
+        assert!(took < Duration::from_millis(1500), "not one after the other: {took:?}");
+        // Another process: none of ours is asked.
+        let begun = Instant::now();
+        tell_setting(w!("WixenTest"), Some(0), 300);
+        assert!(begun.elapsed() < Duration::from_millis(200));
+        for (stop, thread) in [mute, others] {
+            drop(stop);
+            thread.join().unwrap();
+        }
     }
 }

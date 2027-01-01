@@ -215,7 +215,7 @@ pub fn apply(cfg: &Config) {
     let auto = set(AUTO_COLOR, cfg.auto_accent_color, &mut saved);
     let bars = set(TITLE_BARS, cfg.accent_title_bars, &mut saved);
     if auto || bars {
-        broadcast_setting(w!("ImmersiveColorSet"));
+        broadcast_setting(w!("ImmersiveColorSet"), 1000);
         tracing::info!(
             "accent: automatic colour {}, on title bars {}",
             cfg.auto_accent_color,
@@ -233,7 +233,8 @@ pub fn restore() {
     put_back(&saved);
     saved.clear();
     save_file(&saved);
-    broadcast_setting(w!("ImmersiveColorSet"));
+    // (Wixen-Shell stops: not held by the programs that do not answer.)
+    broadcast_setting(w!("ImmersiveColorSet"), 200);
 }
 
 /// Settings left changed by a Wixen-Shell that did not stop cleanly: put them back.
@@ -243,7 +244,7 @@ pub fn recover() {
     };
     put_back(&parse_saved(&text));
     let _ = std::fs::remove_file(saved_file());
-    broadcast_setting(w!("ImmersiveColorSet"));
+    broadcast_setting(w!("ImmersiveColorSet"), 1000);
     tracing::info!("accent: settings put back after an unclean exit");
 }
 

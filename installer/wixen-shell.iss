@@ -134,7 +134,8 @@ begin
   Wxm := ExpandConstant('{app}\wxm.exe');
   if FileExists(Wxm) then
     Exec(Wxm, 'dispatch exit', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  for I := 1 to 20 do
+  // About 25 s: 0.6.2 and before may take more than 10 to stop, waiting for programs slow to answer.
+  for I := 1 to 60 do
   begin
     if not IsRunning then Exit;
     Sleep(250);

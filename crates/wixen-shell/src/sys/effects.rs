@@ -14,7 +14,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::sys::win32::{broadcast_tray, get_dword, set_dword};
+use crate::sys::win32::{get_dword, set_dword, tell_explorer_tray};
 
 enum Kind {
     /// A registry value about the taskbar (hidden by Wixen-Shell): (key, value).
@@ -202,7 +202,7 @@ fn write_all(values: &Originals) {
         write(&SETTINGS[i], v);
     }
     if values.keys().any(|&i| matches!(SETTINGS[i].kind, Kind::Taskbar(..))) {
-        broadcast_tray();
+        tell_explorer_tray();
     }
 }
 

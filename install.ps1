@@ -93,7 +93,8 @@ function Stop-App($App) {
         & $ctl dispatch exit 2>&1 | Out-Null
         $ErrorActionPreference = $eap
     }
-    for ($i = 0; $i -lt 50 -and (Test-Running $App); $i++) { Start-Sleep -Milliseconds 100 }
+    # 0.6.2 and before may take more than 10 s, waiting for programs slow to answer.
+    for ($i = 0; $i -lt 250 -and (Test-Running $App); $i++) { Start-Sleep -Milliseconds 100 }
     if (Test-Running $App) {
         # Last resort; the next start rescues windows left off-screen.
         # (An elevated instance can only be ended through its task from here.)

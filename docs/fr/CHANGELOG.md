@@ -121,6 +121,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 - **Barre des tâches de Windows à l'ouverture de session** : elle ne s'affiche plus pendant quelques
   secondes avant que Wixen-Shell ne la masque.
+- **Mises à jour** : Wixen-Shell s'arrête aussitôt. Il pouvait attendre d'autres programmes pendant plus de
+  10 s, et l'installeur finissait par le tuer. L'installeur laisse aussi plus de temps à la version qu'il
+  remplace.
 - **Installation sur un Windows neuf** : Wixen-Shell et `wxm` n'ont plus besoin des paquets
   redistribuables Visual C++ (`vc_redist.x64.exe`). Sur un ordinateur où aucun autre programme ne les
   avait installés, ils ne démarraient pas : `VCRUNTIME140.dll` manquait.

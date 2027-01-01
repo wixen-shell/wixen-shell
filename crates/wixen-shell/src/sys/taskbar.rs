@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use wixen_core::geom::{Insets, Rect};
 
 use crate::sys::win::Win;
-use crate::sys::win32::{broadcast_tray, get_dword, set_dword};
+use crate::sys::win32::{get_dword, set_dword, tell_explorer_tray};
 
 // ── Taskbars on several monitors ───────────────────────────────────────────────────────────
 // HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced
@@ -91,7 +91,7 @@ pub fn recover() {
     if let Some((enabled, mode)) = mm {
         set_dword(ADVANCED, MM_ENABLED, enabled);
         set_dword(ADVANCED, MM_MODE, mode);
-        broadcast_tray();
+        tell_explorer_tray();
     }
     if let Some(st) = autohide {
         // (Not the taskbar windows it was hiding too: they stay hidden from now on.)
@@ -388,7 +388,7 @@ fn apply_mm(enabled: u32) -> bool {
         save_originals();
     }
     set_dword(ADVANCED, MM_ENABLED, Some(enabled));
-    broadcast_tray();
+    tell_explorer_tray();
     true
 }
 
@@ -430,7 +430,7 @@ pub fn restore_where_window_open() {
     if let Some((enabled, mode)) = orig {
         set_dword(ADVANCED, MM_ENABLED, enabled);
         set_dword(ADVANCED, MM_MODE, mode);
-        broadcast_tray();
+        tell_explorer_tray();
         save_originals();
     }
 }

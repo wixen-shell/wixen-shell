@@ -170,8 +170,28 @@ pub fn unpark(w: Win) {
     }
 }
 
+/// What takes long while Wixen-Shell stops, for the log: some of it waits for other programs, and a setup
+/// that updates Wixen-Shell ends up killing it.
+pub struct Steps(std::time::Instant);
+
+impl Steps {
+    pub fn start() -> Self {
+        Self(std::time::Instant::now())
+    }
+
+    /// `what` is done.
+    pub fn done(&mut self, what: &str) {
+        let ms = self.0.elapsed().as_millis();
+        if ms >= 200 {
+            tracing::info!("stop: {what} took {ms} ms");
+        }
+        self.0 = std::time::Instant::now();
+    }
+}
+
 /// Put every parked window back where it was before being parked, and restore Windows' settings.
 pub fn restore_all() {
+    let mut steps = Steps::start();
     // The windows first: the calls below wait for Explorer, which may hang.
     let parked = PARKED
         .lock()
@@ -186,18 +206,30 @@ pub fn restore_all() {
         .map(|(w, r)| (w, on_screen(r, &mons)))
         .collect();
     set_window_rects(&items, true);
+    steps.done("parked windows");
     restore_shell_cloaks();
+    steps.done("shell cloaks");
     restore_topmost();
+    steps.done("topmost");
     crate::ui::bar::remove_all_appbars();
     crate::ui::dock::remove_appbars();
+    steps.done("appbars");
     crate::sys::taskbar::restore_where_window_open();
+    steps.done("taskbar monitors");
     crate::sys::taskbar::restore_taskbars();
+    steps.done("taskbars");
     restore_desktop_icons();
+    steps.done("desktop icons");
     crate::sys::effects::restore_all();
+    steps.done("windows settings");
     crate::sys::cursors::restore();
+    steps.done("cursors");
     crate::sys::accent::restore();
+    steps.done("accent");
     crate::sys::wallpaper::stop();
+    steps.done("wallpaper");
     restore_decorations();
+    steps.done("decorations");
 }
 
 unsafe extern "system" fn ctrl_handler(_ctrl: u32) -> BOOL {

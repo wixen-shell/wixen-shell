@@ -105,6 +105,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 ### Fixed
 
 - **Windows' taskbar when signing in**: it no longer shows for a few seconds before Wixen-Shell hides it.
+- **Updates**: Wixen-Shell stops at once. It could wait more than 10 s for other programs, and the setup
+  then killed it. The setup also leaves more time to the version it replaces.
 - **Installation on a new Windows**: Wixen-Shell and `wxm` no longer need the Visual C++
   Redistributable (`vc_redist.x64.exe`). On a computer where no other program had installed it, they
   did not start: `VCRUNTIME140.dll` was missing.
