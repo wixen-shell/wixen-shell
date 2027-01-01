@@ -10,6 +10,13 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **Windows of the monitor**: a left click on the `title` module lists the windows of all the workspaces
+  of the monitor, minimized ones included. A click goes to one; with the mouse on it, two buttons
+  minimize or restore it and close it, and the list stays open to do so with several. A right click on
+  one sends it to another workspace, makes it float or tiles it again, or pins it. Without a focused
+  window on the monitor, the module shows how many are open. In a section with the `dashboard` or the
+  `menus` module, a left click on `title` no longer opens the dashboard, nor does a right click turn the
+  section to its menus.
 - **Files in the launcher**: it finds the files and folders of your user folder by their names, three at
   most among the other results, all of them after a `/`; `/` alone shows the files written last. Words
   in any order, without minding capitals or accents, and a word of the folder works too. `files` in the

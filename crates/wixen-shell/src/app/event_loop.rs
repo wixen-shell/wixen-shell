@@ -248,6 +248,14 @@ impl App {
                         (monitor, Action::Focus)
                     }
                     bar::BarEvent::Menu { monitor, action } => (monitor, action),
+                    bar::BarEvent::Windows { monitor, bar, span } => {
+                        self.open_windows_panel(monitor, bar, span);
+                        continue;
+                    }
+                    bar::BarEvent::Window { id, cmd } => {
+                        self.window_cmd(id, cmd);
+                        continue;
+                    }
                     bar::BarEvent::Show(id) => {
                         self.focus_urgent(Some(Win::from_id(id)));
                         continue;
@@ -658,6 +666,10 @@ impl App {
             debug!("classic Windows mode: {a:?} ignored");
             return;
         }
+        // (It would keep the keyboard from the window an action goes to: `keeping_panel`.)
+        if crate::ui::panel::windows_monitor().is_some() {
+            crate::ui::panel::hide();
+        }
         if let Action::Wallpaper(c) = a {
             crate::sys::wallpaper::command(c);
             return;
@@ -721,11 +733,7 @@ impl App {
             }
         }
         if a == Action::ToggleFloating {
-            // Its new place in the stacking (above / under the floating windows) right away, as a
-            // held window: the animation plays there, no jump at its end.
-            self.stacking.sync_once = true;
-            self.raise_floating();
-            self.stacking.sync_once = false;
+            self.restack_now();
         }
         self.handle(fx);
         // Keyboard binds (not the mouse wheel) that moved the focus bring the cursor along; to the

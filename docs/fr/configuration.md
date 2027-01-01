@@ -123,7 +123,7 @@ chacune :
 ```ini
 bar {
     modules_left = workspaces layout snapshots space media
-    modules_center = title menus
+    modules_center = title date menus
     modules_right = minimized space cpu ram space tray network volume power notifications wallpaper clock user
 }
 ```
@@ -151,8 +151,8 @@ s'affiche que sur la barre de l'écran actif, et passe de barre en barre avec lu
 
 ### Panneaux
 
-Un clic droit sur `volume`, `network` ou `power`, ou un clic gauche sur `user`, ouvre un panneau, de
-même que la souris posée sur `media`. L'autre bouton ne fait que fermer le panneau ouvert. Un panneau
+Un clic droit sur `volume`, `network` ou `power`, ou un clic gauche sur `user` ou `title`, ouvre un
+panneau, de même que la souris posée sur `media`. L'autre bouton ne fait que fermer le panneau ouvert. Un panneau
 sort de la barre, qui semble s'étirer vers le bas à cet endroit : un seul fond est derrière les deux,
 avec une seule bordure autour. Avec `joined_panels = false`, les panneaux sont des fenêtres à part, un
 peu sous la barre, qui apparaissent en fondu :
@@ -171,13 +171,30 @@ Les [menus de la barre](#menus-de-la-barre) et celui du module `wallpaper` sorte
 `joined_panels = false`, c'est Windows qui les dessine. Les menus des icônes de notification
 appartiennent à leurs applications : ils restent détachés de la barre.
 
+### Fenêtres de l'écran
+
+Un clic gauche sur `title` liste les fenêtres de tous les espaces de cet écran, fenêtres réduites
+comprises. Sans fenêtre active sur cet écran, le module affiche combien sont ouvertes, pour pouvoir
+cliquer quand même. Un clic sur une fenêtre y mène, sur son espace, et la restaure si elle est réduite ;
+un clic sur le nom d'un espace affiche cet espace. Quand la souris est sur une fenêtre, deux boutons la
+réduisent (ou la restaurent) et la ferment ; un clic du milieu la ferme aussi. La liste reste ouverte
+pendant ce temps, pour en traiter plusieurs.
+
+Un clic droit sur une fenêtre montre ce qu'on peut en faire d'autre : l'envoyer vers un autre espace, ou
+vers un nouveau, sans quitter celui qui est affiché ; la rendre flottante, ou la remettre en tuile ;
+l'épingler sur tous les espaces ; la fermer.
+
+Au clavier : les flèches vont de fenêtre en fenêtre, une lettre à la prochaine application qui commence
+par elle, `Entrée` mène à la fenêtre, `Suppr` la ferme, `→` montre ce qu'on peut en faire d'autre,
+`Échap` revient en arrière, puis ferme.
+
 ### Tableau de bord
 
 Placez le module `dashboard` dans une section de la barre : il n'y affiche rien, mais un clic gauche sur
 cette section, de son premier module au dernier, en fait sortir un panneau. Un autre clic gauche,
 `Échap` ou un clic ailleurs le ferme. Les modules de la section qui ont un clic ou un panneau à eux les
-gardent (le média et le volume par exemple) : l'heure, la date, le titre, le processeur, la mémoire, les
-disques et les espaces ouvrent le tableau de bord.
+gardent (le média et le volume par exemple) : l'heure, la date, le processeur, la mémoire, les disques
+et les espaces ouvrent le tableau de bord.
 
 ```ini
 bar {
@@ -231,7 +248,7 @@ Sur un ordinateur sans batterie, le module ne s'affiche pas.
 Placez le module `menus` dans une section de la barre : un clic droit sur cette section la transforme en
 barre de menus, un autre la ramène (elle revient aussi d'elle-même quelques secondes après que la
 souris a quitté la barre). Les modules de la section qui ont un clic droit ou un panneau à eux (volume,
-réseau, power, user, notifications, média, wallpaper, snapshots, icônes de la zone de notification) ne
+réseau, power, user, title, notifications, média, wallpaper, snapshots, icônes de la zone de notification) ne
 la transforment pas. Chaque entrée lance un
 dispatcher, comme un raccourci, et affiche la touche liée à la même action.
 

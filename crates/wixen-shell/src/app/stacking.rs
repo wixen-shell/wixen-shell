@@ -230,6 +230,14 @@ impl App {
         }
     }
 
+    /// [`App::raise_floating`] right away for a window that floats, or no longer does: its animation
+    /// plays at its new place in the stacking, as for a held window, without a jump at its end.
+    pub(super) fn restack_now(&mut self) {
+        self.stacking.sync_once = true;
+        self.raise_floating();
+        self.stacking.sync_once = false;
+    }
+
     /// Floating windows stay above tiled ones. Raising them is not enough on Windows (the
     /// activated tiled window jumps back above), so a shown floating window is made always-on-top
     /// while it floats on a workspace with no fullscreen window; that is undone when it is

@@ -120,7 +120,7 @@ The bar has three sections, left, centre and right, and you choose what goes in 
 ```ini
 bar {
     modules_left = workspaces layout snapshots space media
-    modules_center = title menus
+    modules_center = title date menus
     modules_right = minimized space cpu ram space tray network volume power notifications wallpaper clock user
 }
 ```
@@ -148,8 +148,8 @@ monitor's bar only, and goes from bar to bar with the focus.
 
 ### Panels
 
-A right click on `volume`, `network` or `power`, or a left click on `user`, opens a panel, and so does
-the mouse resting on `media`. The other button only closes the panel that is open. A panel comes out
+A right click on `volume`, `network` or `power`, or a left click on `user` or `title`, opens a panel,
+and so does the mouse resting on `media`. The other button only closes the panel that is open. A panel comes out
 of the bar, which seems to stretch down at that place: a single background is behind both, with one
 border around them. With `joined_panels = false`, panels are windows of their own, a little below the
 bar, that fade in:
@@ -167,13 +167,30 @@ The [bar's menus](#bar-menus) and the one of the `wallpaper` module come out of 
 `joined_panels = false`, Windows draws them. The menus of the notification-area icons belong to their
 applications: they stay apart from the bar.
 
+### Windows of the monitor
+
+A left click on `title` lists the windows of all the workspaces of that monitor, minimized ones
+included. Without a focused window there, the module shows how many are open, to click all the same.
+A click on a window goes to it, on its workspace, and restores it if it is minimized; a click on the
+name of a workspace shows that workspace. With the mouse on a window, two buttons minimize it (or
+restore it) and close it; a middle click closes it too. The list stays open meanwhile, to do so with
+several.
+
+A right click on a window shows what else can be done with it: send it to another workspace, or to a
+new one, without leaving the one shown; make it float, or tile it again; pin it to every workspace;
+close it.
+
+With the keyboard: the arrows go from window to window, a letter to the next application that begins
+with it, `Enter` goes to the window, `Delete` closes it, `→` shows what else can be done with it,
+`Escape` goes back, then closes.
+
 ### Dashboard
 
 Put the `dashboard` module in a section of the bar: it shows nothing there, but a left click on that
 section, from its first module to its last, opens a panel out of it. Another one, `Escape` or a click
 elsewhere closes it. The modules of the section that have a click or a panel of their own keep them
-(the media and the volume for example): the clock, the date, the title, the processor, the memory,
-the disks and the gaps open the dashboard.
+(the media and the volume for example): the clock, the date, the processor, the memory, the disks
+and the gaps open the dashboard.
 
 ```ini
 bar {
@@ -223,7 +240,7 @@ On a computer without a battery, the module does not show.
 Put the `menus` module in a section of the bar: a right click on that section turns it into a menu
 bar, another one brings it back (it also comes back on its own a few seconds after the mouse leaves
 the bar). The modules of the section that have a right click or a panel of their own (volume, network,
-power, user, notifications, media, wallpaper, snapshots, tray icons) do not turn it.
+power, user, title, notifications, media, wallpaper, snapshots, tray icons) do not turn it.
 Each entry runs a dispatcher, like a key bind, and shows the key bound to the same action.
 
 ```ini

@@ -308,6 +308,13 @@ pub static TEXTS: Texts = Texts {
     windows_count: |n| plural(n, "window", "windows"),
     overview_help: "Click: show  ·  Drag a window: move it  ·  Middle click / Delete: close  ·  Escape: back",
 
+    workspace_shown: "shown",
+    send_to_workspace: |n| format!("Send to workspace {n}"),
+    send_to_new_workspace: "Send to a new workspace",
+    float_window: "Float",
+    tile_window: "Tile again",
+    pin_window: "Pin to every workspace",
+    unpin_window: "Unpin",
     network: "Network",
     not_connected: "Not connected",
     no_network_connection: "No network connection",

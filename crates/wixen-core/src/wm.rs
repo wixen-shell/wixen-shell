@@ -861,6 +861,26 @@ impl Wm {
         self.attach_at(w, at);
     }
 
+    /// Float `w`, or tile it again. Returns whether the windows have to move.
+    pub fn toggle_floating(&mut self, w: WinId) -> bool {
+        let Some(st) = self.windows.get_mut(&w) else {
+            return false;
+        };
+        // Waiting for room, it cannot be tiled: it no longer waits.
+        if std::mem::take(&mut st.waiting) {
+            let ws = st.ws;
+            self.notice(w, ws, NoticeKind::Kept);
+            return false;
+        }
+        let floating = !st.floating;
+        self.set_floating(w, floating);
+        let st = self.windows.get_mut(&w).unwrap();
+        // Only a floating window can be pinned.
+        st.pinned &= floating;
+        st.pin_floated = false;
+        true
+    }
+
     /// The point of a tile of `ws` nearest to (x, y): (x, y) itself when it is on a tile.
     fn nearest_tile_point(&self, ws: WsId, (x, y): (i32, i32)) -> Option<(i32, i32)> {
         self.workspaces
@@ -1574,21 +1594,8 @@ impl Wm {
             Action::SwapWindow(d) => fx = self.move_window(*d, true),
             Action::ToggleFloating => {
                 let Some(w) = focused else { return fx };
-                let st = self.windows.get_mut(&w).unwrap();
-                // Waiting for room, it cannot be tiled: it no longer waits.
-                if std::mem::take(&mut st.waiting) {
-                    let ws = st.ws;
-                    self.notice(w, ws, NoticeKind::Kept);
-                    return fx;
-                }
-                let floating = !st.floating;
-                self.set_floating(w, floating);
-                let st = self.windows.get_mut(&w).unwrap();
-                // Only a floating window can be pinned.
-                st.pinned &= floating;
-                st.pin_floated = false;
-                fx.relayout = true;
-                fx.focus = Some(w);
+                fx.relayout = self.toggle_floating(w);
+                fx.focus = fx.relayout.then_some(w);
             }
             Action::Fullscreen => {
                 let Some(w) = focused else { return fx };
@@ -1839,12 +1846,26 @@ impl Wm {
         v
     }
 
+    /// All the windows of `ws`, to list them: the tiles from the first to the last, then the others. One
+    /// that is minimized, restored or focused stays where it is in the list.
+    pub fn ws_windows(&self, ws: WsId) -> Vec<WinId> {
+        let Some(wsr) = self.workspaces.get(&ws) else {
+            return Vec::new();
+        };
+        let places = wsr.focus.as_ref().map_or(&wsr.tree, |f| &f.saved).places();
+        let on_ws = self.windows.iter().filter(|(_, s)| s.ws == ws);
+        let mut all: Vec<WinId> = on_ws.map(|(w, _)| *w).collect();
+        all.sort_by_key(|w| (places.iter().position(|p| p == w).unwrap_or(places.len()), *w));
+        all
+    }
+
     /// Move `w` to workspace `to` of its monitor, or to a new one at the end of `monitor`'s
-    /// channel (None), without showing it (overview drag & drop). The focus stays on the shown
-    /// workspace. Returns the target workspace; None if `w` cannot move (unknown, pinned).
+    /// channel (None), without showing it (overview drag & drop, windows panel). The focus stays on the
+    /// shown workspace, and a minimized window stays so. Returns the target workspace; None if `w` cannot
+    /// move (unknown, pinned).
     pub fn send_to_ws(&mut self, w: WinId, to: Option<WsId>, monitor: usize) -> Option<WsId> {
         let st = self.windows.get(&w)?;
-        if st.pinned || st.minimized {
+        if st.pinned {
             return None;
         }
         let old = st.ws;
@@ -2541,6 +2562,75 @@ mod tests {
         assert_eq!(wm.monitors[0].channel, vec![1]);
         assert_eq!(wm.send_to_ws(2, Some(99), 0), None);
         assert_eq!(wm.send_to_ws(42, Some(1), 0), None);
+    }
+
+    #[test]
+    fn a_minimized_window_is_sent_as_it_is() {
+        let mut wm = two_monitors();
+        for w in [1, 2, 3] {
+            wm.add_window(w, false, Rect::default(), AddPlace::Focused);
+            wm.on_focus(w);
+        }
+        wm.set_minimized(2, true);
+        let new = wm.send_to_ws(2, None, 0).unwrap();
+        assert!(wm.windows[&2].minimized && wm.windows[&2].ws == new);
+        // Nothing of it is left where it was, and it comes back where it is now.
+        assert_eq!(wm.workspaces[&1].tree.places(), vec![1, 3]);
+        wm.set_minimized(2, false);
+        assert_eq!(wm.workspaces[&new].tree.windows(), vec![2]);
+        assert!(vis(&wm.placements(), 2).is_none());
+        // A pinned one is on all of them already.
+        wm.toggle_pin(1);
+        assert_eq!(wm.send_to_ws(1, Some(new), 0), None);
+    }
+
+    #[test]
+    fn a_window_keeps_its_line_in_the_list() {
+        let mut wm = two_monitors();
+        for w in [5, 2, 9] {
+            wm.add_window(w, false, Rect::default(), AddPlace::Focused);
+            wm.on_focus(w);
+        }
+        wm.add_window(7, true, Rect::new(10, 10, 300, 200), AddPlace::Focused);
+        wm.add_window(1, true, Rect::new(50, 50, 300, 200), AddPlace::Focused);
+        let list = vec![5, 2, 9, 1, 7];
+        assert_eq!(wm.ws_windows(1), list);
+        for w in [2, 7] {
+            wm.set_minimized(w, true);
+            wm.on_focus(1);
+            assert_eq!(wm.ws_windows(1), list);
+        }
+        wm.set_minimized(2, false);
+        assert_eq!(wm.ws_windows(1), list);
+        // Nor in `focus` mode, which minimizes the other tiles.
+        wm.on_focus(9);
+        d(&mut wm, "focus", "");
+        assert!(wm.windows[&5].minimized);
+        assert_eq!(wm.ws_windows(1), list);
+        assert!(wm.ws_windows(99).is_empty());
+    }
+
+    #[test]
+    fn a_window_without_the_focus_floats_and_tiles() {
+        let mut wm = two_monitors();
+        for w in [1, 2] {
+            wm.add_window(w, false, Rect::default(), AddPlace::Focused);
+            wm.on_focus(w);
+        }
+        wm.placements();
+        assert!(wm.toggle_floating(1));
+        assert!(wm.windows[&1].floating && wm.focused == Some(2));
+        wm.toggle_pin(1);
+        assert!(wm.toggle_floating(1));
+        assert!(!wm.windows[&1].floating && !wm.windows[&1].pinned);
+        // Minimized, and on a workspace not shown: so it is once back.
+        let hidden = wm.send_to_ws(1, None, 0).unwrap();
+        wm.set_minimized(1, true);
+        assert!(wm.toggle_floating(1));
+        wm.set_minimized(1, false);
+        assert_eq!(wm.workspaces[&hidden].floating, vec![1]);
+        assert!(wm.workspaces[&hidden].tree.places().is_empty());
+        assert!(!wm.toggle_floating(42));
     }
 
     #[test]

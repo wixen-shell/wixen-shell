@@ -7,6 +7,8 @@
 //! module.
 //! The bar's menus are panels too ([`crate::ui::menu`]): a submenu takes the place of the menu it is
 //! in, with a line to go back. Windows draws them with `bar:joined_panels` off.
+//! The windows panel ([`window_list`]) is a menu of its own: the open windows, which the app keeps up
+//! to date.
 //! A panel or a menu that takes the place of another one glides there ([`Glide`]).
 //!
 //! A panel comes out of the bar, joined to it: the ground of both is one ([`crate::ui::joint`]), and
@@ -50,10 +52,13 @@ use crate::ui::bar::Tween;
 use crate::ui::fade::{self, Fade};
 use crate::ui::gfx::{self, glyph, Canvas, Surface};
 use crate::ui::joint::{self, Out, Shape};
-use crate::ui::menu::{self, Entry, Source, Then};
+use crate::ui::menu::{self, Entry, Source, Then, WindowCmd};
 use crate::ui::pane::{self, Look};
 
 mod dashboard;
+mod window_list;
+
+pub use window_list::{window_actions, Space, Window, WindowList};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -68,11 +73,14 @@ pub enum Kind {
     Wallpaper,
     /// The calendar and how busy the computer is, on tabs.
     Dashboard,
+    /// The open windows of the monitor.
+    Windows,
 }
 
 impl Kind {
+    /// A menu, or used as one.
     fn is_menu(self) -> bool {
-        matches!(self, Kind::Menu(_) | Kind::Wallpaper)
+        matches!(self, Kind::Menu(_) | Kind::Wallpaper | Kind::Windows)
     }
 }
 
@@ -129,12 +137,21 @@ enum Row {
     /// The title of a submenu: back to the menu it is in.
     Back(String),
     Dashboard(dashboard::Block),
+    Windows(window_list::Line),
 }
 
 impl Row {
-    /// A line of a menu that can be chosen.
+    /// A line of a menu that can be chosen. (The workspaces of the windows panel with the mouse only.)
     fn chosen(&self) -> bool {
-        matches!(self, Row::Item { then: Some(_), .. } | Row::Back(_))
+        matches!(self, Row::Item { then: Some(_), .. } | Row::Back(_)) || self.window().is_some()
+    }
+
+    /// The window of a line of the windows panel.
+    fn window(&self) -> Option<u64> {
+        match self {
+            Row::Windows(window_list::Line::Window { window, .. }) => Some(window.id),
+            _ => None,
+        }
     }
 
     fn height(&self) -> f32 {
@@ -149,6 +166,7 @@ impl Row {
             Row::Player(..) => 178.0,
             Row::Item { .. } | Row::Back(_) => 32.0,
             Row::Dashboard(block) => block.height(),
+            Row::Windows(line) => line.height(),
         }
     }
 }
@@ -170,6 +188,8 @@ enum Hit {
     System(crate::ui::launcher::items::Sys),
     /// The line of a menu, by its place in the rows.
     Item(usize),
+    /// A button of a line of the windows panel, and what it does.
+    Button(usize, WindowCmd),
     /// A tab of the dashboard; in its calendar, that many months further (0: back to this one).
     Tab(dashboard::Tab),
     Month(i64),
@@ -221,6 +241,8 @@ struct Gfx {
     text: IDWriteTextFormat,
     small: IDWriteTextFormat,
     glyph: IDWriteTextFormat,
+    /// The buttons of the windows panel, as on a title bar.
+    button: IDWriteTextFormat,
 }
 
 /// A menu shown, or the one a submenu was opened from.
@@ -380,6 +402,9 @@ impl State {
     /// The width its longest line needs, at 100 %. None: not a menu.
     fn menu_width(&mut self) -> Option<f32> {
         self.kind.filter(|k| k.is_menu())?;
+        if self.rows.iter().any(|row| matches!(row, Row::Windows(_))) {
+            return Some(window_list::WIDTH);
+        }
         let g = Surface::ensure(&mut self.gfx, self.scale, &self.bar.font, make_gfx)?;
         let text = |s: &str, format: &IDWriteTextFormat| {
             let layout = gfx::layout(&g.dw, s, format, 4000.0);
@@ -400,6 +425,14 @@ impl State {
         // (And some for the rounding.)
         let widest = self.rows.iter().map(line).fold(0.0, f32::max) + 2.0;
         Some((TEXT_X + widest + PAD + 10.0).clamp(MENU_WIDTH.0, MENU_WIDTH.1))
+    }
+
+    /// The line of the menu highlighted.
+    fn line(&self) -> Option<usize> {
+        match self.hover {
+            Some(Hit::Item(i) | Hit::Button(i, _)) => Some(i),
+            _ => None,
+        }
     }
 
     /// How much of its rows has no room on the screen (pixels at 100 %).
@@ -580,7 +613,7 @@ fn build(kind: Kind) -> Vec<Row> {
             }
             rows
         }
-        Kind::Menu(_) | Kind::Wallpaper => with(|st| menu_rows(&st.levels)).unwrap_or_default(),
+        Kind::Menu(_) | Kind::Wallpaper | Kind::Windows => with(|st| menu_rows(&st.levels)).unwrap_or_default(),
         Kind::Dashboard => {
             let time_format = with(|st| st.bar.time_format.clone());
             dashboard::rows(&time_format.unwrap_or_default())
@@ -591,6 +624,9 @@ fn build(kind: Kind) -> Vec<Row> {
 /// The lines of the last of the menus open.
 fn menu_rows(levels: &[Level]) -> Vec<Row> {
     let Some(level) = levels.last() else { return Vec::new() };
+    if level.source == Source::Windows {
+        return window_list::rows();
+    }
     let back = (levels.len() > 1).then(|| [Row::Back(level.title.clone()), Row::Sep]);
     let lines = level.source.entries().into_iter().map(|entry| match entry {
         Entry::Separator => Row::Sep,
@@ -624,6 +660,9 @@ fn line_with(rows: &[Row], from: Option<usize>, letter: char) -> Option<usize> {
     let n = rows.len();
     let begins = |row: &Row| match row {
         Row::Item { label, .. } => label.chars().flat_map(char::to_lowercase).next(),
+        Row::Windows(window_list::Line::Window { window, .. }) => {
+            window.app.chars().flat_map(char::to_lowercase).next()
+        }
         _ => None,
     };
     let letter = letter.to_lowercase().next();
@@ -828,6 +867,7 @@ fn open(kind: Kind, icon: &Icon, hovered: bool) {
     let source = match kind {
         Kind::Menu(i) => bar.menus.get(i).map(|m| Source::Menu(m.items.clone())),
         Kind::Wallpaper => Some(Source::Wallpaper),
+        Kind::Windows => Some(Source::Windows),
         _ => None,
     };
     let menu = source.map(|source| Level {
@@ -867,6 +907,7 @@ fn open(kind: Kind, icon: &Icon, hovered: bool) {
         }
         st.keep = hovered.then_some((icon.span.0, bar_rect.y, icon.span.1, r.y));
         st.away = 0;
+        st.fade.pace();
         (st.hwnd, r, st.fade, moves, glides)
     }) else {
         return;
@@ -899,7 +940,7 @@ fn open(kind: Kind, icon: &Icon, hovered: bool) {
             let _ = KillTimer(Some(h), TIMER_LEAVE);
             crate::sys::win::focus_window(crate::sys::win::Win::from_hwnd(h));
         }
-        // (What a menu holds does not change while it is open.)
+        // (What a menu holds does not change while it is open, or the app tells: `update_windows`.)
         if kind.is_menu() {
             let _ = KillTimer(Some(h), TIMER_REFRESH);
         } else {
@@ -978,6 +1019,7 @@ fn blank() {
 /// from its lower edge while it comes out: moved, not drawn again, in the same image.
 fn join_bar() {
     let Some((on, out)) = with(|st| {
+        st.fade.pace();
         let out = st.out();
         let height = st.placed.h as f32;
         let up = out.map_or(0.0, |_| (height * st.fade.value() / 255.0).round() - height);
@@ -1045,6 +1087,7 @@ pub fn hide() {
     let Some((h, on, prev, fade, ms)) = with(|st| {
         st.kind.take()?;
         st.dragging = false;
+        st.fade.pace();
         let ms = if st.bar.animate { IN_MS } else { 0.0 };
         Some((st.hwnd, st.on, st.prev_fg, st.fade, st.bar.joined_panels.then_some(ms)))
     })
@@ -1087,8 +1130,10 @@ fn lay(glide: bool) {
         // (On its way already: there instead.)
         let glides = st.glide.waits || glide && st.glides();
         // Another tab of the dashboard, in the same place: its tabs stay, and what is below fades in
-        // by itself. The window has its new height at once, only the ground goes to it.
-        let stays = !st.glide.waits && st.kind == Some(Kind::Dashboard) && at(st.goal) == at(st.placed);
+        // by itself. So does the list of the windows when one comes or goes. The window has its new
+        // height at once, only the ground goes to it.
+        let same = matches!(st.kind, Some(Kind::Dashboard | Kind::Windows));
+        let stays = !st.glide.waits && same && at(st.goal) == at(st.placed);
         if glides && stays {
             st.glide.stretch(st.goal);
         } else if glides {
@@ -1144,6 +1189,55 @@ fn show_level(at: Option<usize>, scroll: f32, mouse: bool) {
     lay(true);
 }
 
+/// The open windows are now those of `list`, for the windows panel to open, or to show if it is.
+pub fn update_windows(list: WindowList) {
+    if !window_list::set(list) || open_kind() != Some(Kind::Windows) {
+        return;
+    }
+    let under_mouse = match mouse_hit() {
+        Some(Hit::Item(i) | Hit::Button(i, _)) => Some(i),
+        _ => None,
+    };
+    let moves = with(|st| {
+        let mut was = st.line();
+        let window = was.and_then(|i| st.rows.get(i)?.window());
+        // On the line under the mouse, whichever it is now, or on the same one chosen with the keys.
+        st.by_mouse |= was.is_some() && was == under_mouse;
+        // (The window whose menu is open is gone: back to the list.)
+        if matches!(st.levels.last(), Some(Level { source: Source::Window(id), .. }) if !window_list::has(*id)) {
+            st.levels.truncate(1);
+            (st.scroll, was) = (st.levels[0].scroll, None);
+        }
+        st.rows = menu_rows(&st.levels);
+        let line = was.and_then(|i| window_list::same_line(&st.rows, window, i));
+        st.hover = line.map(|i| match st.hover {
+            // (Still on its button: it does not go out for an image.)
+            Some(Hit::Button(_, cmd)) if st.rows[i].window() == window => Hit::Button(i, cmd),
+            _ => Hit::Item(i),
+        });
+        st.fit();
+        st.glide.waits || st.goal != st.placed
+    });
+    // (Often a title alone: nothing moves for it.)
+    if moves == Some(true) {
+        lay(true);
+    } else {
+        settle();
+    }
+}
+
+/// The monitor whose windows are listed, while they are.
+pub fn windows_monitor() -> Option<usize> {
+    open_kind()
+        .filter(|k| *k == Kind::Windows)
+        .map(|_| window_list::monitor())
+}
+
+/// The window the keyboard goes to once the panel closes.
+pub fn focus_on_close(w: crate::sys::win::Win) {
+    with(|st| st.prev_fg = w.hwnd());
+}
+
 /// What the dashboard shows was read again, on another thread.
 fn read_again() {
     let h = HWND(WINDOW.load(Ordering::Relaxed) as *mut _);
@@ -1186,13 +1280,18 @@ fn dashboard_key(vk: usize) {
 
 /// Highlight what is under the mouse, once what is there has changed.
 fn point_at_mouse() {
-    let Some(h) = with(|st| st.hwnd) else { return };
+    set_hover(mouse_hit());
+}
+
+/// What is under the mouse.
+fn mouse_hit() -> Option<Hit> {
+    let h = with(|st| st.hwnd)?;
     let mut pt = POINT::default();
     // SAFETY: plain calls about our own window, filling a local struct.
     let inside =
         unsafe { GetCursorPos(&mut pt).is_ok() && windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt).as_bool() };
     let (x, y) = with(|st| st.origin).unwrap_or_default();
-    set_hover(hit_at(pt.x as f32 - x, pt.y as f32 - y).filter(|_| inside));
+    hit_at(pt.x as f32 - x, pt.y as f32 - y).filter(|_| inside)
 }
 
 fn set_hover(hit: Option<Hit>) {
@@ -1239,6 +1338,9 @@ fn choose(i: usize, mouse: bool) {
         Back,
         Open(Level),
         Run(HWND, Action),
+        Window(u64, WindowCmd),
+        ShowWindow(u64),
+        ShowWorkspace(usize),
     }
     let what = with(|st| match st.rows.get(i)? {
         Row::Back(_) => Some(Do::Back),
@@ -1250,28 +1352,68 @@ fn choose(i: usize, mouse: bool) {
                 at: 0,
                 scroll: 0.0,
             })),
+            Then::Window(id, cmd) => Some(Do::Window(id, cmd)),
         },
+        Row::Windows(window_list::Line::Window { window, .. }) => Some(Do::ShowWindow(window.id)),
+        Row::Windows(window_list::Line::Space { number, .. }) => Some(Do::ShowWorkspace(*number)),
         _ => None,
     })
     .flatten();
     match what {
         Some(Do::Back) => go_back(mouse),
-        Some(Do::Open(level)) => {
-            with(|st| {
-                if let Some(from) = st.levels.last_mut() {
-                    (from.at, from.scroll) = (i, st.scroll);
-                }
-                st.levels.push(level);
-            });
-            // (Its first line, after its title and a separator.)
-            show_level((!mouse).then_some(2), 0.0, mouse);
-        }
+        Some(Do::Open(level)) => open_level(i, level, mouse),
         Some(Do::Run(on, action)) => {
             // The keyboard goes back first: an action is for the window that had it.
             hide();
             crate::ui::bar::menu_chosen(on, action);
         }
+        // Back to the list, which shows what it did.
+        Some(Do::Window(id, cmd)) => {
+            crate::ui::bar::window_chosen(id, cmd);
+            go_back(mouse);
+        }
+        Some(Do::ShowWindow(id)) => {
+            hide();
+            crate::ui::bar::show_window(id);
+        }
+        Some(Do::ShowWorkspace(number)) => {
+            hide();
+            crate::ui::bar::show_workspace(window_list::monitor(), number);
+        }
         None => {}
+    }
+}
+
+/// Open menu `level` from line `i` of the one shown.
+fn open_level(i: usize, level: Level, mouse: bool) {
+    with(|st| {
+        if let Some(from) = st.levels.last_mut() {
+            (from.at, from.scroll) = (i, st.scroll);
+        }
+        st.levels.push(level);
+    });
+    // (Its first line, after its title and a separator.)
+    show_level((!mouse).then_some(2), 0.0, mouse);
+}
+
+/// Line `i` is a window's: open the menu of what can be done with it.
+fn open_window_menu(i: usize, mouse: bool) {
+    let Some(id) = with(|st| st.rows.get(i)?.window()).flatten() else {
+        return;
+    };
+    let level = Level {
+        title: window_list::menu_title(id),
+        source: Source::Window(id),
+        at: 0,
+        scroll: 0.0,
+    };
+    open_level(i, level, mouse);
+}
+
+/// Line `i` is a window's: do `cmd` with it.
+fn window_cmd(i: usize, cmd: WindowCmd) {
+    if let Some(id) = with(|st| st.rows.get(i)?.window()).flatten() {
+        crate::ui::bar::window_chosen(id, cmd);
     }
 }
 
@@ -1291,14 +1433,18 @@ fn go_back(mouse: bool) {
 fn menu_key(vk: usize) {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     let Some((kind, on, line, deep, menus)) = with(|st| {
-        let line = match st.hover {
-            Some(Hit::Item(i)) => Some(i),
-            _ => None,
-        };
-        (st.kind, st.on, line, st.levels.len() > 1, st.bar.menus.len())
+        let (deep, menus) = (st.levels.len() > 1, st.bar.menus.len());
+        (st.kind, st.on, st.line(), deep, menus)
     }) else {
         return;
     };
+    if let Some(i) = line.filter(|i| with(|st| st.rows[*i].window().is_some()) == Some(true)) {
+        match VIRTUAL_KEY(vk as u16) {
+            VK_DELETE => return window_cmd(i, WindowCmd::Close),
+            VK_RIGHT | VK_APPS => return open_window_menu(i, false),
+            _ => {}
+        }
+    }
     let opens = with(|st| {
         matches!(
             line.map(|i| &st.rows[i]),
@@ -1443,7 +1589,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_FADE => {
-            if let Some(fade) = with(|st| st.fade) {
+            let fade = with(|st| {
+                st.fade.pace();
+                st.fade
+            });
+            if let Some(fade) = fade {
                 fade.tick(h, TIMER_FADE);
             }
             join_bar();
@@ -1510,7 +1660,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     crate::ui::bar::show_window(id);
                 }
                 // Once released, as in any menu.
-                Some(Hit::Item(_)) | None => {}
+                Some(Hit::Item(_) | Hit::Button(..)) | None => {}
             }
             LRESULT(0)
         }
@@ -1544,12 +1694,33 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_LBUTTONUP => {
             let (x, y) = lparam_xy(lp);
-            if let Some(Hit::Item(i)) = hit_at(x, y) {
-                choose(i, true);
-                return LRESULT(0);
+            match hit_at(x, y) {
+                Some(Hit::Item(i)) => {
+                    choose(i, true);
+                    return LRESULT(0);
+                }
+                Some(Hit::Button(i, cmd)) => {
+                    if window_list::steady() {
+                        window_cmd(i, cmd);
+                    }
+                    return LRESULT(0);
+                }
+                _ => {}
             }
             if with(|st| std::mem::replace(&mut st.dragging, false)) == Some(true) {
                 let _ = ReleaseCapture();
+            }
+            LRESULT(0)
+        }
+        // A window of the list: what can be done with it, or close it.
+        WM_RBUTTONUP | WM_MBUTTONUP if in_menu() => {
+            let (x, y) = lparam_xy(lp);
+            if let Some(Hit::Item(i) | Hit::Button(i, _)) = hit_at(x, y) {
+                if msg == WM_RBUTTONUP {
+                    open_window_menu(i, true);
+                } else if window_list::steady() {
+                    window_cmd(i, WindowCmd::Close);
+                }
             }
             LRESULT(0)
         }
@@ -1590,13 +1761,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_CHAR if in_menu() => {
             if let Some(c) = char::from_u32(wp.0 as u32).filter(|c| !c.is_control()) {
-                let line = with(|st| {
-                    let from = match st.hover {
-                        Some(Hit::Item(i)) => Some(i),
-                        _ => None,
-                    };
-                    line_with(&st.rows, from, c)
-                });
+                let line = with(|st| line_with(&st.rows, st.line(), c));
                 point_at_line(line.flatten());
             }
             LRESULT(0)
@@ -1676,6 +1841,7 @@ fn make_gfx(dw: &IDWriteFactory, font: &str, scale: f32) -> Option<Gfx> {
         text: format(font, DWRITE_FONT_WEIGHT_NORMAL, 13.5)?,
         small: format(font, DWRITE_FONT_WEIGHT_NORMAL, 12.0)?,
         glyph: format(gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, 16.0)?,
+        button: format(gfx::ICON_FONT, DWRITE_FONT_WEIGHT_NORMAL, 10.0)?,
     })
 }
 
@@ -2057,6 +2223,7 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
     if hidden > 0.0 {
         rt.PushAxisAlignedClip(&view, D2D1_ANTIALIAS_MODE_ALIASED);
     }
+    let names = window_list::names(&p, &g.text, s, &st.rows);
     let mut y = pad - (st.scroll * s).round();
     for (i, row) in st.rows.iter().enumerate() {
         let rh = row.height() * s;
@@ -2239,6 +2406,18 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
                 if let Some(come) = block.leads(pen) {
                     p.canvas = p.canvas.faded(come);
                 }
+            }
+            Row::Windows(line) => {
+                let pen = dashboard::Pen {
+                    p: &p,
+                    g,
+                    c: &c,
+                    hover: st.hover.as_ref(),
+                    s,
+                };
+                let seen = |r: D2D_RECT_F| gfx::rect(r.left, r.top.max(view.top), r.right, r.bottom.min(view.bottom));
+                let line_hits = line.draw(pen, i, inner(y, rh), names);
+                hits.extend(line_hits.into_iter().map(|(r, hit)| (seen(r), hit)));
             }
             Row::Item { .. } | Row::Back(_) => {
                 let r = inner(y, rh);

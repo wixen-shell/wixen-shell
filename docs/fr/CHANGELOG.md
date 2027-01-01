@@ -11,6 +11,13 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **Fenêtres de l'écran** : un clic gauche sur le module `title` liste les fenêtres de tous les espaces
+  de l'écran, fenêtres réduites comprises. Un clic mène à l'une d'elles ; quand la souris est dessus, deux
+  boutons la réduisent ou la restaurent et la ferment, et la liste reste ouverte pour en traiter
+  plusieurs. Un clic droit sur une fenêtre l'envoie vers un autre espace, la rend flottante ou la remet
+  en tuile, ou l'épingle. Sans fenêtre active sur l'écran, le module affiche combien sont ouvertes. Dans
+  une section où se trouve le module `dashboard` ou `menus`, un clic gauche sur `title` n'ouvre plus le
+  tableau de bord, et un clic droit n'y affiche plus les menus.
 - **Des fichiers dans le lanceur** : il trouve par leur nom les fichiers et les dossiers de votre dossier
   utilisateur, trois au plus parmi les autres résultats, tous après un `/` ; `/` seul montre les derniers
   fichiers enregistrés. Les mots vont dans n'importe quel ordre, sans majuscules ni accents, et un mot du

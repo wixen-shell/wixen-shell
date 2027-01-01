@@ -322,6 +322,14 @@ pub struct Texts {
     pub overview_help: &'static str,
 
     // ── Bar panels ──
+    /// The windows panel: after the number of the workspace shown, then the menu of a window.
+    pub workspace_shown: &'static str,
+    pub send_to_workspace: fn(usize) -> String,
+    pub send_to_new_workspace: &'static str,
+    pub float_window: &'static str,
+    pub tile_window: &'static str,
+    pub pin_window: &'static str,
+    pub unpin_window: &'static str,
     pub network: &'static str,
     pub not_connected: &'static str,
     pub no_network_connection: &'static str,

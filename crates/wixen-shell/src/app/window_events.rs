@@ -33,11 +33,13 @@ impl App {
             // (mstsc shows or puts back its connection bar while its own window is parked.)
             EVENT_OBJECT_SHOW | EVENT_OBJECT_LOCATIONCHANGE if !managed && self.park_owned_late(w) => {}
             EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED => self.on_shown(w, managed),
-            EVENT_OBJECT_DESTROY => self.on_destroyed(w, managed),
+            EVENT_OBJECT_DESTROY if managed => self.keeping_panel(|app| app.on_destroyed(w, true)),
+            EVENT_OBJECT_DESTROY => self.on_destroyed(w, false),
             // A veiled window waiting for its title (Firefox's first one) is managed at once.
             EVENT_OBJECT_NAMECHANGE if !managed && veil::is_veiled(w) => self.on_shown(w, false),
-            EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED => self.on_hidden(w, managed),
-            EVENT_SYSTEM_MINIMIZESTART if managed => self.on_minimize_start(w),
+            EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED if managed => self.keeping_panel(|app| app.on_hidden(w, true)),
+            EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED => self.on_hidden(w, false),
+            EVENT_SYSTEM_MINIMIZESTART if managed => self.keeping_panel(|app| app.on_minimize_start(w)),
             EVENT_SYSTEM_MINIMIZEEND if managed => self.on_minimize_end(w),
             EVENT_SYSTEM_FOREGROUND => self.on_foreground(w, managed),
             EVENT_SYSTEM_MOVESIZESTART if managed && self.drag.is_none() => self.on_move_size_start(w),

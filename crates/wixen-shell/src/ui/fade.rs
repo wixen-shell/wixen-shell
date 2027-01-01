@@ -2,7 +2,7 @@
 //! labels): its opacity (0 to 255) eased from one value to another, a step on each tick of a
 //! 15 ms timer.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{COLORREF, HWND};
 use windows::Win32::Graphics::Gdi::{GetUpdateRect, ValidateRect};
@@ -14,6 +14,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// How long a popup takes to open, and to close (short: nothing waits for it).
 pub const OPEN_MS: f32 = 120.0;
 const CLOSE_MS: f32 = 80.0;
+/// What counts at most between two looks at a fade ([`Fade::pace`]): a little more than an image.
+const PACE: Duration = Duration::from_millis(20);
 
 #[derive(Clone, Copy, Default)]
 pub struct Fade {
@@ -22,9 +24,22 @@ pub struct Fade {
     pub to: f32,
     start: Option<Instant>,
     ms: f32,
+    /// When it was last looked at ([`Fade::pace`]).
+    seen: Option<Instant>,
 }
 
 impl Fade {
+    /// To call before each look at a fade that must be seen whole: if the thread was held since the
+    /// last one (a workspace change being prepared: 60 to 200 ms), that time does not count, and the
+    /// fade goes on from where it was. Else it would be over before its first image.
+    pub fn pace(&mut self) {
+        let now = Instant::now();
+        if let (Some(start), Some(seen)) = (&mut self.start, self.seen) {
+            *start += now.saturating_duration_since(seen).saturating_sub(PACE);
+        }
+        self.seen = Some(now);
+    }
+
     /// Opacity now (eased out), and whether the fade is over.
     fn at(&self) -> (f32, bool) {
         let t = self.start.map_or(1.0, |s| {
@@ -43,11 +58,13 @@ impl Fade {
 
     /// Fade window `h` from `from` (set now) to `to` in `ms`, its timer `timer` ticking.
     pub fn start(&mut self, h: HWND, timer: usize, from: f32, to: f32, ms: f32) {
+        let now = Some(Instant::now());
         *self = Fade {
             from,
             to,
-            start: Some(Instant::now()),
+            start: now,
             ms,
+            seen: now,
         };
         set_opacity(h, from);
         // SAFETY: a timer on the caller's own window.
@@ -161,6 +178,7 @@ fn eases_to_the_end() {
         to: 255.0,
         start: Some(ago),
         ms: 150.0,
+        seen: None,
     };
     assert_eq!(done.at(), (255.0, true));
     let (a, over) = Fade {
@@ -171,6 +189,33 @@ fn eases_to_the_end() {
     .at();
     assert!(a < 1.0 && !over);
     assert_eq!(Fade::default().at(), (0.0, true));
+}
+
+#[cfg(test)]
+#[test]
+fn the_time_the_thread_is_held_does_not_count() {
+    let ago = |ms| Instant::now() - Duration::from_millis(ms);
+    let closing = |start, seen| Fade {
+        from: 255.0,
+        to: 0.0,
+        start: Some(ago(start)),
+        ms: 140.0,
+        seen: Some(ago(seen)),
+    };
+    // Held since its start, for longer than it lasts: at its first image, not over.
+    let mut held = closing(200, 200);
+    assert!(held.at().1);
+    held.pace();
+    assert!(!held.at().1 && held.value() > 150.0);
+    // Looked at on time, it follows the clock.
+    let mut on_time = closing(70, 5);
+    let start = on_time.start;
+    on_time.pace();
+    assert_eq!(on_time.start, start);
+    // Over when last seen, it stays so, however long ago.
+    let mut over = closing(5000, 4800);
+    over.pace();
+    assert_eq!(over.at(), (0.0, true));
 }
 
 #[cfg(test)]

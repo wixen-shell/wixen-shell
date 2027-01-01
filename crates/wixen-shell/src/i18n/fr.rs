@@ -313,6 +313,13 @@ pub static TEXTS: Texts = Texts {
     overview_help:
         "Clic : afficher  ·  Glisser une fenêtre : la déplacer  ·  Clic molette / Suppr : fermer  ·  Échap : revenir",
 
+    workspace_shown: "affiché",
+    send_to_workspace: |n| format!("Envoyer vers l'espace {n}"),
+    send_to_new_workspace: "Envoyer vers un nouvel espace",
+    float_window: "Rendre flottante",
+    tile_window: "Remettre en tuile",
+    pin_window: "Épingler sur tous les espaces",
+    unpin_window: "Ne plus épingler",
     network: "Réseau",
     not_connected: "Non connecté",
     no_network_connection: "Aucune connexion réseau",

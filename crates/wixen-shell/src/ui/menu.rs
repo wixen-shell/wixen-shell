@@ -39,6 +39,20 @@ pub enum Then {
     Run(Action),
     /// It opens a menu of its own.
     Open(Source),
+    /// To that window, whichever has the focus (windows panel).
+    Window(u64, WindowCmd),
+}
+
+/// What can be done with a window of the windows panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowCmd {
+    Close,
+    Minimize,
+    Restore,
+    ToggleFloating,
+    TogglePin,
+    /// To that workspace, without showing it; None: a new one.
+    Send(Option<wixen_core::wm::WsId>),
 }
 
 /// Where the lines of a menu come from: read each time it opens.
@@ -51,6 +65,9 @@ pub enum Source {
     /// The wallpapers to come, then what can be done with one (its id).
     Upcoming,
     Picture(String),
+    /// The open windows (the panel lists them itself), then what can be done with one (its id).
+    Windows,
+    Window(u64),
 }
 
 impl Source {
@@ -66,6 +83,8 @@ impl Source {
                 wallpaper_line(WallpaperCmd::Show(id.clone()), false, glyph::PHOTO),
                 wallpaper_line(WallpaperCmd::Ban(Some(id.clone())), false, glyph::BLOCKED),
             ],
+            Source::Windows => Vec::new(),
+            Source::Window(id) => crate::ui::panel::window_actions(*id),
         }
     }
 }
@@ -77,7 +96,7 @@ impl Item {
             (Some(MenuIcon::File(f)), _) => Some(MenuIcon::File(expand_env(f))),
             (Some(glyph), _) => Some(glyph.clone()),
             (None, Then::Run(action)) => icon_source(action).map(MenuIcon::File),
-            (None, Then::Open(_)) => None,
+            (None, Then::Open(_) | Then::Window(..)) => None,
         }
     }
 }

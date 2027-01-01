@@ -48,6 +48,8 @@ pub struct BarState {
     /// (shown, has windows, has a window asking for attention) for each workspace of the
     /// monitor, in order.
     pub workspaces: Vec<(bool, bool, bool)>,
+    /// The title of the focused window; without one here, how many windows are open on this monitor
+    /// (nothing: none).
     pub title: String,
     /// Executable path of the window whose title is shown (for its icon).
     pub title_exe: String,
@@ -84,6 +86,15 @@ pub enum BarEvent {
     Close(u64),
     /// Bring a window to the front (the application playing), on its workspace.
     Show(u64),
+    /// Click on the title, on `bar`, where it spans screen x `span`: list the windows of that monitor
+    /// ([`open_windows`]).
+    Windows {
+        monitor: usize,
+        bar: isize,
+        span: (i32, i32),
+    },
+    /// Something to do with a window, chosen in that list.
+    Window { id: u64, cmd: menu::WindowCmd },
     /// Click on the `layout` module of a monitor: toggle the `focus` mode of its workspace.
     Layout { monitor: usize },
     /// Click on a snapshot's pill: show it again (`forget`: right click, forget it).
@@ -333,12 +344,14 @@ fn sync_fades(mins: &mut Vec<MinFade>, titles: &mut Vec<TitleFade>, st: &BarStat
     *mins = next;
 
     let shown = (!st.title.is_empty()).then_some(st.title_win);
+    // (Dimmed too when it is no window's: how many are open.)
+    let focused = st.focused && st.title_win != 0;
     match titles.last_mut() {
         // Same window: its title changes in place.
         Some(t) if Some(t.win) == shown && t.fade.to == 1.0 => {
             t.title.clone_from(&st.title);
             t.exe.clone_from(&st.title_exe);
-            t.focused = st.focused;
+            t.focused = focused;
             t.fade.set(1.0, ms);
         }
         _ => {
@@ -352,7 +365,7 @@ fn sync_fades(mins: &mut Vec<MinFade>, titles: &mut Vec<TitleFade>, st: &BarStat
                     win,
                     title: st.title.clone(),
                     exe: st.title_exe.clone(),
-                    focused: st.focused,
+                    focused,
                     fade,
                 });
             }
@@ -674,8 +687,8 @@ fn workspace_items(st: &BarState, anim: &Anim) -> Vec<Item> {
     )]
 }
 
-/// `title` module: the focused window's application icon and title, cut at 70 characters,
-/// cross-fading with the previous window's.
+/// `title` module: the focused window's application icon and title, cut at 70 characters, or how many
+/// windows are open, cross-fading with the previous one.
 fn title_items(c: &BarConfig, anim: &Anim, align: f32) -> Vec<Item> {
     if anim.titles.is_empty() {
         return vec![];
@@ -1743,8 +1756,9 @@ unsafe fn draw_menus(rt: &ID2D1RenderTarget, sh: &Shared, mut x: f32, h: f32, op
 }
 
 /// Modules with a hit zone: they react to clicks, or show a tooltip.
-const CLICKABLE: [&str; 13] = [
+const CLICKABLE: [&str; 14] = [
     "layout",
+    "title",
     "volume",
     "power",
     "network",
@@ -1958,6 +1972,24 @@ pub fn stats() -> Option<Stats> {
 /// Bring window `id` to the front, its workspace shown.
 pub fn show_window(id: u64) {
     push(BarEvent::Show(id));
+}
+
+/// Show the `index`-th workspace (from 1) of `monitor`.
+pub fn show_workspace(monitor: usize, index: usize) {
+    push(BarEvent::Workspace {
+        monitor,
+        index: index as i32,
+    });
+}
+
+/// Do `cmd` with window `id`, whichever has the focus: chosen in the windows panel, which stays open.
+pub fn window_chosen(id: u64, cmd: menu::WindowCmd) {
+    push(BarEvent::Window { id, cmd });
+}
+
+/// Open the windows panel out of `bar`, under what spans screen x `span` there.
+pub fn open_windows(bar: isize, span: (i32, i32)) {
+    with_icon(HWND(bar as *mut _), span, |icon| panel::show(Kind::Windows, icon));
 }
 
 /// Open a Windows settings / shell page (never elevated).
@@ -2530,7 +2562,15 @@ fn free_for_menus(hit: Option<&Hit>) -> bool {
             Hit::Tray(_)
                 | Hit::Snapshot(_)
                 | Hit::Module(
-                    "volume" | "network" | "power" | "user" | "notifications" | "tray" | "media" | "wallpaper"
+                    "volume"
+                        | "network"
+                        | "power"
+                        | "user"
+                        | "notifications"
+                        | "tray"
+                        | "media"
+                        | "wallpaper"
+                        | "title"
                 )
         )
     )
@@ -2544,6 +2584,7 @@ fn panel_of(hit: &Hit, msg: u32, joined: bool) -> Option<Kind> {
         (Hit::Module("volume"), WM_RBUTTONUP) => Some(Kind::Volume),
         (Hit::Module("power"), WM_RBUTTONUP) => Some(Kind::Power),
         (Hit::Module("user"), WM_LBUTTONUP) => Some(Kind::User),
+        (Hit::Module("title"), WM_LBUTTONUP) => Some(Kind::Windows),
         (Hit::Module("wallpaper"), WM_RBUTTONUP) if joined => Some(Kind::Wallpaper),
         (Hit::Menu(i), WM_LBUTTONUP) if joined => Some(Kind::Menu(*i)),
         _ => None,
@@ -2582,8 +2623,17 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
     let x = (lp.0 & 0xFFFF) as i16 as f32;
     let hit = hit_span(h, x);
     let joined = SHARED.with(|s| s.borrow().as_ref().is_some_and(|sh| sh.cfg.joined_panels));
-    if let Some((_, on, span)) = &hit {
+    if let Some((monitor, on, span)) = &hit {
         if let Some(kind) = panel_of(on, msg, joined) {
+            if kind == Kind::Windows && panel::windows_monitor() != Some(*monitor) {
+                // It opens once the app has told which ones are open: `open_windows`. (In place of
+                // another monitor's too.)
+                return push(BarEvent::Windows {
+                    monitor: *monitor,
+                    bar: h.0 as isize,
+                    span: *span,
+                });
+            }
             return with_icon(h, *span, |icon| panel::toggle(kind, icon));
         }
     }
@@ -2881,7 +2931,7 @@ fn item_icon(item: &menu::Item, size: u32) -> Option<windows::Win32::Graphics::G
     ) == Some(0);
     let action = match &item.then {
         Then::Run(action) => Some(action),
-        Then::Open(_) => None,
+        Then::Open(_) | Then::Window(..) => None,
     };
     let key = (format!("{:?} {action:?} {dark}", item.icon), size);
     if let Some(hit) = ITEM_ICONS.with(|c| c.borrow().get(&key).copied()) {
@@ -3071,6 +3121,8 @@ unsafe fn menu_entries(
                 menu_append(popup, MF_POPUP, sub.0 as usize, &item.label, icon);
                 continue;
             }
+            // (In the windows panel only, which Windows never draws.)
+            Then::Window(..) => continue,
         };
         // After a tab: right-aligned, as Windows shows the shortcuts in its menus.
         let text = match item.keys.as_str() {
@@ -3599,6 +3651,7 @@ mod tests {
             "tray",
             "media",
             "wallpaper",
+            "title",
         ];
         // (Module, left click for the dashboard, right click for the menus.)
         for m in CLICKABLE {
@@ -3651,6 +3704,7 @@ mod tests {
             ("volume", right, Kind::Volume),
             ("power", right, Kind::Power),
             ("user", left, Kind::User),
+            ("title", left, Kind::Windows),
         ] {
             for button in [left, right, WM_MBUTTONUP] {
                 let opens = (button == msg).then_some(kind);

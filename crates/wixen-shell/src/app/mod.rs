@@ -14,6 +14,7 @@ mod settings;
 mod stacking;
 mod ui;
 mod window_events;
+mod window_list;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -177,6 +178,10 @@ struct App {
     minimize_sent: Vec<Win>,
     /// Windows asked to close from the overview, the dock or the bar, and when (`close_asked`).
     close_sent: HashMap<Win, Instant>,
+    /// The name and the icon of the windows listed in the windows panel, while it is open.
+    window_names: HashMap<u64, (String, String)>,
+    /// The windows panel keeps the keyboard, whatever gets the focus (`keeping_panel`).
+    panel_keeps: bool,
     /// `togglepinned`: the pinned windows it minimized last, per monitor (brought back next time;
     /// one list under `usize::MAX` while minimized pinned windows follow the focused monitor).
     pinned_hidden: HashMap<usize, Vec<Win>>,
@@ -593,6 +598,8 @@ impl App {
             minimizing: Vec::new(),
             minimize_sent: Vec::new(),
             close_sent: HashMap::new(),
+            window_names: HashMap::new(),
+            panel_keeps: false,
             pinned_hidden: HashMap::new(),
             slides: Vec::new(),
             wrap: None,

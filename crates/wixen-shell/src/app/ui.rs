@@ -865,15 +865,7 @@ impl App {
 
     /// Window to focus once the overview is gone: the focused one, or the desktop.
     pub(super) fn overview_focus_after(&self) {
-        let shown = self
-            .wm
-            .focused
-            .filter(|f| self.wm.windows.get(f).is_some_and(|s| self.wm.is_ws_visible(s.ws)));
-        let w = match shown {
-            Some(f) => Win::from_id(f),
-            None => Win::from_hwnd(unsafe { GetShellWindow() }),
-        };
-        overview::focus_on_close(w);
+        overview::focus_on_close(self.shown_focus());
     }
 
     /// Carry out what was done in the overview. The OS focus moves only when it hides (it keeps

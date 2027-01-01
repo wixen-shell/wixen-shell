@@ -491,6 +491,14 @@ pub mod glyph {
     pub const MODES: [char; 3] = ['\u{EC48}', '\u{EC49}', '\u{EC4A}'];
     pub const CUP: char = '\u{EC32}';
     pub const HEALTH: char = '\u{E95E}';
+    /// The windows panel: the buttons of a line, then what the menu of a window does.
+    pub const MINIMIZE: char = '\u{E921}';
+    pub const RESTORE: char = '\u{E923}';
+    pub const CLOSE: char = '\u{E8BB}';
+    pub const ADD: char = '\u{E710}';
+    pub const WINDOW: char = '\u{E7C4}';
+    pub const PIN: char = '\u{E718}';
+    pub const UNPIN: char = '\u{E77A}';
     /// The dashboard: its tabs, how long the session has been open.
     pub const CALENDAR: char = '\u{E787}';
     pub const SPEED: char = '\u{EC4A}';

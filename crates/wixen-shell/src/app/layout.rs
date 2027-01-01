@@ -143,7 +143,9 @@ impl App {
         // The focused window closed: with follow_mouse, the focus goes to the window the layout
         // now puts under the cursor, not the one focused before it. Otherwise the
         // next `killactive` closes a window the mouse is not on (the mouse did not move).
-        if std::mem::take(&mut self.refocus_cursor) && self.cfg.follow_mouse && self.drag.is_none() {
+        // (Closed from the windows panel, the mouse is on the panel.)
+        let refocus = std::mem::take(&mut self.refocus_cursor) && !self.panel_keeps;
+        if refocus && self.cfg.follow_mouse && self.drag.is_none() {
             let (x, y) = win::cursor_pos();
             // (Never a window disabled by its open modal dialog: it would go above that dialog.)
             let under = self.wm.window_at(x, y).filter(|t| {
@@ -158,7 +160,9 @@ impl App {
         // Focus after the relayout so the target is already on screen (unparked).
         if let Some(f) = fx.focus {
             let w = Win::from_id(f);
-            if self.anim.active() && w.ex_style().contains(WS_EX_TOPMOST) {
+            if self.panel_keeps {
+                // (Once the windows panel closes: `keeping_panel`.)
+            } else if self.anim.active() && w.ex_style().contains(WS_EX_TOPMOST) {
                 // Activated now, an always-on-top window (a floating one, a workspace shown
                 // again) jumps above the overlay, at its slot before its image: once it is over.
                 self.stacking.focus_after = Some(w);
@@ -217,7 +221,14 @@ impl App {
                     .focused
                     .filter(|f| self.wm.windows.get(f).is_some_and(|s| s.ws == m.active_ws))
                     .map(|f| (Win::from_id(f).title(), Win::from_id(f).exe_path(), f))
-                    .unwrap_or_default();
+                    .unwrap_or_else(|| {
+                        // None here: something to click all the same, for the windows panel.
+                        let count = match self.window_count(i) {
+                            0 => String::new(),
+                            n => (tr().windows_count)(n),
+                        };
+                        (count, String::new(), 0)
+                    });
                 bar::BarState {
                     workspaces: m
                         .channel
@@ -294,6 +305,7 @@ impl App {
             self.bars.update(&self.bar_states());
             self.last_bar_refresh = Instant::now();
         }
+        self.update_windows_panel();
         self.update_shelf();
         let main = self.mons.iter().find(|m| m.primary);
         let main = main.filter(|_| self.bars_allowed && !self.classic);
