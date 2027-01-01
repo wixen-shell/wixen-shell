@@ -1,11 +1,13 @@
-//! Start with Windows through a scheduled task (logon trigger), optionally elevated, and the
-//! process helpers elevation needs.
+//! Wixen-Shell runs as administrator, through a scheduled task (one per account), and the process
+//! helpers this needs.
 //!
-//! A task starts at logon right away, unlike the `HKCU\...\Run` key that Explorer works through
-//! one entry at a time (behind Flow Launcher, OneDrive...). Elevated ("run with highest
-//! privileges"), Wixen-Shell can also tile, move and receive keys over administrator windows, which
-//! Windows (UIPI) refuses to a normal process. Everything Wixen-Shell launches (`exec`, tray "open")
-//! still runs with the user's normal rights: see [`spawn_unelevated`].
+//! As administrator ("run with highest privileges"), Wixen-Shell can also tile, move and receive keys
+//! over administrator windows, which Windows (UIPI) refuses to a normal process. The task gives these
+//! rights without a UAC prompt, at logon as well as when Wixen-Shell is started by hand: it is there
+//! even if Wixen-Shell does not start with Windows, which only turns its logon trigger off. At logon it
+//! starts right away, unlike the `HKCU\...\Run` key that Explorer works through one entry at a time
+//! (behind Flow Launcher, OneDrive...). Everything Wixen-Shell launches (`exec`, tray "open") still runs
+//! with the user's normal rights: see [`spawn_unelevated`].
 
 use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
@@ -32,8 +34,9 @@ use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadPro
 
 use crate::sys::win32::wide;
 
-/// Task name (root folder of the Task Scheduler).
-pub const TASK: &str = "Wixen-Shell";
+/// The task of an account (root folder of the Task Scheduler) is this, `-` and the account's SID.
+/// Alone: the task of the versions that had a single one for the whole computer.
+const TASK: &str = "Wixen-Shell";
 /// Argument the task passes: this instance was started by the task (never relaunch through it).
 pub const FROM_TASK: &str = "--from-task";
 
@@ -183,13 +186,10 @@ pub fn spawn_unelevated(cmdline: &str, no_window: bool) -> Result<()> {
     }
 }
 
-/// Start `file` as administrator, always through Windows' UAC prompt. From an elevated
-/// Wixen-Shell it would be elevated silently (a shortcut someone replaced would get
-/// administrator rights unseen): an unelevated `wixen-shell runas` asks for it instead.
+/// Start `file` as administrator, always through Windows' UAC prompt. From Wixen-Shell itself it
+/// would be elevated silently (a shortcut someone replaced would get administrator rights unseen):
+/// an unelevated `wixen-shell runas` asks for it instead.
 pub fn run_as_admin(file: &str, params: &str) -> Result<()> {
-    if !is_elevated() {
-        return shell_runas(file, params);
-    }
     let exe = std::env::current_exe()?;
     let line = [exe.to_string_lossy().as_ref(), "runas", file, params]
         .map(quote_arg)
@@ -197,6 +197,17 @@ pub fn run_as_admin(file: &str, params: &str) -> Result<()> {
     // Its UAC prompt may come to the front.
     let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX) };
     spawn_unelevated(&line, true)
+}
+
+/// Start this program again as administrator, with the same arguments: the UAC prompt.
+pub fn restart_as_admin() -> Result<()> {
+    let exe = std::env::current_exe()?;
+    let params: Vec<String> = std::env::args()
+        .skip(1)
+        .filter(|a| a != FROM_TASK)
+        .map(|a| quote_arg(&a))
+        .collect();
+    shell_runas(&exe.to_string_lossy(), &params.join(" "))
 }
 
 /// `ShellExecute(runas)`: the UAC prompt, unless this process is elevated already.
@@ -225,12 +236,9 @@ pub fn shell_runas(file: &str, params: &str) -> Result<()> {
     Ok(())
 }
 
-/// Folder for a file this process then runs or reads with its own rights. `elevated`: next to the
-/// executable (Program Files), as a normal process could replace it in `%TEMP%` meanwhile.
-pub fn handoff_dir(elevated: bool) -> Result<PathBuf> {
-    if !elevated {
-        return Ok(std::env::temp_dir());
-    }
+/// Folder for a file this process then runs or reads with its own rights: next to the executable
+/// (Program Files), as a normal process could replace it in `%TEMP%` meanwhile.
+pub fn handoff_dir() -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
     Ok(exe.parent().context("the executable has no folder")?.to_path_buf())
 }
@@ -256,15 +264,9 @@ fn quote_arg(s: &str) -> String {
     out
 }
 
-/// Run a command line through `cmd /C start`, not elevated when Wixen-Shell is.
+/// Run a command line through `cmd /C start`, with the user's normal rights.
 pub fn launch(cmd: &str) -> Result<()> {
-    let line = format!("/C start \"\" {cmd}");
-    if is_elevated() {
-        spawn_unelevated(&format!("cmd.exe {line}"), true)
-    } else {
-        Command::new("cmd").raw_arg(line).creation_flags(NO_WINDOW).spawn()?;
-        Ok(())
-    }
+    spawn_unelevated(&format!("cmd.exe /C start \"\" {cmd}"), true)
 }
 
 fn schtasks(args: &[&str]) -> Result<std::process::Output> {
@@ -289,26 +291,64 @@ fn decode(b: &[u8]) -> String {
     }
 }
 
-/// The installed task: (elevated?, program it starts). None when there is no task.
-pub fn task() -> Option<(bool, PathBuf)> {
-    let out = schtasks(&["/Query", "/TN", TASK, "/XML"]).ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let xml = decode(&out.stdout);
-    let tag = |name: &str| {
-        let (open, close) = (format!("<{name}>"), format!("</{name}>"));
-        let start = xml.find(&open)? + open.len();
-        let end = start + xml[start..].find(&close)?;
-        Some(xml_unescape(xml[start..end].trim()))
-    };
-    let admin = tag("RunLevel").is_some_and(|l| l == "HighestAvailable");
-    let exe = PathBuf::from(tag("Command")?.trim_matches('"'));
-    Some((admin, exe))
+/// The task of this account.
+#[derive(Debug, PartialEq)]
+struct Task {
+    name: String,
+    /// It starts Wixen-Shell as administrator (an earlier version could make one that does not).
+    admin: bool,
+    /// It starts it at logon, not only when asked to.
+    logon: bool,
+    exe: PathBuf,
 }
 
+impl Task {
+    /// Read the XML of task `name`, as Windows gives it back: without what has its default value.
+    /// None if it is another account's.
+    fn parse(name: &str, xml: &str, sid: &str) -> Option<Task> {
+        let tag = |name: &str| {
+            let (open, close) = (format!("<{name}>"), format!("</{name}>"));
+            let start = xml.find(&open)? + open.len();
+            let end = start + xml[start..].find(&close)?;
+            Some(xml_unescape(xml[start..end].trim()))
+        };
+        // (The trigger's user may be a name, the one it runs as is the SID.)
+        xml.contains(&format!("<UserId>{sid}</UserId>")).then_some(())?;
+        Some(Task {
+            name: name.to_string(),
+            admin: tag("RunLevel").is_some_and(|l| l == "HighestAvailable"),
+            // (The trigger, or the whole task, turned off in the Task Scheduler.)
+            logon: !xml.contains("<Enabled>false</Enabled>"),
+            exe: PathBuf::from(tag("Command")?.trim_matches('"')),
+        })
+    }
+
+    /// Does it start this very program, as administrator?
+    fn is_ours(&self) -> bool {
+        self.admin && std::env::current_exe().is_ok_and(|me| same_file(&me, &self.exe))
+    }
+}
+
+fn task_name(sid: &str) -> String {
+    format!("{TASK}-{sid}")
+}
+
+/// Task `name`, if it is the account's.
+fn read_task(name: &str, sid: &str) -> Option<Task> {
+    let out = schtasks(&["/Query", "/TN", name, "/XML"]).ok()?;
+    out.status.success().then_some(())?;
+    Task::parse(name, &decode(&out.stdout), sid)
+}
+
+/// The task of this account, that of an earlier version included. None when there is none.
+fn task() -> Option<Task> {
+    let sid = user_sid().ok()?;
+    read_task(&task_name(&sid), &sid).or_else(|| read_task(TASK, &sid))
+}
+
+/// Does Wixen-Shell start with Windows, for this account?
 pub fn enabled() -> bool {
-    task().is_some()
+    task().is_some_and(|t| t.logon)
 }
 
 fn xml_escape(s: &str) -> String {
@@ -326,17 +366,17 @@ fn xml_unescape(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn task_xml(exe: &Path, sid: &str, admin: bool) -> String {
+fn task_xml(exe: &Path, sid: &str, logon: bool) -> String {
     let dir = exe.parent().unwrap_or(Path::new("."));
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Wixen-Shell - tiling window manager (starts at logon)</Description>
+    <Description>Wixen-Shell - tiling window manager and desktop shell</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
-      <Enabled>true</Enabled>
+      <Enabled>{logon}</Enabled>
       <UserId>{sid}</UserId>
     </LogonTrigger>
   </Triggers>
@@ -344,7 +384,7 @@ fn task_xml(exe: &Path, sid: &str, admin: bool) -> String {
     <Principal id="Author">
       <UserId>{sid}</UserId>
       <LogonType>InteractiveToken</LogonType>
-      <RunLevel>{level}</RunLevel>
+      <RunLevel>HighestAvailable</RunLevel>
     </Principal>
   </Principals>
   <Settings>
@@ -372,48 +412,92 @@ fn task_xml(exe: &Path, sid: &str, admin: bool) -> String {
   </Actions>
 </Task>
 "#,
-        level = if admin { "HighestAvailable" } else { "LeastPrivilege" },
         exe = xml_escape(&exe.display().to_string()),
         dir = xml_escape(&dir.display().to_string()),
     )
 }
 
-/// Create (or replace) the logon task for this executable, or delete it. `admin` needs an
-/// elevated process. Also drops the old `HKCU\...\Run` entry.
-pub fn set(on: bool, admin: bool) -> Result<()> {
-    remove_run_key();
-    if !on {
-        if enabled() {
-            let out = schtasks(&["/Delete", "/TN", TASK, "/F"])?;
-            if !out.status.success() {
-                bail!("schtasks /Delete: {}", decode(&out.stderr).trim());
-            }
-        }
-        return Ok(());
-    }
-    if admin && !is_elevated() {
-        bail!("an elevated Wixen-Shell is needed to start it as administrator");
+/// Create (or replace) the task of this account for this executable, which starts it at logon or not.
+/// Needs administrator rights. Also drops what earlier versions used.
+pub fn set(logon: bool) -> Result<()> {
+    if !is_elevated() {
+        bail!("only an administrator can change how Wixen-Shell starts");
     }
     let exe = std::env::current_exe()?;
     // A task run with highest privileges must start a program a normal process cannot replace.
-    if admin && !program_files().is_some_and(|pf| is_under(&exe, &pf)) {
+    if !is_installed(&exe) {
         bail!(
             "{} is not in Program Files: a normal process could replace it and get administrator rights",
             exe.display()
         );
     }
-    let xml = task_xml(&exe, &user_sid()?, admin);
-    let file = handoff_dir(is_elevated())?.join(format!("wixen-shell-task-{}.xml", std::process::id()));
+    let sid = user_sid()?;
+    let name = task_name(&sid);
+    let file = handoff_dir()?.join(format!("wixen-shell-task-{}.xml", std::process::id()));
     let mut bytes = vec![0xFF, 0xFE];
-    bytes.extend(xml.encode_utf16().flat_map(u16::to_le_bytes));
+    bytes.extend(task_xml(&exe, &sid, logon).encode_utf16().flat_map(u16::to_le_bytes));
     std::fs::write(&file, bytes)?;
-    let out = schtasks(&["/Create", "/TN", TASK, "/XML", &file.to_string_lossy(), "/F"]);
+    let out = schtasks(&["/Create", "/TN", &name, "/XML", &file.to_string_lossy(), "/F"]);
     let _ = std::fs::remove_file(&file);
     let out = out?;
     if !out.status.success() {
         bail!("schtasks /Create: {}", decode(&out.stderr).trim());
     }
+    // What earlier versions used, only once the new task is there.
+    remove_run_key();
+    if read_task(TASK, &sid).is_some() {
+        delete(TASK)?;
+    }
     Ok(())
+}
+
+/// The task of this account for this executable, started at logon if the one there was: an update, or
+/// a first start on this account.
+pub fn keep() -> Result<()> {
+    set(enabled())
+}
+
+/// Started by hand as administrator: from now on without a UAC prompt, if this is the installed
+/// Wixen-Shell.
+pub fn ensure() {
+    let installed = std::env::current_exe().is_ok_and(|exe| is_installed(&exe));
+    if !installed || task().is_some_and(|t| t.is_ours()) {
+        return;
+    }
+    if let Err(e) = keep() {
+        tracing::warn!("logon task: {e:#}");
+    }
+}
+
+fn delete(name: &str) -> Result<()> {
+    let out = schtasks(&["/Delete", "/TN", name, "/F"])?;
+    if !out.status.success() {
+        bail!("schtasks /Delete {name}: {}", decode(&out.stderr).trim());
+    }
+    Ok(())
+}
+
+/// The tasks of every account, for the uninstall: needs administrator rights.
+pub fn remove() -> Result<()> {
+    remove_run_key();
+    let out = schtasks(&["/Query", "/FO", "CSV", "/NH"])?;
+    for name in task_names(&decode(&out.stdout)) {
+        delete(&name)?;
+    }
+    Ok(())
+}
+
+/// Wixen-Shell's tasks in the list of all of them (`"\name","next run","status"`, a line for each
+/// trigger).
+fn task_names(csv: &str) -> Vec<String> {
+    let mut names: Vec<String> = csv
+        .lines()
+        .filter_map(|l| l.strip_prefix("\"\\")?.split('"').next())
+        .filter(|n| *n == TASK || n.strip_prefix(TASK).is_some_and(|sid| sid.starts_with("-S-1-")))
+        .map(str::to_string)
+        .collect();
+    names.dedup();
+    names
 }
 
 /// The Program Files folder, from the shell (not `%ProgramFiles%`, which a normal process can override).
@@ -428,26 +512,22 @@ fn program_files() -> Option<PathBuf> {
     }
 }
 
+fn is_installed(exe: &Path) -> bool {
+    program_files().is_some_and(|pf| is_under(exe, &pf))
+}
+
 /// Is `path` inside `dir`? Whole components, ignoring case, and never through `..`.
 fn is_under(path: &Path, dir: &Path) -> bool {
     let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
     !path.components().any(|c| c == std::path::Component::ParentDir) && lower(path).starts_with(lower(dir))
 }
 
-/// Start the task now (elevated if it is, without a UAC prompt). False if that failed.
+/// Start this program through its task: as administrator, without a UAC prompt. False if there is no
+/// task for it, or if that failed.
 pub fn run_task() -> bool {
-    schtasks(&["/Run", "/TN", TASK]).is_ok_and(|o| o.status.success())
-}
-
-/// Started by hand (shortcut, terminal...) while the logon task runs this same program
-/// elevated: start it through the task instead, so Wixen-Shell always gets the same rights.
-pub fn should_relaunch_elevated() -> bool {
-    if is_elevated() {
-        return false;
-    }
-    let Some((true, exe)) = task() else { return false };
-    let Ok(me) = std::env::current_exe() else { return false };
-    same_file(&me, &exe)
+    task()
+        .filter(Task::is_ours)
+        .is_some_and(|t| schtasks(&["/Run", "/TN", &t.name]).is_ok_and(|o| o.status.success()))
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -551,24 +631,24 @@ pub fn remove_run_key() {
     }
 }
 
-/// `wixen-shell autostart on|admin|off|status` (used by install.ps1).
+/// `wixen-shell autostart on|off|status`, and for the setup `keep` (an update) and `remove`.
 pub fn cli(arg: Option<&str>) -> Result<()> {
     match arg {
-        Some("on") => set(true, false)?,
-        Some("admin") => set(true, true)?,
-        Some("off") => set(false, false)?,
+        Some("on") => set(true)?,
+        Some("off") => set(false)?,
+        Some("keep") => keep()?,
+        Some("remove") => remove()?,
         Some("status") | None => {}
-        Some(other) => bail!("autostart: unknown argument {other} (on | admin | off | status)"),
+        Some(other) => bail!("autostart: unknown argument {other} (on | off | status)"),
     }
     match task() {
-        Some((admin, exe)) => {
-            println!(
-                "autostart: scheduled task '{TASK}' ({}) -> {}",
-                if admin { "administrator" } else { "normal rights" },
-                exe.display()
-            )
-        }
-        None => println!("autostart: off"),
+        Some(t) => println!(
+            "autostart: {} (scheduled task '{}' -> {})",
+            if t.logon { "on" } else { "off" },
+            t.name,
+            t.exe.display()
+        ),
+        None => println!("autostart: off (no scheduled task)"),
     }
     Ok(())
 }
@@ -588,10 +668,49 @@ mod tests {
     }
 
     #[test]
-    fn elevated_files_stay_out_of_temp() {
+    fn files_to_run_stay_out_of_temp() {
         let exe = std::env::current_exe().unwrap();
-        assert_eq!(handoff_dir(true).unwrap(), exe.parent().unwrap());
-        assert_eq!(handoff_dir(false).unwrap(), std::env::temp_dir());
+        assert_eq!(handoff_dir().unwrap(), exe.parent().unwrap());
+    }
+
+    const SID: &str = "S-1-5-21-1-2-3-1001";
+
+    #[test]
+    fn a_task_reads_back() {
+        let exe = Path::new(r"C:\Program Files\Wixen & Shell\wixen-shell.exe");
+        for logon in [true, false] {
+            let xml = task_xml(exe, SID, logon);
+            let t = Task::parse("x", &xml, SID).unwrap();
+            assert_eq!((t.admin, t.logon, t.exe.as_path()), (true, logon, exe));
+            assert_eq!(Task::parse("x", &xml, "S-1-5-21-1-2-3-1002"), None);
+        }
+    }
+
+    /// As Windows gives it back: no default value, in another order, the trigger's user by its name.
+    #[test]
+    fn a_task_of_an_earlier_version() {
+        let xml = |level: &str| {
+            format!(
+                r"<Task><Principals><Principal id='Author'><UserId>{SID}</UserId>{level}</Principal></Principals>
+                <Triggers><LogonTrigger><UserId>PC\me</UserId></LogonTrigger></Triggers>
+                <Actions><Exec><Command>C:\x\wixen-shell.exe</Command></Exec></Actions></Task>"
+            )
+        };
+        let t = Task::parse(TASK, &xml("<RunLevel>HighestAvailable</RunLevel>"), SID).unwrap();
+        assert!(t.admin && t.logon);
+        // Normal rights, the default: still started at logon, which an update keeps.
+        let t = Task::parse(TASK, &xml(""), SID).unwrap();
+        assert!(!t.admin && t.logon && !t.is_ours());
+    }
+
+    #[test]
+    fn only_our_tasks_are_removed() {
+        let csv = "\"\\Wixen-Shell\",\"N/A\",\"Ready\"\r\n\
+                   \"\\Wixen-Shell-S-1-5-21-1-2-3-1001\",\"N/A\",\"Ready\"\r\n\
+                   \"\\Wixen-Shell-S-1-5-21-1-2-3-1001\",\"N/A\",\"Ready\"\r\n\
+                   \"\\Wixen-Shell backup\",\"N/A\",\"Ready\"\r\n\
+                   \"\\Microsoft\\Wixen-Shell\",\"N/A\",\"Ready\"\r\n";
+        assert_eq!(task_names(csv), ["Wixen-Shell", "Wixen-Shell-S-1-5-21-1-2-3-1001"]);
     }
 
     #[test]

@@ -15,6 +15,7 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 pub static TEXTS: Texts = Texts {
     action,
     already_running: "Wixen-Shell is already running (icon in the notification area).",
+    needs_administrator: "Wixen-Shell runs as administrator, and this Windows account is not one.",
     config_errors: |n| {
         format!(
             "Wixen-Shell: {}",
@@ -51,7 +52,6 @@ pub static TEXTS: Texts = Texts {
     open_log: "Open the log",
     classic_windows: "Classic Windows (Wixen-Shell paused)",
     start_with_windows: "Start with Windows",
-    start_with_windows_admin: "Start with Windows (administrator)",
     quit: "Quit Wixen-Shell",
     whats_new: "What's new",
     check_updates: "Check for updates",

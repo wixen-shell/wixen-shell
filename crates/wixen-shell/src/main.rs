@@ -31,8 +31,8 @@ const USAGE: &str = "usage:
                      uses the built-in config unless --config is given)
       --script S     drive the WM: 'workspace +1; sleep 500; snap out.bmp; quit'
 
-  wixen-shell autostart [on | admin | off | status]
-      start with Windows through a logon task ('admin': elevated, needs an elevated prompt)";
+  wixen-shell autostart [on | off | status]
+      start with Windows or not ('on' and 'off' need an elevated prompt)";
 
 /// GUI-subsystem binary: when launched from a terminal (no redirected handles), print there.
 fn attach_parent_console() {
@@ -82,11 +82,9 @@ fn init_logging() {
     let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
     // A second Wixen-Shell (which will stop) must not wipe the log of the one running.
     let duplicate = name == "wixen-shell.log" && autostart::instance_running();
-    // A Wixen-Shell that only relaunches itself through the logon task appends its lines, so the
+    // A Wixen-Shell that only relaunches itself as administrator appends its lines, so the
     // relaunched one keeps the real previous session as the previous log.
-    let relay = name == "wixen-shell.log"
-        && !std::env::args().any(|a| a == autostart::FROM_TASK)
-        && autostart::should_relaunch_elevated();
+    let relay = name == "wixen-shell.log" && !autostart::is_elevated();
     if !duplicate && !relay {
         // Keep the previous session's log: after a hang or a crash, it is the one that matters.
         let _ = std::fs::rename(&path, path.with_extension("prev.log"));

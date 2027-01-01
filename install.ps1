@@ -6,28 +6,26 @@
   Install / update (run from a normal, non-elevated PowerShell):
     - builds the release binaries (cargo build --release)
     - stops a running Wixen-Shell cleanly (wxm dispatch exit: windows and Windows settings are restored)
-    - copies wixen-shell.exe and wxm.exe to %ProgramFiles%\Wixen-Shell (administrator task: a folder
-      a normal process cannot write to), or to %LOCALAPPDATA%\Programs\Wixen-Shell (normal rights)
+    - copies wixen-shell.exe and wxm.exe to %ProgramFiles%\Wixen-Shell (Wixen-Shell runs as
+      administrator: a folder a normal process cannot write to)
     - adds that folder to the user PATH (wxm available everywhere)
     - creates a Start menu shortcut
-    - starts Wixen-Shell with Windows through a scheduled task (logon trigger, starts right away,
-      unlike the Run key), unless -NoAutostart. By default the task runs Wixen-Shell as administrator
-      (one UAC prompt, during the install only) so it can also manage administrator windows;
-      what Wixen-Shell launches (exec, binds) keeps normal rights. -NoAdmin: normal rights.
-      UAC prompt refused: the install stops and nothing changes (no silent switch to -NoAdmin).
+    - creates the scheduled task that runs Wixen-Shell as administrator, so it can also manage
+      administrator windows (one UAC prompt, during the install only); what Wixen-Shell launches
+      (exec, binds) keeps normal rights. It starts Wixen-Shell with Windows, unless -NoAutostart
+      (logon trigger, starts right away, unlike the Run key).
+      UAC prompt refused: the install stops and nothing changes.
     - launches Wixen-Shell
   Your configuration (%APPDATA%\Wixen-Shell\wixen-shell.conf) is never touched.
 
 .EXAMPLE
-  .\install.ps1                 # install or update (Wixen-Shell as administrator)
-  .\install.ps1 -NoAdmin        # same, Wixen-Shell with normal rights (no UAC prompt)
-  .\install.ps1 -NoAutostart    # install without starting with Windows (normal rights)
+  .\install.ps1                 # install or update
+  .\install.ps1 -NoAutostart    # the same, without starting with Windows
   .\install.ps1 -Uninstall      # remove everything except the configuration
 #>
 param(
     [switch]$Uninstall,
     [switch]$NoAutostart,
-    [switch]$NoAdmin,
     [switch]$NoBuild
 )
 
@@ -35,17 +33,19 @@ $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
-$userDest = Join-Path $env:LOCALAPPDATA 'Programs\Wixen-Shell'
+# Former installations with normal rights: only to remove them.
+$formerDest = Join-Path $env:LOCALAPPDATA 'Programs\Wixen-Shell'
 # From the shell, not $env:ProgramFiles, which a normal process can override.
-$adminDest = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wixen-Shell'
+$dest = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wixen-Shell'
 
 # Everything that names the installation.
 $current = @{
     Name     = 'Wixen-Shell'
     Process  = 'wixen-shell'
     Ctl      = 'wxm.exe'
-    Task     = 'Wixen-Shell'
-    Dests    = @($userDest, $adminDest)
+    # This account's, and the former one.
+    Tasks    = @("Wixen-Shell-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)", 'Wixen-Shell')
+    Dests    = @($dest, $formerDest)
     Shortcut = Join-Path $startMenu 'Wixen-Shell.lnk'
 }
 # Installed files and where they come from.
@@ -69,7 +69,8 @@ function Invoke-Schtasks {
     return $code
 }
 
-function Test-Task($App) { (Invoke-Schtasks /Query /TN $App.Task) -eq 0 }
+# The application's tasks that exist.
+function Get-Tasks($App) { $App.Tasks | Where-Object { (Invoke-Schtasks /Query /TN $_) -eq 0 } }
 
 # A path for cmd.exe (Windows paths cannot contain '"').
 function Format-Quoted([string]$Text) { '"' + $Text + '"' }
@@ -83,13 +84,6 @@ function Invoke-Elevated([string]$Command) {
         Verb         = 'RunAs'; WindowStyle = 'Hidden'; Wait = $true; PassThru = $true
     }
     try { return (Start-Process @p).ExitCode } catch { Write-Warning "$_"; return 1 }
-}
-
-# Delete an installation folder; the one in Program Files needs an elevated prompt.
-function Remove-Folder([string]$Folder) {
-    Remove-Item $Folder -Recurse -Force -ErrorAction SilentlyContinue
-    if ((Test-Path $Folder) -and $Folder -eq $adminDest) { $null = Invoke-Elevated "rmdir /s /q $(Format-Quoted $Folder)" }
-    if (Test-Path $Folder) { Write-Warning "Could not delete $Folder." }
 }
 
 function Stop-App($App) {
@@ -106,7 +100,7 @@ function Stop-App($App) {
     if (Test-Running $App) {
         # Last resort; the next start rescues windows left off-screen.
         # (An elevated instance can only be ended through its task from here.)
-        $null = Invoke-Schtasks /End /TN $App.Task
+        foreach ($t in Get-Tasks $App) { $null = Invoke-Schtasks /End /TN $t }
         try { Get-Process $App.Process -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction Stop } catch {}
         Start-Sleep -Milliseconds 300
         if (Test-Running $App) {
@@ -115,23 +109,16 @@ function Stop-App($App) {
     }
 }
 
-# `<exe> autostart on` (the scheduled task, normal rights). Returns the exit code.
-function Invoke-Autostart([string]$Exe, [string]$Mode) {
-    $p = @{ FilePath = $Exe; ArgumentList = @('autostart', $Mode); Wait = $true; PassThru = $true; NoNewWindow = $true }
-    try { return (Start-Process @p).ExitCode } catch { Write-Warning "$_"; return 1 }
-}
-
-# Remove the logon task. `$Also`: more cmd.exe commands needing administrator rights, run in
-# the same UAC prompt.
-function Remove-Autostart($App, [string[]]$Also) {
+# Remove the tasks. `$Also`: more cmd.exe commands needing administrator rights, run in the same UAC
+# prompt.
+function Remove-Tasks($App, [string[]]$Also) {
     Remove-ItemProperty -Path $runKey -Name $App.Name -ErrorAction SilentlyContinue
-    if (Test-Task $App) { $null = Invoke-Schtasks /Delete /TN $App.Task /F }
-    # A task made by an elevated install needs an elevated prompt to be removed: schtasks itself,
+    # Tasks made by an elevated install need an elevated prompt to be removed: schtasks itself,
     # never an installed wixen-shell.exe (one in %LOCALAPPDATA% could have been replaced).
     $steps = @($Also | Where-Object { $_ })
-    if (Test-Task $App) { $steps += "%SystemRoot%\System32\schtasks.exe /Delete /TN $(Format-Quoted $App.Task) /F" }
+    $steps += Get-Tasks $App | ForEach-Object { "%SystemRoot%\System32\schtasks.exe /Delete /TN $(Format-Quoted $_) /F" }
     if ($steps) { $null = Invoke-Elevated ($steps -join ' & ') }
-    if (Test-Task $App) { Write-Warning "Could not delete the '$($App.Task)' scheduled task (Task Scheduler)." }
+    foreach ($t in Get-Tasks $App) { Write-Warning "Could not delete the '$t' scheduled task (Task Scheduler)." }
 }
 
 function Set-UserPath([string]$Folder, [switch]$Remove) {
@@ -156,9 +143,8 @@ function Remove-App($App) {
         Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
     }
     # Program Files needs administrator rights: in the task's UAC prompt.
-    $folders = $App.Dests | Where-Object { $_ -eq $adminDest -and (Test-Path $_) } |
-        ForEach-Object { "rmdir /s /q $(Format-Quoted $_)" }
-    Remove-Autostart $App $folders
+    $folders = if (Test-Path $dest) { "rmdir /s /q $(Format-Quoted $dest)" }
+    Remove-Tasks $App $folders
     foreach ($d in $App.Dests | Where-Object { Test-Path $_ }) { Write-Warning "Could not delete $d." }
 }
 
@@ -185,34 +171,24 @@ if (-not $NoBuild) {
 
 Stop-App $current
 
-$admin = $false
-if (-not $NoAutostart -and -not $NoAdmin) {
-    Write-Host "Installing in $adminDest with an administrator logon task (UAC prompt)..."
-    $copy = foreach ($f in $files.Keys) {
-        "copy /y $(Format-Quoted $files[$f]) $(Format-Quoted (Join-Path $adminDest $f)) >nul"
-    }
-    $dir = Format-Quoted $adminDest
-    $exe = Format-Quoted (Join-Path $adminDest 'wixen-shell.exe')
-    # Each step only if the previous one worked; the exit code is the last one's.
-    $admin = (Invoke-Elevated ("(if not exist $dir mkdir $dir) && " + ($copy -join ' && ') +
-        " && $exe autostart admin")) -eq 0
-    if (-not $admin) {
-        # No fallback to normal rights: that install is chosen with -NoAdmin, never by surprise.
-        $old = $current.Dests | ForEach-Object { Join-Path $_ 'wixen-shell.exe' } | Where-Object { Test-Path $_ } |
-            Select-Object -First 1
-        if ($old) { Start-Process $old }
-        throw 'Elevation refused or failed: nothing was changed. For an install with normal rights: .\install.ps1 -NoAdmin'
-    }
+Write-Host "Installing in $dest, with a task that runs Wixen-Shell as administrator (UAC prompt)..."
+$copy = foreach ($f in $files.Keys) {
+    "copy /y $(Format-Quoted $files[$f]) $(Format-Quoted (Join-Path $dest $f)) >nul"
 }
-$dest = if ($admin) { $adminDest } else { $userDest }
-if (-not $admin) {
-    New-Item -ItemType Directory -Force $dest | Out-Null
-    foreach ($f in $files.Keys) { Copy-Item $files[$f] (Join-Path $dest $f) -Force }
+$dir = Format-Quoted $dest
+$exe = Format-Quoted (Join-Path $dest 'wixen-shell.exe')
+$mode = if ($NoAutostart) { 'off' } else { 'on' }
+# Each step only if the previous one worked; the exit code is the last one's.
+if ((Invoke-Elevated ("(if not exist $dir mkdir $dir) && " + ($copy -join ' && ') + " && $exe autostart $mode")) -ne 0) {
+    $old = $current.Dests | ForEach-Object { Join-Path $_ 'wixen-shell.exe' } | Where-Object { Test-Path $_ } |
+        Select-Object -First 1
+    if ($old) { Start-Process $old }
+    throw 'Elevation refused or failed: nothing was changed.'
 }
-# A former installation made with the other rights.
-$other = if ($admin) { $userDest } else { $adminDest }
-Set-UserPath $other -Remove
-if (Test-Path $other) { Remove-Folder $other }
+# A former installation with normal rights.
+Set-UserPath $formerDest -Remove
+Remove-Item $formerDest -Recurse -Force -ErrorAction SilentlyContinue
+if (Test-Path $formerDest) { Write-Warning "Could not delete $formerDest." }
 
 Set-UserPath $dest
 
@@ -223,26 +199,10 @@ $lnk.WorkingDirectory = $dest
 $lnk.Description = 'Wixen-Shell - tiling window manager'
 $lnk.Save()
 
-if ($NoAutostart) {
-    Remove-Autostart $current
-} else {
-    Remove-ItemProperty -Path $runKey -Name $current.Name -ErrorAction SilentlyContinue
-    if (-not $admin) {
-        $exe = Join-Path $dest 'wixen-shell.exe'
-        # A former administrator task can only be replaced from an elevated prompt.
-        if ((Invoke-Autostart $exe on) -ne 0) {
-            Remove-Autostart $current
-            if ((Invoke-Autostart $exe on) -ne 0) { throw 'could not create the logon task' }
-        }
-    }
-}
-
-# Started by hand, Wixen-Shell restarts itself through an administrator task (no UAC prompt).
+# Started by hand, Wixen-Shell restarts itself through its task (no UAC prompt).
 Start-Process (Join-Path $dest 'wixen-shell.exe')
 Write-Host ''
-Write-Host "Wixen-Shell installed in $dest and started$(if ($admin) { ' as administrator' })."
-if (-not $NoAutostart) {
-    Write-Host "It will start with Windows through the '$($current.Task)' scheduled task (change it from the tray menu)."
-}
+Write-Host "Wixen-Shell installed in $dest and started."
+if (-not $NoAutostart) { Write-Host 'It will start with Windows (change it from the tray menu).' }
 Write-Host 'wxm is in your PATH (open a new terminal).'
 Write-Host "Configuration: $dataDir\wixen-shell.conf"

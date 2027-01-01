@@ -364,19 +364,16 @@ pub fn run(opts: Opts) -> Result<()> {
             }
         }
     };
-    if !test && !opts.from_task && autostart::should_relaunch_elevated() {
-        return relaunch_elevated(opts, instance);
+    if !test && !autostart::is_elevated() {
+        relaunch_elevated(&opts, instance);
+        return Ok(());
     }
-    let rights = if autostart::is_elevated() {
-        "administrator"
-    } else {
-        "normal"
-    };
-    info!("Wixen-Shell running with {rights} rights");
     if !test {
         if opts.from_task {
             // The task replaces the former Run entry: make sure it cannot start a second Wixen-Shell.
             autostart::remove_run_key();
+        } else {
+            autostart::ensure();
         }
         autostart::wait_for_shell(Duration::from_secs(60));
     }
@@ -485,7 +482,11 @@ fn tell_already_running() {
     if autostart::session_starting(180) {
         return;
     }
-    let text = windows::core::HSTRING::from(tr().already_running);
+    tell(tr().already_running);
+}
+
+fn tell(text: &str) {
+    let text = windows::core::HSTRING::from(text);
     // SAFETY: both strings outlive the (modal) call.
     unsafe {
         MessageBoxW(
@@ -497,28 +498,26 @@ fn tell_already_running() {
     }
 }
 
-/// Started by hand while the logon task runs Wixen-Shell as administrator: start that task
-/// instead, for the same rights. If it cannot be started, run here with normal rights.
-fn relaunch_elevated(opts: Opts, instance: Option<windows::Win32::Foundation::HANDLE>) -> Result<()> {
-    // Let the task's instance own the session.
+/// Started by hand, so with normal rights: start it as administrator instead, through its task, or
+/// through Windows' UAC prompt when there is none (the first time on this account, a build that is
+/// not installed). Only test runs do with normal rights.
+fn relaunch_elevated(opts: &Opts, instance: Option<windows::Win32::Foundation::HANDLE>) {
+    // Let the other instance own the session.
     if let Some(handle) = instance {
         // SAFETY: our own mutex handle, closed once.
         unsafe {
             let _ = windows::Win32::Foundation::CloseHandle(handle);
         }
     }
-    if autostart::run_task() {
-        info!("started through the '{}' task (administrator)", autostart::TASK);
-        return Ok(());
+    if !opts.from_task && autostart::run_task() {
+        info!("started through the logon task (administrator)");
+    } else if !crate::sys::user::is_admin() {
+        // (Another account's password in the UAC prompt would run it as that account.)
+        warn!("this account is not an administrator");
+        tell(tr().needs_administrator);
+    } else if let Err(e) = autostart::restart_as_admin() {
+        warn!("not started: {e:#}");
     }
-    warn!(
-        "could not start the '{}' task: running with normal rights",
-        autostart::TASK
-    );
-    run(Opts {
-        from_task: true,
-        ..opts
-    })
 }
 
 /// Keyboard and mouse hooks, the wxm pipe and the test script: each sends commands to the

@@ -1131,7 +1131,7 @@ pub(super) fn shell_runas(file: &str, params: &str) {
     }
 }
 
-/// Run a command (never elevated, even when Wixen-Shell is).
+/// Run a command, with the user's normal rights.
 pub(super) fn exec(cmd: &str) {
     info!("exec {cmd}");
     if let Err(e) = autostart::launch(cmd) {

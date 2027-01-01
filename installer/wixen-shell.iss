@@ -3,7 +3,7 @@
 ;
 ; Like install.ps1: stops a running Wixen-Shell cleanly (wxm dispatch exit puts every window
 ; back), installs in Program Files, adds that folder to the PATH, creates a Start menu shortcut,
-; creates the administrator logon task (optional) and starts Wixen-Shell.
+; creates the task that runs Wixen-Shell as administrator (with Windows or not) and starts it.
 ; The configuration (%APPDATA%\Wixen-Shell) is never touched, uninstall included: Wixen-Shell
 ; writes it at its first start, its menus in the language chosen here, which [Registry] keeps.
 
@@ -20,7 +20,7 @@ AppVersion={#AppVersion}
 AppVerName=Wixen-Shell {#AppVersion}
 AppPublisher=Wixen-Shell
 DefaultDirName={autopf}\Wixen-Shell
-; The administrator logon task only starts a program a normal process cannot replace:
+; The administrator task only starts a program a normal process cannot replace:
 ; the folder stays in Program Files.
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -47,8 +47,8 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 
 [CustomMessages]
-en.Autostart=Start with Windows, as administrator (Wixen-Shell can then manage administrator windows too)
-fr.Autostart=Démarrer avec Windows, en administrateur (Wixen-Shell peut alors gérer aussi les fenêtres administrateur)
+en.Autostart=Start with Windows
+fr.Autostart=Démarrer avec Windows
 en.Launch=Start Wixen-Shell
 fr.Launch=Lancer Wixen-Shell
 en.Comment=Tiling window manager and desktop shell
@@ -78,15 +78,16 @@ Root: HKLM; Subkey: "Software\Wixen-Shell"; ValueType: string; ValueName: "Langu
 Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Check: NeedsAddPath(ExpandConstant('{app}'))
 
 [Run]
-; Elevated (as Setup): the task runs Wixen-Shell with the highest rights at logon, without a UAC prompt.
-; Left as it is by a silent update: the choice ticked at the last setup may have been changed in the tray menu since.
-Filename: "{app}\wixen-shell.exe"; Parameters: "autostart admin"; Tasks: autostart; Check: not SilentUpdate; Flags: runhidden
+; Elevated (as Setup): the task runs Wixen-Shell with the highest rights, without a UAC prompt.
+; A silent update keeps its start with Windows: the choice ticked at the last setup may have been changed in the tray menu since.
+Filename: "{app}\wixen-shell.exe"; Parameters: "autostart on"; Tasks: autostart; Check: not SilentUpdate; Flags: runhidden
 Filename: "{app}\wixen-shell.exe"; Parameters: "autostart off"; Tasks: not autostart; Check: not SilentUpdate; Flags: runhidden
+Filename: "{app}\wixen-shell.exe"; Parameters: "autostart keep"; Check: SilentUpdate; Flags: runhidden
 ; Screen sharing (port 52770) from private and domain networks only; deleted first: no duplicate on update.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Wixen-Shell"""; Flags: runhidden
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Wixen-Shell"" dir=in action=allow program=""{app}\wixen-shell.exe"" protocol=tcp localport=52770 profile=private,domain enable=yes"; Flags: runhidden
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Wixen-Shell"" dir=in action=allow program=""{app}\wixen-shell.exe"" protocol=udp localport=52770 profile=private,domain enable=yes"; Flags: runhidden
-; Started with normal rights, Wixen-Shell restarts itself through the administrator task.
+; Started with normal rights, Wixen-Shell restarts itself through its task.
 ; Not skipped when silent: a silent update starts it again.
 Filename: "{app}\wixen-shell.exe"; Description: "{cm:Launch}"; Flags: postinstall nowait runasoriginaluser
 
@@ -95,7 +96,7 @@ Filename: "{app}\wixen-shell.exe"; Description: "{cm:Launch}"; Flags: postinstal
 Type: files; Name: "{app}\Wixen-Shell-Setup.exe"
 
 [UninstallRun]
-Filename: "{app}\wixen-shell.exe"; Parameters: "autostart off"; Flags: runhidden; RunOnceId: "AutostartOff"
+Filename: "{app}\wixen-shell.exe"; Parameters: "autostart remove"; Flags: runhidden; RunOnceId: "AutostartRemove"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Wixen-Shell"""; Flags: runhidden; RunOnceId: "FirewallRule"
 
 [Code]

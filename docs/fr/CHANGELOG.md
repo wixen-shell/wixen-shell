@@ -60,6 +60,15 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **Toujours en administrateur** : Wixen-Shell ne fonctionne plus avec des droits normaux. Il le
+  faisait sans rien dire quand **Démarrer avec Windows** était décoché, à l'installation ou dans le
+  menu de l'icône, et laissait alors de côté les fenêtres des programmes lancés en administrateur.
+  Cette option dit maintenant seulement s'il démarre avec Windows. Lancé à la main, il demande ces
+  droits s'il ne peut pas les avoir autrement, une fois par compte. Une mise à jour convertit
+  l'installation et garde votre choix. Un compte Windows qui n'est pas administrateur ne peut plus
+  l'utiliser. Ce que Wixen-Shell lance garde des droits normaux. `wixen-shell autostart admin` et
+  `install.ps1 -NoAdmin` n'existent plus ; une installation faite avec `-NoAdmin` se met à jour avec
+  `install.ps1`.
 - **Historique des fonds d'écran** : les 50 dernières images sont gardées par défaut, et non plus 100.
   Dans une configuration sans `keep` dans sa section `wallpaper`, les fichiers des plus anciennes sont
   supprimés ; les favoris restent.

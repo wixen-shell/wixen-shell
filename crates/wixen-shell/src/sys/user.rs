@@ -68,7 +68,7 @@ fn user_name(format: EXTENDED_NAME_FORMAT) -> Option<String> {
 
 /// Member of the Administrators group, also when the token holds it for deny only (UAC, not
 /// elevated): what Windows' account settings call an administrator.
-fn is_admin() -> bool {
+pub fn is_admin() -> bool {
     // SAFETY: the SID and token buffers outlive their use; the token handle is closed.
     unsafe {
         // SECURITY_MAX_SID_SIZE, in u64 for alignment.

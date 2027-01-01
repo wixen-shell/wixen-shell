@@ -532,9 +532,11 @@ wxm version
 
 ## Installation and updates
 
-**Start with Windows.** The setup creates a `Wixen-Shell` scheduled task that starts it as
-administrator at logon, with no UAC prompt. The tray menu changes this, and so does
-`wixen-shell autostart on | admin | off | status`.
+**Start with Windows.** Wixen-Shell runs as administrator, through a scheduled task
+(`Wixen-Shell-` and the identifier of your account) that spares you the UAC prompt. It starts it at
+logon, or only when you start it yourself: the tray menu changes this, and so does
+`wixen-shell autostart on | off | status`, from an administrator terminal. On another administrator
+account of the computer, Windows asks the first time only.
 
 **Silent install:** `Wixen-Shell-Setup-<version>.exe /VERYSILENT`. Over an installed version, it
 leaves the start with Windows as it is.

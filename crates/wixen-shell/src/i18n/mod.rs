@@ -81,6 +81,7 @@ pub struct Texts {
     pub action: fn(&wixen_core::actions::Action) -> String,
     // ── Notifications ──
     pub already_running: &'static str,
+    pub needs_administrator: &'static str,
     pub config_errors: fn(usize) -> String,
     pub more_errors: fn(usize) -> String,
     pub config_reloaded: &'static str,
@@ -102,7 +103,6 @@ pub struct Texts {
     pub open_log: &'static str,
     pub classic_windows: &'static str,
     pub start_with_windows: &'static str,
-    pub start_with_windows_admin: &'static str,
     pub quit: &'static str,
     pub whats_new: &'static str,
     pub check_updates: &'static str,

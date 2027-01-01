@@ -134,7 +134,7 @@ pub fn install(u: &Update) {
 
 fn download_and_run(version: &str, url: &str) -> Result<()> {
     // (One name for every version: the setup cannot delete itself, the next one replaces it.)
-    let setup = autostart::handoff_dir(autostart::is_elevated())?.join("Wixen-Shell-Setup.exe");
+    let setup = autostart::handoff_dir()?.join("Wixen-Shell-Setup.exe");
     let _ = std::fs::remove_file(&setup);
     curl(&["--max-time", "600", "-o", &setup.to_string_lossy(), url])?;
     if std::fs::metadata(&setup).map(|m| m.len()).unwrap_or(0) == 0 {

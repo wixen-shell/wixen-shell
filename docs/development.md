@@ -18,15 +18,16 @@ cargo test --workspace
 PowerShell, and again after each `git pull`:
 
 ```powershell
-.\install.ps1                 # build, install in Program Files, start with Windows as administrator, launch
-.\install.ps1 -NoAdmin        # the same with normal rights, in %LOCALAPPDATA%\Programs (no UAC prompt)
-.\install.ps1 -NoAutostart    # without starting with Windows (normal rights)
+.\install.ps1                 # build, install in Program Files (UAC prompt), start with Windows, launch
+.\install.ps1 -NoAutostart    # without starting with Windows
 .\install.ps1 -Uninstall      # remove it (your configuration is kept)
 ```
 
 A build installed this way is updated with `install.ps1`, not by the update check. Set
 `update_check = false` in your configuration, or the update check would install a released
-version over your build (or next to it, with `-NoAdmin`).
+version over your build.
+
+A build run from `target\` asks for administrator rights each time, except in test mode.
 
 ## Test mode
 

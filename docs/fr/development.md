@@ -18,15 +18,17 @@ cargo test --workspace
 (pas administrateur), et à nouveau après chaque `git pull` :
 
 ```powershell
-.\install.ps1                 # compile, installe dans Program Files, démarre avec Windows en administrateur, lance
-.\install.ps1 -NoAdmin        # pareil avec des droits normaux, dans %LOCALAPPDATA%\Programs (pas d'invite UAC)
-.\install.ps1 -NoAutostart    # sans démarrage avec Windows (droits normaux)
+.\install.ps1                 # compile, installe dans Program Files (invite UAC), démarre avec Windows, lance
+.\install.ps1 -NoAutostart    # sans démarrage avec Windows
 .\install.ps1 -Uninstall      # désinstalle (votre configuration est conservée)
 ```
 
 Une compilation installée ainsi se met à jour avec `install.ps1`, pas par la recherche de mises
 à jour. Mettez `update_check = false` dans votre configuration, sinon la recherche installerait
-une version publiée par-dessus votre compilation (ou à côté, avec `-NoAdmin`).
+une version publiée par-dessus votre compilation.
+
+Une compilation lancée depuis `target\` demande les droits administrateur à chaque fois, sauf en
+mode test.
 
 ## Mode test
 

@@ -119,10 +119,10 @@ gh attestation verify Wixen-Shell-Setup-<version>.exe -R wixen-shell/wixen-shell
 
 </details>
 
-Laissez cochée l'option **Démarrer avec Windows, en administrateur**. Windows empêche un
-programme ordinaire de toucher aux fenêtres d'un programme lancé en administrateur ; avec cette
-option, Wixen-Shell peut toutes les gérer. Ce qu'il lance pour vous garde des droits normaux,
-et vous pourrez changer d'avis plus tard depuis l'icône de la zone de notification.
+Wixen-Shell fonctionne en administrateur, il lui faut donc un compte Windows qui le soit : Windows
+empêche un programme ordinaire de toucher aux fenêtres d'un programme lancé en administrateur. Ce
+qu'il lance pour vous garde des droits normaux. **Démarrer avec Windows** peut se changer plus tard
+depuis l'icône de la zone de notification.
 
 Une fois installé, une fenêtre de bienvenue vous montre les raccourcis essentiels, et son bouton
 **Personnaliser la disposition** ouvre un guide pour agencer la barre et le dock.

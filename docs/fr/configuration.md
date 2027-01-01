@@ -552,9 +552,12 @@ wxm version
 
 ## Installation et mises à jour
 
-**Démarrage avec Windows.** L'installation crée une tâche planifiée `Wixen-Shell` qui le lance
-en administrateur à l'ouverture de session, sans invite UAC. Le menu de l'icône permet de
-changer ce choix, de même que `wixen-shell autostart on | admin | off | status`.
+**Démarrage avec Windows.** Wixen-Shell fonctionne en administrateur, par une tâche planifiée
+(`Wixen-Shell-` suivi de l'identifiant de votre compte) qui vous évite l'invite UAC. Elle le lance à
+l'ouverture de session, ou seulement quand vous le lancez vous-même : le menu de l'icône permet de
+changer ce choix, de même que `wixen-shell autostart on | off | status`, depuis un terminal
+administrateur. Sur un autre compte administrateur de l'ordinateur, Windows ne demande que la
+première fois.
 
 **Installation silencieuse :** `Wixen-Shell-Setup-<version>.exe /VERYSILENT`. Par-dessus une version
 installée, elle laisse le démarrage avec Windows tel quel.

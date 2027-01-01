@@ -11,7 +11,7 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
-    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -107,14 +107,9 @@ unsafe fn show_menu(h: HWND) {
             MF_UNCHECKED
         },
     );
-    let label = if crate::sys::autostart::is_elevated() {
-        t.start_with_windows_admin
-    } else {
-        t.start_with_windows
-    };
     item(
         ID_AUTOSTART,
-        label,
+        t.start_with_windows,
         if autostart_enabled() { MF_CHECKED } else { MF_UNCHECKED },
     );
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
@@ -266,24 +261,16 @@ impl Drop for Tray {
 }
 
 /// Open a file with its associated application, Notepad if it has none (`.conf`, `.log`).
-/// Never elevated, even from an elevated Wixen-Shell.
+/// With the user's normal rights, as all that Wixen-Shell launches.
 pub fn open_file(path: &Path) {
-    if crate::sys::autostart::is_elevated() {
-        let quoted = format!("\"{}\"", path.display());
-        let r = if has_association(path) {
-            crate::sys::autostart::launch(&quoted)
-        } else {
-            crate::sys::autostart::spawn_unelevated(&format!("notepad.exe {quoted}"), false)
-        };
-        if let Err(e) = r {
-            tracing::warn!("open {}: {e:#}", path.display());
-        }
-        return;
-    }
-    let p = wide(&path.to_string_lossy());
-    let r = unsafe { ShellExecuteW(None, w!("open"), PCWSTR(p.as_ptr()), None, None, SW_SHOWNORMAL) };
-    if (r.0 as isize) <= 32 {
-        let _ = std::process::Command::new("notepad.exe").arg(path).spawn();
+    let quoted = format!("\"{}\"", path.display());
+    let r = if has_association(path) {
+        crate::sys::autostart::launch(&quoted)
+    } else {
+        crate::sys::autostart::spawn_unelevated(&format!("notepad.exe {quoted}"), false)
+    };
+    if let Err(e) = r {
+        tracing::warn!("open {}: {e:#}", path.display());
     }
 }
 
@@ -321,8 +308,8 @@ pub fn autostart_enabled() -> bool {
     }
 }
 
-/// Create/delete the logon task, elevated if this Wixen-Shell is.
+/// Turn the start with Windows on or off.
 pub fn set_autostart(on: bool) -> Result<()> {
     AUTOSTART.store(0, Ordering::Relaxed);
-    crate::sys::autostart::set(on, crate::sys::autostart::is_elevated())
+    crate::sys::autostart::set(on)
 }

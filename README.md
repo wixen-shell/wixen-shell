@@ -114,10 +114,9 @@ gh attestation verify Wixen-Shell-Setup-<version>.exe -R wixen-shell/wixen-shell
 
 </details>
 
-Keep **Start with Windows, as administrator** ticked. Windows does not let a normal program
-touch the windows of a program running as administrator; with this option, Wixen-Shell can
-manage all of them. What it launches for you still runs with normal rights, and you can change
-your mind later from the tray icon.
+Wixen-Shell runs as administrator, so it needs a Windows account that is one: Windows does not let
+a normal program touch the windows of a program running as administrator. What it launches for you
+still runs with normal rights. **Start with Windows** can be changed later from the tray icon.
 
 Once installed, a Welcome window shows you the essential shortcuts, and its **Customize the
 layout** button opens a guide to lay out the bar and the dock.
