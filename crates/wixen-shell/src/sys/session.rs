@@ -33,6 +33,8 @@ pub struct Entry {
     pub pinned: bool,
     pub pin_floated: bool,
     pub waiting: bool,
+    /// Floating because its workspace was in `floating` mode.
+    pub freed: bool,
     pub zoomed: bool,
     /// Floating frame, relative to its monitor's work area.
     pub rect: Option<Rect>,
@@ -47,6 +49,8 @@ pub struct SavedWs {
     pub tree: Option<Shape>,
     /// `master` mode: the share of its large window.
     pub master: Option<f64>,
+    /// `floating` mode.
+    pub free: bool,
     pub fullscreen: Option<u64>,
     /// `focus` mode: the tiles it keeps minimized and the tiling to come back to.
     pub focus: Option<(Vec<u64>, Option<Shape>)>,
@@ -123,6 +127,7 @@ pub fn capture(wm: &Wm) -> Value {
                 "ws": i + 1,
                 "tree": ws.tree.shape().as_ref().map(shape_json),
                 "master": ws.tree.master,
+                "free": ws.free,
                 "fullscreen": ws.fullscreen,
                 "focus": ws.focus.as_ref().map(|f| json!({
                     "minimized": f.minimized,
@@ -154,6 +159,7 @@ pub fn capture(wm: &Wm) -> Value {
                     "pinned": s.pinned,
                     "pin_floated": s.pin_floated,
                     "waiting": s.waiting,
+                    "freed": s.freed,
                     "zoomed": s.zoomed,
                     "minimized": s.minimized,
                     "rect": [r.x, r.y, r.w, r.h],
@@ -203,6 +209,7 @@ pub fn parse(v: &Value) -> Session {
                 pinned: w["pinned"].as_bool().unwrap_or(false),
                 pin_floated: w["pin_floated"].as_bool().unwrap_or(false),
                 waiting: w["waiting"].as_bool().unwrap_or(false),
+                freed: w["freed"].as_bool().unwrap_or(false),
                 zoomed: w["zoomed"].as_bool().unwrap_or(false),
                 rect: ints::<4>(&w["rect"])
                     .map(|[x, y, w, h]| Rect::new(x, y, w, h))
@@ -224,6 +231,7 @@ pub fn parse(v: &Value) -> Session {
             ws: ws as i32,
             tree: shape_of(&x["tree"]),
             master: x["master"].as_f64(),
+            free: x["free"].as_bool().unwrap_or(false),
             fullscreen: x["fullscreen"].as_u64(),
             focus: ids(&x["focus"]["minimized"]).map(|m| (m, shape_of(&x["focus"]["saved"]))),
         });
@@ -284,6 +292,7 @@ mod tests {
         wm.monitors[0].active_ws = wm.monitors[0].channel[1];
         wm.workspaces.get_mut(&wm.monitors[0].channel[0]).unwrap().fullscreen = Some(2);
         wm.workspaces.get_mut(&wm.monitors[0].channel[0]).unwrap().tree.master = Some(0.7);
+        wm.set_mode(wm.monitors[0].channel[1], wixen_core::layout::Mode::Floating);
         wm.focused_monitor = 1;
         wm.dispatch(&wixen_core::actions::Action::SaveSnapshot(3));
         let s = parse(&capture(&wm));
@@ -297,6 +306,7 @@ mod tests {
         let four = &s.windows[&4];
         assert_eq!((four.floating, four.pinned, four.waiting), (Some(true), true, true));
         assert!(!s.windows[&1].waiting);
+        assert!(s.windows[&3].freed && !four.freed && !s.windows[&1].freed);
         assert!(four.zoomed && !s.windows[&1].zoomed);
         assert_eq!(four.rect, Some(Rect::new(80, 10, 300, 200)));
         assert_eq!(s.windows[&1].floating, Some(false));
@@ -305,5 +315,7 @@ mod tests {
         let left1 = s.workspaces.iter().find(|w| w.monitor == "left" && w.ws == 1).unwrap();
         assert_eq!(left1.tree, wm.workspaces[&wm.monitors[0].channel[0]].tree.shape());
         assert_eq!((left1.fullscreen, left1.master), (Some(2), Some(0.7)));
+        let free = |w: &SavedWs| w.free;
+        assert_eq!(s.workspaces.iter().map(free).collect::<Vec<_>>(), [false, true, false]);
     }
 }

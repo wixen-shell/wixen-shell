@@ -194,7 +194,7 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         "focus" => Action::Focus,
         "layout" if arg.is_empty() => Action::Layout(None),
         "layout" => Action::Layout(Some(
-            Mode::parse(arg).ok_or_else(|| format!("bad layout '{arg}' (dwindle, master or focus)"))?,
+            Mode::parse(arg).ok_or_else(|| format!("bad layout '{arg}' (dwindle, master, focus or floating)"))?,
         )),
         "togglesplit" => Action::ToggleSplit,
         "resizeactive" => {
@@ -293,6 +293,7 @@ mod tests {
         assert_eq!(parse("focus", ""), Ok(Action::Focus));
         assert_eq!(parse("layout", ""), Ok(Action::Layout(None)));
         assert_eq!(parse("layout", "master"), Ok(Action::Layout(Some(Mode::Master))));
+        assert_eq!(parse("layout", "floating"), Ok(Action::Layout(Some(Mode::Floating))));
         assert!(parse("layout", "spiral").is_err());
         assert_eq!(parse("launcher", ""), Ok(Action::Launcher(String::new())));
         assert_eq!(parse("launcher", "="), Ok(Action::Launcher("=".into())));

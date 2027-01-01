@@ -50,7 +50,7 @@ source = ~/wixen/binds.conf         # include another file (relative to this one
 
 | Section | What it sets |
 |---|---|
-| `general` | `gaps` (default 10): to the screen edges and between windows (half of it on each side of a window); `layout` (`dwindle`, the default, `master` or `focus`): the [layout](#layouts) of a new workspace; `panels_detached` (default true): the bar and the dock float off the screen edges with rounded corners (the bar half the gaps from the top and the gaps from the sides, the dock half the gaps from the bottom, or the gaps from its side), false: attached to them, square; `panels_blur` (default true), `panels_blur_size` (0 to 100, default 16), `panels_opacity` (0 to 1, default 0.85) and `panels_light_factor` (0 to 1, default 0.8): the [background of the panels](#background-of-the-panels); `active_border` (default 3): how the focused window shows, every window keeping Windows' 1 px border in the inactive colour: 0 nothing else, 1 that border in the accent colour, above 1 that border too and a border that thick drawn around it by Wixen-Shell in the accent colour, with its rounded corners (both fade in quickly on the next window); `active_border_accent` (`dark`, `normal`: the default, `light`) its shade of the accent colour; `active_border_glow` (0 to 60, default 0: none) the width of a glow around the focused window, in the same colour, whatever `active_border` is. |
+| `general` | `gaps` (default 10): to the screen edges and between windows (half of it on each side of a window); `layout` (`dwindle`, the default, `master`, `focus` or `floating`): the [layout](#layouts) of a new workspace; `panels_detached` (default true): the bar and the dock float off the screen edges with rounded corners (the bar half the gaps from the top and the gaps from the sides, the dock half the gaps from the bottom, or the gaps from its side), false: attached to them, square; `panels_blur` (default true), `panels_blur_size` (0 to 100, default 16), `panels_opacity` (0 to 1, default 0.85) and `panels_light_factor` (0 to 1, default 0.8): the [background of the panels](#background-of-the-panels); `active_border` (default 3): how the focused window shows, every window keeping Windows' 1 px border in the inactive colour: 0 nothing else, 1 that border in the accent colour, above 1 that border too and a border that thick drawn around it by Wixen-Shell in the accent colour, with its rounded corners (both fade in quickly on the next window); `active_border_accent` (`dark`, `normal`: the default, `light`) its shade of the accent colour; `active_border_glow` (0 to 60, default 0: none) the width of a glow around the focused window, in the same colour, whatever `active_border` is. |
 | `decoration` | Rounded corners; `dim_inactive` (default false): the windows without the focus are dimmed, by `dim_strength` (0 to 1, default 0.5); `dim_behind_floating` (default true): while a floating window has the focus, its monitor is dimmed behind it, tiled windows and wallpaper, by `dim_floating_strength` (0 to 1, default 0.25), if it shows tiled windows; not if all the floating windows it shows are smaller than `dim_floating_min_size` (0 to 100, default 25, percent of the monitor; 0: whatever their size), such as a Teams call made small; `dim_blur` (default true): behind that window, it is blurred too, by `dim_blur_size` (0 to 100, default 3, pixels at 100 % scaling), whatever `dim_floating_strength` is (even 0). The view of an application's windows (`appview`) is dimmed and blurred the same way, whatever `dim_behind_floating` is. |
 | `animations` | Animations on or off; `resized`: what a window that changes size shows grows and shrinks with it (`zoom`, the default), or stays at its true size while the window opens or closes around it (`true_size`); `resized_hold` (0 to 1000 ms, default 50): how long such a window first shows its picture from before, at its true size, while its application draws it again (too short, a part of it is empty on the way; 0: not at all); `bezier` curves, `animation` lines (duration, curve, style) for windows and workspaces. With `popin N%`, a window opens from N % of its size and closes to it; minimized, or restored from Wixen-Shell, it is also drawn towards its icon in the bar (`minimized` module), the further the lower N. `windowsMinimize` sets both apart from the opening and the closing (not set: 250 ms, slow at both ends, `popin 30%`). |
 | `dwindle` | The `dwindle` [layout](#layouts): keep the split direction, split ratio. |
@@ -93,6 +93,10 @@ Each workspace places its windows in its own way:
   and `Win+Ctrl+arrows` or the mouse change its size, 55 % of the screen at first. When it closes, the
   first of the stack takes its place.
 - **`focus`**: a single window, the others minimized; one restored or opened takes the place.
+- **`floating`**: no window is tiled. Each floats in the middle of the tile it had, or where its
+  application opens it; `Win+F` enlarges one to the whole workspace, and back. When the workspace leaves
+  this layout, they are tiled again, each in its place, apart from those that floated already; when it
+  comes back to it, each goes where it was left. `Win+C` does nothing there.
 
 A new workspace takes the one of `general:layout`. `Win+T` then goes to the next one, and a click on the
 bar's `layout` module lists them. `Win+F` goes to `focus`, and back to the one before. A workspace keeps
@@ -423,7 +427,7 @@ A dispatcher is an action. The same ones work in key binds, bar menus, the launc
 | `movefocus l\|r\|u\|d`, `movewindow DIR`, `swapwindow DIR` | Focus, move, swap in a direction. |
 | `resizeactive DX DY` | Resize the focused window. |
 | `togglefloating`, `pin`, `togglepinned` | Float, pin (on every workspace of its monitor), minimize / bring back the pinned windows. |
-| `layout [dwindle\|master\|focus]` | The [layout](#layouts) of the workspace; the next one without a name. |
+| `layout [dwindle\|master\|focus\|floating]` | The [layout](#layouts) of the workspace; the next one without a name. |
 | `focus`, `fullscreen`, `togglesplit` | The `focus` layout, or back to the one before (a floating or pinned window is only enlarged to the whole workspace, until it is moved or resized), fullscreen, split direction (`dwindle`). |
 | `cyclenext [prev]`, `cyclefloating [prev]` | Next window, turn the pile of floating windows. |
 | `workspace +1\|-1\|e+1\|e-1` | Next / previous workspace (`e`: existing ones only). |
@@ -554,7 +558,7 @@ and nobody can ask to share a screen with you. You can still share yours by typi
 | `Win+arrows` / `Win+Shift+arrows` / `Win+Ctrl+arrows` | focus / move / resize |
 | `Win+C` / `Win+Shift+C` | float / pin (shown on every workspace of its monitor) |
 | `Win+X` | minimize the pinned windows of the monitor; again: bring them back |
-| `Win+T` | next layout of the workspace: dwindle, master / stack, focus |
+| `Win+T` | next layout of the workspace: dwindle, master / stack, focus, floating |
 | `Win+J` / `Win+F` / `Win+Shift+F` | toggle split / focus mode / fullscreen |
 | `Win+1..0` | N-th application of the dock (hold `Win` to see the numbers) |
 | `Win+wheel`, `Win+PgUp` / `Win+PgDn` | previous / next workspace of the monitor |

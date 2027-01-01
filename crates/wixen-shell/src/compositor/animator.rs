@@ -190,8 +190,8 @@ pub struct Animator {
     settle_until: Option<Instant>,
     /// Windows made always-on-top under the last frame (`wait_topmost`).
     topmost_wait: Vec<Win>,
-    /// For the next `start` only: the order (bottom to top) these windows were just given, which
-    /// the asynchronous SetWindowPos may not have applied yet (`cyclefloating`).
+    /// Until the animation is over: the order (bottom to top) the floating windows have at its end,
+    /// above the normal ones. The real ones may not have it yet (one just opened, `cyclefloating`).
     pub order_hint: Vec<Win>,
     /// Bottom to top: at the end, the images stay until the real windows are in that order
     /// (asynchronous SetWindowPos; the old order would flash).
@@ -567,8 +567,7 @@ impl Animator {
             self.freeze(&fresh, now);
         }
 
-        let mut scan = self.scan(&fresh, hidden);
-        restack(&mut scan.z_order, &std::mem::take(&mut self.order_hint));
+        let scan = self.scan(&fresh, hidden);
         let t_scan = now.elapsed();
         let overlays = self.prepare_overlays(&scan, hidden, now)?;
         // (A window made always-on-top since went above them.)
@@ -608,6 +607,7 @@ impl Animator {
         self.active = overlays.any_shown;
         super::MOVING.store(self.active, Ordering::Relaxed);
         if !overlays.any_shown {
+            self.order_hint.clear();
             self.items.clear();
             self.thaw();
             for w in self.close_at_end.drain(..) {
@@ -750,10 +750,12 @@ impl Animator {
             .rev()
             .filter(|w| !popping(w) && !grabbed.contains(w))
             .partition(|w| !w.ex_style().contains(WS_EX_TOPMOST));
-        let z_order: Vec<Win> = normal
+        let (rising, normal): (Vec<Win>, Vec<Win>) = normal.into_iter().partition(|w| self.order_hint.contains(w));
+        let mut z_order: Vec<Win> = normal
             .into_iter()
             .chain(restoring.iter().copied())
             .chain(topmost)
+            .chain(rising)
             .chain(grabbed.iter().copied())
             .chain(minimizing.iter().copied())
             // (Veiled, a new window not taken in yet is not on the screen.)
@@ -773,6 +775,7 @@ impl Animator {
                 }
             })
             .collect();
+        restack(&mut z_order, &self.order_hint);
         let hidden_rects: Vec<Rect> = hidden.iter().map(|w| w.window_rect()).collect();
         // Where the moving windows really are now: a window leaving a monitor (one just opened
         // where Windows put it, on another monitor) must be hidden there too until it has moved.
@@ -1183,6 +1186,7 @@ impl Animator {
         self.hold_until = None;
         self.topmost_wait.clear();
         self.order_wait.clear();
+        self.order_hint.clear();
         self.unveil.clear();
         self.items.clear();
         self.thaw();

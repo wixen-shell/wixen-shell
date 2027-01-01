@@ -61,7 +61,9 @@ impl App {
             minimized: state.is_none_or(|s| s.minimized),
             pinned: state.is_some_and(|s| s.pinned),
             // (One waiting for room is a tile.)
-            floating: state.is_some_and(|s| s.floating && !s.waiting),
+            floating: state
+                .filter(|s| !self.wm.workspaces.get(&s.ws).is_some_and(|x| x.free))
+                .map(|s| s.floating && !s.waiting),
             urgent: self.urgent.contains(&w),
             managed: state.is_some(),
         }

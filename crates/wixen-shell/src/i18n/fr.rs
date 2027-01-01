@@ -421,6 +421,7 @@ fn layout_name(mode: Mode) -> &'static str {
         Mode::Dwindle => "Dwindle",
         Mode::Master => "Master / stack",
         Mode::Focus => "Focus",
+        Mode::Floating => "Flottant",
     }
 }
 

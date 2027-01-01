@@ -487,11 +487,11 @@ impl App {
         self.opening.insert(w, self.cfg.restore_anim);
         self.restoring.insert(w);
         let fx = self.wm.set_minimized(id, false);
+        // Focused now (it pops in above the others), activated under the last frame: activated now, a
+        // tiled window flashes before it, an always-on-top one (floating, Teams) shows above it.
+        let _ = self.wm.on_focus(id);
         self.handle(fx);
-        // Focused now, activated under the last frame of its pop-in: activated now, a tiled
-        // window flashes before it, an always-on-top one (floating, Teams) shows above it.
         if self.anim.active() {
-            let _ = self.wm.on_focus(id);
             self.stacking.focus_after = Some(w);
             self.handle(Effects::default());
         } else {
@@ -593,7 +593,8 @@ impl App {
         // animation: Windows activates another meanwhile, sometimes on another monitor.
         let minimized = previous
             .and_then(|p| self.wm.windows.get(&p.id()))
-            .is_some_and(|s| s.minimized);
+            .is_some_and(|s| s.minimized)
+            || self.minimize_sent.contains(&w);
         if let Some(next) = self
             .stacking
             .focus_after

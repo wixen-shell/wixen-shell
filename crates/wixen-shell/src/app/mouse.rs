@@ -341,7 +341,7 @@ impl App {
                     self.consider_later(w);
                     fx
                 } else {
-                    self.drop_lifted(w, win::cursor_pos(), cancelled)
+                    self.drop_lifted(w, win::cursor_pos(), end, cancelled)
                 }
             }
             _ => Effects::default(),
@@ -351,9 +351,11 @@ impl App {
         self.drop_owned();
     }
 
-    /// Tiled window `w`, lifted by a move, goes back in the layout at (x, y).
-    fn drop_lifted(&mut self, w: Win, (x, y): (i32, i32), cancelled: bool) -> Effects {
+    /// Tiled window `w`, lifted by a move and left at `frame`, goes back in the layout at (x, y).
+    fn drop_lifted(&mut self, w: Win, (x, y): (i32, i32), frame: Rect, cancelled: bool) -> Effects {
         let mut fx = self.wm.end_move(w.id(), x, y, cancelled);
+        // (On a workspace in `floating` mode, it stays where it was left.)
+        self.wm.set_float_rect(w.id(), frame);
         // Lifted, it left its fullscreen; one fullscreen by itself still is, where it lands.
         if self.app_fullscreen.contains(&w) {
             fx.merge(self.wm.set_fullscreen(w.id(), true));
@@ -788,7 +790,7 @@ impl App {
             self.wm.drop_floating(id, d.last)
         } else if d.mode == DragMode::Move {
             let cancelled = (x - d.grab.0).abs() <= 3 && (y - d.grab.1).abs() <= 3;
-            self.drop_lifted(w, (x, y), cancelled)
+            self.drop_lifted(w, (x, y), d.last, cancelled)
         } else {
             Effects::default()
         };

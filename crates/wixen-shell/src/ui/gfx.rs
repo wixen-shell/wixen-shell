@@ -459,6 +459,7 @@ pub mod glyph {
             Dwindle => TILES,
             Master => '\u{E90D}',
             Focus => '\u{E890}',
+            Floating => WINDOW,
         }
     }
     pub const WIFI: [char; 4] = ['\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];

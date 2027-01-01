@@ -38,7 +38,8 @@ pub struct Window {
     pub focused: bool,
     pub minimized: bool,
     pub pinned: bool,
-    pub floating: bool,
+    /// None: its workspace decides (`floating` mode).
+    pub floating: Option<bool>,
     /// It asks for attention.
     pub urgent: bool,
     /// False for a window minimized before Wixen-Shell started: until it is restored, it can only be
@@ -176,11 +177,13 @@ pub fn window_actions(id: u64) -> Vec<Entry> {
                 }
                 lines.push(Entry::Separator);
             }
-            let (float, icon) = match w.floating {
-                true => (t.tile_window, glyph::TILES),
-                false => (t.float_window, glyph::WINDOW),
-            };
-            lines.push(line(float.into(), icon, WindowCmd::ToggleFloating));
+            if let Some(floating) = w.floating {
+                let (float, icon) = match floating {
+                    true => (t.tile_window, glyph::TILES),
+                    false => (t.float_window, glyph::WINDOW),
+                };
+                lines.push(line(float.into(), icon, WindowCmd::ToggleFloating));
+            }
             let (pin, icon) = match w.pinned {
                 true => (t.unpin_window, glyph::UNPIN),
                 false => (t.pin_window, glyph::PIN),
@@ -360,6 +363,7 @@ pub(super) mod tests {
             id,
             app: app.into(),
             title: title.into(),
+            floating: Some(false),
             managed: true,
             ..Default::default()
         }
@@ -390,7 +394,7 @@ pub(super) mod tests {
                     windows: vec![
                         window(3, "Firefox", "Direct2D — Mozilla Firefox"),
                         Window {
-                            floating: true,
+                            floating: Some(true),
                             pinned: true,
                             ..window(5, "Terminal", "cargo build")
                         },
@@ -485,6 +489,10 @@ pub(super) mod tests {
         alone.spaces[1].windows.truncate(1);
         set(alone.clone());
         assert_eq!(cmds(3), [Send(Some(4)), ToggleFloating, TogglePin, Close]);
+        // In a workspace in `floating` mode.
+        alone.spaces[1].windows[0].floating = None;
+        set(alone.clone());
+        assert_eq!(cmds(3), [Send(Some(4)), TogglePin, Close]);
         // Minimized before the start: not managed until it is restored.
         alone.spaces[0].windows[1].managed = false;
         set(alone);

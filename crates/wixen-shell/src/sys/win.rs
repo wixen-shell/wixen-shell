@@ -190,6 +190,11 @@ impl Win {
             .filter(|o| !o.window_rect().is_empty())
     }
 
+    /// The window to activate for it: its dialog open last ("save changes?"), or itself.
+    pub fn last_popup(self) -> Win {
+        Win::from_hwnd(unsafe { GetLastActivePopup(self.hwnd()) })
+    }
+
     /// Cloaked by DWM: on another virtual desktop, suspended UWP app, etc. Not by our own veil
     /// (`sys::veil`): a veiled window is shown by the overlay and stays manageable.
     pub fn is_cloaked(self) -> bool {
@@ -759,12 +764,14 @@ pub fn raise_window(w: Win) {
 
 /// Give the keyboard focus to the desktop (nothing visible to focus on an empty workspace).
 pub fn focus_desktop() {
-    unsafe {
-        let shell = GetShellWindow();
-        if !shell.is_invalid() {
-            focus_window(Win::from_hwnd(shell));
-        }
+    if let Some(desktop) = desktop() {
+        focus_window(desktop);
     }
+}
+
+pub fn desktop() -> Option<Win> {
+    let shell = unsafe { GetShellWindow() };
+    (!shell.is_invalid()).then(|| Win::from_hwnd(shell))
 }
 
 pub fn close_window(w: Win) {

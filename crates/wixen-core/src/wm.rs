@@ -34,11 +34,14 @@ pub struct Workspace {
     pub fullscreen: Option<WinId>,
     /// `focus` mode: one tile, the others minimized. None: another mode.
     pub focus: Option<FocusMode>,
+    /// `floating` mode: no tile, `tree` only keeps the places to go back to.
+    pub free: bool,
 }
 
 impl Workspace {
     pub fn mode(&self) -> Mode {
         match self.focus {
+            _ if self.free => Mode::Floating,
             Some(_) => Mode::Focus,
             None => self.tiling(),
         }
@@ -78,6 +81,10 @@ pub struct WindowState {
     pub centered: bool,
     /// Floating because its workspace has no room for it: tiled again once there is some.
     pub waiting: bool,
+    /// Floating because its workspace is in `floating` mode: tiled again once out of it.
+    pub freed: bool,
+    /// That mode placed it already: `float_rect` is its frame there, even while it is tiled.
+    pub arranged: bool,
     /// `focus` on a floating window: it takes the place of a tile alone on its workspace, still
     /// floating, until it is moved or resized. `float_rect` stays its frame before.
     pub zoomed: bool,
@@ -86,6 +93,11 @@ pub struct WindowState {
 }
 
 impl WindowState {
+    /// Out of the `floating` mode: a tile, to attach again.
+    fn unfree(&mut self) {
+        (self.floating, self.freed, self.zoomed) = (false, false, false);
+    }
+
     /// Its frame, floating on a monitor of work area `work`.
     fn float_frame(&self, work: Rect, gaps: Gaps) -> Rect {
         if self.zoomed {
@@ -332,6 +344,7 @@ impl Wm {
                 floating: Vec::new(),
                 fullscreen: None,
                 focus,
+                free: self.default_mode == Mode::Floating,
             },
         );
         self.monitors[monitor].channel.push(id);
@@ -590,6 +603,11 @@ impl Wm {
         if st.minimized {
             return;
         }
+        if !st.floating && self.workspaces.get(&st.ws).is_some_and(|x| x.free) {
+            self.note_arrival(w);
+            self.free(w);
+            return;
+        }
         let tile_here = |t: &WinId| *t != w && self.windows.get(t).is_some_and(|s| s.ws == st.ws && !s.floating);
         let split = at
             .and_then(|(x, y)| self.ws_window_at(self.workspaces.get(&st.ws)?, x, y, false))
@@ -641,9 +659,9 @@ impl Wm {
         let recheck = std::mem::take(&mut self.recheck);
         let all: Vec<WsId> = self.workspaces.keys().copied().collect();
         for ws in all {
-            // (`focus` mode: a single tile. Its end checks the workspace again.)
+            // (`focus` mode: a single tile, `floating`: none. Their end checks the workspace again.)
             // (None: just emptied, its pinned windows gone to a new workspace shown.)
-            if self.workspaces.get(&ws).is_none_or(|x| x.focus.is_some()) {
+            if self.workspaces.get(&ws).is_none_or(|x| x.focus.is_some() || x.free) {
                 continue;
             }
             if recheck.contains(&ws) {
@@ -705,7 +723,7 @@ impl Wm {
                 let fullscreen = old.fullscreen.take_if(|f| *f == w);
                 let x = self.workspaces.get_mut(&new).unwrap();
                 x.fullscreen = fullscreen;
-                x.tree.insert(w, None);
+                self.attach(w);
                 self.notice(w, ws, NoticeKind::NewWorkspace);
                 // The user follows it, unless it opened without the focus.
                 if shown && (restored || self.focused == Some(w)) {
@@ -815,10 +833,32 @@ impl Wm {
         let Some(old) = self.workspaces.get(&ws).map(Workspace::mode).filter(|old| *old != mode) else {
             return Effects::default();
         };
-        if old == Mode::Focus {
-            self.end_focus(ws);
+        // (A tile held with the mouse is in no layout: once it is dropped.)
+        if mode == Mode::Floating && self.lift.as_ref().is_some_and(|(_, from, _)| *from == ws) {
+            return Effects::default();
         }
-        if mode == Mode::Focus {
+        match old {
+            Mode::Focus => self.end_focus(ws),
+            Mode::Floating => self.end_floating(ws),
+            _ => {}
+        }
+        if mode == Mode::Floating {
+            let wsr = self.workspaces.get_mut(&ws).unwrap();
+            wsr.free = true;
+            let work = self.monitors[wsr.monitor].work;
+            let tiles = wsr.tree.layout_min(work, self.gaps, &min_of(&self.min_sizes));
+            // (Nothing shown yet: found at startup, they stay where they are.)
+            let shown = !self.last_rects.is_empty();
+            for (t, r) in tiles {
+                if shown {
+                    self.last_rects.insert(t, r);
+                }
+                self.free(t);
+            }
+            // (They overlap: the last one used on top.)
+            let pile = &mut self.workspaces.get_mut(&ws).unwrap().floating;
+            pile.sort_by_key(|w| self.history.iter().position(|h| h == w));
+        } else if mode == Mode::Focus {
             let tile = |w: &WinId| self.windows.get(w).is_some_and(|s| s.ws == ws && !s.floating);
             let kept = self.focused.filter(tile).or_else(|| self.mru_on(ws, true, None));
             let wsr = self.workspaces.get_mut(&ws).unwrap();
@@ -842,6 +882,41 @@ impl Wm {
             focus: self.focused.filter(here).or_else(|| self.mru_on(ws, false, None)),
             ..Default::default()
         }
+    }
+
+    /// Tile `w` floats, its workspace being in `floating` mode: where it was the last time, else at
+    /// 85% of its tile, or as it opened. Its place in the tiling is kept.
+    fn free(&mut self, w: WinId) {
+        let min = min_of(&self.min_sizes)(w);
+        let st = self.windows.get_mut(&w).unwrap();
+        let x = self.workspaces.get_mut(&st.ws).unwrap();
+        let work = self.monitors[x.monitor].work;
+        let tile = self.last_rects.get(&w).filter(|_| !st.arranged);
+        let mut r = at_least(tile.map_or(st.float_rect, |r| r.scale_center(0.85)), min);
+        // (From another monitor.)
+        if !r.intersects(&work) {
+            r = r.centered_in(work);
+        }
+        st.float_rect = fit_in(r, work);
+        (st.floating, st.freed, st.arranged) = (true, true, true);
+        x.tree.keep_place(w);
+        x.floating.push(w);
+    }
+
+    /// The `floating` mode of `ws` ends: the windows it made float are tiled again, in their place.
+    fn end_floating(&mut self, ws: WsId) {
+        self.workspaces.get_mut(&ws).unwrap().free = false;
+        let freed = self.windows.iter().filter(|(_, s)| s.ws == ws && s.freed);
+        let mut freed: Vec<(u64, WinId)> = freed.map(|(w, s)| (s.arrived, *w)).collect();
+        freed.sort_unstable();
+        for (_, w) in freed {
+            self.workspaces.get_mut(&ws).unwrap().floating.retain(|x| *x != w);
+            self.windows.get_mut(&w).unwrap().unfree();
+            self.attach(w);
+        }
+        // (Without the places of those pinned meanwhile.)
+        let tree = self.workspaces[&ws].tree.clone();
+        self.workspaces.get_mut(&ws).unwrap().tree = self.up_to_date(ws, tree);
     }
 
     /// The `focus` mode of `ws` ends: the windows it minimized come back, in the tiling as it was
@@ -936,6 +1011,7 @@ impl Wm {
         let work = self.monitors[self.workspaces[&ws].monitor].work;
         let s = self.windows.get_mut(&w).unwrap();
         s.floating = floating;
+        s.freed = false;
         s.zoomed = false;
         if let Some(r) = last.filter(|_| floating) {
             s.float_rect = fit_in(at_least(r.scale_center(0.85), min), work);
@@ -943,8 +1019,12 @@ impl Wm {
         self.attach_at(w, at);
     }
 
-    /// Float `w`, or tile it again. Returns whether the windows have to move.
+    /// Float `w`, or tile it again. Returns whether the windows have to move. Nothing in `floating`
+    /// mode, where none is tiled.
     pub fn toggle_floating(&mut self, w: WinId) -> bool {
+        if self.windows.get(&w).is_some_and(|s| self.workspaces[&s.ws].free) {
+            return false;
+        }
         let Some(st) = self.windows.get_mut(&w) else {
             return false;
         };
@@ -1038,6 +1118,8 @@ impl Wm {
                 pin_floated: false,
                 centered: false,
                 waiting: false,
+                freed: false,
+                arranged: false,
                 zoomed: false,
                 arrived: 0,
             },
@@ -1167,8 +1249,12 @@ impl Wm {
         self.focused = Some(w);
         self.history.retain(|x| *x != w);
         self.history.push(w);
-        if let Some(m) = self.workspaces.get(&ws).map(|x| x.monitor) {
-            self.focused_monitor = m;
+        if let Some(x) = self.workspaces.get_mut(&ws) {
+            self.focused_monitor = x.monitor;
+            // On top of the pile, and there it stays: right under the next one to get the focus.
+            if let Some(i) = x.floating.iter().position(|f| *f == w) {
+                x.floating[i..].rotate_left(1);
+            }
         }
         if !self.is_ws_visible(ws) {
             fx.relayout = self.activate(ws, &mut fx.slides);
@@ -1347,8 +1433,10 @@ impl Wm {
     pub fn toggle_pin(&mut self, w: WinId) -> Option<bool> {
         let st = self.windows.get(&w)?.clone();
         if st.pinned {
-            // Unpin: back to the tiling if pinning took it out of it.
-            if st.pin_floated {
+            // Unpin: back to the tiling if pinning took it out of it (in `floating` mode, later).
+            if st.pin_floated && self.workspaces[&st.ws].free {
+                self.windows.get_mut(&w).unwrap().freed = true;
+            } else if st.pin_floated {
                 self.set_floating(w, false);
             }
             let s = self.windows.get_mut(&w).unwrap();
@@ -1361,7 +1449,8 @@ impl Wm {
         }
         let s = self.windows.get_mut(&w).unwrap();
         s.pinned = true;
-        s.pin_floated = !st.floating;
+        s.pin_floated = !st.floating || st.freed;
+        s.freed = false;
         s.waiting = false;
         // Not on the shown workspace (moved silently...): bring it there.
         let shown = self.workspaces.get(&st.ws).map(|x| self.monitors[x.monitor].active_ws);
@@ -1525,8 +1614,13 @@ impl Wm {
         let (old_m, new_m) = (self.workspaces[&old].monitor, self.workspaces[&id].monitor);
         self.opened.take_if(|(o, _)| *o == w);
         self.detach(w);
+        // (Held with the mouse, it floats until it is dropped: `drop_floating`.)
+        let tile = !self.workspaces[&id].free && self.held != Some(w);
         let st = self.windows.get_mut(&w).unwrap();
         st.ws = id;
+        if st.freed && tile {
+            st.unfree();
+        }
         if st.floating && old_m != new_m {
             let (a, b) = (self.monitors[old_m].work, self.monitors[new_m].work);
             st.float_rect = st.float_rect.translate(b.x - a.x, b.y - a.y);
@@ -1700,6 +1794,9 @@ impl Wm {
                 }
                 let ws = focused.map_or_else(|| self.current_ws(), |w| self.windows[&w].ws);
                 let wsr = &self.workspaces[&ws];
+                if wsr.free {
+                    return fx;
+                }
                 let mode = if wsr.focus.is_some() { wsr.tiling() } else { Mode::Focus };
                 fx = self.set_mode(ws, mode);
             }
@@ -1746,14 +1843,9 @@ impl Wm {
                 }
             }
             Action::CycleNext { prev } => {
-                let ws = self.current_ws();
-                let Some(wsr) = self.workspaces.get(&ws) else { return fx };
-                let order: Vec<WinId> = wsr
-                    .tree
-                    .windows()
-                    .into_iter()
-                    .chain(wsr.floating.iter().copied())
-                    .collect();
+                // (Not in the order of the pile: each focus changes it.)
+                let mut order = self.ws_windows(self.current_ws());
+                order.retain(|w| !self.windows[w].minimized);
                 if order.is_empty() {
                     return fx;
                 }
@@ -2168,11 +2260,18 @@ impl Wm {
         self.windows.get_mut(&w).unwrap().float_rect = r;
         let m = self.monitor_at(r);
         let target_ws = self.monitors[m].active_ws;
+        // (It may have changed workspace while held, out of one in `floating` mode.)
+        let tile = st.freed && !self.workspaces[&target_ws].free;
         let moved = target_ws != st.ws;
-        if moved {
+        if moved || tile {
+            let at = self.nearest_tile_point(target_ws, r.center()).filter(|_| tile);
             self.detach(w);
-            self.windows.get_mut(&w).unwrap().ws = target_ws;
-            self.attach(w);
+            let s = self.windows.get_mut(&w).unwrap();
+            s.ws = target_ws;
+            if tile {
+                s.unfree();
+            }
+            self.attach_at(w, at);
             self.focused_monitor = m;
             self.gc_ws(st.ws);
         }
@@ -2494,6 +2593,41 @@ mod tests {
         d(&mut wm, "cyclefloating", "prev");
         assert_eq!(wm.workspaces[&ws].floating, vec![1, 3, 2]);
         assert_eq!(wm.focused, Some(2));
+    }
+
+    #[test]
+    fn the_pile_keeps_the_order_of_the_focus() {
+        let mut wm = two_monitors();
+        for w in 1..=3 {
+            wm.add_window(w, true, Rect::new(100, 100, 500, 500), AddPlace::Focused);
+            wm.on_focus(w);
+        }
+        let ws = wm.current_ws();
+        wm.on_focus(1);
+        wm.on_focus(2);
+        assert_eq!(wm.workspaces[&ws].floating, vec![3, 1, 2]);
+        // The one right under it comes next, closed or minimized.
+        assert_eq!(wm.set_minimized(2, true).focus, Some(1));
+        wm.set_minimized(2, false);
+        wm.on_focus(2);
+        assert_eq!(wm.remove_window(2).focus, Some(1));
+        // `cyclenext` goes through them all both ways, whatever the pile.
+        wm.add_window(4, true, Rect::new(100, 100, 500, 500), AddPlace::Focused);
+        for (arg, seen) in [("", [3, 4, 1]), ("prev", [4, 3, 1])] {
+            for w in seen {
+                d(&mut wm, "cyclenext", arg);
+                assert_eq!(wm.focused, Some(w));
+                wm.on_focus(w);
+            }
+        }
+        // As last used too when a workspace goes back to `floating`.
+        for w in [4, 1, 3] {
+            wm.on_focus(w);
+            d(&mut wm, "togglefloating", "");
+        }
+        wm.on_focus(4);
+        d(&mut wm, "layout", "floating");
+        assert_eq!(wm.workspaces[&ws].floating, vec![1, 3, 4]);
     }
 
     #[test]
@@ -3213,6 +3347,7 @@ mod tests {
         // Round to `dwindle`: its splits as they were, and only on this workspace.
         d(&mut wm, "layout", "focus");
         d(&mut wm, "layout", "");
+        d(&mut wm, "layout", "");
         assert_eq!((mode(&wm), by_window(&mut wm)), (Mode::Dwindle, before));
         d(&mut wm, "layout", "master");
         assert_eq!(wm.workspaces[&wm.monitors[1].active_ws].mode(), Mode::Dwindle);
@@ -3230,7 +3365,7 @@ mod tests {
         wm.add_window(9, false, Rect::default(), AddPlace::Focused);
         wm.add_window(1, false, Rect::default(), AddPlace::Focused);
         wm.on_focus(1);
-        for mode in [Mode::Master, Mode::Focus] {
+        for mode in [Mode::Master, Mode::Focus, Mode::Floating] {
             wm.default_mode = mode;
             d(&mut wm, "movetoworkspace", "+1");
             assert_eq!(wm.workspaces[&wm.current_ws()].mode(), mode);
@@ -3246,6 +3381,140 @@ mod tests {
         assert!(wm.windows[&2].minimized);
         d(&mut wm, "focus", "");
         assert_eq!(wm.workspaces[&first].tree.len(), 2);
+    }
+
+    fn mode_of(wm: &Wm) -> Mode {
+        wm.workspaces[&wm.current_ws()].mode()
+    }
+
+    #[test]
+    fn in_floating_mode_no_window_is_tiled() {
+        let mut wm = two_monitors();
+        for w in 1..=3 {
+            wm.add_window(w, false, Rect::default(), AddPlace::Focused);
+            wm.on_focus(w);
+            wm.placements();
+        }
+        wm.add_window(9, true, FLOAT, AddPlace::Focused);
+        let before = by_window(&mut wm);
+        // (From `focus`: from the tiles, not all from the only one shown.)
+        d(&mut wm, "layout", "focus");
+        wm.placements();
+        d(&mut wm, "layout", "");
+        assert_eq!(mode_of(&wm), Mode::Floating);
+        assert!(wm.windows.values().all(|s| s.floating && !s.minimized));
+        let free = by_window(&mut wm);
+        for w in 1..=3 {
+            assert_eq!(vis(&free, w), vis(&before, w).map(|r| r.scale_center(0.85)), "{w}");
+        }
+        assert_eq!(vis(&free, 9), Some(FLOAT));
+        // A new one opens where its application wants, whole on the screen.
+        wm.add_window(4, false, Rect::new(1500, 200, 600, 400), AddPlace::Focused);
+        wm.settle();
+        assert_eq!(vis(&wm.placements(), 4), Some(Rect::new(1320, 200, 600, 400)));
+        // None can be tiled there; `focus` only enlarges one; restored, it is where it was.
+        wm.on_focus(2);
+        assert!(!d(&mut wm, "togglefloating", "").relayout);
+        d(&mut wm, "focus", "");
+        assert!(wm.is_zoomed(2) && mode_of(&wm) == Mode::Floating);
+        d(&mut wm, "focus", "");
+        wm.drop_floating(2, FLOAT);
+        wm.set_minimized(2, true);
+        wm.set_minimized(2, false);
+        wm.set_minimized(3, true);
+        assert_eq!(vis(&wm.placements(), 2), Some(FLOAT));
+        // Out of it: the tiles as they were, the new one among them, and only 9 floats.
+        d(&mut wm, "layout", "");
+        assert_eq!(mode_of(&wm), Mode::Dwindle);
+        assert_eq!(wm.workspaces[&wm.current_ws()].tree.len(), 3);
+        wm.remove_window(4);
+        wm.set_minimized(3, false);
+        assert_eq!(by_window(&mut wm), before);
+        // In it again: where it was left.
+        d(&mut wm, "layout", "floating");
+        assert_eq!(vis(&wm.placements(), 2), Some(FLOAT));
+    }
+
+    #[test]
+    fn floating_mode_comes_back_after_a_restart() {
+        let mut wm = two_monitors();
+        open(&mut wm, 1..=3);
+        let before = by_window(&mut wm);
+        d(&mut wm, "layout", "floating");
+        wm.drop_floating(2, FLOAT);
+        let free = by_window(&mut wm);
+        let shape = wm.workspaces[&wm.current_ws()].tree.shape();
+        // Started again (`App::startup`): tiles in another order, then the workspace and its mode.
+        let mut again = two_monitors();
+        for w in [3, 1, 2] {
+            again.add_window(w, false, Rect::default(), AddPlace::Focused);
+            again.restore_window(w, false, false, false, false, Some(wm.windows[&w].float_rect));
+            again.windows.get_mut(&w).unwrap().arranged = true;
+        }
+        let ws = again.current_ws();
+        again.restore_ws(ws, shape.as_ref(), None, None);
+        again.set_mode(ws, Mode::Floating);
+        assert_eq!(by_window(&mut again), free);
+        d(&mut again, "layout", "dwindle");
+        assert_eq!(by_window(&mut again), before);
+    }
+
+    #[test]
+    fn a_window_floats_or_not_as_the_workspace_it_goes_to() {
+        let mut wm = two_monitors();
+        open(&mut wm, 1..=3);
+        d(&mut wm, "movetoworkspacesilent", "2");
+        let (tiled, free) = (wm.monitors[0].channel[0], wm.monitors[0].channel[1]);
+        wm.set_mode(free, Mode::Floating);
+        let state = |wm: &Wm, w| (wm.windows[&w].ws, wm.windows[&w].floating);
+        assert_eq!(state(&wm, 3), (free, true));
+        // With the keys, or minimized from the windows panel.
+        wm.on_focus(1);
+        d(&mut wm, "movetoworkspacesilent", "2");
+        assert_eq!(state(&wm, 1), (free, true));
+        wm.set_minimized(3, true);
+        wm.send_to_ws(3, Some(tiled), 0);
+        assert_eq!(state(&wm, 3), (tiled, false));
+        wm.set_minimized(3, false);
+        assert!(wm.workspaces[&tiled].tree.contains(3));
+        // Held with the mouse while the workspace changes: tiled once dropped.
+        wm.on_focus(1);
+        wm.held = Some(1);
+        d(&mut wm, "workspace", "1");
+        assert_eq!(state(&wm, 1), (tiled, true));
+        wm.held = None;
+        wm.drop_floating(1, FLOAT);
+        assert_eq!(state(&wm, 1), (tiled, false));
+        // A tile dropped on a monitor in that mode, then back.
+        let right = wm.monitors[1].active_ws;
+        wm.set_mode(right, Mode::Floating);
+        wm.placements();
+        wm.begin_move(1);
+        wm.placements();
+        wm.end_move(1, 2500, 500, false);
+        assert_eq!(state(&wm, 1), (right, true));
+        assert!(vis(&wm.placements(), 1).is_some_and(|r| r.x >= 1920));
+        wm.drop_floating(1, FLOAT);
+        assert_eq!(state(&wm, 1), (tiled, false));
+        assert!(wm.workspaces[&tiled].tree.contains(1));
+    }
+
+    #[test]
+    fn pinned_in_floating_mode_a_window_is_tiled_once_unpinned_out_of_it() {
+        let mut wm = two_monitors();
+        open(&mut wm, 1..=2);
+        wm.placements();
+        d(&mut wm, "layout", "floating");
+        let at = vis(&wm.placements(), 2);
+        d(&mut wm, "pin", "");
+        d(&mut wm, "pin", "");
+        assert_eq!(vis(&wm.placements(), 2), at, "unpinned there, it does not move");
+        d(&mut wm, "pin", "");
+        d(&mut wm, "layout", "dwindle");
+        assert!(wm.windows[&2].floating);
+        assert_eq!(wm.workspaces[&wm.current_ws()].tree.places(), [1]);
+        d(&mut wm, "pin", "");
+        assert!(!wm.windows[&2].floating);
     }
 
     #[test]

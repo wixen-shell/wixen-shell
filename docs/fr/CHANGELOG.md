@@ -11,8 +11,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
-- **Modes** : chaque espace de travail a le sien, `dwindle`, `focus` ou le nouveau `master` : une grande
-  fenêtre, les autres empilées à côté à hauteurs égales. `Win+T` passe au suivant, et un clic sur le
+- **Modes** : chaque espace de travail a le sien, `dwindle`, `focus` ou l'un des deux nouveaux.
+  `master` : une grande fenêtre, les autres empilées à côté à hauteurs égales. `floating` : aucune
+  fenêtre n'est en mosaïque, et chacune retrouve sa place quand l'espace quitte ce mode. `Win+T` passe au suivant, et un clic sur le
   module `layout` de la barre les liste ; son icône montre celui en cours. `layout`, dans la section
   `general`, est celui d'un nouvel espace, `dwindle` par défaut. Un espace garde le sien après un
   redémarrage.
@@ -196,6 +197,11 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   milieu de sa place. Windows la dessine, sur fond gris, pour une fenêtre qui vient d'être cachée.
   Constaté quand une application fermait sa fenêtre alors que d'autres bougeaient encore, pas avec
   `killactive`.
+- **Fenêtres flottantes qui se chevauchent** : chacune garde sa place dans la pile, juste sous celles
+  utilisées depuis. Celle qui perdait le focus repassait sous des fenêtres qu'elle recouvrait. Une
+  fenêtre s'ouvre devant les autres, et non plus derrière jusqu'à la fin de son animation. Quand une
+  fenêtre se ferme ou est réduite, celles du dessous ne passent plus devant elle, ni les unes devant les
+  autres.
 - **`togglefloating`** sur une petite tuile : la fenêtre prend au moins sa taille minimale. Plus
   petite, son application la refusait, et la fenêtre s'agrandissait d'un coup à la fin de l'animation.
   Les touches qui redimensionnent une fenêtre flottante s'arrêtent aussi à cette taille.

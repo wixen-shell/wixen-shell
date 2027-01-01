@@ -10,8 +10,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
-- **Layouts**: each workspace has its own, `dwindle`, `focus`, or the new `master`: a large window, the
-  others stacked beside it at equal heights. `Win+T` goes to the next one, and a click on the bar's
+- **Layouts**: each workspace has its own, `dwindle`, `focus`, or one of two new ones. `master`: a large
+  window, the others stacked beside it at equal heights. `floating`: no window is tiled, and each finds
+  its place again when the workspace leaves this layout. `Win+T` goes to the next one, and a click on the bar's
   `layout` module lists them; its icon shows the one in use. `layout`, in the `general` section, is the
   one of a new workspace, `dwindle` by default. A workspace keeps its own through a restart.
 - **Windows of the monitor**: a left click on the `title` module lists the windows of all the workspaces
@@ -172,6 +173,10 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Window closed during an animation**: the icon of its application no longer flashes in the middle of
   its place. Windows draws it, on a grey background, for a window just hidden. Seen when an
   application closed its window while others still moved, not with `killactive`.
+- **Floating windows that overlap**: each stays where it is in the pile, right under those used since.
+  The one that lost the focus went back under windows it was in front of. One that opens does so in front
+  of the others, no longer behind them until its animation was over, and when one closes or is minimized,
+  those under it no longer pass in front of it, nor of one another.
 - **`togglefloating`** on a small tile: the window takes its minimum size at least. Smaller, its
   application refused it, and the window grew at once at the end of the animation. The keys that
   resize a floating window stop at that size too.

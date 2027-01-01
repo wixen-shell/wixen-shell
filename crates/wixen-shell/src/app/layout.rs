@@ -36,6 +36,12 @@ impl App {
                 // is gone, refuses with a "save changes?" or takes too long: `check_closing`.)
                 if !overview::is_open() && self.anim.manual_begin_at(&[(g, frame)]).is_ok() && self.anim.is_manual() {
                     self.close_hold = Some((w, Instant::now()));
+                    if self.wm.focused == Some(c) && self.leaves_focus(w) {
+                        win::focus_desktop();
+                        // (For its "save changes?" to come to the front all the same.)
+                        // SAFETY: no pointers.
+                        let _ = unsafe { AllowSetForegroundWindow(w.pid()) };
+                    }
                 }
                 win::close_window(w);
             } else if self.cfg.close_anim.enabled && shown_ws && w.is_visible() {
@@ -685,9 +691,14 @@ impl App {
         // Windows minimized by `minimize_animated`: asked once the overlay covers them (Windows
         // hides a window the moment it minimizes, before its pop-out could start).
         let minimize = std::mem::take(&mut self.minimizing);
+        let animate = animate && (self.anim.spec.enabled || has_close);
+        let leave_focus = animate && minimize.iter().any(|w| self.leaves_focus(*w));
         let commit = || {
             for (w, r) in &restores {
                 win::restore_to(*w, *r);
+            }
+            if leave_focus {
+                win::focus_desktop();
             }
             for w in &minimize {
                 win::minimize_window(*w);
@@ -699,9 +710,13 @@ impl App {
             }
             win::park_windows(&parks);
         };
-        if animate && (self.anim.spec.enabled || has_close) {
+        if animate {
+            self.anim.order_hint = self.pile().0.into_iter().map(Win::from_id).collect();
             if let Err(e) = self.anim.start(moves, &hidden, commit) {
                 warn!("animation failed: {e:#}");
+            }
+            if leave_focus {
+                self.stacking.focus_after = self.wm.focused.map(Win::from_id);
             }
             self.minimize_sent.extend(&minimize);
             // Restored always-on-top (Teams), it can be above the overlay.

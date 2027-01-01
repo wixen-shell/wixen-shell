@@ -1323,7 +1323,7 @@ impl Parser<'_> {
             }
             "layout" => match Mode::parse(v.trim()) {
                 Some(mode) => self.cfg.layout = mode,
-                None => self.error(format!("{key}: expected dwindle, master or focus, got '{v}'")),
+                None => self.error(format!("{key}: expected dwindle, master, focus or floating, got '{v}'")),
             },
             "panels_detached" => self.cfg.panels_detached = boolean!(self, key, v),
             "panels_blur" => self.cfg.bar.panels.blur = boolean!(self, key, v),

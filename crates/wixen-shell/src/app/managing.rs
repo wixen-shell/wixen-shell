@@ -1,6 +1,7 @@
 //! Which windows Wixen-Shell manages, and taking them in: window rules, startup, windows showing up late.
 
 use super::*;
+use wixen_core::layout::Mode;
 
 /// Windows that showed or took the foreground without being manageable yet.
 #[derive(Default)]
@@ -797,10 +798,13 @@ impl App {
                 let work = self.wm.windows.get(&w.id()).and_then(|s| self.wm.workspaces.get(&s.ws));
                 let work = work.map(|x| self.wm.monitors[x.monitor].work);
                 let rect = e.rect.zip(work).map(|(r, k)| r.translate(k.x, k.y));
+                // (Floating with its workspace: a tile until that one gets its mode, below.)
+                let own = floating && !e.freed;
                 self.wm
-                    .restore_window(w.id(), floating, e.pinned, e.pin_floated, e.waiting, rect);
+                    .restore_window(w.id(), own, e.pinned, e.pin_floated, e.waiting, rect);
                 if let Some(s) = self.wm.windows.get_mut(&w.id()) {
                     s.zoomed = e.zoomed && floating;
+                    s.arranged = e.freed;
                 }
             }
             if minimized {
@@ -824,6 +828,9 @@ impl App {
                 self.wm.workspaces.get_mut(&ws).unwrap().tree.master = x.master;
                 let focus = x.focus.as_ref().map(|(m, s)| (m.clone(), s.as_ref()));
                 self.wm.restore_ws(ws, x.tree.as_ref(), x.fullscreen, focus);
+                if x.free {
+                    self.wm.set_mode(ws, Mode::Floating);
+                }
             }
         }
         for ws in new {
@@ -860,6 +867,12 @@ impl App {
             launcher::refresh_apps(Duration::ZERO);
             launcher::refresh_files(&self.cfg.launcher.files);
         }
+        // The floating windows in the order they are in on the screen.
+        let order = win::enum_windows();
+        for x in self.wm.workspaces.values_mut() {
+            let rank = |w: &u64| order.iter().position(|o| o.id() == *w);
+            x.floating.sort_by_key(|w| std::cmp::Reverse(rank(w)));
+        }
         // The window in front keeps the focus, unless it is on a workspace no longer shown: the
         // workspaces restored above win (focusing it would switch back to its workspace).
         let fg = win::foreground().filter(|w| {
@@ -876,12 +889,7 @@ impl App {
                 self.wm.focused_monitor = self.mons.iter().position(|m| m.primary).unwrap_or(0);
                 // Something to type into on the main monitor's workspace, if anything is there.
                 let ws = self.wm.monitors[self.wm.focused_monitor].active_ws;
-                let first = self
-                    .wm
-                    .workspaces
-                    .get(&ws)
-                    .and_then(|w| w.tree.windows().first().copied());
-                if let Some(id) = first {
+                if let Some(id) = self.wm.mru_on(ws, false, None) {
                     self.wm.on_focus(id);
                     win::focus_window(Win::from_id(id));
                 }

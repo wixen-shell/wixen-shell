@@ -12,17 +12,20 @@ pub enum Mode {
     Master,
     /// A single one, the others minimized.
     Focus,
+    /// None is tiled.
+    Floating,
 }
 
 impl Mode {
     /// In the order `layout` goes through them.
-    pub const ALL: [Mode; 3] = [Mode::Dwindle, Mode::Master, Mode::Focus];
+    pub const ALL: [Mode; 4] = [Mode::Dwindle, Mode::Master, Mode::Focus, Mode::Floating];
 
     pub fn parse(name: &str) -> Option<Mode> {
         match name {
             "dwindle" => Some(Mode::Dwindle),
             "master" => Some(Mode::Master),
             "focus" => Some(Mode::Focus),
+            "floating" => Some(Mode::Floating),
             _ => None,
         }
     }

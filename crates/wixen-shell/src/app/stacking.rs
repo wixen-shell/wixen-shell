@@ -238,6 +238,39 @@ impl App {
         self.stacking.sync_once = false;
     }
 
+    /// The floating windows to keep always-on-top, bottom to top, and the fullscreen windows shown.
+    pub(super) fn pile(&self) -> (Vec<u64>, Vec<u64>) {
+        let (mut pile, mut fullscreen) = (Vec::new(), Vec::new());
+        for m in &self.wm.monitors {
+            let Some(ws) = self.wm.workspaces.get(&m.active_ws) else {
+                continue;
+            };
+            if let Some(fw) = ws.fullscreen {
+                fullscreen.push(fw);
+                continue;
+            }
+            pile.extend(
+                ws.floating
+                    .iter()
+                    .filter(|f| self.wm.windows.get(f).is_some_and(|s| !s.minimized)),
+            );
+        }
+        // The focused floating window ends up on top of the other floating ones.
+        if let Some(f) = self.wm.focused.filter(|f| pile.contains(f)) {
+            pile.retain(|x| *x != f);
+            pile.push(f);
+        }
+        pile.retain(|id| !under_owner(Win::from_id(*id)));
+        (pile, fullscreen)
+    }
+
+    /// `w`, about to go (closed, minimized) under the overlay, must leave the focus to the desktop
+    /// first. Else Windows would activate the next window at once, and a floating one, always-on-top, would
+    /// show above the overlay until it is raised again.
+    pub(super) fn leaves_focus(&self, w: Win) -> bool {
+        win::foreground() == Some(w) && self.pile().0.iter().any(|f| *f != w.id())
+    }
+
     /// Floating windows stay above tiled ones. Raising them is not enough on Windows (the
     /// activated tiled window jumps back above), so a shown floating window is made always-on-top
     /// while it floats on a workspace with no fullscreen window; that is undone when it is
@@ -254,46 +287,16 @@ impl App {
         }
         self.stacking.pending = false;
         let sync = std::mem::take(&mut self.stacking.sync_once);
-        let focused = self.wm.focused;
-        let mut want: Vec<u64> = Vec::new();
-        let mut fullscreen = Vec::new();
-        for m in &self.wm.monitors {
-            let Some(ws) = self.wm.workspaces.get(&m.active_ws) else {
-                continue;
-            };
-            if let Some(fw) = ws.fullscreen {
-                fullscreen.push(fw);
-                continue;
-            }
-            want.extend(
-                ws.floating
-                    .iter()
-                    .filter(|f| self.wm.windows.get(f).is_some_and(|s| !s.minimized)),
-            );
-        }
-        // The focused floating window ends up on top of the other floating ones.
-        if let Some(f) = focused.filter(|f| want.contains(f)) {
-            want.retain(|x| *x != f);
-            want.push(f);
-        }
+        let (mut want, fullscreen) = self.pile();
         // A modal window Wixen-Shell does not manage (a message box over a dialog...) goes above
         // them: always-on-top, they would cover it. Back to normal once it is not the foreground.
         let own_pid = unsafe { windows::Win32::System::Threading::GetCurrentProcessId() };
         let modal = win::foreground().filter(|f| {
             !self.wm.is_managed(f.id()) && f.pid() != own_pid && f.owner().is_some_and(|o| !o.is_enabled())
         });
-        if let Some(m) = modal.filter(|_| !want.is_empty()) {
+        if let Some(m) = modal.filter(|m| !want.is_empty() && !under_owner(*m)) {
             want.push(m.id());
         }
-        // A window owned by a visible, normal window (a dialog of a tiled window) is not made
-        // always-on-top on its own: Windows moves an owner with its owned windows, and pulls such
-        // a dialog back under its owner (Visual Studio), flag kept. It stays above its owner anyway.
-        let under_owner = |id: u64| {
-            Win::from_id(id)
-                .owner()
-                .is_some_and(|o| o.is_visible() && !o.ex_style().contains(WS_EX_TOPMOST))
-        };
-        want.retain(|id| !under_owner(*id));
         // A floating window only minimized or on a hidden workspace (parked off-screen) keeps it:
         // some apps (Teams) refuse it back while inactive, and their restore / workspace switch
         // rarely leaves them active. Not on a workspace with a fullscreen window: it would cover it.
@@ -308,7 +311,7 @@ impl App {
             .stacking
             .topmost
             .iter()
-            .filter(|w| !want.contains(&w.id()) && (!keep(w.id()) || under_owner(w.id())))
+            .filter(|w| !want.contains(&w.id()) && (!keep(w.id()) || under_owner(**w)))
             .copied()
             .collect();
         for w in &stale {
@@ -325,6 +328,8 @@ impl App {
         let mut kept = true;
         // The floating windows as they really are, top first.
         let mut seen: Vec<u64> = Vec::new();
+        // Those of them above all the normal windows.
+        let mut above: Vec<u64> = Vec::new();
         for w in win::enum_windows()
             .into_iter()
             .filter(|w| w.is_visible() && !w.is_cloaked())
@@ -333,6 +338,9 @@ impl App {
             if want.contains(&w.id()) {
                 kept &= topmost && !normal_above;
                 seen.push(w.id());
+                if topmost && !normal_above {
+                    above.push(w.id());
+                }
             } else if topmost
                 && !self.stacking.held.contains(&w)
                 && self.wm.windows.get(&w.id()).is_some_and(|s| !s.floating)
@@ -371,7 +379,10 @@ impl App {
                 .collect::<Vec<_>>()
         );
         let mut newly = want != self.stacking.order;
-        for id in &want {
+        above.reverse();
+        // Not those at their place already: raised again, each at the pace of its application, they
+        // would pass in front of one another for a moment.
+        for id in &want[in_place(&want, &above)..] {
             let w = Win::from_id(*id);
             // Already always-on-top on its own (or born so: owned by a topmost window): not ours
             // to undo, but still put in its place among the floating windows.
@@ -400,6 +411,29 @@ impl App {
     }
 }
 
+/// A window owned by a visible, normal window (a dialog of a tiled window) is not made
+/// always-on-top on its own: Windows moves an owner with its owned windows, and pulls such
+/// a dialog back under its owner (Visual Studio), flag kept. It stays above its owner anyway.
+fn under_owner(w: Win) -> bool {
+    w.owner()
+        .is_some_and(|o| o.is_visible() && !o.ex_style().contains(WS_EX_TOPMOST))
+}
+
+/// How many of `want` are already in that order in `real` (both bottom to top): raising the
+/// others, one after the other, puts them all in order.
+fn in_place(want: &[u64], real: &[u64]) -> usize {
+    let mut next = 0;
+    want.iter()
+        .take_while(|id| match real[next..].iter().position(|r| r == *id) {
+            Some(i) => {
+                next += i + 1;
+                true
+            }
+            None => false,
+        })
+        .count()
+}
+
 /// Offsets parting `card` from `block` (the cards it overlaps) in the direction that needs the
 /// least travel, half each, until they no longer overlap: (card offset, block offset).
 fn part(card: Rect, block: Rect) -> ((i32, i32), (i32, i32)) {
@@ -421,6 +455,18 @@ fn part(card: Rect, block: Rect) -> ((i32, i32), (i32, i32)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_windows_out_of_place_are_raised() {
+        // One closed, or nothing changed: none.
+        assert_eq!(in_place(&[1, 3], &[1, 2, 3]), 2);
+        // A new one (not always-on-top yet), or another one focused: that one only.
+        assert_eq!(in_place(&[1, 2, 3], &[1, 2]), 2);
+        assert_eq!(in_place(&[1, 3, 2], &[1, 2, 3]), 2);
+        // The top one goes to the bottom: all those above it.
+        assert_eq!(in_place(&[3, 1, 2], &[1, 2, 3]), 1);
+        assert_eq!(in_place(&[1, 2], &[]), 0);
+    }
 
     #[test]
     fn cards_part_the_short_way_until_clear() {

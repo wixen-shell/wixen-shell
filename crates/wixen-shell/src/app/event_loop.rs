@@ -529,6 +529,10 @@ impl App {
                 // included.)
                 if w.exists() {
                     self.anim.finish_now();
+                    // (The keyboard comes back from the desktop: `leaves_focus`.)
+                    if let Some(f) = self.wm.focused.filter(|_| win::foreground() == win::desktop()) {
+                        win::focus_window(Win::from_id(f).last_popup());
+                    }
                 } else {
                     self.anim.manual_end();
                 }
@@ -714,7 +718,7 @@ impl App {
                 }
             }
         }
-        if a == Action::ToggleFloating {
+        if matches!(a, Action::ToggleFloating | Action::Layout(_)) {
             self.restack_now();
         }
         self.handle(fx);
