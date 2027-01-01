@@ -164,5 +164,6 @@ fn main() -> Result<()> {
             other => bail!("unknown option {other}\n{USAGE}"),
         }
     }
-    app::run(o)
+    // (It hides Windows' taskbar before anything else.)
+    app::run(o).inspect_err(|_| sys::taskbar::restore_taskbars())
 }

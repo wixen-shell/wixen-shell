@@ -2,14 +2,16 @@
 //! auto-hidden and hidden outright; everything put back on exit.
 
 use std::ffi::c_void;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, ShowWindow, ShowWindowAsync, SW_HIDE, SW_SHOWNA, WS_EX_TOPMOST,
+    FindWindowExW, IsWindowVisible, ShowWindow, ShowWindowAsync, SW_HIDE, SW_SHOWNA, WS_EX_TOPMOST,
 };
 use wixen_core::geom::{Insets, Rect};
 
@@ -92,13 +94,8 @@ pub fn recover() {
         broadcast_tray();
     }
     if let Some(st) = autohide {
+        // (Not the taskbar windows it was hiding too: they stay hidden from now on.)
         set_appbar_state(st);
-        // It was hiding the taskbar windows too (hidden again right after if the config says so).
-        for h in taskbars() {
-            unsafe {
-                let _ = ShowWindowAsync(h, SW_SHOWNA);
-            }
-        }
     }
     let _ = std::fs::remove_file(saved_file());
     tracing::info!("taskbar: settings put back after an unclean exit");
@@ -173,6 +170,58 @@ fn set_appbar_state(state: u32) {
     }
 }
 
+/// While Wixen-Shell starts: see `hide_at_once`.
+pub struct Starting {
+    going: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Hide the taskbars as soon as Explorer shows them, from a thread of its own until the value returned
+/// is dropped: when Windows starts, they would show for the seconds Wixen-Shell takes to get to
+/// `hide_taskbars` and to follow Explorer's events. Auto-hide, and the screen space it gives back, are
+/// left for then: Explorer is still setting them up.
+pub fn hide_at_once() -> Starting {
+    HIDING.store(true, Ordering::Relaxed);
+    let going = Arc::new(AtomicBool::new(true));
+    let on = going.clone();
+    let run = move || {
+        let start = Instant::now();
+        let mut seen: Option<Instant> = None;
+        // (`restore_taskbars`, after a crash, has the last word.)
+        while on.load(Ordering::Relaxed) && HIDING.load(Ordering::Relaxed) {
+            // SAFETY (both): plain calls on a window handle, harmless if it is gone.
+            let shown: Vec<HWND> = taskbars()
+                .into_iter()
+                .filter(|h| unsafe { IsWindowVisible(*h) }.as_bool())
+                .collect();
+            for h in &shown {
+                let _ = unsafe { ShowWindowAsync(*h, SW_HIDE) };
+            }
+            match seen {
+                None if !shown.is_empty() => seen = Some(Instant::now()),
+                Some(t) if shown.is_empty() => {
+                    let (at, ms) = ((t - start).as_millis(), t.elapsed().as_millis());
+                    tracing::info!("taskbar: shown by Explorer at {at} ms, hidden {ms} ms later");
+                    seen = None;
+                }
+                _ => {}
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let thread = std::thread::Builder::new().name("wixen-taskbar".into()).spawn(run).ok();
+    Starting { going, thread }
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        self.going.store(false, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
 /// Hide the taskbars (and keep them hidden until `restore_taskbars`).
 pub fn hide_taskbars() {
     if let Some(st) = appbar_state() {
@@ -193,9 +242,7 @@ pub fn hide_taskbars() {
             set_appbar_state(st | ABS_AUTOHIDE);
         }
     }
-    if !HIDING.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        tracing::info!("taskbar: hidden");
-    }
+    HIDING.store(true, std::sync::atomic::Ordering::Relaxed);
     PEEK.store(false, std::sync::atomic::Ordering::Relaxed);
     for h in taskbars() {
         unsafe {

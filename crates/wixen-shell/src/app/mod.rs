@@ -368,6 +368,9 @@ pub fn run(opts: Opts) -> Result<()> {
         relaunch_elevated(&opts, instance);
         return Ok(());
     }
+    recovery::install();
+    // Windows' taskbar, out of sight from now on.
+    let starting = (!test).then(taskbar::hide_at_once);
     if !test {
         if opts.from_task {
             // The task replaces the former Run entry: make sure it cannot start a second Wixen-Shell.
@@ -377,7 +380,6 @@ pub fn run(opts: Opts) -> Result<()> {
         }
         autostart::wait_for_shell(Duration::from_secs(60));
     }
-    recovery::install();
     let mons = monitor::enumerate();
     if mons.is_empty() {
         anyhow::bail!("no monitor found");
@@ -471,6 +473,8 @@ pub fn run(opts: Opts) -> Result<()> {
         }
         crate::release::Launch::Same => {}
     }
+    // (Explorer's events tell when it shows again.)
+    drop(starting);
     app.run_loop(&rx);
     app.shutdown();
     Ok(())
