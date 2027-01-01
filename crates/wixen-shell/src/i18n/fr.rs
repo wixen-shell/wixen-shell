@@ -526,6 +526,8 @@ fn action(a: &Action) -> String {
         Action::Overview => t.workspace_overview.into(),
         Action::RotateWorkspaces(n) if *n > 0 => "Décaler les espaces d'un écran vers la droite".into(),
         Action::RotateWorkspaces(_) => "Décaler les espaces d'un écran vers la gauche".into(),
+        Action::ScrollColumns(n) if *n > 0 => "Faire défiler jusqu'à la colonne suivante".into(),
+        Action::ScrollColumns(_) => "Faire défiler jusqu'à la colonne précédente".into(),
         Action::Dock(n) => format!("Ouvrir l'application {n} du dock"),
         Action::FocusUrgent => "Aller à la fenêtre qui demande l'attention".into(),
         Action::AppView => "Afficher les fenêtres de l'application".into(),

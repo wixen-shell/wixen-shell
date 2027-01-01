@@ -1733,6 +1733,30 @@ impl Wm {
         }
     }
 
+    /// The columns of the focused monitor scroll by one (`scrolling` mode).
+    fn scroll_columns(&mut self, next: bool) -> Effects {
+        let (work, active) = {
+            let m = &self.monitors[self.focused_monitor];
+            (m.work, m.active_ws)
+        };
+        let Some(ws) = self.workspaces.get_mut(&active).filter(|ws| ws.fullscreen.is_none()) else {
+            return Effects::default();
+        };
+        let Some(column) = ws.tree.beyond(next) else {
+            return Effects::default();
+        };
+        ws.tree.see(column);
+        let shown = ws.tree.layout_min(work, self.gaps, &min_of(&self.min_sizes));
+        // The focused one is always on the screen: gone, the nearest one gets the focus.
+        let gone = ws.tree.off_screen().iter().any(|(w, _)| Some(*w) == self.focused);
+        let nearest = if next { shown.first() } else { shown.last() };
+        Effects {
+            focus: nearest.filter(|_| gone).map(|(w, _)| *w),
+            relayout: true,
+            ..Default::default()
+        }
+    }
+
     fn move_focus(&mut self, dir: Direction) -> Effects {
         // In `scrolling` mode, the next column may be out of the screen: before any other window.
         let column = self.focused.and_then(|f| {
@@ -1934,6 +1958,7 @@ impl Wm {
             Action::DeleteSnapshot(n) => {
                 self.snapshots.remove(n);
             }
+            Action::ScrollColumns(n) => return self.scroll_columns(*n > 0),
             Action::RotateWorkspaces(n) => {
                 // The monitors from left to right (top to bottom when stacked).
                 let mut mons: Vec<usize> = (0..self.monitors.len()).collect();
@@ -3649,6 +3674,32 @@ mod tests {
         d(&mut wm, "movefocus", "r");
         assert_eq!(wm.focused_monitor, 1);
         assert_eq!(columns(&mut wm), [3, 4]);
+    }
+
+    #[test]
+    fn the_columns_scroll_by_one_and_stay_on_their_monitor() {
+        let mut wm = ribbon(4);
+        let mut scroll = |way| {
+            d(&mut wm, "scrollcolumns", way);
+            (columns(&mut wm), wm.focused, wm.focused_monitor)
+        };
+        // The focus goes to the nearest column only when its own leaves the screen.
+        assert_eq!(scroll("-1"), (vec![2, 3], Some(3), 0));
+        assert_eq!(scroll("-1"), (vec![1, 2], Some(2), 0));
+        assert_eq!(scroll("-1"), (vec![1, 2], Some(2), 0), "the first one");
+        assert_eq!(scroll("+1"), (vec![2, 3], Some(2), 0));
+        assert_eq!(scroll("+1"), (vec![3, 4], Some(3), 0));
+        assert_eq!(scroll("+1"), (vec![3, 4], Some(3), 0), "the last one");
+        // Nothing to scroll in fullscreen, nor in the other modes.
+        d(&mut wm, "fullscreen", "");
+        assert!(!d(&mut wm, "scrollcolumns", "-1").relayout);
+        d(&mut wm, "fullscreen", "");
+        for mode in ["dwindle", "focus", "scrolling", "floating"] {
+            d(&mut wm, "layout", mode);
+            wm.placements();
+            let fx = d(&mut wm, "scrollcolumns", "-1");
+            assert_eq!(fx.relayout, mode == "scrolling", "{mode}");
+        }
     }
 
     #[test]

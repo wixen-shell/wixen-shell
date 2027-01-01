@@ -96,7 +96,8 @@ Chaque espace de travail range ses fenêtres à sa façon :
 - **`scrolling`** (ruban) : une colonne par fenêtre, côte à côte, dont l'écran montre deux ; une fenêtre
   seule le prend en entier. Une nouvelle s'ouvre juste après la fenêtre active, et les autres gardent
   leur largeur. Les colonnes hors de l'écran sont cachées, jamais sur l'écran voisin : `Win+flèches` les
-  font défiler, puis passent à l'écran voisin après la dernière. `Win+Maj+flèches` déplacent la colonne,
+  font défiler, puis passent à l'écran voisin après la dernière ; `Win+Alt+molette` fait défiler d'une
+  colonne et reste sur l'écran sous la souris. `Win+Maj+flèches` déplacent la colonne,
   `Win+Ctrl+flèches` ou la souris déplacent la limite entre les deux affichées. Sur un écran vertical, ce
   sont des lignes, l'une au-dessus de l'autre. Quand leurs tailles minimales ne laissent pas la place
   pour deux, une seule est affichée. La vue des espaces montre les colonnes qui sont à l'écran ; le
@@ -458,6 +459,7 @@ lanceur (`:`) et `wxm dispatch` :
 | `workspace +1\|-1\|e+1\|e-1` | Espace de travail suivant / précédent (`e` : seulement ceux qui existent). |
 | `movetoworkspace +1\|-1`, `movetoworkspacesilent ...` | Envoie la fenêtre vers un autre espace (et la suit, ou non). |
 | `rotateworkspaces +1\|-1`, `focusmonitor DIR` | Décale les espaces affichés d'un écran, donne le focus à un autre écran. |
+| `scrollcolumns +1\|-1` | Mode `scrolling` : fait défiler jusqu'à la colonne suivante / précédente. |
 | `savesnapshot N`, `snapshot N`, `deletesnapshot N` | Mémorise, réaffiche, oublie ce qu'affiche chaque écran. |
 | `overview`, `appview`, `dock N`, `focusurgent` | Vue d'ensemble, fenêtres de l'application active, N-ième application du dock, fenêtre qui demande l'attention. |
 | `toggletaskbar`, `toggleclassic`, `reload`, `exit` | Afficher ou cacher la barre des tâches de Windows (sans dock entre-temps), Windows classique, rechargement, quitter. |
@@ -594,6 +596,7 @@ une adresse IP.
 | `Win+molette`, `Win+PgPréc` / `Win+PgSuiv` | espace de travail précédent / suivant de l'écran |
 | `Win+Maj+PgPréc` / `Win+Maj+PgSuiv` | envoyer la fenêtre vers l'espace précédent / suivant |
 | `Win+Maj+molette` | les espaces affichés passent à l'écran de droite / de gauche |
+| `Win+Alt+molette` | défiler jusqu'à la colonne précédente / suivante (mode `scrolling`) |
 | `Win+Maj+F1..F4` / `Win+F1..F4` | mémoriser / réafficher ce qu'affiche chaque écran (instantané) |
 | `Win+glisser gauche` / `Win+glisser droit` | déplacer / redimensionner |
 | `Win+Maj+glisser gauche` | emmener l'espace affiché sur un autre écran (les deux s'échangent) |

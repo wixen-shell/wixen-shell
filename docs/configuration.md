@@ -95,7 +95,8 @@ Each workspace places its windows in its own way:
 - **`scrolling`**: a column for each window, side by side, of which the screen shows two; a single window
   has all of it. A new one opens right after the focused one, and the others keep their width. The
   columns out of the screen are hidden, never on the next monitor: `Win+arrows` scroll to them, and go to
-  the next monitor after the last one. `Win+Shift+arrows` move the column, `Win+Ctrl+arrows` or the mouse
+  the next monitor after the last one; `Win+Alt+wheel` scrolls by one column and stays on the monitor
+  under the mouse. `Win+Shift+arrows` move the column, `Win+Ctrl+arrows` or the mouse
   move the border between the two shown. On a vertical screen, rows one above the other. When their
   minimum sizes do not leave room for two, a single one is shown. The workspaces view shows the
   columns that are on the screen; the bar's `title` module lists all the windows.
@@ -440,6 +441,7 @@ A dispatcher is an action. The same ones work in key binds, bar menus, the launc
 | `workspace +1\|-1\|e+1\|e-1` | Next / previous workspace (`e`: existing ones only). |
 | `movetoworkspace +1\|-1`, `movetoworkspacesilent ...` | Send the window to another workspace (and follow it, or not). |
 | `rotateworkspaces +1\|-1`, `focusmonitor DIR` | Shift the shown workspaces one monitor over, focus another monitor. |
+| `scrollcolumns +1\|-1` | `scrolling` layout: scroll to the next / previous column. |
 | `savesnapshot N`, `snapshot N`, `deletesnapshot N` | Remember, show again, forget what every monitor shows. |
 | `overview`, `appview`, `dock N`, `focusurgent` | Overview, windows of the focused application, N-th dock application, window asking for attention. |
 | `toggletaskbar`, `toggleclassic`, `reload`, `exit` | Show the Windows taskbar or hide it again (no dock meanwhile), classic Windows, reload, quit. |
@@ -571,6 +573,7 @@ and nobody can ask to share a screen with you. You can still share yours by typi
 | `Win+wheel`, `Win+PgUp` / `Win+PgDn` | previous / next workspace of the monitor |
 | `Win+Shift+PgUp` / `Win+Shift+PgDn` | move the window to the previous / next workspace |
 | `Win+Shift+wheel` | the shown workspaces move one monitor to the right / left |
+| `Win+Alt+wheel` | scroll to the previous / next column (`scrolling` layout) |
 | `Win+Shift+F1..F4` / `Win+F1..F4` | remember / show again what every monitor shows (snapshot) |
 | `Win+left drag` / `Win+right drag` | move / resize |
 | `Win+Shift+left drag` | take the shown workspace to another monitor (the two swap) |

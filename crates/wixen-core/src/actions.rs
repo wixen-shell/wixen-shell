@@ -101,6 +101,9 @@ pub enum Action {
     /// right, the rightmost one to the leftmost (`-1`: to the left), with all its windows. Only
     /// the sign counts: one monitor per call.
     RotateWorkspaces(i32),
+    /// `scrollcolumns +1`: the `scrolling` workspace of the focused monitor scrolls to the next column
+    /// (`-1`: to the one before). Only the sign counts.
+    ScrollColumns(i32),
     /// `dock N` (1 to 10): open a new window of the dock's N-th application.
     Dock(usize),
     /// Go to the window that last asked for attention (flashing), on its workspace.
@@ -170,6 +173,18 @@ fn parse_dir(arg: &str) -> Result<Direction, String> {
     Direction::parse(arg).ok_or_else(|| format!("bad direction '{}'", arg.trim()))
 }
 
+/// A way to go: `+1` (also without argument) or `-1`.
+fn step(arg: &str) -> Result<i32, String> {
+    match arg {
+        "" => Ok(1),
+        _ => arg
+            .parse()
+            .ok()
+            .filter(|n| *n != 0)
+            .ok_or_else(|| format!("bad step '{arg}' (+1 or -1)")),
+    }
+}
+
 pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
     let arg = arg.trim();
     Ok(match dispatcher.trim().to_ascii_lowercase().as_str() {
@@ -224,14 +239,8 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         "overview" => Action::Overview,
         "focusurgent" => Action::FocusUrgent,
         "appview" => Action::AppView,
-        "rotateworkspaces" => Action::RotateWorkspaces(match arg {
-            "" => 1,
-            _ => arg
-                .parse()
-                .ok()
-                .filter(|n| *n != 0)
-                .ok_or_else(|| format!("bad rotation '{arg}' (+1 or -1)"))?,
-        }),
+        "rotateworkspaces" => Action::RotateWorkspaces(step(arg)?),
+        "scrollcolumns" => Action::ScrollColumns(step(arg)?),
         "dock" => Action::Dock(
             arg.parse()
                 .ok()
@@ -309,6 +318,7 @@ mod tests {
         assert_eq!(parse("dock", "10"), Ok(Action::Dock(10)));
         assert!(parse("dock", "0").is_err() && parse("dock", "11").is_err());
         assert!(parse("rotateworkspaces", "0").is_err());
+        assert_eq!(parse("scrollcolumns", "-1"), Ok(Action::ScrollColumns(-1)));
         assert_eq!(parse("savesnapshot", "1"), Ok(Action::SaveSnapshot(1)));
         assert_eq!(parse("snapshot", "12"), Ok(Action::Snapshot(12)));
         assert_eq!(parse("deletesnapshot", "3"), Ok(Action::DeleteSnapshot(3)));

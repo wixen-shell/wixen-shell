@@ -14,7 +14,8 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Modes** : chaque espace de travail a le sien, `dwindle`, `focus` ou l'un des trois nouveaux.
   `master` : une grande fenêtre, les autres empilées à côté à hauteurs égales. `scrolling` (ruban) : des
   colonnes côte à côte, deux à la fois à l'écran, et une nouvelle fenêtre ne rétrécit pas les autres ;
-  `Win+flèches` font défiler celles qui sont cachées, sans jamais déborder sur l'écran voisin.
+  `Win+flèches` ou `Win+Alt+molette` font défiler celles qui sont cachées, sans jamais déborder sur
+  l'écran voisin.
   `floating` : aucune fenêtre n'est en mosaïque, et chacune retrouve sa place quand l'espace quitte ce
   mode. `Win+T` passe au suivant, et un clic sur le module `layout` de la barre les liste ; son icône montre celui en cours. `layout`, dans la section
   `general`, est celui d'un nouvel espace, `dwindle` par défaut. Un espace garde le sien après un

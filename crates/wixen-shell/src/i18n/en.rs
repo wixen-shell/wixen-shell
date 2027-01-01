@@ -518,6 +518,8 @@ fn action(a: &Action) -> String {
         Action::Overview => t.workspace_overview.into(),
         Action::RotateWorkspaces(n) if *n > 0 => "Shift the workspaces one monitor right".into(),
         Action::RotateWorkspaces(_) => "Shift the workspaces one monitor left".into(),
+        Action::ScrollColumns(n) if *n > 0 => "Scroll to the next column".into(),
+        Action::ScrollColumns(_) => "Scroll to the previous column".into(),
         Action::Dock(n) => format!("Open the dock's application {n}"),
         Action::FocusUrgent => "Go to the window asking for attention".into(),
         Action::AppView => "Show the windows of the application".into(),

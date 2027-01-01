@@ -208,6 +208,19 @@ impl Dwindle {
             .collect()
     }
 
+    /// `scrolling` mode: the column right after those on the screen (`next`), or right before them.
+    pub fn beyond(&self, next: bool) -> Option<WinId> {
+        let shown = &self.ribbon.as_ref()?.shown;
+        let wins = self.windows();
+        let at = |w: &WinId| wins.iter().position(|x| x == w);
+        let to = if next {
+            at(shown.last()?)? + 1
+        } else {
+            at(shown.first()?)?.checked_sub(1)?
+        };
+        wins.get(to).copied()
+    }
+
     pub fn contains(&self, w: WinId) -> bool {
         self.leaf_of(w).is_some() && !self.is_kept(w)
     }

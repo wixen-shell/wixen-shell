@@ -236,9 +236,14 @@ pub fn any_button_down() -> bool {
     [0x01, 0x02, 0x04, 0x05, 0x06].iter().any(|vk| is_down(*vk))
 }
 
-fn mark_win_used(mods: u8) {
+/// A bind used `mods`: released, they must open neither the Start menu nor, for Alt, the menu bar of
+/// the window.
+fn mark_mods_used(mods: u8) {
     if mods & MOD_SUPER != 0 {
         WIN_USED.with(|w| w.set(true));
+    }
+    if mods & MOD_ALT != 0 {
+        send_mask_key();
     }
 }
 
@@ -390,7 +395,7 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
             if !repeat || b.repeat {
                 emit(InputEvent::Action(b.action, None));
             }
-            mark_win_used(mods);
+            mark_mods_used(mods);
             return LRESULT(1);
         }
     } else if HELD.with(|h| h.borrow_mut().remove(&vk)) {
@@ -462,7 +467,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
                 });
                 if drag.is_some() || click.is_some() {
                     GRAB.with(|g| g.set(Some(button)));
-                    mark_win_used(mods);
+                    mark_mods_used(mods);
                     match click {
                         // Click or drag: decided by how far the cursor goes before the release.
                         Some(click) => PENDING.with(|p| *p.borrow_mut() = Some(PendingPress { x, y, drag, click })),
@@ -497,7 +502,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
             let vk = if delta < 0 { VK_WHEEL_DOWN } else { VK_WHEEL_UP };
             let mods = current_mods();
             if let Some(b) = find_bind(vk, mods) {
-                mark_win_used(mods);
+                mark_mods_used(mods);
                 // (A burst is still swallowed: the window under the cursor must not scroll.)
                 if !wheel_burst(ms.time) {
                     emit(InputEvent::Action(b.action, Some((x, y))));
