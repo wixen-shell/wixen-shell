@@ -11,6 +11,11 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **Des fichiers dans le lanceur** : il trouve par leur nom les fichiers et les dossiers de votre dossier
+  utilisateur, trois au plus parmi les autres résultats, tous après un `/` ; `/` seul montre les derniers
+  fichiers enregistrés. Les mots vont dans n'importe quel ordre, sans majuscules ni accents, et un mot du
+  dossier convient aussi. `files`, dans la section `launcher`, donne d'autres dossiers, ou `none`. Ce qui
+  est caché, et ce que les programmes gardent pour eux, est laissé de côté.
 - **Batterie et luminosité dans la barre** : le nouveau module `power`, pour les portables. Une
   batterie qui se remplit, dans la couleur d'alerte quand elle est faible, ou quand elle se vide alors
   que l'ordinateur est branché ; son infobulle donne la charge et le temps restant. La molette change
@@ -61,6 +66,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **Un lanceur plus léger** : le bas n'affiche plus tous les préfixes. `?` seul les liste, chacun avec son
+  nom, et `Entrée` en choisit un ; suivi d'un texte, il cherche toujours sur le web. Pendant la frappe,
+  seules les touches qui servent au résultat sélectionné sont affichées.
 - **Toujours en administrateur** : Wixen-Shell ne fonctionne plus avec des droits normaux. Il le
   faisait sans rien dire quand **Démarrer avec Windows** était décoché, à l'installation ou dans le
   menu de l'icône, et laissait alors de côté les fenêtres des programmes lancés en administrateur.
@@ -119,6 +127,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Chemins avec un `%` dans le lanceur** : un fichier ou une adresse est ouvert exactement comme il est
+  écrit. Windows prenait ce qui est entre deux `%` pour une variable, et un fichier nommé exprès pouvait
+  lancer une commande.
 - **Barre des tâches de Windows à l'ouverture de session** : elle ne s'affiche plus pendant quelques
   secondes avant que Wixen-Shell ne la masque.
 - **Mises à jour** : Wixen-Shell s'arrête aussitôt. Il pouvait attendre d'autres programmes pendant plus de

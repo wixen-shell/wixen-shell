@@ -1,11 +1,11 @@
-//! What the launcher can find: applications, open windows, Wixen-Shell commands, system actions,
+//! What the launcher can find: applications, files, open windows, Wixen-Shell commands, system actions,
 //! custom entries, plus computed rows (calculator, web, address, path, shell command).
 
 use wixen_core::actions::{self, Action, WallpaperCmd, WsTarget};
 use wixen_core::keys::Bind;
 use wixen_core::launcher::{self as core, History};
 
-use super::apps;
+use super::{apps, files};
 use crate::i18n::tr;
 
 /// Segoe Fluent Icons glyphs.
@@ -93,6 +93,8 @@ pub enum Do {
 pub enum IconSrc {
     /// Shell parsing name: `shell:AppsFolder\...`, a file path...
     Shell(String),
+    /// The icon of this file, drawn once a thread has loaded it.
+    File(String),
     /// The thumbnail of a picture file.
     Thumb(String),
     Glyph(char),
@@ -331,6 +333,27 @@ fn window_items(ws: &[WinInfo]) -> Vec<Item> {
         .collect()
 }
 
+/// The files that match `q`, `most` of them, best first; `weight`: see [`rank`].
+fn file_items(q: &str, most: usize, shortcuts: bool, weight: i32) -> Vec<Item> {
+    // (Their folder from the user's on: the end of a long one is what tells them apart.)
+    let home = expand_path("~\\");
+    files::search(q, most, shortcuts)
+        .into_iter()
+        .map(|(f, m)| {
+            let folder = f.folder().strip_prefix(&home).unwrap_or(f.folder());
+            let mut it = Item::new(
+                format!("file:{}", f.path),
+                f.name(),
+                folder,
+                f.icon(),
+                Do::Open(f.path.clone()),
+            );
+            (it.positions, it.score) = (m.positions, m.score + weight);
+            it
+        })
+        .collect()
+}
+
 /// The key binds, in the configuration's order: what they do in words, the bind's own text below
 /// and its keys as badge. Enter runs one (a `launcher` one types its text).
 fn bind_items(binds: &[Bind]) -> Vec<Item> {
@@ -472,20 +495,72 @@ fn is_remote(p: &str) -> bool {
     false
 }
 
+/// The prefixes and their icons, as `?` lists them (their names: `Texts::modes`).
+const MODES: [(char, char); 10] = [
+    ('?', glyph::GLOBE),
+    ('/', glyph::FOLDER),
+    ('@', glyph::WINDOW),
+    ('=', glyph::CALC),
+    ('>', glyph::TERMINAL),
+    ('!', glyph::POWER),
+    ('#', glyph::KEYBOARD),
+    ('*', glyph::PHOTO),
+    ('&', glyph::SCREEN),
+    (':', glyph::SETTINGS),
+];
+
 /// The mode a prefix selects, shown as a chip next to the input.
 pub fn mode_label(input: &str) -> Option<&'static str> {
-    match input.chars().next()? {
-        '=' => Some(tr().mode_calculator),
-        '>' => Some(tr().mode_command),
-        ':' => Some("Wixen-Shell"),
-        '!' => Some(tr().mode_system),
-        '@' => Some(tr().mode_windows),
-        '&' => Some(tr().mode_share),
-        '#' => Some(tr().mode_shortcuts),
-        '*' => Some(tr().mode_wallpapers),
-        '?' => Some("Web"),
-        _ => None,
+    if input == "?" {
+        return Some(tr().mode_list);
     }
+    let prefix = input.chars().next().filter(|c| *c != '/' || files::enabled())?;
+    let i = MODES.iter().position(|(p, _)| *p == prefix)?;
+    Some(tr().modes[i].0)
+}
+
+/// `?` alone: every mode, with its prefix. Enter types it.
+fn mode_items() -> Vec<Item> {
+    MODES
+        .iter()
+        .zip(tr().modes)
+        .filter(|((prefix, _), _)| match prefix {
+            '/' => files::enabled(),
+            '*' => crate::sys::wallpaper::enabled(),
+            _ => true,
+        })
+        .map(|(&(prefix, icon), (name, what))| {
+            // (A space after `?`, which alone is this list.)
+            let text = if prefix == '?' { "? ".into() } else { prefix.to_string() };
+            let mut it = Item::new("", name, what, IconSrc::Glyph(icon), Do::Complete(text));
+            it.badge = prefix.to_string();
+            it
+        })
+        .collect()
+}
+
+/// The keys that do something with a result, for the footer: (key, what it does).
+pub fn key_hints(act: &Do) -> Vec<(&'static str, &'static str)> {
+    let t = tr();
+    let (enter, admin, workspace, reveal) = match act {
+        Do::App { target, .. } => (t.enter_open, true, true, target.is_some()),
+        // (An address has no folder.)
+        Do::Open(target) => (t.enter_open, false, true, std::path::Path::new(target).is_absolute()),
+        Do::Window(_) => (t.enter_show, false, true, false),
+        Do::Shell(_) => (t.enter_run, true, true, false),
+        Do::OpenConfig | Do::OpenLog => (t.enter_open, false, false, false),
+        Do::Action(_) | Do::System(_) => (t.enter_run, false, false, false),
+        Do::Copy(_) => (t.enter_copy, false, false, false),
+        Do::Complete(_) | Do::Share(_) | Do::StopShare => (t.enter_choose, false, false, false),
+    };
+    let others = [
+        (admin, t.key_admin),
+        (reveal, t.key_reveal),
+        (workspace, t.key_new_workspace),
+        (workspace, t.key_workspace),
+    ];
+    let others = others.into_iter().filter(|(does, _)| *does).map(|(_, hint)| hint);
+    std::iter::once((t.enter, enter)).chain(others).collect()
 }
 
 /// Everything matching `input`, best first.
@@ -594,6 +669,8 @@ pub fn search(input: &str, ctx: &Ctx) -> Vec<Item> {
             }
             v
         }
+        // The files, or those written last.
+        Some('/') if files::enabled() => file_items(rest, 100, true, 0),
         // The favorite wallpapers, newest first.
         Some('*') => {
             let mut v = wallpaper_items();
@@ -615,6 +692,7 @@ pub fn search(input: &str, ctx: &Ctx) -> Vec<Item> {
             }
             v
         }
+        Some('?') if trimmed == "?" => mode_items(),
         Some('?') => {
             if rest.is_empty() {
                 return vec![Item::new(
@@ -622,7 +700,7 @@ pub fn search(input: &str, ctx: &Ctx) -> Vec<Item> {
                     t.type_web_search,
                     t.web_search_help,
                     IconSrc::Glyph(glyph::GLOBE),
-                    Do::Complete("?".into()),
+                    Do::Complete("? ".into()),
                 )];
             }
             let (name, url) = web("g", rest).unwrap();
@@ -753,6 +831,10 @@ fn everything(q: &str, ctx: &Ctx) -> Vec<Item> {
     v.extend(rank(custom_items(ctx.entries), q, ctx, |_| 8));
     v.extend(rank(commands(), q, ctx, |_| -4));
     v.extend(rank(system(), q, ctx, |_| -4));
+    // A few files, once there is enough to tell them apart.
+    if top.is_empty() && q.chars().count() >= 3 {
+        v.extend(file_items(q, 3, false, -4));
+    }
     // Short queries match almost anything: keep the good ones.
     let floor = if q.chars().count() <= 2 { 8 } else { -20 };
     v.retain(|i| i.score >= floor);
@@ -803,6 +885,87 @@ mod tests {
         assert_eq!(search("* soleil", &ctx)[0].act, show("1"));
         assert!(search("soleil", &ctx).iter().all(|i| i.act != show("1")));
         assert!(matches!(all[0].icon, IconSrc::Thumb(_)));
+    }
+
+    #[test]
+    fn files_by_name() {
+        let h = History::default();
+        let ctx = Ctx {
+            windows: &[],
+            entries: &[("Wixentest notes".into(), "notepad".into())],
+            binds: &[],
+            history: &h,
+            now: 0,
+        };
+        let home = expand_path("~");
+        let paths = ["a", "b", "c", "d"].map(|n| format!("{home}\\Notes\\wixentest {n}.txt"));
+        let link = format!("{home}\\Desktop\\wixentest.lnk");
+        files::set_test_files(&[&paths[0], &paths[1], &paths[2], &paths[3], &link]);
+        let open = |p: &str| Do::Open(p.into());
+        // By its prefix: all of them, where they are, the latest first when they are alike.
+        let all = search("/wixentest notes", &ctx);
+        assert_eq!((all.len(), &all[0].act), (4, &open(&paths[3])));
+        assert_eq!(
+            (all[0].title.as_str(), all[0].subtitle.as_str()),
+            ("wixentest d.txt", "Notes")
+        );
+        assert_eq!(search("/", &ctx)[0].act, open(&link));
+        assert_eq!(mode_label("/x"), Some("Files"));
+        assert!(search("?", &ctx).iter().any(|i| i.badge == "/"));
+        // Without it: three at most, no shortcut, after what was added to the launcher on purpose.
+        let some = search("wixentest", &ctx);
+        assert_eq!(some[0].act, Do::Shell("notepad".into()));
+        let found = some.iter().filter(|i| i.key.starts_with("file:"));
+        assert_eq!(found.clone().count(), 3);
+        assert!(found.clone().all(|i| i.act != open(&link)));
+        assert!(search("wi", &ctx).iter().all(|i| !i.key.starts_with("file:")));
+    }
+
+    #[test]
+    fn every_mode_is_listed() {
+        let h = History::default();
+        let ctx = Ctx {
+            windows: &[],
+            entries: &[],
+            binds: &[],
+            history: &h,
+            now: 0,
+        };
+        let all = search("?", &ctx);
+        // (Files and wallpapers: only when they are on.)
+        assert!(all.len() >= 8);
+        for it in &all {
+            let Do::Complete(text) = &it.act else { panic!("{it:?}") };
+            // Choosing one leads to it, and no longer to the list.
+            assert_eq!(mode_label(text), Some(it.title.as_str()));
+            assert!(text.starts_with(&it.badge) && text != "?");
+        }
+        assert_eq!(mode_label("?"), Some("Modes"));
+        // Followed by text, `?` still searches the web.
+        assert!(matches!(&search("?rust", &ctx)[0].act, Do::Open(u) if u.ends_with("rust")));
+        assert_eq!(search("? ", &ctx).len(), 1);
+    }
+
+    #[test]
+    fn only_the_keys_that_do_something() {
+        let keys = |act: Do| -> Vec<&str> { key_hints(&act).into_iter().map(|(k, _)| k).collect() };
+        let app = |target: Option<&str>| Do::App {
+            id: "x".into(),
+            target: target.map(Into::into),
+        };
+        let all = ["Enter", "Ctrl+Enter", "Alt+Enter", "Shift+Enter", "Tab"];
+        assert_eq!(keys(app(Some("C:\\x.exe"))), all);
+        assert!(!keys(app(None)).contains(&"Alt+Enter"));
+        assert_eq!(
+            keys(Do::Open("C:\\x.txt".into())),
+            ["Enter", "Alt+Enter", "Shift+Enter", "Tab"]
+        );
+        assert_eq!(
+            keys(Do::Open("https://example.com".into())),
+            ["Enter", "Shift+Enter", "Tab"]
+        );
+        assert_eq!(key_hints(&Do::Copy("42".into())), [("Enter", "copy")]);
+        assert_eq!(keys(Do::System(Sys::Lock)), ["Enter"]);
     }
 
     #[test]

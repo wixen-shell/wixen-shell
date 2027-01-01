@@ -10,6 +10,11 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **Files in the launcher**: it finds the files and folders of your user folder by their names, three at
+  most among the other results, all of them after a `/`; `/` alone shows the files written last. Words
+  in any order, without minding capitals or accents, and a word of the folder works too. `files` in the
+  `launcher` section gives other folders, or `none`. What is hidden, and what programs keep for
+  themselves, is left out.
 - **Battery and brightness in the bar**: the new `power` module, for laptops. A battery that fills
   up, in the warning colour when it is low, or when it empties although the computer is plugged in;
   its tooltip gives the charge and the time left. The wheel changes the brightness of the built-in
@@ -54,6 +59,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Changed
 
+- **A lighter launcher**: its footer no longer shows every prefix. `?` alone lists them, each with its
+  name, and `Enter` chooses one; followed by text, it still searches the web. While you type, only the
+  keys that do something with the selected result are shown.
 - **Always as administrator**: Wixen-Shell no longer runs with normal rights. It did without a word
   when **Start with Windows** was unticked, in the setup or in the tray menu, and then left out the
   windows of the programs running as administrator. This option now only tells whether it starts with
@@ -104,6 +112,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **Paths with a `%` in the launcher**: a file or address is opened exactly as it is written. Windows took
+  what is between two `%` for a variable, and a file named on purpose could run a command.
 - **Windows' taskbar when signing in**: it no longer shows for a few seconds before Wixen-Shell hides it.
 - **Updates**: Wixen-Shell stops at once. It could wait more than 10 s for other programs, and the setup
   then killed it. The setup also leaves more time to the version it replaces.

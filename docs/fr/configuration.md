@@ -56,7 +56,7 @@ source = ~/wixen/binds.conf         # inclut un autre fichier (relatif à celui-
 | `dwindle` | La disposition en mosaïque : garder le sens de découpe, proportion de la découpe. |
 | `wixen` | Wixen-Shell lui-même : langue, mises à jour, focus et souris, couleurs, pointeurs de la souris, icônes du bureau. |
 | `bar` | Hauteur, police, formats de l'heure et de la date, et les modules affichés ; son [fond](#fond-des-panneaux) ; `joined_panels` (true par défaut) : les [panneaux que ses icônes ouvrent](#panneaux) et ses [menus](#menus-de-la-barre) sortent d'elle. |
-| `launcher` | Nombre de résultats (`max_results`) ; son [fond](#fond-des-panneaux) ; `joined_dock` (true par défaut) : il [sort du dock](#le-lanceur), d'un seul tenant avec lui ; vos propres entrées (`entry`). |
+| `launcher` | Nombre de résultats (`max_results`) ; les dossiers dont il trouve les [fichiers](#le-lanceur) (`files`) ; son [fond](#fond-des-panneaux) ; `joined_dock` (true par défaut) : il [sort du dock](#le-lanceur), d'un seul tenant avec lui ; vos propres entrées (`entry`). |
 | `dock` | Taille des icônes ; `position` (`bottom`, par défaut, `left` ou `right`) : le bord de l'écran où il se trouve ; sur un côté, c'est une colonne, alignée sur les côtés de la barre et sur le haut et le bas des fenêtres, qui apparaît et disparaît en fondu ; `extend` (false par défaut) : sur toute la longueur de ce bord, moins `gaps` à ses extrémités en mode détaché (toujours avec `panels_detached = false`), les applications (épinglées, puis les autres) à gauche et les boutons à droite (en haut et en bas sur un côté) ; `always_visible` (`off` : par défaut, affiché quand aucune fenêtre ne couvre sa place ou avec la souris sur son bord d'écran, où elle doit rester un instant si un autre moniteur le prolonge ; `primary` : toujours sur le moniteur principal ; `active` : toujours sur le moniteur qui a le focus, il le suit de l'un à l'autre un instant plus tard (150 ms), et sa place avec lui ; `all` : toujours sur chaque moniteur), sa place étant alors gardée libre de fenêtres, hors de vue sous une fenêtre plein écran ; `per_monitor` (false par défaut) : un dock n'affiche que les applications non épinglées qui ont une fenêtre sur son moniteur (ignoré avec `always_visible = primary`) ; `pinned_windows` (false par défaut) : les fenêtres épinglées sur tous les espaces (`pin`) comptent dans le dock (marques, applications non épinglées, fenêtres affichées au-dessus d'une icône) ; son [fond](#fond-des-panneaux) ; `button = Libellé, icône, dispatcher[, arguments]` (une ligne par bouton, dans l'ordre) : un bouton au bout du dock, derrière un séparateur, qui lance un dispatcher des raccourcis sur le moniteur du dock, son icône un code Segoe Fluent Icons (`E71D`) ou un fichier, son libellé affiché au survol (la configuration par défaut a la vue des espaces et le lanceur). Au-delà du bord de l'écran, les applications non épinglées défilent à la molette. |
 | `overview` | La vue des espaces : son [fond](#fond-des-panneaux). |
 | `menubar` | Les menus de la barre. |
@@ -399,7 +399,7 @@ lanceur (`:`) et `wxm dispatch` :
 | Dispatcher | Effet |
 |---|---|
 | `exec CMD` | Lance une commande. |
-| `launcher [TEXTE]` | Ouvre le lanceur, avec du texte déjà saisi (`#` raccourcis, `@` fenêtres ouvertes, `=` calculatrice…). |
+| `launcher [TEXTE]` | Ouvre le lanceur, avec du texte déjà saisi (`#` raccourcis, `@` fenêtres ouvertes, `/` fichiers, `=` calculatrice…). |
 | `killactive`, `minimize` | Ferme / réduit la fenêtre active. |
 | `movefocus l\|r\|u\|d`, `movewindow DIR`, `swapwindow DIR` | Focus, déplacement, échange dans une direction. |
 | `resizeactive DX DY` | Redimensionne la fenêtre active. |
@@ -455,6 +455,25 @@ launcher {
 }
 ```
 
+Il trouve vos fichiers par leur nom : trois au plus parmi les autres résultats, à partir de trois
+lettres, et tous ceux qui correspondent après un `/`.
+
+- Tapez des mots du nom, dans n'importe quel ordre, sans vous soucier des majuscules ni des accents ; un
+  mot de son dossier convient aussi, si un autre est dans le nom : `/factures juin`.
+- `/` seul montre les derniers fichiers enregistrés.
+- `Entrée` en ouvre un, `Alt+Entrée` le montre dans son dossier, et `Ctrl+C` copie son chemin.
+
+Il cherche dans votre dossier utilisateur, relu en arrière-plan quand le lanceur s'ouvre. Ce qui est
+caché ou commence par un point est laissé de côté, comme ce que les programmes gardent pour eux
+(`AppData`) ou refont au besoin (`node_modules`, le `target` de Rust). Il ne cherche pas dans le contenu
+des fichiers. Pour chercher dans d'autres dossiers, ou dans aucun :
+
+```ini
+launcher {
+    files = ~, D:\Projets      # ~ est votre dossier utilisateur ; none : pas de fichiers
+}
+```
+
 Vous pouvez y ajouter vos propres entrées :
 
 ```ini
@@ -463,7 +482,7 @@ launcher {
 }
 ```
 
-Un préfixe restreint la recherche :
+Un préfixe restreint la recherche. `?` seul les liste tous, et `Entrée` en choisit un :
 
 | Préfixe | Cherche parmi |
 |---|---|
@@ -472,13 +491,15 @@ Un préfixe restreint la recherche :
 | `:` | les dispatchers de Wixen-Shell |
 | `!` | les actions système |
 | `@` | les fenêtres ouvertes |
+| `/` | les fichiers et les dossiers |
 | `?` | le web (ou `g`, `yt`, `w`, `gh`, `ddg`, `maps` suivis d'un espace) |
 | `#` | les raccourcis |
 | `*` | les fonds d'écran favoris |
 | `&` | les utilisateurs de Wixen-Shell avec qui partager votre écran |
 
 `Ctrl+Entrée` lance en administrateur, `Maj+Entrée` ouvre sur un nouvel espace de travail, et
-`Ctrl+D` ajoute une application au dock.
+`Ctrl+D` ajoute une application au dock. Pendant la frappe, le lanceur montre les touches qui servent au
+résultat sélectionné.
 
 ## Partage d'écran
 

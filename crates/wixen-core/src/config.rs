@@ -531,6 +531,8 @@ pub struct LauncherConfig {
     pub max_results: usize,
     /// `entry = Name, command`: custom entries.
     pub entries: Vec<(String, String)>,
+    /// `files = ~, D:\\Projects`: the folders whose files it finds; `none`: it finds none.
+    pub files: Vec<String>,
     /// Its background (`launcher:blur`, `launcher:blur_size`, `launcher:opacity`).
     pub glass: Glass,
     /// It comes out of the dock, on one ground with it; otherwise, or where no dock can be, it is a
@@ -543,6 +545,7 @@ impl Default for LauncherConfig {
         Self {
             max_results: 8,
             entries: Vec::new(),
+            files: vec!["~".into()],
             glass: Glass::default(),
             joined_dock: true,
         }
@@ -1574,6 +1577,11 @@ impl Parser<'_> {
         match name {
             "max_results" => self.cfg.launcher.max_results = int!(self, key, v).clamp(3, 20) as usize,
             "joined_dock" => self.cfg.launcher.joined_dock = boolean!(self, key, v),
+            "files" => {
+                let folders = v.split(',').map(str::trim);
+                let folders = folders.filter(|f| !f.is_empty() && !f.eq_ignore_ascii_case("none"));
+                self.cfg.launcher.files = folders.map(Into::into).collect();
+            }
             "entry" => match v.split_once(',') {
                 Some((title, command)) if !title.trim().is_empty() && !command.trim().is_empty() => {
                     let entry = (title.trim().to_string(), command.trim().to_string());
@@ -2303,6 +2311,15 @@ mod tests {
         assert!(p("").config.bar.joined_panels);
         let r = p("bar:joined_panels = false\n");
         assert!(!r.config.bar.joined_panels && r.diags.is_empty(), "{:?}", r.diags);
+    }
+
+    #[test]
+    fn launcher_files() {
+        assert_eq!(p("").config.launcher.files, ["~"]);
+        let r = p("launcher {\n files = ~ , D:\\My projects\n}\n");
+        assert_eq!(r.config.launcher.files, ["~", "D:\\My projects"]);
+        assert!(r.diags.is_empty(), "{:?}", r.diags);
+        assert!(p("launcher:files = none\n").config.launcher.files.is_empty());
     }
 
     #[test]

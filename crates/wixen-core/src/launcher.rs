@@ -130,6 +130,72 @@ pub fn fuzzy(query: &str, text: &str) -> Option<Match> {
     Some(Match { score: s, positions })
 }
 
+// ── File names ───────────────────────────────────────────────────────────────────────────────
+
+/// `s` as it is compared: [`fold`] of each of its characters.
+pub fn folded(s: &str) -> String {
+    s.chars().map(fold).collect()
+}
+
+/// The words of a file search, folded. A path can be typed too: `\` and `/` part them as spaces do.
+pub fn file_words(query: &str) -> Vec<String> {
+    folded(query)
+        .split(|c: char| c.is_whitespace() || c == '\\' || c == '/')
+        .filter(|w| !w.is_empty())
+        .map(Into::into)
+        .collect()
+}
+
+/// Match a file against `words`, in any order: its name must contain them, whole, but for those its
+/// `folder` contains (one at least in the name). Not letter by letter as [`fuzzy`]: among thousands of
+/// names, nearly anything would match. The score is on the same scale, to put both in one list.
+/// `folded_name`: `name`, [`folded`] once for all the searches.
+pub fn match_file(words: &[String], name: &str, folded_name: &str, folder: &str) -> Option<Match> {
+    let (inside, outside): (Vec<&String>, Vec<&String>) = words.iter().partition(|w| folded_name.contains(*w));
+    if !outside.is_empty() {
+        if inside.is_empty() {
+            return None;
+        }
+        let folder = folded(folder);
+        if !outside.iter().all(|w| folder.contains(*w)) {
+            return None;
+        }
+    }
+    let mut m = Match {
+        score: -4 * outside.len() as i32,
+        positions: Vec::new(),
+    };
+    if inside.is_empty() {
+        return Some(m);
+    }
+    let orig: Vec<char> = name.chars().collect();
+    let stem = folded_name.rfind('.').filter(|&i| i > 0).unwrap_or(folded_name.len());
+    let mut whole = 0;
+    for w in inside {
+        // At the start of a word rather than in the middle of one. (Folding keeps the characters' count,
+        // not their bytes'.)
+        let at = |i: usize| folded_name[..i].chars().count();
+        let mut places = folded_name.match_indices(w.as_str()).map(|(i, _)| at(i));
+        let first = places.next()?;
+        let at = std::iter::once(first)
+            .chain(places)
+            .find(|&i| word_start(&orig, i))
+            .unwrap_or(first);
+        let n = w.chars().count();
+        m.score += BASE * n as i32 + BONUS_CONSECUTIVE * (n as i32 - 1) - (at as i32).min(10);
+        m.score += if at == 0 { BONUS_FIRST } else { 0 };
+        m.score += if word_start(&orig, at) { BONUS_WORD } else { 0 };
+        whole = whole.max(match at {
+            0 if folded_name[..stem] == **w || folded_name == w => 40,
+            0 => 20,
+            _ => 10,
+        });
+        m.positions.extend(at..at + n);
+    }
+    m.score += whole - orig.len() as i32 / 8;
+    Some(m)
+}
+
 // ── Calculator ───────────────────────────────────────────────────────────────────────────────
 
 /// Evaluate an arithmetic expression: `+ - * / % ^`, parentheses, `,` or `.` as decimal
@@ -539,5 +605,48 @@ mod tests {
         assert!(!looks_like_url("1.5"));
         assert!(!looks_like_url("hello world.com"));
         assert_eq!(url_encode("café crème"), "caf%C3%A9+cr%C3%A8me");
+    }
+
+    fn file(query: &str, path: &str) -> Option<Match> {
+        let (folder, name) = path.rsplit_once('\\').unwrap();
+        match_file(&file_words(query), name, &folded(name), folder)
+    }
+
+    #[test]
+    fn a_file_has_every_word() {
+        let path = "C:\\me\\Factures\\Été 2026 EDF.pdf";
+        for query in ["edf", "EDF été", "ete 26", "factures edf", "factures\\ete", "2026 pdf"] {
+            assert!(file(query, path).is_some(), "{query}");
+        }
+        // Not letter by letter, nor by its folder alone.
+        for query in ["e2e", "factures", "edf gdf", "edf 2025"] {
+            assert_eq!(file(query, path), None, "{query}");
+        }
+        assert_eq!(file("edf", path).unwrap().positions, [9, 10, 11]);
+        assert_eq!(file("ete", path).unwrap().positions, [0, 1, 2]);
+        assert_eq!(file("", path).unwrap().score, 0);
+    }
+
+    #[test]
+    fn the_file_named_so_comes_first() {
+        let score = |path: &str| file("rapport", path).unwrap().score;
+        let ordered = [
+            "C:\\me\\Rapport.pdf",
+            "C:\\me\\rapport 2026.pdf",
+            "C:\\me\\mon rapport.pdf",
+            "C:\\me\\monrapport.pdf",
+        ];
+        assert!(
+            ordered.windows(2).all(|p| score(p[0]) > score(p[1])),
+            "{:?}",
+            ordered.map(score)
+        );
+        // On the scale of the applications: as good for the same name.
+        assert!((score(ordered[0]) - fuzzy("rapport", "Rapport").unwrap().score).abs() <= 2);
+        // The start of a word rather than the first place.
+        assert_eq!(
+            file("port", "C:\\me\\rapport port.txt").unwrap().positions,
+            [8, 9, 10, 11]
+        );
     }
 }

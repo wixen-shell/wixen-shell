@@ -1,4 +1,4 @@
-//! The launcher: a keyboard-first search box over applications, open windows, Wixen-Shell commands,
+//! The launcher: a keyboard-first search box over applications, files, open windows, Wixen-Shell commands,
 //! system actions, a calculator and the web (`bind = SUPER, SPACE, launcher`).
 //!
 //! One popup window, created on first use and then shown / hidden, drawn with Direct2D over a
@@ -7,6 +7,7 @@
 //! (workspaces, focus, launching unelevated...).
 
 mod apps;
+mod files;
 pub mod items;
 mod joined;
 
@@ -86,6 +87,8 @@ pub struct Launch {
 
 const CLASS: PCWSTR = w!("WixenLauncher");
 const WM_LAUNCHER_HIDE: u32 = WM_APP + 70;
+/// The files were read again.
+const WM_LAUNCHER_FILES: u32 = WM_APP + 71;
 const TIMER_CARET: usize = 1;
 const TIMER_ANIM: usize = 2;
 const TIMER_FADE: usize = 3;
@@ -207,6 +210,30 @@ fn history_path() -> std::path::PathBuf {
     crate::conf::default_path().with_file_name("launcher-history.tsv")
 }
 
+/// Read the files of `folders` (`launcher:files`) again, unless it was just done.
+pub fn refresh_files(folders: &[String]) {
+    files::refresh(folders, || {
+        if let Some(h) = window() {
+            // SAFETY: a message without pointers.
+            let _ = unsafe { PostMessageW(Some(h), WM_LAUNCHER_FILES, WPARAM(0), LPARAM(0)) };
+        }
+    });
+}
+
+/// Draw it again, from any thread.
+fn redraw() {
+    if let Some(h) = window() {
+        // SAFETY: plain call, no pointers.
+        let _ = unsafe { InvalidateRect(Some(h), None, false) };
+    }
+}
+
+/// Its window, from any thread; None before the first use.
+fn window() -> Option<HWND> {
+    let h = WINDOW.load(Ordering::Relaxed);
+    (h != 0).then_some(HWND(h as *mut _))
+}
+
 fn create_window() -> Option<HWND> {
     win32::register_class(CLASS, Some(wndproc));
     // Icons come from shell items (COM) on this thread.
@@ -277,6 +304,7 @@ pub fn open(ctx: OpenCtx) {
         hide_now();
     }
     apps::refresh(Duration::from_secs(120));
+    refresh_files(&ctx.cfg.files);
     let prev = unsafe { GetForegroundWindow() };
     with(|st| {
         st.text = ctx.initial.chars().collect();
@@ -1197,6 +1225,20 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             LRESULT(0)
         }
+        WM_LAUNCHER_FILES => {
+            // (Not under the eyes of someone who already goes through the results.)
+            let again = with(|st| {
+                let again = st.shown && !st.text.is_empty() && st.sel == 0 && st.confirm.is_none();
+                if again {
+                    refresh(st);
+                }
+                again
+            });
+            if again == Some(true) {
+                relayout();
+            }
+            LRESULT(0)
+        }
         WM_CLOSE => {
             hide();
             LRESULT(0)
@@ -1507,6 +1549,9 @@ unsafe fn draw_row(st: &mut State, frame: &Frame, rt: &ID2D1RenderTarget, index:
     let bitmap = match &item.icon {
         IconSrc::Shell(src) => icon_bitmap(st, rt, src, icon_size as u32, apps::icon),
         IconSrc::Thumb(src) => icon_bitmap(st, rt, src, icon_size as u32, apps::thumbnail),
+        IconSrc::File(src) => icon_bitmap(st, rt, src, icon_size as u32, |src, px| {
+            apps::icon_soon(src, px, redraw).flatten()
+        }),
         IconSrc::Glyph(_) => None,
     };
     if let Some(bitmap) = bitmap {
@@ -1523,6 +1568,7 @@ unsafe fn draw_row(st: &mut State, frame: &Frame, rt: &ID2D1RenderTarget, index:
             IconSrc::Shell(_) if matches!(item.act, Do::Window(_)) => items::glyph::WINDOW,
             IconSrc::Shell(_) => items::glyph::APP,
             IconSrc::Thumb(_) => items::glyph::PHOTO,
+            IconSrc::File(_) => items::glyph::DOC,
         };
         p.fill(icon_rect, 8.0 * s, c.accent, 0.16);
         if let Some((layout, m)) = p.layout(&glyph.to_string(), &g.glyph, ICON * s) {
@@ -1621,7 +1667,8 @@ unsafe fn highlight_matches(p: &Canvas, layout: &IDWriteTextLayout, item: &Item,
     }
 }
 
-/// Footer: the prefixes (nothing typed) or the keys, and the number of results.
+/// Footer: how to list the modes (nothing typed) or the keys for the selected result, and the number of
+/// results.
 fn draw_footer(st: &State, frame: &Frame, parts: Parts, rows: usize, text: &str) {
     let (p, g, c, s) = (&frame.canvas, frame.gfx, frame.colors, frame.scale);
     let y = parts.footer;
@@ -1629,24 +1676,11 @@ fn draw_footer(st: &State, frame: &Frame, parts: Parts, rows: usize, text: &str)
     p.fill(gfx::rect(0.0, line, frame.width, line + 1.0), 0.0, c.text, 0.08);
     let cy = y + FOOTER_H * s / 2.0;
     let t = tr();
-    let prefix_hints = [
-        ("=", t.hint_calculator),
-        (">", t.hint_command),
-        (":", "Wixen-Shell"),
-        ("!", t.hint_system),
-        ("@", t.hint_windows),
-        ("&", t.hint_share),
-        ("#", t.hint_shortcuts),
-        ("*", t.hint_wallpapers),
-        ("?", "web"),
-    ];
-    // (`*` only while the wallpapers are turned on.)
-    let wallpapers = crate::sys::wallpaper::enabled();
-    let prefix_hints: Vec<(&str, &str)> = prefix_hints
-        .into_iter()
-        .filter(|(k, _)| *k != "*" || wallpapers)
-        .collect();
-    let hints: &[(&str, &str)] = if text.is_empty() { &prefix_hints } else { t.key_hints };
+    let hints = match st.items.get(st.sel) {
+        _ if text.is_empty() => vec![("?", t.all_modes)],
+        Some(item) => items::key_hints(&item.act),
+        None => Vec::new(),
+    };
     let mut x = frame.pad + 4.0 * s;
     for (key, label) in hints {
         x += p.text_centered(key, &g.chip, (x, cy), 200.0 * s, c.text, 0.85) + 5.0 * s;

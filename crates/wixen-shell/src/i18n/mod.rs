@@ -256,22 +256,14 @@ pub struct Texts {
     pub results: fn(usize) -> String,
     pub to_workspace: fn(usize) -> String,
     pub to_new_workspace: &'static str,
-    /// Chip of a prefix mode: calculator, command, system, windows, shortcuts.
-    pub mode_calculator: &'static str,
-    pub mode_command: &'static str,
-    pub mode_system: &'static str,
-    pub mode_windows: &'static str,
-    pub mode_shortcuts: &'static str,
-    pub mode_wallpapers: &'static str,
-    /// Footer hints of the prefixes (lower case).
-    pub hint_calculator: &'static str,
-    pub hint_command: &'static str,
-    pub hint_system: &'static str,
-    pub hint_windows: &'static str,
+    /// The modes a prefix selects, in the order of `items::MODES`: (name, what it is for).
+    pub modes: [(&'static str, &'static str); 10],
+    /// Chip of the `?` prefix alone, which lists them.
+    pub mode_list: &'static str,
+    /// Footer, next to `?`.
+    pub all_modes: &'static str,
 
     // ── Screen sharing ──
-    pub mode_share: &'static str,
-    pub hint_share: &'static str,
     /// The launcher's entry (title, subtitle).
     pub share_screen: (&'static str, &'static str),
     /// (IP address) typed after `&`.
@@ -295,8 +287,6 @@ pub struct Texts {
     pub decline: &'static str,
     /// The viewer window. (name)
     pub share_window_title: fn(&str) -> String,
-    pub hint_shortcuts: &'static str,
-    pub hint_wallpapers: &'static str,
     /// The `*` prefix without any favorite wallpaper: how to add one.
     pub no_favorite_wallpaper: (&'static str, &'static str),
     /// Starring one more application while the dock already holds 10.
@@ -312,8 +302,18 @@ pub struct Texts {
     pub dock_detach: &'static str,
     /// Under the icon of a minimized window, in the windows shown above a dock icon.
     pub peek_minimized: &'static str,
-    /// Footer hints of the keys: (key, what it does).
-    pub key_hints: &'static [(&'static str, &'static str)],
+    /// Footer: what Enter does with the selected result.
+    pub enter: &'static str,
+    pub enter_open: &'static str,
+    pub enter_show: &'static str,
+    pub enter_run: &'static str,
+    pub enter_copy: &'static str,
+    pub enter_choose: &'static str,
+    /// Footer: the other keys (key, what it does).
+    pub key_admin: (&'static str, &'static str),
+    pub key_new_workspace: (&'static str, &'static str),
+    pub key_workspace: (&'static str, &'static str),
+    pub key_reveal: (&'static str, &'static str),
 
     // ── Overview ──
     pub new_workspace_short: &'static str,

@@ -58,7 +58,7 @@ cours, vos notifications… et un menu pour verrouiller ou éteindre. Un clic dr
 place une barre de menus, que vous remplissez à votre goût ; un clic gauche ouvre le calendrier et
 l'activité de l'ordinateur.
 
-**Le lanceur.** Appuyez sur `Win` et tapez : applications, fenêtres ouvertes, calculs,
+**Le lanceur.** Appuyez sur `Win` et tapez : applications, fichiers, fenêtres ouvertes, calculs,
 recherches web. Il retient ce que vous utilisez le plus.
 
 **Le dock et la vue d'ensemble.** Vos applications favorites en bas ou sur un côté de l'écran, et `Win+Espace`

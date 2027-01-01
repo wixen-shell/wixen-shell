@@ -264,6 +264,13 @@ fn quote_arg(s: &str) -> String {
     out
 }
 
+/// A file, folder or address as one argument of [`launch`], exactly as it is: cmd replaces `%NAME%` even
+/// between quotes, and some variables hold a quote, after which the rest of a file's name would be run.
+pub fn quoted(target: &str) -> String {
+    // (`%cd:~,%` is always empty: it keeps the `%` before it from starting a name.)
+    format!("\"{}\"", target.trim_matches('"').replace('%', "%%cd:~,%"))
+}
+
 /// Run a command line through `cmd /C start`, with the user's normal rights.
 pub fn launch(cmd: &str) -> Result<()> {
     spawn_unelevated(&format!("cmd.exe /C start \"\" {cmd}"), true)
@@ -662,6 +669,24 @@ mod tests {
         assert_eq!(quote_arg(r"C:\dir\"), r#""C:\dir\\""#);
         assert_eq!(quote_arg(r#"a\"b"#), r#""a\\\"b""#);
         assert_eq!(quote_arg(""), r#""""#);
+    }
+
+    #[test]
+    fn a_file_name_is_never_a_command() {
+        use std::os::windows::process::CommandExt;
+        for name in [
+            "C:\\x\\100% sure.txt",
+            "C:\\x\\%OS%.txt",
+            "C:\\x\\%CMDCMDLINE:~-1%&echo run&.txt",
+            "C:\\x\\a & b (1), c^d!.txt",
+            "https://example.com/?q=a%20b%20c",
+        ] {
+            let mut cmd = Command::new("cmd.exe");
+            cmd.raw_arg(format!("/C echo {}", quoted(name)))
+                .creation_flags(NO_WINDOW);
+            let out = cmd.output().unwrap().stdout;
+            assert_eq!(String::from_utf8_lossy(&out).trim(), format!("\"{name}\""));
+        }
     }
 
     #[test]

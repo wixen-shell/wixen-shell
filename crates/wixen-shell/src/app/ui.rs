@@ -256,7 +256,7 @@ impl App {
                 warn!("launcher: '{cmd}' failed: {e:#}");
             }
         };
-        let quote = |s: &str| format!("\"{}\"", s.trim_matches('"'));
+        let quote = autostart::quoted;
         match l.act {
             Do::App { id, target } => {
                 if l.reveal {

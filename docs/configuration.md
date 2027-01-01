@@ -55,7 +55,7 @@ source = ~/wixen/binds.conf         # include another file (relative to this one
 | `dwindle` | The tiling layout: keep the split direction, split ratio. |
 | `wixen` | Wixen-Shell itself: language, updates, focus and mouse, colours, mouse pointers, desktop icons. |
 | `bar` | Height, font, time and date formats, and the modules it shows; its [background](#background-of-the-panels); `joined_panels` (default true): the [panels its icons open](#panels) and its [menus](#bar-menus) come out of it. |
-| `launcher` | Number of results (`max_results`); its [background](#background-of-the-panels); `joined_dock` (default true): it [comes out of the dock](#the-launcher), one with it; your own entries (`entry`). |
+| `launcher` | Number of results (`max_results`); the folders whose [files](#the-launcher) it finds (`files`); its [background](#background-of-the-panels); `joined_dock` (default true): it [comes out of the dock](#the-launcher), one with it; your own entries (`entry`). |
 | `dock` | Icon size; `position` (`bottom`, the default, `left` or `right`): the screen edge it is at; on a side it is a column, in line with the bar's sides and with the tops and bottoms of the windows, that fades in and out; `extend` (default false): all along that edge, but the gaps at its ends when detached (always with `panels_detached = false`), the applications (pinned, then the others) at its left and the buttons at its right (at its top and its bottom on a side); `always_visible` (`off`: the default, shown while no window covers its place or with the mouse on its screen edge, where it must rest a moment if another monitor is past it; `primary`: always on the main monitor; `active`: always on the monitor that has the focus, it follows it from one to another a moment later (150 ms), its place with it; `all`: always on each monitor), its place then kept free of windows, out of sight under a fullscreen window; `per_monitor` (default false): a dock shows only the applications not pinned that have a window on its monitor (ignored with `always_visible = primary`); `pinned_windows` (default false): the windows pinned to every workspace (`pin`) count on the dock (marks, applications not pinned, windows shown above an icon); its [background](#background-of-the-panels); `button = Label, icon, dispatcher[, args]` (one line per button, in order): a button at the end of the dock, past a separator, that runs a dispatcher of the keybinds on the dock's monitor, its icon a Segoe Fluent Icons code (`E71D`) or a file, its label shown on hover (the default configuration has the workspaces view and the launcher). Past the screen's edge, the applications not pinned scroll with the wheel. |
 | `overview` | The workspaces view: its [background](#background-of-the-panels). |
 | `menubar` | The bar's menus. |
@@ -384,7 +384,7 @@ A dispatcher is an action. The same ones work in key binds, bar menus, the launc
 | Dispatcher | Effect |
 |---|---|
 | `exec CMD` | Run a command. |
-| `launcher [TEXT]` | Open the launcher, with text already typed (`#` key binds, `@` open windows, `=` calculator…). |
+| `launcher [TEXT]` | Open the launcher, with text already typed (`#` key binds, `@` open windows, `/` files, `=` calculator…). |
 | `killactive`, `minimize` | Close / minimize the focused window. |
 | `movefocus l\|r\|u\|d`, `movewindow DIR`, `swapwindow DIR` | Focus, move, swap in a direction. |
 | `resizeactive DX DY` | Resize the focused window. |
@@ -438,6 +438,25 @@ launcher {
 }
 ```
 
+It finds your files by their names: three at most among the other results, once three letters are typed,
+and as many as there are after a `/`.
+
+- Type words of the name, in any order, without minding capitals or accents; a word of the folder it is
+  in works too, as long as another is in the name: `/invoices june`.
+- `/` alone shows the files written last.
+- `Enter` opens one, `Alt+Enter` shows it in its folder, and `Ctrl+C` copies its path.
+
+It searches your user folder, read again in the background when the launcher opens. What is hidden or
+starts with a dot is left out, as is what programs keep for themselves (`AppData`) or make again when
+needed (`node_modules`, the `target` of Rust). What the files contain is not searched. To
+search other folders, or none:
+
+```ini
+launcher {
+    files = ~, D:\Projects      # ~ is your user folder; none: no files
+}
+```
+
 You can add your own entries:
 
 ```ini
@@ -446,7 +465,7 @@ launcher {
 }
 ```
 
-A prefix narrows the search:
+A prefix narrows the search. `?` alone lists them all, and `Enter` chooses one:
 
 | Prefix | Searches |
 |---|---|
@@ -455,13 +474,15 @@ A prefix narrows the search:
 | `:` | a Wixen-Shell dispatcher |
 | `!` | system actions |
 | `@` | open windows |
+| `/` | files and folders |
 | `?` | the web (or `g`, `yt`, `w`, `gh`, `ddg`, `maps` followed by a space) |
 | `#` | key binds |
 | `*` | favorite wallpapers |
 | `&` | Wixen-Shell users to share your screen with |
 
 `Ctrl+Enter` runs as administrator, `Shift+Enter` opens on a new workspace, and `Ctrl+D` adds an
-application to the dock.
+application to the dock. While you type, the launcher shows the keys that do something with the selected
+result.
 
 ## Screen sharing
 

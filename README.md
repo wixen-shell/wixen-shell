@@ -55,7 +55,7 @@ what all your monitors show and bring it back with one key.
 your notifications… and a menu to lock or shut down. Right-click its clock and a menu bar you fill as
 you like takes its place; left-click it for the calendar and how busy your computer is.
 
-**The launcher.** Press `Win` and type: applications, open windows, calculations, web
+**The launcher.** Press `Win` and type: applications, files, open windows, calculations, web
 searches. It learns what you use most.
 
 **The dock and the overview.** Your favorite applications at the bottom or on a side of the screen, and

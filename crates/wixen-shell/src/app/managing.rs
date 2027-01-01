@@ -840,8 +840,9 @@ impl App {
         let _ = self.wm.settle();
         self.show_notices();
         if !self.only_test {
-            // Index the applications now, so the launcher has them on first use.
+            // Index the applications and the files now, so the launcher has them on first use.
             launcher::refresh_apps(Duration::ZERO);
+            launcher::refresh_files(&self.cfg.launcher.files);
         }
         // The window in front keeps the focus, unless it is on a workspace no longer shown: the
         // workspaces restored above win (focusing it would switch back to its workspace).
