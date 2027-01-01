@@ -458,6 +458,7 @@ pub mod glyph {
         match mode {
             Dwindle => TILES,
             Master => '\u{E90D}',
+            Scrolling => '\u{E8AB}',
             Focus => '\u{E890}',
             Floating => WINDOW,
         }

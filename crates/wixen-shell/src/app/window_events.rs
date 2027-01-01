@@ -247,6 +247,7 @@ impl App {
             alpha: (255, 0),
             wrap: 0,
             spec: Some(self.cfg.close_anim),
+            within: None,
         });
         self.anim.close_at_end.push(g);
         true
@@ -352,12 +353,7 @@ impl App {
     /// asked to minimize it once the overlay covers it (`run_placements`). Asked first, Windows
     /// hides it at once: gone for a few frames before the pop-out shows it again.
     pub(super) fn minimize_animated(&mut self, w: Win) {
-        let shown = self
-            .wm
-            .windows
-            .get(&w.id())
-            .is_some_and(|s| !s.minimized && self.wm.is_ws_visible(s.ws));
-        if !shown || !self.cfg.minimize_anim.enabled || overview::is_open() || w.is_minimized() {
+        if !self.wm.is_shown(w.id()) || !self.cfg.minimize_anim.enabled || overview::is_open() || w.is_minimized() {
             win::minimize_window(w);
             return;
         }
@@ -403,6 +399,7 @@ impl App {
                 alpha: (255, 0),
                 wrap: 0,
                 spec: Some(self.cfg.minimize_anim),
+                within: None,
             });
         }
         shown_ws
@@ -421,12 +418,10 @@ impl App {
             }
         }
         for w in restore.into_iter().map(Win::from_id) {
-            if overview::is_open() {
-                win::restore_window(w);
-            } else {
+            if !overview::is_open() {
                 self.opening.insert(w, self.cfg.restore_anim);
-                self.restoring.insert(w);
             }
+            self.restoring.insert(w);
         }
     }
 
@@ -579,16 +574,12 @@ impl App {
         if self.anim.active() {
             self.anim.raise();
         }
-        let hidden_ws = self
-            .wm
-            .windows
-            .get(&id)
-            .is_some_and(|state| !self.wm.is_ws_visible(state.ws));
+        let hidden = self.wm.is_hidden(id);
         // (Read before `track_activation` updates them.)
         let previous = self.last_fg;
         let silent = self.silent_new.contains(&w);
         let user_choice = self.track_activation(w);
-        let refused = managed && hidden_ws && !user_choice;
+        let refused = managed && hidden && !user_choice;
         // The focused window was just minimized and a floating one takes the focus at the end of the
         // animation: Windows activates another meanwhile, sometimes on another monitor.
         let minimized = previous
@@ -641,9 +632,9 @@ impl App {
         } else if managed {
             let fx = self.wm.on_focus(id);
             self.handle(fx);
-            // Brought from another workspace (dock, Alt+Tab, taskbar): the cursor follows, as
-            // for every focus change not made with the mouse.
-            if hidden_ws {
+            // Brought from another workspace, or out of the screen (dock, Alt+Tab, taskbar): the cursor
+            // follows, as for every focus change not made with the mouse.
+            if hidden {
                 self.warp_cursor_to(id);
             }
             // Windows / the app may finish raising the activated window, or colour its border,
@@ -729,12 +720,7 @@ impl App {
         if let Some(id) = dock_id {
             dock::set_single(&id, true);
             self.focus_urgent(Some(w));
-        } else if self
-            .wm
-            .windows
-            .get(&w.id())
-            .is_some_and(|s| !self.wm.is_ws_visible(s.ws))
-        {
+        } else if self.wm.is_hidden(w.id()) {
             self.ask_attention(w);
         }
     }
@@ -764,12 +750,7 @@ impl App {
     /// Gives the keyboard focus back to the focused window if it is shown, else to the desktop.
     fn focus_shown_window(&mut self) {
         // (Never a minimized window: focusing it would restore it.)
-        match self.wm.focused.filter(|focused| {
-            self.wm
-                .windows
-                .get(focused)
-                .is_some_and(|state| !state.minimized && self.wm.is_ws_visible(state.ws))
-        }) {
+        match self.wm.focused.filter(|focused| self.wm.is_shown(*focused)) {
             Some(focused) => win::focus_window(Win::from_id(focused)),
             None => win::focus_desktop(),
         }
@@ -828,11 +809,11 @@ impl App {
         // No "maximize" in a tiler: turn it into the `focus` mode.
         win::restore_window(w);
         let id = w.id();
-        let Some(ws) = self.wm.windows.get(&id).map(|s| s.ws) else {
+        if !self.wm.is_managed(id) {
             return;
-        };
-        // On a hidden workspace (it maximized itself), the window is only put back in its place.
-        if !self.wm.is_ws_visible(ws) {
+        }
+        // Hidden (it maximized itself), the window is only put back in its place.
+        if self.wm.is_hidden(id) {
             self.handle(Effects {
                 relayout: true,
                 ..Default::default()

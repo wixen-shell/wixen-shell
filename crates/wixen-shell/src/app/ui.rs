@@ -523,7 +523,10 @@ impl App {
         let covered = self.wm.windows.iter().any(|(id, s)| {
             let (r, here) = match dragged.filter(|w| w.id() == *id) {
                 Some(w) => (w.frame_rect(), true),
-                None => (self.wm.last_rect(*id).unwrap_or(s.float_rect), s.ws == ws),
+                None => (
+                    self.wm.last_rect(*id).unwrap_or(s.float_rect),
+                    s.ws == ws && !self.wm.is_hidden(*id),
+                ),
             };
             here && !s.minimized && !r.intersection(&spot).is_empty()
         });
@@ -739,20 +742,15 @@ impl App {
         self.ask_attention(w);
     }
 
-    /// `w` is marked in the bar until it gets the focus and, when it cannot be seen (another
-    /// workspace, minimized), shown in a corner of the focused monitor.
+    /// `w` is marked in the bar until it gets the focus and, when it cannot be seen (hidden,
+    /// minimized), shown in a corner of the focused monitor.
     pub(super) fn ask_attention(&mut self, w: Win) {
         debug!("{:?} '{}' asks for attention", w, w.title());
         // (Marked already: another link, its popup is shown again.)
         if !self.urgent.contains(&w) {
             self.urgent.push(w);
         }
-        let hidden = w.is_minimized()
-            || self
-                .wm
-                .windows
-                .get(&w.id())
-                .is_some_and(|s| !self.wm.is_ws_visible(s.ws));
+        let hidden = w.is_minimized() || self.wm.is_hidden(w.id());
         if let (true, Some(corner), Some(mon)) = (hidden, self.cfg.urgent_popup, self.mons.get(self.wm.focused_monitor))
         {
             crate::ui::alert::show(w, mon.work, corner);

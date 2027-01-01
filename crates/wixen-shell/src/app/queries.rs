@@ -25,7 +25,7 @@ impl App {
             "fullscreen": fullscreen,
             "minimized": s.minimized,
             "pinned": s.pinned,
-            "hidden": !self.wm.is_ws_visible(s.ws),
+            "hidden": self.wm.is_hidden(id),
             "at": [r.x, r.y],
             "size": [r.w, r.h],
             "focused": self.wm.focused == Some(id),

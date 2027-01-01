@@ -1,7 +1,7 @@
 //! Which windows Wixen-Shell manages, and taking them in: window rules, startup, windows showing up late.
 
 use super::*;
-use wixen_core::layout::Mode;
+use wixen_core::layout::{Mode, Ribbon};
 
 /// Windows that showed or took the foreground without being manageable yet.
 #[derive(Default)]
@@ -825,7 +825,9 @@ impl App {
         for x in &saved.workspaces {
             if let Some(ws) = ws_at(&self.wm, &x.monitor, x.ws) {
                 new.retain(|id| *id != ws);
-                self.wm.workspaces.get_mut(&ws).unwrap().tree.master = x.master;
+                let tree = &mut self.wm.workspaces.get_mut(&ws).unwrap().tree;
+                tree.master = x.master;
+                tree.ribbon = x.ribbon.clone().map(Ribbon::new);
                 let focus = x.focus.as_ref().map(|(m, s)| (m.clone(), s.as_ref()));
                 self.wm.restore_ws(ws, x.tree.as_ref(), x.fullscreen, focus);
                 if x.free {

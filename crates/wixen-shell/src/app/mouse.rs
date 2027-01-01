@@ -374,10 +374,8 @@ impl App {
             let from = self.wm.monitor_at(Rect::new(x, y, 1, 1));
             let ws = self.wm.monitors[from].active_ws;
             let taken = |w: &Win| {
-                self.wm
-                    .windows
-                    .get(&w.id())
-                    .is_some_and(|s| s.ws == ws && !s.pinned && !s.minimized)
+                let here = self.wm.windows.get(&w.id()).is_some_and(|s| s.ws == ws && !s.pinned);
+                here && self.wm.is_shown(w.id())
             };
             // Bottom to top: raised in that order, they pass over the other monitors' windows
             // (floating ones included) and keep their own stacking.

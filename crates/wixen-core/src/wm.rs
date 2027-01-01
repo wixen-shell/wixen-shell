@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::actions::{Action, MonTarget, WsTarget};
 use crate::config::Overflow;
 use crate::geom::{pick_neighbor, Direction, Rect};
-use crate::layout::{Dwindle, Gaps, Mode, Shape, Spot, WinId, MASTER_RATIO};
+use crate::layout::{Dwindle, Gaps, Mode, Ribbon, Shape, Spot, WinId, MASTER_RATIO};
 
 pub type WsId = i32;
 
@@ -50,6 +50,7 @@ impl Workspace {
     /// Its mode, or the one its `focus` mode goes back to.
     fn tiling(&self) -> Mode {
         match self.tree.master {
+            _ if self.tree.ribbon.is_some() => Mode::Scrolling,
             Some(_) => Mode::Master,
             None => Mode::Dwindle,
         }
@@ -222,6 +223,9 @@ pub struct Wm {
     history: Vec<WinId>,
     prev_ws: Option<WsId>,
     last_rects: HashMap<WinId, Rect>,
+    /// The columns the `scrolling` mode has out of the screen, and where beside it: they come in from
+    /// there.
+    pub scrolled: HashMap<WinId, Rect>,
     /// Smallest frame (w, h) each window accepted to be, learnt when it refused a smaller one:
     /// the layout gives it at least that much and takes the room from its neighbours.
     min_sizes: HashMap<WinId, (i32, i32)>,
@@ -291,6 +295,7 @@ impl Wm {
             history: Vec::new(),
             prev_ws: None,
             last_rects: HashMap::new(),
+            scrolled: HashMap::new(),
             min_sizes: HashMap::new(),
             recheck: BTreeSet::new(),
             arrivals: 0,
@@ -329,6 +334,7 @@ impl Wm {
         self.next_ws += 1;
         let mut tree = self.new_tree();
         tree.master = (self.default_mode == Mode::Master).then_some(MASTER_RATIO);
+        tree.ribbon = (self.default_mode == Mode::Scrolling).then(Ribbon::default);
         let focus = (self.default_mode == Mode::Focus).then(|| FocusMode {
             minimized: Vec::new(),
             saved: tree.clone(),
@@ -500,11 +506,14 @@ impl Wm {
         self.windows.contains_key(&w)
     }
 
-    /// Managed, on a workspace shown and not minimized.
+    /// Managed, on the screen: neither hidden nor minimized.
     pub fn is_shown(&self, w: WinId) -> bool {
-        self.windows
-            .get(&w)
-            .is_some_and(|s| !s.minimized && self.is_ws_visible(s.ws))
+        self.windows.get(&w).is_some_and(|s| !s.minimized) && !self.is_hidden(w)
+    }
+
+    /// Managed, on a workspace not shown, or a column the `scrolling` mode has out of the screen.
+    pub fn is_hidden(&self, w: WinId) -> bool {
+        self.scrolled.contains_key(&w) || self.windows.get(&w).is_some_and(|s| !self.is_ws_visible(s.ws))
     }
 
     /// Monitor with the largest overlap with `r` (focused monitor if none).
@@ -595,7 +604,8 @@ impl Wm {
     }
 
     /// `attach`, tiled by splitting the tile under `at` (the mouse) on the mouse's side, when it
-    /// is a tile of the same workspace (else the focused window, else the most recent one).
+    /// is a tile of the same workspace (else the focused window, else the most recent one). In
+    /// `scrolling` mode, always after the focused one.
     fn attach_at(&mut self, w: WinId, at: Option<(i32, i32)>) {
         let Some(st) = self.windows.get(&w).cloned() else {
             return;
@@ -609,6 +619,8 @@ impl Wm {
             return;
         }
         let tile_here = |t: &WinId| *t != w && self.windows.get(t).is_some_and(|s| s.ws == st.ws && !s.floating);
+        let ribbon = self.workspaces.get(&st.ws).is_some_and(|x| x.tree.ribbon.is_some());
+        let at = at.filter(|_| !ribbon);
         let split = at
             .and_then(|(x, y)| self.ws_window_at(self.workspaces.get(&st.ws)?, x, y, false))
             .filter(tile_here);
@@ -846,7 +858,10 @@ impl Wm {
             let wsr = self.workspaces.get_mut(&ws).unwrap();
             wsr.free = true;
             let work = self.monitors[wsr.monitor].work;
+            // (From `scrolling`: from the splits, where those out of the screen have a place too.)
+            let ribbon = wsr.tree.ribbon.take();
             let tiles = wsr.tree.layout_min(work, self.gaps, &min_of(&self.min_sizes));
+            wsr.tree.ribbon = ribbon;
             // (Nothing shown yet: found at startup, they stay where they are.)
             let shown = !self.last_rects.is_empty();
             for (t, r) in tiles {
@@ -870,8 +885,14 @@ impl Wm {
                 self.focus_take(w);
             }
         } else {
+            let last = self.mru_on(ws, true, None);
             let tree = &mut self.workspaces.get_mut(&ws).unwrap().tree;
             tree.master = (mode == Mode::Master).then(|| tree.master.unwrap_or(MASTER_RATIO));
+            let ribbon = tree.ribbon.take();
+            tree.ribbon = (mode == Mode::Scrolling).then(|| ribbon.unwrap_or_default());
+            if let Some(w) = last {
+                tree.see(w);
+            }
             // (They may not all have room this way. Not a window just opened.)
             self.recheck.insert(ws);
             self.opened = None;
@@ -1187,6 +1208,7 @@ impl Wm {
         }
         self.history.retain(|x| *x != w);
         self.last_rects.remove(&w);
+        self.scrolled.remove(&w);
         self.min_sizes.remove(&w);
         if self.focused == Some(w) {
             self.focused = self.mru_on(st.ws, false, None);
@@ -1259,6 +1281,8 @@ impl Wm {
         if !self.is_ws_visible(ws) {
             fx.relayout = self.activate(ws, &mut fx.slides);
         }
+        // (`placements` scrolls to it.)
+        fx.relayout |= self.scrolled.contains_key(&w);
         fx
     }
 
@@ -1710,6 +1734,18 @@ impl Wm {
     }
 
     fn move_focus(&mut self, dir: Direction) -> Effects {
+        // In `scrolling` mode, the next column may be out of the screen: before any other window.
+        let column = self.focused.and_then(|f| {
+            let ws = self.workspaces.get(&self.windows.get(&f)?.ws)?;
+            let next = ws.tree.neighbor(f, dir).filter(|_| ws.fullscreen.is_none());
+            next.filter(|n| self.scrolled.contains_key(n))
+        });
+        if column.is_some() {
+            return Effects {
+                focus: column,
+                ..Default::default()
+            };
+        }
         let cur = match self.focused.and_then(|f| self.last_rects.get(&f)) {
             Some(r) => *r,
             None => self.monitors[self.focused_monitor].work,
@@ -1936,13 +1972,28 @@ impl Wm {
     pub fn placements(&mut self) -> Vec<(WinId, Placement)> {
         let mut out = Vec::new();
         self.last_rects.clear();
+        self.scrolled.clear();
         for m in 0..self.monitors.len() {
             let (work, active) = (self.monitors[m].work, self.monitors[m].active_ws);
             let gaps = self.gaps;
             let Some(ws) = self.workspaces.get_mut(&active) else {
                 continue;
             };
-            let mut vis: Vec<(WinId, Rect)> = ws.tree.layout_min(work, gaps, &min_of(&self.min_sizes));
+            let min = min_of(&self.min_sizes);
+            if let Some(f) = ws.fullscreen {
+                ws.tree.see(f);
+            }
+            let mut vis: Vec<(WinId, Rect)> = ws.tree.layout_min(work, gaps, &min);
+            let mut off = ws.tree.off_screen();
+            // The focused column is always on the screen. (Under a fullscreen one, it does not show.)
+            let focused = self.focused.filter(|_| ws.fullscreen.is_none());
+            if let Some((f, _)) = off.iter().find(|(w, _)| Some(*w) == focused) {
+                ws.tree.see(*f);
+                vis = ws.tree.layout_min(work, gaps, &min);
+                off = ws.tree.off_screen();
+            }
+            out.extend(off.iter().map(|(w, _)| (*w, Placement::Hidden)));
+            self.scrolled.extend(off);
             for f in &ws.floating {
                 let Some(s) = self.windows.get_mut(f) else { continue };
                 if s.centered {
@@ -3365,7 +3416,7 @@ mod tests {
         wm.add_window(9, false, Rect::default(), AddPlace::Focused);
         wm.add_window(1, false, Rect::default(), AddPlace::Focused);
         wm.on_focus(1);
-        for mode in [Mode::Master, Mode::Focus, Mode::Floating] {
+        for mode in [Mode::Master, Mode::Scrolling, Mode::Focus, Mode::Floating] {
             wm.default_mode = mode;
             d(&mut wm, "movetoworkspace", "+1");
             assert_eq!(wm.workspaces[&wm.current_ws()].mode(), mode);
@@ -3540,6 +3591,191 @@ mod tests {
         wm.settle();
         assert_eq!(waiting(&wm), []);
         assert!(all_fit(&mut wm));
+    }
+
+    /// The columns on the screen, from left to right.
+    fn columns(wm: &mut Wm) -> Vec<WinId> {
+        wm.settle();
+        let mut shown: Vec<(i32, WinId)> = wm
+            .placements()
+            .into_iter()
+            .filter_map(|(w, p)| match p {
+                Placement::Visible(r) if !wm.windows[&w].floating => Some((r.x, w)),
+                _ => None,
+            })
+            .collect();
+        shown.sort_unstable();
+        shown.into_iter().map(|(_, w)| w).collect()
+    }
+
+    /// In `scrolling` mode, as many windows, the last one focused.
+    fn ribbon(windows: u64) -> Wm {
+        let mut wm = two_monitors();
+        d(&mut wm, "layout", "scrolling");
+        for w in 1..=windows {
+            wm.add_window(w, false, Rect::default(), AddPlace::Focused);
+            wm.on_focus(w);
+            wm.placements();
+        }
+        wm
+    }
+
+    #[test]
+    fn in_scrolling_mode_the_screen_shows_two_whole_columns() {
+        let mut wm = ribbon(1);
+        assert_eq!(vis(&wm.placements(), 1), Some(Rect::new(0, 0, 1920, 1080)));
+        let mut wm = ribbon(4);
+        let p = wm.placements();
+        let half = |x| Rect::new(x, 0, 960, 1080);
+        assert_eq!((vis(&p, 3), vis(&p, 4)), (Some(half(0)), Some(half(960))));
+        // The others, hidden, follow on the side: none goes to the other monitor.
+        assert!(p.contains(&(1, Placement::Hidden)) && p.contains(&(2, Placement::Hidden)));
+        assert_eq!((wm.scrolled[&1], wm.scrolled[&2]), (half(-1920), half(-960)));
+        assert!(wm.is_hidden(2) && !wm.is_shown(2) && wm.is_shown(3));
+        // The focus scrolls only when it has to.
+        let mut at = |dir| {
+            let focus = d(&mut wm, "movefocus", dir).focus;
+            (focus, columns(&mut wm))
+        };
+        assert_eq!(at("l"), (Some(3), vec![3, 4]));
+        assert_eq!(at("l"), (Some(2), vec![2, 3]));
+        assert_eq!(at("l"), (Some(1), vec![1, 2]));
+        assert_eq!(at("l"), (None, vec![1, 2]));
+        assert_eq!(at("r"), (Some(2), vec![1, 2]));
+        // Activated otherwise (Alt+Tab, the dock).
+        assert!(wm.on_focus(4).relayout);
+        assert_eq!(columns(&mut wm), [3, 4]);
+        // At the end: the next monitor.
+        d(&mut wm, "movefocus", "r");
+        assert_eq!(wm.focused_monitor, 1);
+        assert_eq!(columns(&mut wm), [3, 4]);
+    }
+
+    #[test]
+    fn on_a_vertical_screen_the_columns_are_rows() {
+        let screen = Rect::new(0, 0, 1080, 1920);
+        let mut wm = Wm::new(&[MonitorArea::new("m0", screen, screen)], Gaps { inner: 5, outer: 10 });
+        d(&mut wm, "layout", "scrolling");
+        for w in 1..=3 {
+            wm.add_window(w, false, Rect::default(), AddPlace::Focused);
+            wm.on_focus(w);
+        }
+        let p = wm.placements();
+        assert_eq!(vis(&p, 2), Some(Rect::new(10, 10, 1060, 945)));
+        assert_eq!(vis(&p, 3), Some(Rect::new(10, 965, 1060, 945)));
+        // (Wholly out of the screen, the gaps included.)
+        assert_eq!(wm.scrolled[&1].bottom(), 0);
+        d(&mut wm, "movefocus", "u");
+        d(&mut wm, "movefocus", "u");
+        assert_eq!((wm.focused, wm.scrolled[&3].y), (Some(1), 1920));
+    }
+
+    #[test]
+    fn columns_come_go_and_move() {
+        let mut wm = ribbon(4);
+        // A new one goes right after the focused one, wherever the mouse is.
+        wm.on_focus(2);
+        wm.placements();
+        wm.add_window_at(5, false, Rect::default(), AddPlace::Focused, Some((1900, 500)));
+        assert_eq!(columns(&mut wm), [2, 5], "shown even without the focus");
+        assert_eq!(wm.workspaces[&wm.current_ws()].tree.windows(), [1, 2, 5, 3, 4]);
+        // Moved with the keys, past the edge of the screen.
+        for (dir, shown) in [("r", [5, 2]), ("r", [3, 2]), ("l", [2, 3]), ("l", [2, 5])] {
+            assert!(d(&mut wm, "movewindow", dir).relayout);
+            assert_eq!(columns(&mut wm), shown, "{dir}");
+        }
+        // Minimized or closed, the next one comes in; restored, it is back in its place. (The focus goes
+        // back to the one that had it last.)
+        wm.on_focus(5);
+        wm.on_focus(2);
+        wm.set_minimized(2, true);
+        assert_eq!(columns(&mut wm), [5, 3]);
+        wm.set_minimized(2, false);
+        wm.on_focus(2);
+        assert_eq!(columns(&mut wm), [2, 5]);
+        wm.on_focus(3);
+        wm.on_focus(4);
+        assert_eq!(columns(&mut wm), [3, 4]);
+        wm.remove_window(4);
+        assert_eq!(columns(&mut wm), [5, 3], "no empty room after the last one");
+        // With the mouse: dropped on the left half of 5.
+        wm.on_focus(3);
+        wm.placements();
+        wm.begin_move(3);
+        assert_eq!(columns(&mut wm), [2, 5]);
+        assert_eq!(wm.drop_preview(3, 1000, 500), Some(Rect::new(960, 0, 960, 1080)));
+        wm.end_move(3, 1000, 500, false);
+        assert_eq!(wm.workspaces[&wm.current_ws()].tree.windows(), [1, 2, 3, 5]);
+        assert_eq!(columns(&mut wm), [2, 3]);
+    }
+
+    #[test]
+    fn a_column_resized_keeps_its_width() {
+        let mut wm = ribbon(3);
+        d(&mut wm, "resizeactive", "192 0");
+        let p = wm.placements();
+        assert_eq!(vis(&p, 2), Some(Rect::new(0, 0, 768, 1080)));
+        assert_eq!(vis(&p, 3), Some(Rect::new(768, 0, 1152, 1080)));
+        // Gone and back, minimized in between, and through the other modes.
+        wm.on_focus(1);
+        assert_eq!(columns(&mut wm), [1, 2]);
+        wm.set_minimized(3, true);
+        wm.placements();
+        wm.set_minimized(3, false);
+        wm.on_focus(3);
+        for mode in ["focus", "scrolling", "floating", "scrolling"] {
+            assert_eq!(d(&mut wm, "layout", mode).focus, Some(3));
+        }
+        assert_eq!(wm.placements().len(), 3);
+        assert_eq!(vis(&wm.placements(), 3), Some(Rect::new(768, 0, 1152, 1080)));
+        // The mouse, on the border between the two.
+        let (old, new) = (Rect::new(0, 0, 768, 1080), Rect::new(0, 0, 960, 1080));
+        wm.resize_tiled(2, old, new);
+        assert_eq!(vis(&wm.placements(), 2), Some(new));
+        // Not on the border of the screen: nothing there.
+        wm.resize_tiled(2, new, Rect::new(100, 0, 860, 1080));
+        assert_eq!(vis(&wm.placements(), 2), Some(new));
+    }
+
+    #[test]
+    fn columns_too_wide_for_two_are_shown_one_at_a_time() {
+        let mut wm = ribbon(3);
+        wm.set_min_size(3, (1200, 400));
+        wm.set_min_size(2, (900, 400));
+        wm.settle();
+        assert!(wm.windows.values().all(|s| !s.floating), "each has room");
+        assert_eq!(columns(&mut wm), [3]);
+        assert_eq!(vis(&wm.placements(), 3), Some(Rect::new(0, 0, 1920, 1080)));
+        d(&mut wm, "movefocus", "l");
+        assert_eq!(columns(&mut wm), [2]);
+        // Next to 1, 2 gets its minimum.
+        d(&mut wm, "movefocus", "l");
+        assert_eq!(columns(&mut wm), [1, 2]);
+    }
+
+    #[test]
+    fn the_other_modes_find_every_column() {
+        let mut wm = two_monitors();
+        open(&mut wm, 1..=4);
+        wm.placements();
+        let before = by_window(&mut wm);
+        d(&mut wm, "layout", "scrolling");
+        let shown = columns(&mut wm);
+        assert!(mode_of(&wm) == Mode::Scrolling && shown.len() == 2 && shown.contains(&4));
+        d(&mut wm, "layout", "floating");
+        assert!(wm.windows.values().all(|s| s.floating) && wm.scrolled.is_empty());
+        d(&mut wm, "layout", "scrolling");
+        d(&mut wm, "layout", "dwindle");
+        assert_eq!(by_window(&mut wm), before);
+        // Without room in `master`, 4 floats: it has room as a column, and the focus.
+        d(&mut wm, "layout", "master");
+        assert!(wm.windows[&4].waiting);
+        d(&mut wm, "layout", "scrolling");
+        assert!(!wm.windows[&4].waiting && columns(&mut wm).contains(&4));
+        // Fullscreen, it stays on the screen whatever gets the focus.
+        d(&mut wm, "fullscreen", "");
+        wm.on_focus(1);
+        assert_eq!(vis(&wm.placements(), 4), Some(Rect::new(0, 0, 1920, 1080)));
     }
 
     /// 1 tiled, 2 floating at `FLOAT` and enlarged by `focus`, the work area with 10 px gaps.

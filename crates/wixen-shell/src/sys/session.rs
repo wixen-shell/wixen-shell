@@ -49,6 +49,8 @@ pub struct SavedWs {
     pub tree: Option<Shape>,
     /// `master` mode: the share of its large window.
     pub master: Option<f64>,
+    /// `scrolling` mode: the widths of its columns, those resized.
+    pub ribbon: Option<HashMap<u64, f64>>,
     /// `floating` mode.
     pub free: bool,
     pub fullscreen: Option<u64>,
@@ -127,6 +129,7 @@ pub fn capture(wm: &Wm) -> Value {
                 "ws": i + 1,
                 "tree": ws.tree.shape().as_ref().map(shape_json),
                 "master": ws.tree.master,
+                "ribbon": ws.tree.ribbon.as_ref().map(|r| r.widths.iter().collect::<Vec<_>>()),
                 "free": ws.free,
                 "fullscreen": ws.fullscreen,
                 "focus": ws.focus.as_ref().map(|f| json!({
@@ -231,6 +234,11 @@ pub fn parse(v: &Value) -> Session {
             ws: ws as i32,
             tree: shape_of(&x["tree"]),
             master: x["master"].as_f64(),
+            ribbon: x["ribbon"].as_array().map(|a| {
+                a.iter()
+                    .filter_map(|c| Some((c[0].as_u64()?, c[1].as_f64()?)))
+                    .collect()
+            }),
             free: x["free"].as_bool().unwrap_or(false),
             fullscreen: x["fullscreen"].as_u64(),
             focus: ids(&x["focus"]["minimized"]).map(|m| (m, shape_of(&x["focus"]["saved"]))),
@@ -293,6 +301,10 @@ mod tests {
         wm.workspaces.get_mut(&wm.monitors[0].channel[0]).unwrap().fullscreen = Some(2);
         wm.workspaces.get_mut(&wm.monitors[0].channel[0]).unwrap().tree.master = Some(0.7);
         wm.set_mode(wm.monitors[0].channel[1], wixen_core::layout::Mode::Floating);
+        let right = wm.monitors[1].active_ws;
+        wm.set_mode(right, wixen_core::layout::Mode::Scrolling);
+        let ribbon = wm.workspaces.get_mut(&right).unwrap().tree.ribbon.as_mut();
+        ribbon.unwrap().widths.insert(4, 0.6);
         wm.focused_monitor = 1;
         wm.dispatch(&wixen_core::actions::Action::SaveSnapshot(3));
         let s = parse(&capture(&wm));
@@ -315,6 +327,8 @@ mod tests {
         let left1 = s.workspaces.iter().find(|w| w.monitor == "left" && w.ws == 1).unwrap();
         assert_eq!(left1.tree, wm.workspaces[&wm.monitors[0].channel[0]].tree.shape());
         assert_eq!((left1.fullscreen, left1.master), (Some(2), Some(0.7)));
+        let ribbons: Vec<_> = s.workspaces.iter().filter_map(|w| w.ribbon.clone()).collect();
+        assert_eq!(ribbons, [HashMap::from([(4, 0.6)])]);
         let free = |w: &SavedWs| w.free;
         assert_eq!(s.workspaces.iter().map(free).collect::<Vec<_>>(), [false, true, false]);
     }

@@ -31,6 +31,8 @@ pub struct Move {
     /// Its own animation, when not that of the change (`Animator::spec`): a window popping out. Those that
     /// take its place have the latter.
     pub spec: Option<AnimSpec>,
+    /// Drawn on the monitor of this area only: a column of the `scrolling` mode goes past its edge.
+    pub within: Option<Rect>,
 }
 
 impl Move {
@@ -42,6 +44,7 @@ impl Move {
             alpha: (255, 255),
             wrap: 0,
             spec: None,
+            within: None,
         }
     }
 }
@@ -60,9 +63,16 @@ struct Item {
     settle: bool,
     /// See `Move::wrap`.
     wrap: i32,
+    /// See `Move::within`.
+    within: Option<Rect>,
 }
 
 impl Item {
+    /// Whether the overlay covering `area` draws it.
+    fn on(&self, area: Rect) -> bool {
+        self.within.is_none_or(|m| m.intersects(&area)) && (self.from.intersects(&area) || self.to.intersects(&area))
+    }
+
     /// Its window was not shown until now: it fades in, or is at its place at once.
     fn appears(&self) -> bool {
         self.af == 0 || self.from == self.to
@@ -723,6 +733,7 @@ impl Animator {
             spec: m.spec.unwrap_or(self.spec),
             settle,
             wrap: m.wrap,
+            within: m.within,
         }
     }
 
@@ -836,7 +847,7 @@ impl Animator {
                     Some((*w, w.window_rect()))
                 }
                 // Drawn where it is now (a window still on its way is not sent back to its start).
-                Some(it) => (it.from.intersects(&area) || it.to.intersects(&area)).then(|| {
+                Some(it) => it.on(area).then(|| {
                     moving = true;
                     (*w, it.at_on(now, area).0)
                 }),
@@ -1513,12 +1524,17 @@ mod tests {
             spec: AnimSpec::default(),
             settle: true,
             wrap: 5760,
+            within: None,
         };
         assert_eq!(it.at_on(start, right).0, it.from);
         // The incoming copy starts one monitor left of the left one.
         assert_eq!(it.at_on(start, left).0.x, 100 - 1920);
         let mid = start + Duration::from_millis(10);
         assert!(it.at_on(mid, right).0.x > it.from.x);
+        // A column going past the edge of its monitor does not show on the next one.
+        assert!(it.on(left) && it.on(right));
+        let within = Some(right);
+        assert!(!Item { within, ..it }.on(left) && Item { within, ..it }.on(right));
         assert!(it.at_on(mid, left).0.x < it.to.x);
         assert_eq!(it.at_on(start + Duration::from_secs(1), left).0, it.to);
     }

@@ -1,5 +1,7 @@
 //! Dwindle layout: a binary tree where each new window splits the focused one,
-//! orientation following the box aspect ratio. In `master` mode, only its order counts.
+//! orientation following the box aspect ratio. In `master` and `scrolling` modes, only its order counts.
+
+use std::collections::HashMap;
 
 use super::{Gaps, WinId};
 use crate::geom::{pick_neighbor, Direction, Insets, Rect};
@@ -45,8 +47,31 @@ pub struct Dwindle {
     /// `dwindle:split_width_multiplier`.
     pub split_width_multiplier: f64,
     /// `master` mode: the first window takes this share of the screen, the others are stacked beside
-    /// it, and the splits wait as they are. None: `dwindle`.
+    /// it, and the splits wait as they are.
     pub master: Option<f64>,
+    /// `scrolling` mode: a column for each window, two of them on the screen, and the splits wait as
+    /// they are. Without `master` nor this: `dwindle`.
+    pub ribbon: Option<Ribbon>,
+}
+
+/// The columns of the `scrolling` mode (rows on a vertical screen), in the order of the windows.
+#[derive(Clone, Debug, Default)]
+pub struct Ribbon {
+    /// Those on the screen, as last laid out.
+    shown: Vec<WinId>,
+    /// The one that has to be.
+    seen: Option<WinId>,
+    /// Share of the screen of those resized (the others: half of it).
+    pub widths: HashMap<WinId, f64>,
+}
+
+impl Ribbon {
+    pub fn new(widths: HashMap<WinId, f64>) -> Self {
+        Self {
+            widths,
+            ..Default::default()
+        }
+    }
 }
 
 /// The tree as it is, kept places included, without its node bookkeeping (saved between two runs).
@@ -163,6 +188,26 @@ impl Dwindle {
         self.kept.iter().any(|(x, _)| *x == w)
     }
 
+    /// Only the order of the windows counts, not the splits (`master`, `scrolling`).
+    fn ordered(&self) -> bool {
+        self.master.is_some() || self.ribbon.is_some()
+    }
+
+    /// `scrolling` mode: column `w` is on the screen from the next layout on.
+    pub fn see(&mut self, w: WinId) {
+        if let Some(ribbon) = &mut self.ribbon {
+            ribbon.seen = Some(w);
+        }
+    }
+
+    /// `scrolling` mode: the columns out of the screen, as last laid out, with their boxes beside it.
+    pub fn off_screen(&self) -> Vec<(WinId, Rect)> {
+        let Some(ribbon) = &self.ribbon else { return Vec::new() };
+        let off = self.windows().into_iter().filter(|w| !ribbon.shown.contains(w));
+        off.filter_map(|w| Some((w, self.node(self.leaf_of(w)?).bbox)))
+            .collect()
+    }
+
     pub fn contains(&self, w: WinId) -> bool {
         self.leaf_of(w).is_some() && !self.is_kept(w)
     }
@@ -245,6 +290,7 @@ impl Dwindle {
             preserve_split: self.preserve_split,
             split_width_multiplier: self.split_width_multiplier,
             master: self.master,
+            ribbon: self.ribbon.clone(),
             ..Default::default()
         };
         let root = t.build(shape, None);
@@ -328,11 +374,12 @@ impl Dwindle {
     }
 
     /// `insert`, the new window going on the half of the split box `at` (the mouse) is in:
-    /// left/top or right/bottom. In `master` mode, always after the one split: never the large one.
+    /// left/top or right/bottom. In `master` and `scrolling` modes, always after the one split.
     pub fn insert_toward(&mut self, w: WinId, target: Option<WinId>, at: Option<(i32, i32)>) {
         if self.contains(w) {
             return;
         }
+        self.see(w);
         if let Some((_, since)) = self.kept.iter().find(|(x, _)| *x == w).copied() {
             return self.back_in_place(w, since);
         }
@@ -353,7 +400,7 @@ impl Dwindle {
             .unwrap_or_else(|| self.last_leaf(root));
         let bbox = self.node(t).bbox;
         let horizontal = self.auto_orientation(bbox);
-        let first = self.master.is_none()
+        let first = !self.ordered()
             && at.is_some_and(|(x, y)| {
                 if horizontal {
                     x < bbox.x + bbox.w / 2
@@ -390,10 +437,10 @@ impl Dwindle {
             b,
             horizontal,
             ratio: 0.5,
-            auto: auto || self.master.is_some(),
+            auto: auto || self.ordered(),
             born,
         };
-        if self.master.is_some() {
+        if self.ordered() {
             // (Not a box of the splits: back in `dwindle`, its first one there decides.)
             self.node_mut(t).bbox = Rect::default();
         }
@@ -421,6 +468,15 @@ impl Dwindle {
 
     /// Whether every window gets its minimum `min` (as `layout_min`) once laid out in `area`.
     pub fn fits(&self, area: Rect, gaps: Gaps, min: &dyn Fn(WinId) -> (i32, i32)) -> bool {
+        if self.ribbon.is_some() {
+            // (Each can have the screen for itself.)
+            let room = area.shrink(gaps.outer);
+            return self
+                .windows()
+                .into_iter()
+                .map(min)
+                .all(|(w, h)| w <= room.w && h <= room.h);
+        }
         self.clone().layout_min(area, gaps, min).iter().all(|(w, r)| {
             let (mw, mh) = min(*w);
             r.w >= mw && r.h >= mh
@@ -479,6 +535,7 @@ impl Dwindle {
         let first = matches!(side, Direction::Left | Direction::Up);
         let horizontal = matches!(side, Direction::Left | Direction::Right);
         self.split(w, t, horizontal, first, false);
+        self.see(w);
     }
 
     /// Move the divider at one edge of `w` by `delta` pixels (positive = right/down),
@@ -499,8 +556,8 @@ impl Dwindle {
     /// Grow the side holding leaf `l` by `delta` pixels at the nearest split above it of
     /// orientation `want_h` (and, if `in_a` is set, with `l` in `a` or in `b`).
     fn grow_at(&mut self, l: usize, want_h: bool, in_a: Option<bool>, delta: f64) {
-        if self.master.is_some() {
-            return self.grow_master(l, want_h, in_a, delta);
+        if self.ordered() {
+            return self.grow_divider(l, want_h, in_a, delta);
         }
         let mut child = l;
         while let Some((p, other)) = self.split_above(child) {
@@ -521,9 +578,11 @@ impl Dwindle {
         }
     }
 
-    /// `grow_at` in `master` mode: the only divider is the one between the large window and the stack.
-    fn grow_master(&mut self, l: usize, want_h: bool, in_a: Option<bool>, delta: f64) {
-        let leaves: Vec<usize> = self.windows().iter().filter_map(|w| self.leaf_of(*w)).collect();
+    /// `grow_at` with a single divider: between the large window and the stack (`master`), or the two
+    /// columns on the screen (`scrolling`).
+    fn grow_divider(&mut self, l: usize, want_h: bool, in_a: Option<bool>, delta: f64) {
+        let wins = self.ribbon.as_ref().map_or_else(|| self.windows(), |r| r.shown.clone());
+        let leaves: Vec<usize> = wins.iter().filter_map(|w| self.leaf_of(*w)).collect();
         let [first, .., last] = leaves[..] else { return };
         let (a, b) = (self.node(first).bbox, self.node(last).bbox);
         if (b.x > a.x) != want_h || in_a.is_some_and(|x| x != (l == first)) {
@@ -532,7 +591,11 @@ impl Dwindle {
         // (From what is shown: a minimum may hold it away from its share.)
         let (size, other) = if want_h { (a.w, b.w) } else { (a.h, b.h) };
         let grown = size as f64 + if l == first { delta } else { -delta };
-        self.master = Some((grown / (size + other).max(1) as f64).clamp(MIN_RATIO, 1.0 - MIN_RATIO));
+        let share = (grown / (size + other).max(1) as f64).clamp(MIN_RATIO, 1.0 - MIN_RATIO);
+        match &mut self.ribbon {
+            Some(ribbon) => ribbon.widths.extend([(wins[0], share), (wins[1], 1.0 - share)]),
+            None => self.master = Some(share),
+        }
     }
 
     fn last_leaf(&self, mut i: usize) -> usize {
@@ -579,17 +642,19 @@ impl Dwindle {
         true
     }
 
+    /// `x` and `y` change places (`x` is the one moved).
     pub fn swap(&mut self, x: WinId, y: WinId) {
         let (Some(a), Some(b)) = (self.leaf_of(x), self.leaf_of(y)) else {
             return;
         };
+        self.see(x);
         self.node_mut(a).kind = Kind::Leaf(y);
         self.node_mut(b).kind = Kind::Leaf(x);
     }
 
     /// Flip the orientation of the split containing `w` and pin it (`dwindle` only).
     pub fn toggle_split(&mut self, w: WinId) {
-        if self.master.is_some() {
+        if self.ordered() {
             return;
         }
         let Some((p, _)) = self.leaf_of(w).and_then(|l| self.split_above(l)) else {
@@ -623,6 +688,8 @@ impl Dwindle {
         let mut out = Vec::new();
         if let Some(ratio) = self.master {
             out = self.layout_master(ratio, outer, gaps.inner, min);
+        } else if self.ribbon.is_some() {
+            out = self.layout_ribbon(outer, gaps, min);
         } else if let Some(r) = self.root.filter(|r| self.shows(*r)) {
             self.turn(r, outer);
             self.layout_node(r, outer, gaps.inner, min, &mut out);
@@ -674,6 +741,89 @@ impl Dwindle {
             self.node_mut(*l).bbox = *bbox;
         }
         wins.into_iter().zip(boxes).collect()
+    }
+
+    /// The boxes in `scrolling` mode of the columns on the screen: two, or one when their minimums do not
+    /// leave room for both. It scrolls no more than `Ribbon::seen` needs.
+    // shortcut: two columns whatever the screen, an option for their number if a very wide one needs it.
+    fn layout_ribbon(&mut self, area: Rect, gaps: Gaps, min: &dyn Fn(WinId) -> (i32, i32)) -> Vec<(WinId, Rect)> {
+        let wins = self.windows();
+        let leaves: Vec<usize> = wins.iter().filter_map(|w| self.leaf_of(*w)).collect();
+        let beside = self.auto_orientation(area);
+        let total = if beside { area.w } else { area.h };
+        let mins: Vec<i32> = leaves
+            .iter()
+            .map(|l| self.min_size(*l, gaps.inner, min))
+            .map(|(w, h)| if beside { w } else { h }.max(floor(total)))
+            .collect();
+        let places = self.places();
+        let Some(ribbon) = self.ribbon.as_mut().filter(|_| !wins.is_empty()) else {
+            return Vec::new();
+        };
+        ribbon.widths.retain(|w, _| places.contains(w));
+        let at = |w: &WinId| wins.iter().position(|x| x == w);
+        // How many are shown when `i` is the first one.
+        let count = |i: usize| {
+            if i + 1 < wins.len() && mins[i] + mins[i + 1] <= total {
+                2
+            } else {
+                1
+            }
+        };
+        let mut first = ribbon.shown.iter().filter_map(at).min().unwrap_or(0);
+        if let Some(seen) = ribbon.seen.as_ref().and_then(at) {
+            if seen < first {
+                first = seen;
+            } else if seen >= first + count(first) {
+                first = if count(seen - 1) == 2 { seen - 1 } else { seen };
+            }
+        }
+        // (No empty room after the last one.)
+        if first > 0 && first + 1 == wins.len() && count(first - 1) == 2 {
+            first -= 1;
+        }
+        let shown = first..first + count(first);
+        let width = |i: usize| ribbon.widths.get(&wins[i]).copied().unwrap_or(0.5);
+        let mut boxes = vec![area; wins.len()];
+        if shown.len() == 2 {
+            let share = width(first) / (width(first) + width(first + 1));
+            let size = fit(
+                (total as f64 * share).round() as i32,
+                mins[first],
+                mins[first + 1],
+                total,
+            );
+            (boxes[first], boxes[first + 1]) = halves(area, beside, size);
+        }
+        // The others follow them out of the screen, on either side.
+        let size = |i: usize| (total as f64 * width(i)).round() as i32;
+        let column = |from: i32, size: i32| match beside {
+            true => Rect::new(from, area.y, size, area.h),
+            false => Rect::new(area.x, from, area.w, size),
+        };
+        let out = area.shrink(-gaps.outer);
+        let (mut left, mut right) = if beside {
+            (out.x, out.right())
+        } else {
+            (out.y, out.bottom())
+        };
+        for i in (0..shown.start).rev() {
+            left -= size(i);
+            boxes[i] = column(left, size(i));
+        }
+        for (i, after) in boxes.iter_mut().enumerate().skip(shown.end) {
+            *after = column(right, size(i));
+            right += size(i);
+        }
+        ribbon.shown = wins[shown.clone()].to_vec();
+        for (l, bbox) in leaves.iter().zip(&boxes) {
+            self.node_mut(*l).bbox = *bbox;
+        }
+        wins.into_iter()
+            .zip(boxes)
+            .skip(shown.start)
+            .take(shown.len())
+            .collect()
     }
 
     /// Before `layout_node`, which asks a side for its minimum as its splits are turned: those that

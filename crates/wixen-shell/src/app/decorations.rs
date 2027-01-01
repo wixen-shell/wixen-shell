@@ -233,7 +233,7 @@ impl App {
 
     /// `id` is a tiled window shown on `monitor`.
     fn tiled_on(&self, id: u64, monitor: usize) -> bool {
-        self.tile_of(id, monitor) && self.wm.windows.get(&id).is_some_and(|st| self.wm.is_ws_visible(st.ws))
+        self.tile_of(id, monitor) && self.wm.is_shown(id)
     }
 
     /// Veil the monitors that dim behind their floating windows (`decoration:dim_behind_floating`),
@@ -285,12 +285,7 @@ impl App {
         // A window of a workspace just hidden is still on screen until the switch parks it: its
         // veil, left there to fade, would darken the new workspace.
         let wm = &self.wm;
-        let shown = |w: Win| {
-            wm.windows
-                .get(&w.id())
-                .is_some_and(|st| !st.minimized && wm.is_ws_visible(st.ws))
-        };
-        self.dimmer.update(&targets, shown);
+        self.dimmer.update(&targets, |w| wm.is_shown(w.id()));
         self.share_veils();
     }
 
@@ -355,12 +350,7 @@ impl App {
             .wm
             .focused
             .filter(|_| self.ring_on() && overview::monitor().is_none())
-            .filter(|id| {
-                self.wm
-                    .windows
-                    .get(id)
-                    .is_some_and(|st| !st.minimized && self.wm.is_ws_visible(st.ws))
-            })
+            .filter(|id| self.wm.is_shown(*id))
             .map(Win::from_id)
             .filter(|w| !self.borders.square.contains(w) && w.is_visible() && !w.is_maximized() && !w.is_cloaked())?;
         let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(window.hwnd()) }.max(96) as i32;

@@ -12,16 +12,12 @@ impl App {
         }
         if let Some(c) = fx.close {
             let w = Win::from_id(c);
-            let shown_ws = self
-                .wm
-                .windows
-                .get(&c)
-                .is_some_and(|s| self.wm.is_ws_visible(s.ws) && !s.minimized);
+            let shown = self.wm.is_shown(c);
             let frame = self
                 .anim
                 .displayed(w)
                 .map_or_else(|| w.frame_rect(), |r| r.inset(w.invisible_borders()));
-            let ghost = (self.cfg.close_anim.enabled && shown_ws && w.is_visible())
+            let ghost = (self.cfg.close_anim.enabled && shown && w.is_visible())
                 .then(|| compositor::ghost::capture(w, frame, self.park_x, frame.y))
                 .flatten();
             if let Some(g) = ghost {
@@ -44,7 +40,7 @@ impl App {
                     }
                 }
                 win::close_window(w);
-            } else if self.cfg.close_anim.enabled && shown_ws && w.is_visible() {
+            } else if self.cfg.close_anim.enabled && shown && w.is_visible() {
                 // Pop out through the overlay, then WM_CLOSE (sent by the animator at the end);
                 // the neighbours fill the space at the same time.
                 let shown = self.anim.displayed(w).unwrap_or_else(|| w.window_rect());
@@ -62,6 +58,7 @@ impl App {
                     alpha: (255, 0),
                     wrap: 0,
                     spec: Some(self.cfg.close_anim),
+                    within: None,
                 });
                 self.anim.close_at_end.push(w);
             } else {
@@ -403,6 +400,7 @@ impl App {
             hidden: HashSet::new(),
             parks: Vec::new(),
             reframe: Vec::new(),
+            scrolled: self.wm.scrolled.clone(),
         };
         for (id, placement) in self.wm.placements() {
             let w = Win::from_id(id);
@@ -512,9 +510,12 @@ impl App {
             }
             return;
         }
+        let column = plan.scrolled.get(&w.id()).filter(|_| was_parked);
         let from = if was_parked {
-            // Incoming workspace slides in from the opposite side.
-            self.slid_rect(w, slides, to, -1).unwrap_or(to)
+            // Incoming workspace slides in from the opposite side; a column from where it was beside the
+            // screen, or still is on its way there.
+            let beside = column.map(|f| self.anim.displayed(w).unwrap_or_else(|| w.window_rect_for(*f)));
+            self.slid_rect(w, slides, to, -1).or(beside).unwrap_or(to)
         } else {
             shown
         };
@@ -523,8 +524,14 @@ impl App {
         let wrap = self.wrap.filter(|(id, _)| Some(*id) == ws).map_or(0, |(_, dx)| dx);
         plan.moves.push(Move {
             wrap,
+            within: column.and_then(|_| self.own_cover(w)),
             ..Move::new(w, from, to)
         });
+    }
+
+    /// What the overlay of `w`'s monitor covers.
+    fn own_cover(&self, w: Win) -> Option<Rect> {
+        Some(self.cover(self.mons.get(self.win_monitor(w)?)?))
     }
 
     /// `w` covers its workspace's monitor (`fullscreen`).
@@ -560,17 +567,33 @@ impl App {
         target
     }
 
-    /// A window on a hidden workspace: park it off-screen (once) and slide it out with its workspace.
+    /// A window on a hidden workspace: park it off-screen (once) and slide it out with its workspace. A
+    /// column out of the screen too: it goes beside it.
     fn plan_hidden(&mut self, w: Win, slides: &[Slide], plan: &mut Plan) {
+        // Restored out of the screen (the `focus` mode left for `scrolling`): on its monitor first, under
+        // the overlay, then parked like the others (`run_placements`).
+        let restored = if self.restoring.contains(&w) && w.is_minimized() {
+            self.opening.remove(&w);
+            self.parked.remove(&w);
+            let work = self.win_monitor(w).and_then(|m| self.mons.get(m)).map(|m| m.work);
+            work.zip(w.normal_rect()).map(|(m, r)| Rect::new(m.x, m.y, r.w, r.h))
+        } else {
+            None
+        };
         if let std::collections::hash_map::Entry::Vacant(entry) = self.parked.entry(w) {
-            let rect = w.window_rect();
+            let rect = restored.unwrap_or_else(|| w.window_rect());
             entry.insert(rect);
             recovery::park(w, rect);
             plan.hidden.insert(w);
             plan.parks.push((w, self.park_x, rect.y));
             let shown = self.anim.displayed(w).unwrap_or(rect);
-            if let Some(out) = self.slid_rect(w, slides, shown, 1) {
-                plan.moves.push(Move::new(w, shown, out));
+            let column = self.wm.scrolled.get(&w.id()).filter(|_| restored.is_none());
+            let column = column.map(|f| w.window_rect_for(*f));
+            if let Some(out) = self.slid_rect(w, slides, shown, 1).or(column) {
+                plan.moves.push(Move {
+                    within: column.and_then(|_| self.own_cover(w)),
+                    ..Move::new(w, shown, out)
+                });
             }
             // The windows it owns that Wixen-Shell does not manage (mstsc's connection bar) go
             // with it: they would stay on screen, over the next workspace.
@@ -683,10 +706,14 @@ impl App {
         // overlay covers it (workspace coordinates: from the main monitor's work area), at their
         // size as minimized, then sized to it with the others (`set_window_rects`).
         let origin = self.mons.iter().find(|m| m.primary).map_or(Rect::default(), |m| m.work);
+        // (Those out of the screen too, before they are parked: see `plan_hidden`.)
+        let parked = hidden.iter().filter_map(|w| Some((*w, *self.parked.get(w)?)));
         let restores: Vec<(Win, Rect)> = final_rects
             .iter()
+            .copied()
+            .chain(parked)
             .filter(|(w, _)| self.restoring.contains(w))
-            .map(|(w, r)| (*w, r.translate(-origin.x, -origin.y)))
+            .map(|(w, r)| (w, r.translate(-origin.x, -origin.y)))
             .collect();
         // Windows minimized by `minimize_animated`: asked once the overlay covers them (Windows
         // hides a window the moment it minimizes, before its pop-out could start).
@@ -747,6 +774,8 @@ struct Plan {
     /// Windows back from a hidden workspace without their invisible borders: their frame is
     /// computed again on screen (only theirs: an application may draw its whole window again).
     reframe: Vec<Win>,
+    /// Where the columns out of the screen were before this change.
+    scrolled: HashMap<u64, Rect>,
 }
 
 /// Size of a workspace out of the screen in a `slidevert` switch (it zooms to full size as it lands).

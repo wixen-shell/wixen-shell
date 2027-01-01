@@ -1,6 +1,6 @@
 pub mod dwindle;
 
-pub use dwindle::{Dwindle, Shape, Spot, MASTER_RATIO};
+pub use dwindle::{Dwindle, Ribbon, Shape, Spot, MASTER_RATIO};
 
 /// How a workspace places its windows (`general:layout`, `layout`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -10,6 +10,8 @@ pub enum Mode {
     Dwindle,
     /// A large one, the others stacked beside it.
     Master,
+    /// Columns side by side, of which the screen shows two.
+    Scrolling,
     /// A single one, the others minimized.
     Focus,
     /// None is tiled.
@@ -18,12 +20,19 @@ pub enum Mode {
 
 impl Mode {
     /// In the order `layout` goes through them.
-    pub const ALL: [Mode; 4] = [Mode::Dwindle, Mode::Master, Mode::Focus, Mode::Floating];
+    pub const ALL: [Mode; 5] = [
+        Mode::Dwindle,
+        Mode::Master,
+        Mode::Scrolling,
+        Mode::Focus,
+        Mode::Floating,
+    ];
 
     pub fn parse(name: &str) -> Option<Mode> {
         match name {
             "dwindle" => Some(Mode::Dwindle),
             "master" => Some(Mode::Master),
+            "scrolling" => Some(Mode::Scrolling),
             "focus" => Some(Mode::Focus),
             "floating" => Some(Mode::Floating),
             _ => None,

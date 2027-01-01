@@ -10,9 +10,11 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
-- **Layouts**: each workspace has its own, `dwindle`, `focus`, or one of two new ones. `master`: a large
-  window, the others stacked beside it at equal heights. `floating`: no window is tiled, and each finds
-  its place again when the workspace leaves this layout. `Win+T` goes to the next one, and a click on the bar's
+- **Layouts**: each workspace has its own, `dwindle`, `focus`, or one of three new ones. `master`: a
+  large window, the others stacked beside it at equal heights. `scrolling`: columns side by side, two on
+  the screen at a time, and a new window does not make the others smaller; `Win+arrows` scroll to those
+  hidden, which never go to the next monitor. `floating`: no window is tiled, and each finds its place
+  again when the workspace leaves this layout. `Win+T` goes to the next one, and a click on the bar's
   `layout` module lists them; its icon shows the one in use. `layout`, in the `general` section, is the
   one of a new workspace, `dwindle` by default. A workspace keeps its own through a restart.
 - **Windows of the monitor**: a left click on the `title` module lists the windows of all the workspaces

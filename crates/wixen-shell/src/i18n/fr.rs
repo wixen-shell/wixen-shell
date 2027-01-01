@@ -420,6 +420,7 @@ fn layout_name(mode: Mode) -> &'static str {
     match mode {
         Mode::Dwindle => "Dwindle",
         Mode::Master => "Master / stack",
+        Mode::Scrolling => "Ruban",
         Mode::Focus => "Focus",
         Mode::Floating => "Flottant",
     }
