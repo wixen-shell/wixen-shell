@@ -4,7 +4,8 @@
 //!
 //! Each window: its monitor, workspace and rank there, tiled or floating (waiting for room or
 //! not), pinned, enlarged by `focus` or not, its floating frame and the invisible borders it had
-//! shown. Each workspace: the shape of its tiling, its fullscreen window and its `focus` mode.
+//! shown. Each workspace: the shape of its tiling (with the place kept for its minimized windows),
+//! its fullscreen window and its `focus` mode.
 //! Each monitor: the workspace it shows. Each snapshot (`savesnapshot`): the workspaces it shows.
 //!
 //! Saved on exit and every few seconds (in case Wixen-Shell is killed), in

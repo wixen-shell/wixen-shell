@@ -796,6 +796,12 @@ impl Wm {
     }
 
     fn detach(&mut self, w: WinId) {
+        self.take_off(w, false);
+    }
+
+    /// Out of the layout of its workspace, its place in the tiling kept for when it is attached
+    /// again (`keep_place`: minimized) or not.
+    fn take_off(&mut self, w: WinId, keep_place: bool) {
         let Some(ws) = self.windows.get(&w).map(|s| s.ws) else {
             return;
         };
@@ -803,7 +809,11 @@ impl Wm {
             return;
         };
         let tiled = wsr.tree.contains(w);
-        wsr.tree.remove(w);
+        if keep_place {
+            wsr.tree.keep_place(w);
+        } else {
+            wsr.tree.remove(w);
+        }
         wsr.floating.retain(|x| *x != w);
         if wsr.fullscreen == Some(w) {
             wsr.fullscreen = None;
@@ -811,6 +821,21 @@ impl Wm {
         if tiled {
             self.focus_refill(ws);
         }
+    }
+
+    /// `tree`, a tiling of `ws` from earlier, with its windows as they are now: without those no
+    /// longer tiled there, only the place kept for the minimized ones.
+    fn up_to_date(&self, ws: WsId, mut tree: Dwindle) -> Dwindle {
+        for t in tree.places() {
+            match self.windows.get(&t).filter(|s| s.ws == ws && !s.floating) {
+                Some(s) if s.minimized => tree.keep_place(t),
+                Some(_) => tree.insert(t, None),
+                None => {
+                    tree.remove(t);
+                }
+            }
+        }
+        tree
     }
 
     /// Tile or float `w`; floating, it takes 85% of its last frame, centred on it, or its minimum
@@ -1000,7 +1025,7 @@ impl Wm {
         };
         if minimized {
             let tiled = self.workspaces.get(&st.ws).is_some_and(|x| x.tree.contains(w));
-            self.detach(w);
+            self.take_off(w, true);
             self.windows.get_mut(&w).unwrap().minimized = true;
             // A tile minimized by hand in `focus` mode goes under the others (another one came
             // back): minimizing goes through them all. (Not when none came: the mode ended.)
@@ -1093,7 +1118,8 @@ impl Wm {
     }
 
     /// Workspace `ws` as it was in a saved session: the shape of its tiling (its tiles it does
-    /// not have go after, its windows that are not tiles there are left out), its fullscreen
+    /// not have go after, its windows that are not tiles there are left out, the minimized ones
+    /// have their place kept), its fullscreen
     /// window and its `focus` mode (the tiles it kept minimized, the tiling to come back to).
     pub fn restore_ws(
         &mut self,
@@ -1110,12 +1136,8 @@ impl Wm {
         let Some(base) = self.workspaces.get(&ws).map(|x| x.tree.clone()) else {
             return;
         };
-        if let Some(mut tree) = shape.and_then(|s| base.with_shape(s)) {
-            for t in tree.windows() {
-                if !tile(self, t, false) {
-                    tree.remove(t);
-                }
-            }
+        if let Some(tree) = shape.and_then(|s| base.with_shape(s)) {
+            let mut tree = self.up_to_date(ws, tree);
             for t in base.windows() {
                 if !tree.contains(t) {
                     tree.insert(t, None);
@@ -1135,15 +1157,7 @@ impl Wm {
         }
         // The tiling to come back to: the one saved, else the tile shown and those it keeps.
         let saved = saved
-            .and_then(|s| {
-                let mut t = base.with_shape(s)?;
-                for x in t.windows() {
-                    if !tile(self, x, false) && !minimized.contains(&x) {
-                        t.remove(x);
-                    }
-                }
-                Some(t)
-            })
+            .and_then(|s| Some(self.up_to_date(ws, base.with_shape(s)?)))
             .unwrap_or_else(|| {
                 let mut t = current.clone();
                 for x in &minimized {
@@ -1215,6 +1229,7 @@ impl Wm {
             if let Some(s) = self.windows.get_mut(&l) {
                 if s.ws == old {
                     s.ws = ws;
+                    self.workspaces.get_mut(&old).unwrap().tree.remove(l);
                 }
             }
         }
@@ -1606,16 +1621,7 @@ impl Wm {
                             self.windows.get_mut(t).unwrap().minimized = false;
                             self.to_restore.push(*t);
                         }
-                        let mut tree = f.saved;
-                        for t in tree.windows() {
-                            if !self
-                                .windows
-                                .get(&t)
-                                .is_some_and(|s| s.ws == ws && !s.floating && !s.minimized)
-                            {
-                                tree.remove(t);
-                            }
-                        }
+                        let mut tree = self.up_to_date(ws, f.saved);
                         tree.preserve_split = self.preserve_split;
                         tree.split_width_multiplier = self.split_width_multiplier;
                         let wsr = self.workspaces.get_mut(&ws).unwrap();
@@ -1871,7 +1877,8 @@ impl Wm {
             return Effects::default();
         };
         let saved = ws.tree.clone();
-        ws.tree.remove(w);
+        // (Dropped where there is no tile, or minimized meanwhile, it finds its place again.)
+        ws.tree.keep_place(w);
         if ws.fullscreen == Some(w) {
             ws.fullscreen = None;
         }
@@ -1913,8 +1920,9 @@ impl Wm {
                     .get(&w)
                     .is_some_and(|s| s.ws == ws && !s.floating && !s.minimized);
                 if cancelled && still_there {
+                    let tree = self.up_to_date(ws, saved);
                     if let Some(wsr) = self.workspaces.get_mut(&ws) {
-                        wsr.tree = saved;
+                        wsr.tree = tree;
                     }
                     return Effects {
                         relayout: true,
@@ -3544,6 +3552,117 @@ mod tests {
         let waiting = wm.windows.values().filter(|s| s.waiting).count();
         assert_eq!((waiting, wm.workspaces.len()), (3, 2));
         assert!(all_fit(&mut wm));
+    }
+
+    /// 1 on the left, wider, 2 above 3 on the right, and their placements by window.
+    fn three_tiles() -> (Wm, Vec<(WinId, Placement)>) {
+        let mut wm = two_monitors();
+        for w in 1..=3 {
+            wm.add_window(w, false, Rect::default(), AddPlace::Focused);
+            wm.on_focus(w);
+            wm.placements();
+        }
+        wm.on_focus(1);
+        d(&mut wm, "resizeactive", "240 0");
+        let placed = by_window(&mut wm);
+        (wm, placed)
+    }
+
+    fn by_window(wm: &mut Wm) -> Vec<(WinId, Placement)> {
+        wm.settle();
+        let mut p = wm.placements();
+        p.sort_by_key(|p| p.0);
+        p
+    }
+
+    #[test]
+    fn a_restored_tile_is_back_in_its_place() {
+        let (mut wm, before) = three_tiles();
+        for w in 1..=3 {
+            wm.set_minimized(w, true);
+            assert_eq!(wm.placements().len(), 2);
+            wm.set_minimized(w, false);
+            assert_eq!(by_window(&mut wm), before, "{w}");
+        }
+        // All of them, restored in the order they were minimized.
+        for minimized in [true, false] {
+            for w in [2, 1, 3] {
+                wm.set_minimized(w, minimized);
+                by_window(&mut wm);
+            }
+        }
+        assert_eq!(by_window(&mut wm), before);
+        // Moved to another workspace while the others stay: no place is kept for it there.
+        wm.set_minimized(3, true);
+        wm.on_focus(2);
+        d(&mut wm, "movetoworkspacesilent", "2");
+        wm.set_minimized(3, false);
+        let p = wm.placements();
+        assert_eq!(vis(&p, 1), Some(Rect::new(0, 0, 1200, 1080)));
+        assert_eq!(vis(&p, 3), Some(Rect::new(1200, 0, 720, 1080)));
+    }
+
+    #[test]
+    fn the_place_of_a_minimized_tile_survives_a_restart() {
+        let (mut wm, before) = three_tiles();
+        wm.set_minimized(2, true);
+        wm.placements();
+        let shape = wm.workspaces[&wm.current_ws()].tree.shape().unwrap();
+        // Started again: managed in another order, 2 still minimized.
+        let mut again = two_monitors();
+        for w in [3, 2, 1] {
+            again.add_window(w, false, Rect::default(), AddPlace::Focused);
+        }
+        again.set_minimized(2, true);
+        again.restore_ws(again.current_ws(), Some(&shape), None, None);
+        assert_eq!(by_window(&mut again), by_window(&mut wm));
+        again.set_minimized(2, false);
+        assert_eq!(by_window(&mut again), before);
+    }
+
+    #[test]
+    fn the_focus_mode_leaves_the_place_of_a_tile_minimized_before() {
+        let (mut wm, before) = three_tiles();
+        wm.set_minimized(3, true);
+        wm.on_focus(1);
+        d(&mut wm, "focus", "");
+        d(&mut wm, "focus", "");
+        assert!(wm.windows[&3].minimized && !wm.windows[&2].minimized);
+        assert_eq!(wm.placements().len(), 2);
+        wm.set_minimized(3, false);
+        assert_eq!(by_window(&mut wm), before);
+        // Restored during the mode: shown, then in its place when the mode ends.
+        wm.set_minimized(3, true);
+        d(&mut wm, "focus", "");
+        wm.set_minimized(3, false);
+        assert_eq!(wm.workspaces[&1].tree.windows(), vec![3]);
+        wm.on_focus(3);
+        d(&mut wm, "focus", "");
+        assert_eq!(by_window(&mut wm), before);
+    }
+
+    #[test]
+    fn a_tile_moved_with_the_mouse_leaves_the_places_kept() {
+        let (mut wm, before) = three_tiles();
+        wm.set_minimized(2, true);
+        wm.set_minimized(3, true);
+        // 1, alone on the screen, dropped on it, then a move cancelled.
+        for cancelled in [false, true] {
+            wm.placements();
+            wm.begin_move(1);
+            wm.placements();
+            wm.end_move(1, 1500, 500, cancelled);
+            assert_eq!(vis(&wm.placements(), 1), Some(Rect::new(0, 0, 1920, 1080)));
+        }
+        // Held while another workspace is shown, it goes along: nothing is left of it here.
+        wm.begin_move(1);
+        d(&mut wm, "workspace", "2");
+        assert_eq!(wm.workspaces[&1].tree.places(), vec![2, 3]);
+        d(&mut wm, "workspace", "1");
+        wm.end_move(1, 1500, 500, true);
+        wm.set_minimized(3, false);
+        wm.set_minimized(2, false);
+        assert_eq!(by_window(&mut wm), before);
     }
 
     #[test]

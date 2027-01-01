@@ -386,7 +386,7 @@ A dispatcher is an action. The same ones work in key binds, bar menus, the launc
 |---|---|
 | `exec CMD` | Run a command. |
 | `launcher [TEXT]` | Open the launcher, with text already typed (`#` key binds, `@` open windows, `/` files, `=` calculator…). |
-| `killactive`, `minimize` | Close / minimize the focused window. |
+| `killactive`, `minimize` | Close / minimize the focused window. Restored, a tiled window goes back to its place in the tiling. |
 | `movefocus l\|r\|u\|d`, `movewindow DIR`, `swapwindow DIR` | Focus, move, swap in a direction. |
 | `resizeactive DX DY` | Resize the focused window. |
 | `togglefloating`, `pin`, `togglepinned` | Float, pin (on every workspace of its monitor), minimize / bring back the pinned windows. |

@@ -108,6 +108,10 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   the further. In its place as before when the bar does not show its icon, or when it is picked among
   the pictures of an empty workspace. The new animation `windowsMinimize` gives both a duration, a curve
   and a size of their own: by default 250 ms and 30 %, also in a configuration without it.
+- **Tiled window restored**: it goes back to the place and the size it had in the tiling, whatever the
+  order in which several are minimized and restored, also after a restart of Wixen-Shell. It was put
+  beside the focused window, as a new one. The windows opened, closed or moved meanwhile stay as they
+  are; without enough room left there, it goes elsewhere, as before.
 - **Windows opening and closing**: from and to 60 % of their size by default (`windowsIn`,
   `windowsOut`). It was 87 % in the default configuration, 80 % where no size is given.
 

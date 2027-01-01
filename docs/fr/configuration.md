@@ -402,7 +402,7 @@ lanceur (`:`) et `wxm dispatch` :
 |---|---|
 | `exec CMD` | Lance une commande. |
 | `launcher [TEXTE]` | Ouvre le lanceur, avec du texte déjà saisi (`#` raccourcis, `@` fenêtres ouvertes, `/` fichiers, `=` calculatrice…). |
-| `killactive`, `minimize` | Ferme / réduit la fenêtre active. |
+| `killactive`, `minimize` | Ferme / réduit la fenêtre active. Restaurée, une fenêtre en mosaïque retrouve sa place. |
 | `movefocus l\|r\|u\|d`, `movewindow DIR`, `swapwindow DIR` | Focus, déplacement, échange dans une direction. |
 | `resizeactive DX DY` | Redimensionne la fenêtre active. |
 | `togglefloating`, `pin`, `togglepinned` | Flottante, épinglée (sur tous les espaces de son écran), réduire / ramener les fenêtres épinglées. |

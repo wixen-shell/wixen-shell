@@ -16,6 +16,8 @@ enum Kind {
         ratio: f64,
         /// Orientation recomputed from the box aspect ratio unless pinned by `togglesplit`.
         auto: bool,
+        /// Its rank among the splits made (`Dwindle::made`).
+        born: u64,
     },
 }
 
@@ -33,13 +35,18 @@ pub struct Dwindle {
     free: Vec<usize>,
     root: Option<usize>,
     last_inserted: Option<WinId>,
+    /// Windows whose place is kept (minimized): still in the tree, they take no room and are not
+    /// among its `windows`. With each, the splits made by then.
+    kept: Vec<(WinId, u64)>,
+    /// Splits made so far.
+    made: u64,
     /// `dwindle:preserve_split`: never recompute orientation automatically.
     pub preserve_split: bool,
     /// `dwindle:split_width_multiplier`.
     pub split_width_multiplier: f64,
 }
 
-/// The tree as it is, without its node bookkeeping (saved between two runs).
+/// The tree as it is, kept places included, without its node bookkeeping (saved between two runs).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     Leaf(WinId),
@@ -79,6 +86,21 @@ fn fit(want: i32, min_a: i32, min_b: i32, total: i32) -> i32 {
     }
 }
 
+/// The two sides of a split of `bbox`, the first one of size `first`.
+fn halves(bbox: Rect, horizontal: bool, first: i32) -> (Rect, Rect) {
+    if horizontal {
+        (
+            Rect::new(bbox.x, bbox.y, first, bbox.h),
+            Rect::new(bbox.x + first, bbox.y, bbox.w - first, bbox.h),
+        )
+    } else {
+        (
+            Rect::new(bbox.x, bbox.y, bbox.w, first),
+            Rect::new(bbox.x, bbox.y + first, bbox.w, bbox.h - first),
+        )
+    }
+}
+
 impl Dwindle {
     pub fn new() -> Self {
         Self {
@@ -111,12 +133,39 @@ impl Dwindle {
             .position(|n| matches!(n, Some(Node { kind: Kind::Leaf(x), .. }) if *x == w))
     }
 
-    pub fn contains(&self, w: WinId) -> bool {
-        self.leaf_of(w).is_some()
+    fn is_kept(&self, w: WinId) -> bool {
+        self.kept.iter().any(|(x, _)| *x == w)
     }
 
+    pub fn contains(&self, w: WinId) -> bool {
+        self.leaf_of(w).is_some() && !self.is_kept(w)
+    }
+
+    /// No window in it, whatever the places kept.
     pub fn is_empty(&self) -> bool {
-        self.root.is_none()
+        !self.root.is_some_and(|r| self.shows(r))
+    }
+
+    /// Whether the subtree at `i` has a window, not only places kept.
+    fn shows(&self, i: usize) -> bool {
+        match self.node(i).kind {
+            Kind::Leaf(w) => !self.is_kept(w),
+            Kind::Split { a, b, .. } => self.shows(a) || self.shows(b),
+        }
+    }
+
+    /// The nearest split seen above node `i` (its other side has a window), and that other side.
+    fn split_above(&self, mut i: usize) -> Option<(usize, usize)> {
+        while let Some(p) = self.node(i).parent {
+            if let Kind::Split { a, b, .. } = self.node(p).kind {
+                let other = if a == i { b } else { a };
+                if self.shows(other) {
+                    return Some((p, other));
+                }
+            }
+            i = p;
+        }
+        None
     }
 
     pub fn len(&self) -> usize {
@@ -125,6 +174,13 @@ impl Dwindle {
 
     /// Windows in tree order (left/top first).
     pub fn windows(&self) -> Vec<WinId> {
+        let mut all = self.places();
+        all.retain(|w| !self.is_kept(*w));
+        all
+    }
+
+    /// `windows`, with those whose place is kept.
+    pub fn places(&self) -> Vec<WinId> {
         let mut out = Vec::new();
         if let Some(r) = self.root {
             self.collect(r, &mut out);
@@ -145,6 +201,7 @@ impl Dwindle {
                 horizontal,
                 ratio,
                 auto,
+                ..
             } => Shape::Split {
                 a: Box::new(self.shape_of(a)),
                 b: Box::new(self.shape_of(b)),
@@ -191,6 +248,7 @@ impl Dwindle {
                 horizontal: *horizontal,
                 ratio: ratio.clamp(MIN_RATIO, 1.0 - MIN_RATIO),
                 auto: *auto,
+                born: 0,
             },
         };
         i
@@ -206,7 +264,38 @@ impl Dwindle {
         }
     }
 
+    /// `w` leaves its room to the others, its place kept: `insert` puts it back there.
+    pub fn keep_place(&mut self, w: WinId) {
+        if self.contains(w) {
+            self.kept.push((w, self.made));
+            self.last_inserted.take_if(|x| *x == w);
+        }
+    }
+
+    /// `w`, whose place is kept since `since` splits were made, is back in it. The automatic splits
+    /// made meanwhile in the room it takes again choose their orientation anew: `preserve_split`
+    /// kept the one of a larger box.
+    fn back_in_place(&mut self, w: WinId, since: u64) {
+        self.kept.retain(|(x, _)| *x != w);
+        self.last_inserted = Some(w);
+        let mut todo: Vec<usize> = self
+            .leaf_of(w)
+            .and_then(|l| self.split_above(l))
+            .map(|(_, other)| other)
+            .into_iter()
+            .collect();
+        while let Some(i) = todo.pop() {
+            if let Kind::Split { a, b, auto, born, .. } = self.node(i).kind {
+                if auto && born > since {
+                    self.node_mut(i).bbox = Rect::default();
+                }
+                todo.extend([a, b]);
+            }
+        }
+    }
+
     /// Insert `w` by splitting `target` (or the last inserted window). New window goes right/bottom.
+    /// At its place, if it is kept.
     pub fn insert(&mut self, w: WinId, target: Option<WinId>) {
         self.insert_toward(w, target, None);
     }
@@ -216,6 +305,9 @@ impl Dwindle {
     pub fn insert_toward(&mut self, w: WinId, target: Option<WinId>, at: Option<(i32, i32)>) {
         if self.contains(w) {
             return;
+        }
+        if let Some((_, since)) = self.kept.iter().find(|(x, _)| *x == w).copied() {
+            return self.back_in_place(w, since);
         }
         let Some(root) = self.root else {
             let i = self.alloc(Node {
@@ -230,6 +322,7 @@ impl Dwindle {
         let t = target
             .and_then(|t| self.leaf_of(t))
             .or_else(|| self.last_inserted.and_then(|t| self.leaf_of(t)))
+            .or_else(|| self.windows().last().and_then(|t| self.leaf_of(*t)))
             .unwrap_or_else(|| self.last_leaf(root));
         let bbox = self.node(t).bbox;
         let horizontal = self.auto_orientation(bbox);
@@ -262,29 +355,35 @@ impl Dwindle {
             bbox,
         });
         let (a, b) = if first { (new, old) } else { (old, new) };
+        self.made += 1;
+        let born = self.made;
         self.node_mut(t).kind = Kind::Split {
             a,
             b,
             horizontal,
             ratio: 0.5,
             auto,
+            born,
         };
         self.last_inserted = Some(w);
     }
 
     /// Where `w` is, when it shares a split with a single window.
     pub fn spot(&self, w: WinId) -> Option<Spot> {
-        let l = self.leaf_of(w)?;
-        let Kind::Split { a, b, horizontal, .. } = self.node(self.node(l).parent?).kind else {
+        let (p, other) = self.split_above(self.leaf_of(w)?)?;
+        let Kind::Split { a, horizontal, .. } = self.node(p).kind else {
             return None;
         };
-        match self.node(if a == l { b } else { a }).kind {
-            Kind::Leaf(beside) => Some(Spot {
+        let mut beside = Vec::new();
+        self.collect(other, &mut beside);
+        beside.retain(|t| !self.is_kept(*t));
+        match beside[..] {
+            [beside] => Some(Spot {
                 beside,
                 horizontal,
-                first: a == l,
+                first: a != other,
             }),
-            Kind::Split { .. } => None,
+            _ => None,
         }
     }
 
@@ -369,16 +468,17 @@ impl Dwindle {
     /// orientation `want_h` (and, if `in_a` is set, with `l` in `a` or in `b`).
     fn grow_at(&mut self, l: usize, want_h: bool, in_a: Option<bool>, delta: f64) {
         let mut child = l;
-        while let Some(p) = self.node(child).parent {
+        while let Some((p, other)) = self.split_above(child) {
             let bbox = self.node(p).bbox;
             if let Kind::Split {
                 a, horizontal, ratio, ..
             } = &mut self.node_mut(p).kind
             {
-                if *horizontal == want_h && in_a.is_none_or(|x| (*a == child) == x) {
+                let first = *a != other;
+                if *horizontal == want_h && in_a.is_none_or(|x| first == x) {
                     let span = if want_h { bbox.w } else { bbox.h }.max(1) as f64;
                     let d = delta / span;
-                    *ratio = if *a == child { *ratio + d } else { *ratio - d }.clamp(MIN_RATIO, 1.0 - MIN_RATIO);
+                    *ratio = if first { *ratio + d } else { *ratio - d }.clamp(MIN_RATIO, 1.0 - MIN_RATIO);
                     return;
                 }
             }
@@ -402,6 +502,7 @@ impl Dwindle {
 
     pub fn remove(&mut self, w: WinId) -> bool {
         let Some(l) = self.leaf_of(w) else { return false };
+        self.kept.retain(|(x, _)| *x != w);
         if self.last_inserted == Some(w) {
             self.last_inserted = None;
         }
@@ -439,7 +540,7 @@ impl Dwindle {
 
     /// Flip the orientation of the split containing `w` and pin it.
     pub fn toggle_split(&mut self, w: WinId) {
-        let Some(p) = self.leaf_of(w).and_then(|l| self.node(l).parent) else {
+        let Some((p, _)) = self.leaf_of(w).and_then(|l| self.split_above(l)) else {
             return;
         };
         if let Kind::Split { horizontal, auto, .. } = &mut self.node_mut(p).kind {
@@ -468,7 +569,8 @@ impl Dwindle {
     pub fn layout_min(&mut self, area: Rect, gaps: Gaps, min: &dyn Fn(WinId) -> (i32, i32)) -> Vec<(WinId, Rect)> {
         let outer = area.shrink(gaps.outer);
         let mut out = Vec::new();
-        if let Some(r) = self.root {
+        if let Some(r) = self.root.filter(|r| self.shows(*r)) {
+            self.turn(r, outer);
             self.layout_node(r, outer, gaps.inner, min, &mut out);
         }
         for (_, r) in out.iter_mut() {
@@ -483,6 +585,39 @@ impl Dwindle {
         out
     }
 
+    /// Before `layout_node`, which asks a side for its minimum as its splits are turned: those that
+    /// choose their orientation anew take the one for the box they get, were there no minimum. Left
+    /// as in their last box, they would ask for too much and move the divider for good.
+    fn turn(&mut self, i: usize, bbox: Rect) {
+        let natural = self.auto_orientation(bbox);
+        let last = self.node(i).bbox;
+        let anew = last.is_empty() || !self.preserve_split && self.auto_orientation(last) != natural;
+        let Kind::Split {
+            a,
+            b,
+            horizontal,
+            ratio,
+            auto,
+            ..
+        } = self.node(i).kind
+        else {
+            return;
+        };
+        let turned = if auto && anew { natural } else { horizontal };
+        match (self.shows(a), self.shows(b)) {
+            (true, false) => return self.turn(a, bbox),
+            (false, true) => return self.turn(b, bbox),
+            _ => {}
+        }
+        if let Kind::Split { horizontal, .. } = &mut self.node_mut(i).kind {
+            *horizontal = turned;
+        }
+        let total = if turned { bbox.w } else { bbox.h };
+        let (ra, rb) = halves(bbox, turned, (total as f64 * ratio).round() as i32);
+        self.turn(a, ra);
+        self.turn(b, rb);
+    }
+
     fn layout_node(
         &mut self,
         i: usize,
@@ -491,6 +626,14 @@ impl Dwindle {
         min: &dyn Fn(WinId) -> (i32, i32),
         out: &mut Vec<(WinId, Rect)>,
     ) {
+        // Only places kept on one side: all the room for the other one, the split left as it is.
+        if let Kind::Split { a, b, .. } = self.node(i).kind {
+            match (self.shows(a), self.shows(b)) {
+                (true, false) => return self.layout_node(a, bbox, gap, min, out),
+                (false, true) => return self.layout_node(b, bbox, gap, min, out),
+                _ => {}
+            }
+        }
         let auto_h = self.auto_orientation(bbox);
         let preserve = self.preserve_split;
         let first = self.node(i).bbox.is_empty();
@@ -506,6 +649,7 @@ impl Dwindle {
                 horizontal,
                 ratio,
                 auto,
+                ..
             } => (a, b, horizontal, ratio, auto),
         };
         let (ma, mb) = (self.min_size(a, gap, min), self.min_size(b, gap, min));
@@ -541,17 +685,7 @@ impl Dwindle {
                 *ratio = (size_a as f64 / total as f64).clamp(MIN_RATIO, 1.0 - MIN_RATIO);
             }
         }
-        let (ra, rb) = if h {
-            (
-                Rect::new(bbox.x, bbox.y, size_a, bbox.h),
-                Rect::new(bbox.x + size_a, bbox.y, bbox.w - size_a, bbox.h),
-            )
-        } else {
-            (
-                Rect::new(bbox.x, bbox.y, bbox.w, size_a),
-                Rect::new(bbox.x, bbox.y + size_a, bbox.w, bbox.h - size_a),
-            )
-        };
+        let (ra, rb) = halves(bbox, h, size_a);
         self.layout_node(a, ra, gap, min, out);
         self.layout_node(b, rb, gap, min, out);
     }
@@ -559,6 +693,7 @@ impl Dwindle {
     /// Smallest box (w, h) the subtree at `i` needs for its windows' minimums (gaps included).
     fn min_size(&self, i: usize, gap: i32, min: &dyn Fn(WinId) -> (i32, i32)) -> (i32, i32) {
         match self.node(i).kind {
+            Kind::Leaf(w) if self.is_kept(w) => (0, 0),
             Kind::Leaf(w) => {
                 let (mw, mh) = min(w);
                 // A box loses up to a gap on each side to the inner gaps.
@@ -584,7 +719,7 @@ impl Dwindle {
             .iter()
             .flatten()
             .filter_map(|n| match n.kind {
-                Kind::Leaf(x) => Some((x, n.bbox)),
+                Kind::Leaf(x) if !self.is_kept(x) => Some((x, n.bbox)),
                 _ => None,
             })
             .collect();
@@ -810,6 +945,136 @@ mod tests {
         d.resize_edge(1, Direction::Right, -50);
         let l = d.layout_min(AREA, NOGAPS, &min);
         assert_eq!(rect_of(&l, 2).w, 850);
+    }
+
+    /// 1 on the left, 2 above 3 on the right, the left side 1200 px wide.
+    fn three() -> Dwindle {
+        let mut d = Dwindle::new();
+        d.preserve_split = true;
+        for (w, t) in [(1, None), (2, Some(1)), (3, Some(2))] {
+            d.insert(w, t);
+            d.layout(AREA, NOGAPS);
+        }
+        d.resize(1, 240, 0);
+        d
+    }
+
+    #[test]
+    fn a_kept_place_is_taken_back_in_any_order() {
+        let before = three().layout(AREA, NOGAPS);
+        for order in [[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]] {
+            let mut d = three();
+            d.layout(AREA, NOGAPS);
+            for (i, w) in [2, 1, 3].into_iter().enumerate() {
+                d.keep_place(w);
+                assert!(!d.contains(w));
+                // The others share the whole screen.
+                let l = d.layout(AREA, NOGAPS);
+                assert_eq!((l.len(), d.len()), (2 - i, 2 - i));
+                let area: i64 = l.iter().map(|(_, r)| r.area()).sum();
+                assert_eq!(area, if i == 2 { 0 } else { AREA.area() });
+            }
+            assert!(d.is_empty());
+            for w in order {
+                d.insert(w, None);
+                d.layout(AREA, NOGAPS);
+            }
+            assert_eq!(d.layout(AREA, NOGAPS), before, "{order:?}");
+        }
+    }
+
+    #[test]
+    fn a_kept_place_follows_the_others() {
+        // The window beside it closes: its place is all that side.
+        let mut d = three();
+        d.keep_place(2);
+        d.layout(AREA, NOGAPS);
+        d.remove(3);
+        d.layout(AREA, NOGAPS);
+        d.insert(2, None);
+        let l = d.layout(AREA, NOGAPS);
+        assert_eq!(rect_of(&l, 2), Rect::new(1200, 0, 720, 1080));
+        d.keep_place(1);
+        d.layout(AREA, NOGAPS);
+        // Alone on the screen: no divider to move nor to turn, no neighbour.
+        let shape = d.shape();
+        d.resize(2, 100, 100);
+        d.toggle_split(2);
+        assert_eq!(d.shape(), shape);
+        assert_eq!((d.neighbor(2, Direction::Left), d.spot(2)), (None, None));
+        d.insert(1, None);
+        assert_eq!(d.layout(AREA, NOGAPS), l);
+        // Closed while its place is kept: nothing is left of it.
+        d.keep_place(1);
+        assert!(d.remove(1));
+        assert_eq!(d.places(), vec![2]);
+        d.insert(1, None);
+        let l = d.layout(AREA, NOGAPS);
+        assert_eq!(rect_of(&l, 1), Rect::new(960, 0, 960, 1080));
+    }
+
+    #[test]
+    fn a_split_made_meanwhile_turns_when_the_place_is_taken_back() {
+        let mut d = Dwindle::new();
+        d.preserve_split = true;
+        d.insert(1, None);
+        d.layout(AREA, NOGAPS);
+        d.insert(2, Some(1));
+        d.layout(AREA, NOGAPS);
+        d.keep_place(2);
+        d.layout(AREA, NOGAPS);
+        // 3 opens beside 1, on the whole screen: side by side.
+        d.insert(3, Some(1));
+        let l = d.layout(AREA, NOGAPS);
+        assert_eq!(rect_of(&l, 3), Rect::new(960, 0, 960, 1080));
+        // 2 back in the right half: 1 and 3 share the left one, one above the other.
+        d.insert(2, None);
+        let l = d.layout(AREA, NOGAPS);
+        assert_eq!(rect_of(&l, 2), Rect::new(960, 0, 960, 1080));
+        assert_eq!(rect_of(&l, 1), Rect::new(0, 0, 960, 540));
+        assert_eq!(rect_of(&l, 3), Rect::new(0, 540, 960, 540));
+        // Made before, a split stays as it was.
+        d.keep_place(2);
+        d.layout(AREA, NOGAPS);
+        d.insert(2, None);
+        assert_eq!(d.layout(AREA, NOGAPS), l);
+    }
+
+    #[test]
+    fn a_place_taken_back_has_its_size_whatever_the_others_need() {
+        // Side by side, two of them need more than the half of the screen; one above the other, not.
+        let min = |_| (600, 400);
+        for preserve in [true, false] {
+            let mut d = Dwindle::new();
+            d.preserve_split = preserve;
+            d.insert(1, None);
+            d.layout_min(AREA, NOGAPS, &min);
+            d.insert(2, Some(1));
+            d.layout_min(AREA, NOGAPS, &min);
+            d.keep_place(2);
+            d.layout_min(AREA, NOGAPS, &min);
+            d.insert(3, Some(1));
+            d.layout_min(AREA, NOGAPS, &min);
+            d.insert(2, None);
+            let l = d.layout_min(AREA, NOGAPS, &min);
+            assert_eq!(rect_of(&l, 2), Rect::new(960, 0, 960, 1080), "{preserve}");
+            assert_eq!(rect_of(&l, 3), Rect::new(0, 540, 960, 540), "{preserve}");
+        }
+    }
+
+    #[test]
+    fn a_kept_place_asks_for_no_minimum() {
+        let min = |_| (900, 600);
+        let mut d = Dwindle::new();
+        d.insert(1, None);
+        d.insert(2, Some(1));
+        assert!(d.fits(AREA, NOGAPS, &min));
+        d.insert(3, Some(2));
+        assert!(!d.fits(AREA, NOGAPS, &min));
+        d.keep_place(3);
+        assert!(d.fits(AREA, NOGAPS, &min));
+        // Beside 2 alone, whatever the place kept between them.
+        assert_eq!(d.spot(1).map(|s| (s.beside, s.first)), Some((2, true)));
     }
 
     #[test]

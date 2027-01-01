@@ -122,6 +122,11 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   icône, ou quand elle est choisie parmi les images d'un espace vide. La nouvelle animation
   `windowsMinimize` donne aux deux une durée, une courbe et une taille à elles : par défaut 250 ms et 30 %,
   aussi dans une configuration où elle n'est pas.
+- **Fenêtre en mosaïque restaurée** : elle retrouve la place et la taille qu'elle avait dans la mosaïque,
+  quel que soit l'ordre dans lequel plusieurs sont réduites puis restaurées, et aussi après un
+  redémarrage de Wixen-Shell. Elle se mettait à côté de la fenêtre active, comme une nouvelle. Les
+  fenêtres ouvertes, fermées ou déplacées entre-temps restent comme elles sont ; s'il n'y a plus assez
+  de place à cet endroit, elle va ailleurs, comme avant.
 - **Ouverture et fermeture des fenêtres** : à partir de 60 % de leur taille et jusqu'à 60 % par défaut
   (`windowsIn`, `windowsOut`). C'était 87 % dans la configuration par défaut, 80 % quand aucune taille
   n'est donnée.
