@@ -666,7 +666,11 @@ impl App {
             }
             if let Some(mode) = mode {
                 self.wm.on_focus(w.id());
-                self.wm.dispatch(&mode);
+                // (Opened in a workspace already in `focus` mode: again would end it.)
+                let ws = &self.wm.workspaces[&self.wm.windows[&w.id()].ws];
+                if mode != Action::Focus || floating || ws.focus.is_none() {
+                    self.wm.dispatch(&mode);
+                }
             }
             if effects.contains(&RuleEffect::Pin) {
                 self.wm.toggle_pin(w.id());
@@ -724,6 +728,8 @@ impl App {
         } else {
             session::load()
         };
+        // Each workspace gets its mode below, once it has its windows.
+        let default_mode = std::mem::take(&mut self.wm.default_mode);
         let keys: Vec<String> = self.wm.monitors.iter().map(|m| m.key.clone()).collect();
         let mon_of = |key: &str| keys.iter().position(|k| k == key);
         let entry = |w: Win| saved.windows.get(&w.id()).filter(|e| e.pid == w.pid());
@@ -807,16 +813,26 @@ impl App {
             "managing {} window(s), {restored} back on their workspace",
             self.wm.windows.len()
         );
-        // Each workspace as it was: its tiling, fullscreen window, `focus` mode.
+        // Each workspace as it was: its tiling, fullscreen window, mode. The others are new.
         let ws_at = |wm: &wixen_core::wm::Wm, key: &str, n: i32| {
             wm.monitors[mon_of(key)?].channel.get((n.max(1) - 1) as usize).copied()
         };
+        let mut new: Vec<_> = self.wm.workspaces.keys().copied().collect();
         for x in &saved.workspaces {
             if let Some(ws) = ws_at(&self.wm, &x.monitor, x.ws) {
+                new.retain(|id| *id != ws);
+                self.wm.workspaces.get_mut(&ws).unwrap().tree.master = x.master;
                 let focus = x.focus.as_ref().map(|(m, s)| (m.clone(), s.as_ref()));
                 self.wm.restore_ws(ws, x.tree.as_ref(), x.fullscreen, focus);
             }
         }
+        for ws in new {
+            // (A window rule may have put it in `focus` mode.)
+            if self.wm.workspaces[&ws].focus.is_none() {
+                self.wm.set_mode(ws, default_mode);
+            }
+        }
+        self.wm.default_mode = default_mode;
         // Each monitor shows the workspace it showed.
         for (key, n) in &saved.active {
             if let Some(ws) = ws_at(&self.wm, key, *n) {
@@ -871,6 +887,7 @@ impl App {
                 }
             }
         }
+        self.focus_requests();
         self.apply(true);
         // (`apply` only places the windows: the focused one would keep the inactive border.)
         self.update_borders();

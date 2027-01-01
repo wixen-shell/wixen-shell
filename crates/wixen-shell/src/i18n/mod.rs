@@ -212,7 +212,9 @@ pub struct Texts {
     pub minimized: &'static str,
     pub workspace_n: fn(usize) -> String,
     /// Tooltip of the bar's `layout` module: tiled, or `focus` mode with N windows minimized.
-    pub layout_tip: fn(Option<usize>) -> String,
+    /// The name of a mode (`layout` module).
+    pub layout: fn(wixen_core::layout::Mode) -> &'static str,
+    pub layout_tip: fn(wixen_core::layout::Mode, usize) -> String,
     /// Tooltip of snapshot N's pill in the bar.
     pub snapshot_tip: fn(u8) -> String,
     /// (monitor, workspace)

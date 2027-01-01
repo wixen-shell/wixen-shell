@@ -1,5 +1,5 @@
 //! Dwindle layout: a binary tree where each new window splits the focused one,
-//! orientation following the box aspect ratio.
+//! orientation following the box aspect ratio. In `master` mode, only its order counts.
 
 use super::{Gaps, WinId};
 use crate::geom::{pick_neighbor, Direction, Insets, Rect};
@@ -44,6 +44,9 @@ pub struct Dwindle {
     pub preserve_split: bool,
     /// `dwindle:split_width_multiplier`.
     pub split_width_multiplier: f64,
+    /// `master` mode: the first window takes this share of the screen, the others are stacked beside
+    /// it, and the splits wait as they are. None: `dwindle`.
+    pub master: Option<f64>,
 }
 
 /// The tree as it is, kept places included, without its node bookkeeping (saved between two runs).
@@ -69,6 +72,8 @@ pub struct Spot {
 }
 
 pub const MIN_RATIO: f64 = 0.05;
+/// `Dwindle::master` until it is resized.
+pub const MASTER_RATIO: f64 = 0.55;
 
 /// Smallest side of a split of `total`, whatever the windows' minimums (never squeezed to nothing).
 fn floor(total: i32) -> i32 {
@@ -84,6 +89,27 @@ fn fit(want: i32, min_a: i32, min_b: i32, total: i32) -> i32 {
     } else {
         (total as i64 * min_a as i64 / (min_a + min_b) as i64) as i32
     }
+}
+
+/// `total` shared equally, except that each part gets its minimum; when they cannot all, in
+/// proportion to them.
+fn shares(total: i32, mins: &[i32]) -> Vec<i32> {
+    let mut mins: Vec<i32> = mins.iter().map(|m| (*m).max(floor(total))).collect();
+    let sum: i64 = mins.iter().map(|m| *m as i64).sum();
+    if sum > total as i64 {
+        for m in &mut mins {
+            *m = (*m as i64 * total as i64 / sum) as i32;
+        }
+    }
+    // The largest minimums first: what is above an equal share is taken from the parts left.
+    let mut order: Vec<usize> = (0..mins.len()).collect();
+    order.sort_by_key(|i| std::cmp::Reverse(mins[*i]));
+    let mut left = total;
+    for (k, i) in order.iter().enumerate() {
+        mins[*i] = mins[*i].max(left / (order.len() - k) as i32);
+        left -= mins[*i];
+    }
+    mins
 }
 
 /// The two sides of a split of `bbox`, the first one of size `first`.
@@ -218,6 +244,7 @@ impl Dwindle {
         let mut t = Dwindle {
             preserve_split: self.preserve_split,
             split_width_multiplier: self.split_width_multiplier,
+            master: self.master,
             ..Default::default()
         };
         let root = t.build(shape, None);
@@ -301,7 +328,7 @@ impl Dwindle {
     }
 
     /// `insert`, the new window going on the half of the split box `at` (the mouse) is in:
-    /// left/top or right/bottom.
+    /// left/top or right/bottom. In `master` mode, always after the one split: never the large one.
     pub fn insert_toward(&mut self, w: WinId, target: Option<WinId>, at: Option<(i32, i32)>) {
         if self.contains(w) {
             return;
@@ -326,13 +353,14 @@ impl Dwindle {
             .unwrap_or_else(|| self.last_leaf(root));
         let bbox = self.node(t).bbox;
         let horizontal = self.auto_orientation(bbox);
-        let first = at.is_some_and(|(x, y)| {
-            if horizontal {
-                x < bbox.x + bbox.w / 2
-            } else {
-                y < bbox.y + bbox.h / 2
-            }
-        });
+        let first = self.master.is_none()
+            && at.is_some_and(|(x, y)| {
+                if horizontal {
+                    x < bbox.x + bbox.w / 2
+                } else {
+                    y < bbox.y + bbox.h / 2
+                }
+            });
         self.split(w, t, horizontal, first, true);
         // A new split, never laid out: its first box decides its orientation (preserve_split).
         self.node_mut(t).bbox = Rect::default();
@@ -362,9 +390,13 @@ impl Dwindle {
             b,
             horizontal,
             ratio: 0.5,
-            auto,
+            auto: auto || self.master.is_some(),
             born,
         };
+        if self.master.is_some() {
+            // (Not a box of the splits: back in `dwindle`, its first one there decides.)
+            self.node_mut(t).bbox = Rect::default();
+        }
         self.last_inserted = Some(w);
     }
 
@@ -467,6 +499,9 @@ impl Dwindle {
     /// Grow the side holding leaf `l` by `delta` pixels at the nearest split above it of
     /// orientation `want_h` (and, if `in_a` is set, with `l` in `a` or in `b`).
     fn grow_at(&mut self, l: usize, want_h: bool, in_a: Option<bool>, delta: f64) {
+        if self.master.is_some() {
+            return self.grow_master(l, want_h, in_a, delta);
+        }
         let mut child = l;
         while let Some((p, other)) = self.split_above(child) {
             let bbox = self.node(p).bbox;
@@ -484,6 +519,20 @@ impl Dwindle {
             }
             child = p;
         }
+    }
+
+    /// `grow_at` in `master` mode: the only divider is the one between the large window and the stack.
+    fn grow_master(&mut self, l: usize, want_h: bool, in_a: Option<bool>, delta: f64) {
+        let leaves: Vec<usize> = self.windows().iter().filter_map(|w| self.leaf_of(*w)).collect();
+        let [first, .., last] = leaves[..] else { return };
+        let (a, b) = (self.node(first).bbox, self.node(last).bbox);
+        if (b.x > a.x) != want_h || in_a.is_some_and(|x| x != (l == first)) {
+            return;
+        }
+        // (From what is shown: a minimum may hold it away from its share.)
+        let (size, other) = if want_h { (a.w, b.w) } else { (a.h, b.h) };
+        let grown = size as f64 + if l == first { delta } else { -delta };
+        self.master = Some((grown / (size + other).max(1) as f64).clamp(MIN_RATIO, 1.0 - MIN_RATIO));
     }
 
     fn last_leaf(&self, mut i: usize) -> usize {
@@ -538,8 +587,11 @@ impl Dwindle {
         self.node_mut(b).kind = Kind::Leaf(x);
     }
 
-    /// Flip the orientation of the split containing `w` and pin it.
+    /// Flip the orientation of the split containing `w` and pin it (`dwindle` only).
     pub fn toggle_split(&mut self, w: WinId) {
+        if self.master.is_some() {
+            return;
+        }
         let Some((p, _)) = self.leaf_of(w).and_then(|l| self.split_above(l)) else {
             return;
         };
@@ -569,7 +621,9 @@ impl Dwindle {
     pub fn layout_min(&mut self, area: Rect, gaps: Gaps, min: &dyn Fn(WinId) -> (i32, i32)) -> Vec<(WinId, Rect)> {
         let outer = area.shrink(gaps.outer);
         let mut out = Vec::new();
-        if let Some(r) = self.root.filter(|r| self.shows(*r)) {
+        if let Some(ratio) = self.master {
+            out = self.layout_master(ratio, outer, gaps.inner, min);
+        } else if let Some(r) = self.root.filter(|r| self.shows(*r)) {
             self.turn(r, outer);
             self.layout_node(r, outer, gaps.inner, min, &mut out);
         }
@@ -583,6 +637,43 @@ impl Dwindle {
             *r = r.inset(inset);
         }
         out
+    }
+
+    /// The boxes in `master` mode: the stack beside the first window, or below it on a vertical screen.
+    fn layout_master(
+        &mut self,
+        ratio: f64,
+        area: Rect,
+        gap: i32,
+        min: &dyn Fn(WinId) -> (i32, i32),
+    ) -> Vec<(WinId, Rect)> {
+        let wins = self.windows();
+        let leaves: Vec<usize> = wins.iter().filter_map(|w| self.leaf_of(*w)).collect();
+        let beside = self.auto_orientation(area);
+        // Of each window: across the divider, then along it.
+        let mins: Vec<(i32, i32)> = leaves
+            .iter()
+            .map(|l| self.min_size(*l, gap, min))
+            .map(|(w, h)| if beside { (w, h) } else { (h, w) })
+            .collect();
+        let (total, length) = if beside { (area.w, area.h) } else { (area.h, area.w) };
+        let mut boxes = vec![area];
+        if let [first, stack @ ..] = &mins[..] {
+            if let Some(widest) = stack.iter().map(|m| m.0).max() {
+                let size = fit((total as f64 * ratio).round() as i32, first.0, widest, total);
+                let (large, mut rest) = halves(area, beside, size);
+                boxes = vec![large];
+                for part in shares(length, &stack.iter().map(|m| m.1).collect::<Vec<_>>()) {
+                    let (tile, left) = halves(rest, !beside, part);
+                    boxes.push(tile);
+                    rest = left;
+                }
+            }
+        }
+        for (l, bbox) in leaves.iter().zip(&boxes) {
+            self.node_mut(*l).bbox = *bbox;
+        }
+        wins.into_iter().zip(boxes).collect()
     }
 
     /// Before `layout_node`, which asks a side for its minimum as its splits are turned: those that
@@ -1097,5 +1188,102 @@ mod tests {
         d.toggle_split(1);
         let l = d.layout(AREA, NOGAPS);
         assert_eq!(rect_of(&l, 2), Rect::new(0, 0, 1920, 540));
+    }
+
+    /// 1 the large one, 2 to 4 stacked, opened one after the other.
+    fn master() -> Dwindle {
+        let mut d = Dwindle::new();
+        d.master = Some(0.6);
+        for w in 1..=4 {
+            d.insert(w, Some(w - 1));
+            d.layout(AREA, NOGAPS);
+        }
+        d
+    }
+
+    #[test]
+    fn master_has_a_large_window_and_a_stack() {
+        let mut d = master();
+        let tile = |i| Rect::new(1152, 360 * i, 768, 360);
+        let large = Rect::new(0, 0, 1152, 1080);
+        let shown = [(1, large), (2, tile(0)), (3, tile(1)), (4, tile(2))];
+        assert_eq!(d.layout(AREA, NOGAPS), shown);
+        // Above the stack on a vertical screen.
+        let l = d.layout(Rect::new(0, 0, 1000, 2000), NOGAPS);
+        assert_eq!(rect_of(&l, 1), Rect::new(0, 0, 1000, 1200));
+        assert_eq!(rect_of(&l, 2), Rect::new(0, 1200, 333, 800));
+        d.layout(AREA, NOGAPS);
+        // A new one goes to the stack, even with the mouse on the left of the large one.
+        d.insert_toward(5, Some(1), Some((10, 10)));
+        assert_eq!(d.windows(), [1, 5, 2, 3, 4]);
+        d.remove(5);
+        // From the stack to the large place, and back.
+        d.layout(AREA, NOGAPS);
+        assert_eq!(d.neighbor(3, Direction::Left), Some(1));
+        d.swap(3, 1);
+        assert_eq!(rect_of(&d.layout(AREA, NOGAPS), 3), large);
+        d.swap(3, 1);
+        // Minimized, it leaves the place to the next one and finds it again.
+        d.keep_place(1);
+        assert_eq!(rect_of(&d.layout(AREA, NOGAPS), 2), large);
+        d.insert(1, None);
+        assert_eq!(d.layout(AREA, NOGAPS), shown);
+        d.remove(1);
+        d.remove(3);
+        d.remove(4);
+        assert_eq!(d.layout(AREA, NOGAPS), [(2, AREA)]);
+    }
+
+    #[test]
+    fn master_is_resized_by_its_only_divider() {
+        let mut d = master();
+        d.resize(3, 192, 50); // In the stack: wider, towards the left; its height is shared.
+        let l = d.layout(AREA, NOGAPS);
+        assert_eq!((rect_of(&l, 1).w, rect_of(&l, 3)), (960, Rect::new(960, 360, 960, 360)));
+        d.resize_edge(1, Direction::Right, 100);
+        d.resize_edge(1, Direction::Left, 100);
+        d.resize_edge(3, Direction::Down, 100);
+        assert_eq!(rect_of(&d.layout(AREA, NOGAPS), 1).w, 1060);
+        // A minimum moves the divider only as long as it is there, and resizing starts from there.
+        let min = |w| if w == 2 { (1200, 500) } else { (0, 0) };
+        let l = d.layout_min(AREA, NOGAPS, &min);
+        assert_eq!(rect_of(&l, 2), Rect::new(720, 0, 1200, 500));
+        assert_eq!((rect_of(&l, 3).h, rect_of(&l, 4).h), (290, 290));
+        assert_eq!(rect_of(&d.layout(AREA, NOGAPS), 1).w, 1060);
+        d.layout_min(AREA, NOGAPS, &min);
+        d.resize(1, -20, 0);
+        assert_eq!(rect_of(&d.layout_min(AREA, NOGAPS, &min), 1).w, 700);
+        // No room for all of them: nobody is given nothing, and it is known.
+        let tall = |w| if w == 1 { (0, 0) } else { (0, 500) };
+        assert!(!d.fits(AREA, NOGAPS, &tall));
+        assert!(d.layout_min(AREA, NOGAPS, &tall).iter().all(|(_, r)| r.h >= 300));
+    }
+
+    #[test]
+    fn the_splits_wait_while_in_master() {
+        let mut d = three();
+        d.toggle_split(1);
+        d.resize(1, 0, 100);
+        let before = d.layout(AREA, NOGAPS);
+        d.master = Some(MASTER_RATIO);
+        d.layout(AREA, NOGAPS);
+        d.toggle_split(1);
+        d.resize(1, 100, 0);
+        d.layout(AREA, NOGAPS);
+        // Opened meanwhile, 4 then splits as if it had just been.
+        d.insert_beside(4, 3, Direction::Right);
+        d.layout(AREA, NOGAPS);
+        d.master = None;
+        let mut fresh = d.clone();
+        let l = d.layout(AREA, NOGAPS);
+        let (three, four) = (rect_of(&l, 3), rect_of(&l, 4));
+        let was = rect_of(&before, 3);
+        assert_eq!(
+            (three.w + four.w, three.h),
+            (was.w, was.h),
+            "side by side: wider than high"
+        );
+        fresh.remove(4);
+        assert_eq!(fresh.layout(AREA, NOGAPS), before);
     }
 }

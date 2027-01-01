@@ -11,6 +11,11 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Ajouté
 
+- **Modes** : chaque espace de travail a le sien, `dwindle`, `focus` ou le nouveau `master` : une grande
+  fenêtre, les autres empilées à côté à hauteurs égales. `Win+T` passe au suivant, et un clic sur le
+  module `layout` de la barre les liste ; son icône montre celui en cours. `layout`, dans la section
+  `general`, est celui d'un nouvel espace, `dwindle` par défaut. Un espace garde le sien après un
+  redémarrage.
 - **Fenêtres de l'écran** : un clic gauche sur le module `title` liste les fenêtres de tous les espaces
   de l'écran, fenêtres réduites comprises. Un clic mène à l'une d'elles ; quand la souris est dessus, deux
   boutons la réduisent ou la restaurent et la ferment, et la liste reste ouverte pour en traiter
@@ -74,6 +79,10 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **Le focus est un mode comme les autres** : un espace y reste une fois ses fenêtres fermées, et après
+  un redémarrage avec une seule fenêtre, alors qu'il s'arrêtait de lui-même. `Win+F` y passe toujours,
+  puis revient au mode d'avant. Un clic sur le module `layout`, qui l'activait ou l'arrêtait, liste les
+  modes, et un clic droit à cet endroit n'affiche plus les menus de la section.
 - **Un lanceur plus léger** : le bas n'affiche plus tous les préfixes. `?` seul les liste, chacun avec son
   nom, et `Entrée` en choisit un ; suivi d'un texte, il cherche toujours sur le web. Pendant la frappe,
   seules les touches qui servent au résultat sélectionné sont affichées.

@@ -1,6 +1,36 @@
 pub mod dwindle;
 
-pub use dwindle::{Dwindle, Shape, Spot};
+pub use dwindle::{Dwindle, Shape, Spot, MASTER_RATIO};
+
+/// How a workspace places its windows (`general:layout`, `layout`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// Each new window splits the tile of another one in two.
+    #[default]
+    Dwindle,
+    /// A large one, the others stacked beside it.
+    Master,
+    /// A single one, the others minimized.
+    Focus,
+}
+
+impl Mode {
+    /// In the order `layout` goes through them.
+    pub const ALL: [Mode; 3] = [Mode::Dwindle, Mode::Master, Mode::Focus];
+
+    pub fn parse(name: &str) -> Option<Mode> {
+        match name {
+            "dwindle" => Some(Mode::Dwindle),
+            "master" => Some(Mode::Master),
+            "focus" => Some(Mode::Focus),
+            _ => None,
+        }
+    }
+
+    pub fn next(self) -> Mode {
+        Mode::ALL[(self as usize + 1) % Mode::ALL.len()]
+    }
+}
 
 /// Opaque window identifier used by layouts (the platform layer maps it to an HWND).
 pub type WinId = u64;

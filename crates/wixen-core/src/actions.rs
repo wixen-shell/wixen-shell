@@ -1,6 +1,7 @@
 //! Dispatchers (`bind = MODS, KEY, dispatcher, arg` / `wxm dispatch`).
 
 use crate::geom::Direction;
+use crate::layout::Mode;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WsTarget {
@@ -64,9 +65,11 @@ pub enum Action {
     /// The focused window covers its whole monitor (bar included).
     Fullscreen,
     /// `focus`: the focused window's workspace keeps one tile, the focused window; the other
-    /// tiles are minimized, and one restored takes its place. Again: off, they come back. A
-    /// floating window is only enlarged to that place, until it is moved or resized.
+    /// tiles are minimized, and one restored takes its place. Again: they come back, in the mode it
+    /// had before. A floating window is only enlarged to that place, until it is moved or resized.
     Focus,
+    /// `layout MODE`: how the shown workspace places its windows; `layout`: the next mode.
+    Layout(Option<Mode>),
     ToggleSplit,
     ResizeActive(i32, i32),
     FocusMonitor(MonTarget),
@@ -189,6 +192,10 @@ pub fn parse(dispatcher: &str, arg: &str) -> Result<Action, String> {
         "fullscreen" if arg.is_empty() => Action::Fullscreen,
         "fullscreen" => return Err(format!("fullscreen takes no argument, got '{arg}'")),
         "focus" => Action::Focus,
+        "layout" if arg.is_empty() => Action::Layout(None),
+        "layout" => Action::Layout(Some(
+            Mode::parse(arg).ok_or_else(|| format!("bad layout '{arg}' (dwindle, master or focus)"))?,
+        )),
         "togglesplit" => Action::ToggleSplit,
         "resizeactive" => {
             let mut it = arg.split_whitespace().map(|s| s.parse::<i32>());
@@ -284,6 +291,9 @@ mod tests {
         assert_eq!(parse("fullscreen", ""), Ok(Action::Fullscreen));
         assert!(parse("fullscreen", "0").is_err());
         assert_eq!(parse("focus", ""), Ok(Action::Focus));
+        assert_eq!(parse("layout", ""), Ok(Action::Layout(None)));
+        assert_eq!(parse("layout", "master"), Ok(Action::Layout(Some(Mode::Master))));
+        assert!(parse("layout", "spiral").is_err());
         assert_eq!(parse("launcher", ""), Ok(Action::Launcher(String::new())));
         assert_eq!(parse("launcher", "="), Ok(Action::Launcher("=".into())));
         assert_eq!(parse("toggleclassic", ""), Ok(Action::ToggleClassic));

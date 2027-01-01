@@ -66,6 +66,7 @@ impl App {
         self.wm.gaps = cfg.gaps;
         self.wm
             .set_layout_options(cfg.preserve_split, cfg.split_width_multiplier);
+        self.wm.default_mode = cfg.layout;
         self.wm.overflow = cfg.overflow;
         self.anim.spec = cfg.move_anim;
         self.anim.zoom = cfg.resized_zoom;
@@ -275,6 +276,7 @@ impl App {
         self.wm.gaps = self.cfg.gaps;
         self.wm
             .set_layout_options(self.cfg.preserve_split, self.cfg.split_width_multiplier);
+        self.wm.default_mode = self.cfg.layout;
         self.wm.overflow = self.cfg.overflow;
         if mons.iter().map(|m| m.work).ne(self.mons.iter().map(|m| m.work)) {
             let areas: Vec<Rect> = mons.iter().map(|m| self.cover(m)).collect();

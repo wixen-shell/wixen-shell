@@ -37,6 +37,7 @@ use windows_numerics::Vector2;
 use wixen_core::actions::WallpaperCmd;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
+use wixen_core::layout::Mode;
 
 use crate::sys::monitor::Monitor;
 use crate::sys::stats::Stats;
@@ -59,9 +60,9 @@ pub struct BarState {
     pub focused: bool,
     /// A window is in real fullscreen on this monitor: hide the bar.
     pub fullscreen: bool,
-    /// The shown workspace is in `focus` mode, with this many windows kept minimized by it
-    /// (None: tiled as usual).
-    pub focus: Option<usize>,
+    /// The mode of the shown workspace, and how many windows its `focus` mode keeps minimized.
+    pub mode: Mode,
+    pub put_away: usize,
     /// The main monitor (its bar has the `primary` modules).
     pub primary: bool,
     /// Minimized windows of the shown workspace: (window id, executable path for the icon).
@@ -95,8 +96,6 @@ pub enum BarEvent {
     },
     /// Something to do with a window, chosen in that list.
     Window { id: u64, cmd: menu::WindowCmd },
-    /// Click on the `layout` module of a monitor: toggle the `focus` mode of its workspace.
-    Layout { monitor: usize },
     /// Click on a snapshot's pill: show it again (`forget`: right click, forget it).
     Snapshot { monitor: usize, n: u8, forget: bool },
     /// An item chosen in a menu of the menus face: its action, on that monitor.
@@ -581,10 +580,7 @@ fn module_items(name: &str, st: &BarState, sh: &Shared, anim: &Anim, align: f32)
                 gap.into_iter().chain([Item::Snapshot(*n, *on)])
             })
             .collect(),
-        "layout" => vec![Item::icon(
-            if st.focus.is_some() { glyph::FOCUS } else { glyph::TILES },
-            c.accent,
-        )],
+        "layout" => vec![Item::icon(glyph::layout(st.mode), c.accent)],
         "title" => title_items(c, anim, align),
         "clock" => vec![Item::Text(format_now(true, &c.time_format), true, c.text)],
         "date" => vec![Item::Text(format_now(false, &c.date_format), false, c.dim)],
@@ -2066,8 +2062,14 @@ fn module_click(module: &str, msg: u32) {
     }
 }
 
-/// The `wallpaper` module's menu, drawn by Windows, under its span `span` of bar `h`.
-fn wallpaper_menu(h: HWND, span: (i32, i32)) {
+/// The mode of the workspace shown on the monitor of bar `h`.
+pub fn mode_on(h: HWND) -> Mode {
+    BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.state.mode))
+        .unwrap_or_default()
+}
+
+/// The menu of a module, drawn by Windows, under its span `span` of bar `h`.
+fn module_menu(h: HWND, span: (i32, i32), source: &Source) {
     let Some(bottom) = BARS.with(|b| b.borrow().get(&(h.0 as isize)).map(|x| x.rect.bottom())) else {
         return;
     };
@@ -2077,7 +2079,7 @@ fn wallpaper_menu(h: HWND, span: (i32, i32)) {
         let Ok(popup) = CreatePopupMenu() else { return };
         let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96);
         let icon_size = windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXSMICON, dpi).max(16) as u32;
-        menu_entries(popup, &Source::Wallpaper, 0, icon_size, &mut choices);
+        menu_entries(popup, source, 0, icon_size, &mut choices);
         let previous = GetForegroundWindow();
         win32::dark_menus(h);
         let _ = SetForegroundWindow(h);
@@ -2364,8 +2366,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some((_, Hit::Module(m @ ("cpu" | "ram" | "disks")), span)) => stat_label(h, m, span),
                 Some((_, Hit::Module("power"), span)) => text_label(h, power_tip(), span),
                 Some((_, Hit::Module("layout"), span)) => {
-                    let focus = BARS.with(|b| b.borrow().get(&(h.0 as isize)).and_then(|x| x.state.focus));
-                    text_label(h, Some((crate::i18n::tr().layout_tip)(focus)), span)
+                    let tip = BARS.with(|b| {
+                        let b = b.borrow();
+                        let st = &b.get(&(h.0 as isize))?.state;
+                        Some((crate::i18n::tr().layout_tip)(st.mode, st.put_away))
+                    });
+                    text_label(h, tip, span)
                 }
                 Some((_, Hit::Module("media"), _)) => {
                     tray_label(h, None);
@@ -2571,6 +2577,7 @@ fn free_for_menus(hit: Option<&Hit>) -> bool {
                         | "media"
                         | "wallpaper"
                         | "title"
+                        | "layout"
                 )
         )
     )
@@ -2586,6 +2593,7 @@ fn panel_of(hit: &Hit, msg: u32, joined: bool) -> Option<Kind> {
         (Hit::Module("user"), WM_LBUTTONUP) => Some(Kind::User),
         (Hit::Module("title"), WM_LBUTTONUP) => Some(Kind::Windows),
         (Hit::Module("wallpaper"), WM_RBUTTONUP) if joined => Some(Kind::Wallpaper),
+        (Hit::Module("layout"), WM_LBUTTONUP) if joined => Some(Kind::Layout),
         (Hit::Menu(i), WM_LBUTTONUP) if joined => Some(Kind::Menu(*i)),
         _ => None,
     }
@@ -2658,7 +2666,9 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
         Some((monitor, Hit::Workspace(index), _)) if msg == WM_LBUTTONUP => {
             push(BarEvent::Workspace { monitor, index })
         }
-        Some((monitor, Hit::Module("layout"), _)) if msg == WM_LBUTTONUP => push(BarEvent::Layout { monitor }),
+        Some((_, Hit::Module("layout"), span)) if msg == WM_LBUTTONUP => {
+            module_menu(h, span, &Source::Layout(mode_on(h)))
+        }
         Some((monitor, Hit::Snapshot(n), _)) if msg != WM_MBUTTONUP => push(BarEvent::Snapshot {
             monitor,
             n,
@@ -2666,7 +2676,7 @@ fn on_button_up(h: HWND, msg: u32, lp: LPARAM) {
         }),
         Some((_, Hit::Window(id), _)) if msg == WM_LBUTTONUP => push(BarEvent::Restore(id)),
         Some((_, Hit::Window(id), _)) if msg == WM_MBUTTONUP => push(BarEvent::Close(id)),
-        Some((_, Hit::Module("wallpaper"), span)) if msg == WM_RBUTTONUP => wallpaper_menu(h, span),
+        Some((_, Hit::Module("wallpaper"), span)) if msg == WM_RBUTTONUP => module_menu(h, span, &Source::Wallpaper),
         Some((_, Hit::Module(m), _)) => module_click(m, msg),
         Some((_, Hit::Tray(key), span)) => tray_click(h, msg, &key, span),
         // The release of the press on the open menu's title that closed it.
@@ -3652,6 +3662,7 @@ mod tests {
             "media",
             "wallpaper",
             "title",
+            "layout",
         ];
         // (Module, left click for the dashboard, right click for the menus.)
         for m in CLICKABLE {
@@ -3716,6 +3727,8 @@ mod tests {
         assert_eq!(panel_of(&Hit::Menu(2), left, true), Some(Kind::Menu(2)));
         assert_eq!(panel_of(&Hit::Menu(2), left, false), None);
         assert_eq!(panel_of(&Hit::Module("wallpaper"), right, false), None);
+        assert_eq!(panel_of(&Hit::Module("layout"), left, true), Some(Kind::Layout));
+        assert_eq!(panel_of(&Hit::Module("layout"), left, false), None);
     }
 
     #[test]

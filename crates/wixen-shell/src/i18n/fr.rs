@@ -5,6 +5,7 @@ use crate::sys::power::Flow;
 use wixen_core::actions::{Action, MonTarget, WallpaperCmd, WsTarget};
 use wixen_core::config::{DockSide, DockVisible};
 use wixen_core::geom::Direction;
+use wixen_core::layout::Mode;
 use wixen_core::wm::NoticeKind;
 
 /// « 1 fenêtre », « 3 fenêtres » (0 et 1 au singulier, comme en français).
@@ -200,11 +201,12 @@ pub static TEXTS: Texts = Texts {
     minimized: "Réduite",
     workspace_n: |n| format!("Espace {n}"),
     snapshot_tip: |n| format!("Agencement {n} : cliquer pour le rappeler, clic droit pour l'oublier"),
-    layout_tip: |focus| match focus {
-        None => "Tuilage".into(),
-        Some(n) => {
+    layout: layout_name,
+    layout_tip: |mode, n| match n {
+        0 => layout_name(mode).into(),
+        _ => {
             let s = if n > 1 { "s" } else { "" };
-            format!("Mode focus : {n} fenêtre{s} réduite{s}")
+            format!("{} : {n} fenêtre{s} réduite{s}", layout_name(mode))
         }
     },
     monitor_workspace: |m, n| format!("Écran {m} · Espace {n}"),
@@ -414,6 +416,14 @@ fn duration(secs: u32) -> String {
     }
 }
 
+fn layout_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Dwindle => "Dwindle",
+        Mode::Master => "Master / stack",
+        Mode::Focus => "Focus",
+    }
+}
+
 fn workspace(t: &WsTarget) -> String {
     match t {
         WsTarget::Index(n) => format!("l'espace {n}"),
@@ -468,6 +478,8 @@ fn action(a: &Action) -> String {
         Action::ToggleFloating => t.toggle_floating.into(),
         Action::Fullscreen => t.fullscreen.into(),
         Action::Focus => t.focus.into(),
+        Action::Layout(None) => "Mode suivant de l'espace de travail".into(),
+        Action::Layout(Some(mode)) => format!("Mode : {}", layout_name(*mode)),
         Action::ToggleSplit => t.toggle_split.into(),
         Action::ResizeActive(x, y) => match (x.signum(), y.signum()) {
             (-1, 0) => "Rétrécir la fenêtre",

@@ -229,24 +229,6 @@ impl App {
                         forget: true,
                     } => (monitor, Action::DeleteSnapshot(n)),
                     bar::BarEvent::Snapshot { monitor, n, .. } => (monitor, Action::Snapshot(n)),
-                    bar::BarEvent::Layout { monitor } => {
-                        // On that monitor's workspace: its tile last focused (a floating window
-                        // would only be enlarged).
-                        if let Some(ws) = self.wm.monitors.get(monitor).map(|m| m.active_ws) {
-                            let tile_there = |s: &wixen_core::wm::WindowState| s.ws == ws && !s.floating;
-                            if !self
-                                .wm
-                                .focused
-                                .is_some_and(|f| self.wm.windows.get(&f).is_some_and(tile_there))
-                            {
-                                let Some(tile) = self.wm.mru_on(ws, true, None) else {
-                                    continue;
-                                };
-                                self.wm.focused = Some(tile);
-                            }
-                        }
-                        (monitor, Action::Focus)
-                    }
                     bar::BarEvent::Menu { monitor, action } => (monitor, action),
                     bar::BarEvent::Windows { monitor, bar, span } => {
                         self.open_windows_panel(monitor, bar, span);

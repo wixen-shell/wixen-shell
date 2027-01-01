@@ -17,6 +17,7 @@ c'est la référence. Une copie se trouve à côté de `wixen-shell.exe` sous le
 
 - [Syntaxe](#syntaxe)
 - [Sections](#sections)
+- [Modes](#modes)
 - [Fond des panneaux](#fond-des-panneaux)
 - [La barre](#la-barre)
 - [Menus de la barre](#menus-de-la-barre)
@@ -50,10 +51,10 @@ source = ~/wixen/binds.conf         # inclut un autre fichier (relatif à celui-
 
 | Section | Ce qu'elle règle |
 |---|---|
-| `general` | `gaps` (10 par défaut) : espace avec les bords de l'écran et entre les fenêtres (la moitié de chaque côté d'une fenêtre) ; `panels_detached` (true par défaut) : la barre et le dock flottent à distance des bords de l'écran, coins arrondis (la barre à la moitié de `gaps` du haut et à `gaps` des côtés, le dock à la moitié de `gaps` du bas, ou à `gaps` de son côté), false : collés aux bords, coins carrés ; `panels_blur` (true par défaut), `panels_blur_size` (0 à 100, 16 par défaut), `panels_opacity` (0 à 1, 0.85 par défaut) et `panels_light_factor` (0 à 1, 0.8 par défaut) : le [fond des panneaux](#fond-des-panneaux) ; `active_border` (3 par défaut) : comment se distingue la fenêtre active, toutes les fenêtres gardant la bordure 1 px de Windows dans la couleur inactive : 0 rien d'autre, 1 cette bordure dans la couleur d'accent, au-dessus de 1 cette bordure aussi et une bordure de cette épaisseur dessinée autour d'elle par Wixen-Shell dans la couleur d'accent, avec ses coins arrondis (les deux apparaissent en fondu rapide sur la fenêtre suivante) ; `active_border_accent` (`dark`, `normal` : par défaut, `light`) sa nuance de la couleur d'accent ; `active_border_glow` (0 à 60, 0 par défaut : aucun) la largeur d'un halo autour de la fenêtre active, dans la même couleur, quelle que soit la valeur de `active_border`. |
+| `general` | `gaps` (10 par défaut) : espace avec les bords de l'écran et entre les fenêtres (la moitié de chaque côté d'une fenêtre) ; `layout` (`dwindle`, par défaut, `master` ou `focus`) : le [mode](#modes) d'un nouvel espace de travail ; `panels_detached` (true par défaut) : la barre et le dock flottent à distance des bords de l'écran, coins arrondis (la barre à la moitié de `gaps` du haut et à `gaps` des côtés, le dock à la moitié de `gaps` du bas, ou à `gaps` de son côté), false : collés aux bords, coins carrés ; `panels_blur` (true par défaut), `panels_blur_size` (0 à 100, 16 par défaut), `panels_opacity` (0 à 1, 0.85 par défaut) et `panels_light_factor` (0 à 1, 0.8 par défaut) : le [fond des panneaux](#fond-des-panneaux) ; `active_border` (3 par défaut) : comment se distingue la fenêtre active, toutes les fenêtres gardant la bordure 1 px de Windows dans la couleur inactive : 0 rien d'autre, 1 cette bordure dans la couleur d'accent, au-dessus de 1 cette bordure aussi et une bordure de cette épaisseur dessinée autour d'elle par Wixen-Shell dans la couleur d'accent, avec ses coins arrondis (les deux apparaissent en fondu rapide sur la fenêtre suivante) ; `active_border_accent` (`dark`, `normal` : par défaut, `light`) sa nuance de la couleur d'accent ; `active_border_glow` (0 à 60, 0 par défaut : aucun) la largeur d'un halo autour de la fenêtre active, dans la même couleur, quelle que soit la valeur de `active_border`. |
 | `decoration` | Coins arrondis ; `dim_inactive` (false par défaut) : les fenêtres sans le focus sont assombries, de `dim_strength` (0 à 1, 0.5 par défaut) ; `dim_behind_floating` (true par défaut) : tant qu'une fenêtre flottante a le focus, son écran est assombri derrière elle, fenêtres tuilées et fond d'écran, de `dim_floating_strength` (0 à 1, 0.25 par défaut), s'il montre des fenêtres tuilées ; pas si toutes les fenêtres flottantes qu'il montre sont plus petites que `dim_floating_min_size` (0 à 100, 25 par défaut, en pourcentage de l'écran ; 0 : quelle que soit leur taille), comme un appel Teams réduit ; `dim_blur` (true par défaut) : derrière cette fenêtre, il est aussi flouté, de `dim_blur_size` (0 à 100, 3 par défaut, en pixels à 100 %), quelle que soit la valeur de `dim_floating_strength` (même 0). La vue des fenêtres d'une application (`appview`) assombrit et floute l'écran de la même façon, quelle que soit la valeur de `dim_behind_floating`. |
 | `animations` | Animations actives ou non ; `resized` : ce qu'affiche une fenêtre qui change de taille grossit et rétrécit avec elle (`zoom`, par défaut), ou garde sa taille réelle pendant que la fenêtre s'ouvre ou se referme autour (`true_size`) ; `resized_hold` (0 à 1000 ms, 50 par défaut) : combien de temps elle montre d'abord son image d'avant, à sa taille réelle, pendant que son application la redessine (trop court, une partie est vide en chemin ; 0 : pas du tout) ; courbes `bezier`, lignes `animation` (durée, courbe, style) pour les fenêtres et les espaces de travail. Avec `popin N%`, une fenêtre s'ouvre à partir de N % de sa taille et se ferme en y revenant ; réduite, ou restaurée depuis Wixen-Shell, elle est aussi tirée vers son icône dans la barre (module `minimized`), d'autant plus que N est petit. `windowsMinimize` règle ces deux animations à part de l'ouverture et de la fermeture (sans elle : 250 ms, lente au début et à la fin, `popin 30%`). |
-| `dwindle` | La disposition en mosaïque : garder le sens de découpe, proportion de la découpe. |
+| `dwindle` | Le [mode](#modes) `dwindle` : garder le sens de découpe, proportion de la découpe. |
 | `wixen` | Wixen-Shell lui-même : langue, mises à jour, focus et souris, couleurs, pointeurs de la souris, icônes du bureau. |
 | `bar` | Hauteur, police, formats de l'heure et de la date, et les modules affichés ; son [fond](#fond-des-panneaux) ; `joined_panels` (true par défaut) : les [panneaux que ses icônes ouvrent](#panneaux) et ses [menus](#menus-de-la-barre) sortent d'elle. |
 | `launcher` | Nombre de résultats (`max_results`) ; les dossiers dont il trouve les [fichiers](#le-lanceur) (`files`) ; son [fond](#fond-des-panneaux) ; `joined_dock` (true par défaut) : il [sort du dock](#le-lanceur), d'un seul tenant avec lui ; vos propres entrées (`entry`). |
@@ -82,6 +83,21 @@ Les options de la section `wixen` que vous changerez le plus probablement :
 | `urgent_popup` | `bottom_right` | Où une fenêtre cachée qui demande l'attention montre sa miniature (un clic y mène), ou `none` : une fenêtre qui clignote, ou qu'une application active sur un espace qui n'est pas affiché (la fenêtre du navigateur où s'ouvre un lien). |
 | `overflow` | `float` | Où va une fenêtre ouverte (ou restaurée) sur un espace qui n'a plus de place, chaque fenêtre gardant sa taille minimale : `float`, elle flotte au milieu de l'écran tant qu'il n'y a pas de place, puis se tuile d'elle-même (`togglefloating` ou `pin` la garde flottante pour de bon) ; `workspace`, sur un nouvel espace juste après celui-ci. Une fenêtre que vous y déplacez ou tuilez vous-même flotte toujours en attendant de la place. Avant cela, une fenêtre qui ne tient pas là où elle devait aller est tuilée là où il y a de la place. Un bandeau signale chaque cas. |
 | `minimized_previews` | `top` | Où un espace vide montre les images de ses fenêtres réduites : `top`, `center` ou `bottom`. |
+
+## Modes
+
+Chaque espace de travail range ses fenêtres à sa façon :
+
+- **`dwindle`** : chaque nouvelle fenêtre coupe en deux la place d'une autre.
+- **`master`** : une grande fenêtre, et les autres empilées à côté, ou en dessous sur un écran vertical, à
+  hauteurs égales. Une nouvelle fenêtre va dans la pile. `Win+Maj+flèche` vers la grande échange avec
+  elle, et `Win+Ctrl+flèches` ou la souris changent sa taille, 55 % de l'écran au départ. Quand elle se
+  ferme, la première de la pile prend sa place.
+- **`focus`** : une seule fenêtre, les autres réduites ; une fenêtre restaurée ou ouverte prend la place.
+
+Un nouvel espace prend celui de `general:layout`. `Win+T` passe ensuite au suivant, et un clic sur le
+module `layout` de la barre les liste. `Win+F` passe en `focus`, puis revient au mode d'avant. Un espace
+garde son mode après un redémarrage, même quand `general:layout` change.
 
 ## Fond des panneaux
 
@@ -151,7 +167,7 @@ s'affiche que sur la barre de l'écran actif, et passe de barre en barre avec lu
 
 ### Panneaux
 
-Un clic droit sur `volume`, `network` ou `power`, ou un clic gauche sur `user` ou `title`, ouvre un
+Un clic droit sur `volume`, `network` ou `power`, ou un clic gauche sur `user`, `title` ou `layout`, ouvre un
 panneau, de même que la souris posée sur `media`. L'autre bouton ne fait que fermer le panneau ouvert. Un panneau
 sort de la barre, qui semble s'étirer vers le bas à cet endroit : un seul fond est derrière les deux,
 avec une seule bordure autour. Avec `joined_panels = false`, les panneaux sont des fenêtres à part, un
@@ -423,7 +439,8 @@ lanceur (`:`) et `wxm dispatch` :
 | `movefocus l\|r\|u\|d`, `movewindow DIR`, `swapwindow DIR` | Focus, déplacement, échange dans une direction. |
 | `resizeactive DX DY` | Redimensionne la fenêtre active. |
 | `togglefloating`, `pin`, `togglepinned` | Flottante, épinglée (sur tous les espaces de son écran), réduire / ramener les fenêtres épinglées. |
-| `focus`, `fullscreen`, `togglesplit` | Mode focus (une fenêtre flottante ou épinglée est seulement agrandie à tout l'espace de travail, jusqu'à ce qu'elle soit déplacée ou redimensionnée), plein écran, sens de découpe. |
+| `layout [dwindle\|master\|focus]` | Le [mode](#modes) de l'espace de travail ; le suivant sans nom. |
+| `focus`, `fullscreen`, `togglesplit` | Mode `focus`, ou retour au mode d'avant (une fenêtre flottante ou épinglée est seulement agrandie à tout l'espace de travail, jusqu'à ce qu'elle soit déplacée ou redimensionnée), plein écran, sens de découpe (`dwindle`). |
 | `cyclenext [prev]`, `cyclefloating [prev]` | Fenêtre suivante, faire tourner la pile des fenêtres flottantes. |
 | `workspace +1\|-1\|e+1\|e-1` | Espace de travail suivant / précédent (`e` : seulement ceux qui existent). |
 | `movetoworkspace +1\|-1`, `movetoworkspacesilent ...` | Envoie la fenêtre vers un autre espace (et la suit, ou non). |
@@ -558,6 +575,7 @@ une adresse IP.
 | `Win+flèches` / `Win+Maj+flèches` / `Win+Ctrl+flèches` | focus / déplacer / redimensionner |
 | `Win+C` / `Win+Maj+C` | flottante / épinglée (affichée sur tous les espaces de son écran) |
 | `Win+X` | réduire les fenêtres épinglées de l'écran ; à nouveau : les ramener |
+| `Win+T` | mode suivant de l'espace de travail : dwindle, master / stack, focus |
 | `Win+J` / `Win+F` / `Win+Maj+F` | sens de découpe / mode focus / plein écran |
 | `Win+1..0` | N-ième application du dock (maintenez `Win` pour voir les numéros) |
 | `Win+molette`, `Win+PgPréc` / `Win+PgSuiv` | espace de travail précédent / suivant de l'écran |

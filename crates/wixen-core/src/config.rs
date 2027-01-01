@@ -9,7 +9,7 @@ use regex::Regex;
 use crate::actions::Action;
 use crate::anim::{AnimSpec, AnimStyle, CubicBezier};
 use crate::keys::{parse_mods, Bind, ClickBind, MouseBind, MOD_SUPER, VK_LWIN, VK_RWIN, VK_WHEEL_DOWN, VK_WHEEL_UP};
-use crate::layout::Gaps;
+use crate::layout::{Gaps, Mode};
 
 /// The configuration shipped with Wixen-Shell (written to disk on first run).
 pub const DEFAULT_CONFIG: &str = include_str!("../../../config/wixen-shell.conf");
@@ -712,6 +712,8 @@ pub struct Config {
     /// smaller than that darken nothing.
     pub dim_floating_min_size: i32,
     pub ws_style: WsAnimStyle,
+    /// `general:layout`: the mode of a new workspace.
+    pub layout: Mode,
     pub preserve_split: bool,
     pub split_width_multiplier: f64,
     pub disable_windows_snap: bool,
@@ -843,6 +845,7 @@ impl Default for Config {
             dim_floating_strength: 0.25,
             dim_floating_min_size: 25,
             ws_style: WsAnimStyle::Slide,
+            layout: Mode::Dwindle,
             preserve_split: true,
             split_width_multiplier: 1.0,
             disable_windows_snap: true,
@@ -1318,6 +1321,10 @@ impl Parser<'_> {
                 // Inner on each side of a window: between two of them, the same as to the edge.
                 self.cfg.gaps = Gaps { inner: g / 2, outer: g };
             }
+            "layout" => match Mode::parse(v.trim()) {
+                Some(mode) => self.cfg.layout = mode,
+                None => self.error(format!("{key}: expected dwindle, master or focus, got '{v}'")),
+            },
             "panels_detached" => self.cfg.panels_detached = boolean!(self, key, v),
             "panels_blur" => self.cfg.bar.panels.blur = boolean!(self, key, v),
             "panels_blur_size" => self.cfg.bar.panels.blur_size = int!(self, key, v).clamp(0, 100),
@@ -2609,6 +2616,8 @@ mod tests {
             Overflow::Workspace
         );
         assert_eq!(p("wixen {\n overflow = minimize\n}").diags.len(), 1);
+        assert_eq!(p("general {\n layout = master\n}").config.layout, Mode::Master);
+        assert_eq!(p("general {\n layout = spiral\n}").diags.len(), 1);
         assert_eq!(p("wixen {\n urgent_popup = middle\n}").diags.len(), 1);
         assert_eq!(r.config.minimized_previews, VAlign::Top);
         assert_eq!(

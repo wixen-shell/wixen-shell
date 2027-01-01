@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::actions::{Action, MonTarget, WsTarget};
 use crate::config::Overflow;
 use crate::geom::{pick_neighbor, Direction, Rect};
-use crate::layout::{Dwindle, Gaps, Shape, Spot, WinId};
+use crate::layout::{Dwindle, Gaps, Mode, Shape, Spot, WinId, MASTER_RATIO};
 
 pub type WsId = i32;
 
@@ -32,8 +32,25 @@ pub struct Workspace {
     pub floating: Vec<WinId>,
     /// The window covering the whole monitor (`fullscreen`).
     pub fullscreen: Option<WinId>,
-    /// `focus` mode: one tile, the others minimized. None: off.
+    /// `focus` mode: one tile, the others minimized. None: another mode.
     pub focus: Option<FocusMode>,
+}
+
+impl Workspace {
+    pub fn mode(&self) -> Mode {
+        match self.focus {
+            Some(_) => Mode::Focus,
+            None => self.tiling(),
+        }
+    }
+
+    /// Its mode, or the one its `focus` mode goes back to.
+    fn tiling(&self) -> Mode {
+        match self.tree.master {
+            Some(_) => Mode::Master,
+            None => Mode::Dwindle,
+        }
+    }
 }
 
 /// A workspace's `focus` mode.
@@ -180,6 +197,8 @@ pub struct Wm {
     pub gaps: Gaps,
     pub preserve_split: bool,
     pub split_width_multiplier: f64,
+    /// `general:layout`: the mode of a new workspace.
+    pub default_mode: Mode,
     /// `wixen:overflow`.
     pub overflow: Overflow,
     /// The tile last opened or restored, and whether it was restored: `overflow` is about it.
@@ -253,6 +272,7 @@ impl Wm {
             // The default config sets dwindle:preserve_split = true.
             preserve_split: true,
             split_width_multiplier: 1.0,
+            default_mode: Mode::default(),
             overflow: Overflow::Float,
             opened: None,
             snapshots: BTreeMap::new(),
@@ -295,7 +315,12 @@ impl Wm {
     fn create_ws(&mut self, monitor: usize) -> WsId {
         let id = self.next_ws;
         self.next_ws += 1;
-        let tree = self.new_tree();
+        let mut tree = self.new_tree();
+        tree.master = (self.default_mode == Mode::Master).then_some(MASTER_RATIO);
+        let focus = (self.default_mode == Mode::Focus).then(|| FocusMode {
+            minimized: Vec::new(),
+            saved: tree.clone(),
+        });
         let home = self.monitors[monitor].key.clone();
         self.workspaces.insert(
             id,
@@ -306,7 +331,7 @@ impl Wm {
                 tree,
                 floating: Vec::new(),
                 fullscreen: None,
-                focus: None,
+                focus,
             },
         );
         self.monitors[monitor].channel.push(id);
@@ -763,7 +788,7 @@ impl Wm {
     }
 
     /// The tile of `ws` in `focus` mode went (closed, minimized, moved...): the last window the
-    /// mode minimized comes back in its place; none left, the mode ends.
+    /// mode minimized comes back in its place, if there is one.
     fn focus_refill(&mut self, ws: WsId) {
         if !self
             .workspaces
@@ -783,9 +808,66 @@ impl Wm {
                 return;
             }
         }
-        if let Some(x) = self.workspaces.get_mut(&ws) {
-            x.focus = None;
+    }
+
+    /// Workspace `ws` places its windows as `mode` says from now on.
+    pub fn set_mode(&mut self, ws: WsId, mode: Mode) -> Effects {
+        let Some(old) = self.workspaces.get(&ws).map(Workspace::mode).filter(|old| *old != mode) else {
+            return Effects::default();
+        };
+        if old == Mode::Focus {
+            self.end_focus(ws);
         }
+        if mode == Mode::Focus {
+            let tile = |w: &WinId| self.windows.get(w).is_some_and(|s| s.ws == ws && !s.floating);
+            let kept = self.focused.filter(tile).or_else(|| self.mru_on(ws, true, None));
+            let wsr = self.workspaces.get_mut(&ws).unwrap();
+            wsr.focus = Some(FocusMode {
+                minimized: Vec::new(),
+                saved: wsr.tree.clone(),
+            });
+            if let Some(w) = kept {
+                self.focus_take(w);
+            }
+        } else {
+            let tree = &mut self.workspaces.get_mut(&ws).unwrap().tree;
+            tree.master = (mode == Mode::Master).then(|| tree.master.unwrap_or(MASTER_RATIO));
+            // (They may not all have room this way. Not a window just opened.)
+            self.recheck.insert(ws);
+            self.opened = None;
+        }
+        let here = |w: &WinId| self.windows.get(w).is_some_and(|s| s.ws == ws);
+        Effects {
+            relayout: true,
+            focus: self.focused.filter(here).or_else(|| self.mru_on(ws, false, None)),
+            ..Default::default()
+        }
+    }
+
+    /// The `focus` mode of `ws` ends: the windows it minimized come back, in the tiling as it was
+    /// (without the tiles gone since, with those that came).
+    fn end_focus(&mut self, ws: WsId) {
+        let Some(f) = self.workspaces.get_mut(&ws).and_then(|x| x.focus.take()) else {
+            return;
+        };
+        let back: Vec<WinId> = f
+            .minimized
+            .into_iter()
+            .filter(|t| self.focus_restorable(*t, ws))
+            .collect();
+        for t in &back {
+            self.windows.get_mut(t).unwrap().minimized = false;
+            self.to_restore.push(*t);
+        }
+        let mut tree = self.up_to_date(ws, f.saved);
+        tree.preserve_split = self.preserve_split;
+        tree.split_width_multiplier = self.split_width_multiplier;
+        let wsr = self.workspaces.get_mut(&ws).unwrap();
+        // (Came meanwhile: shown, or minimized since by the mode.)
+        for t in wsr.tree.windows().into_iter().chain(back) {
+            tree.insert_toward(t, None, None);
+        }
+        wsr.tree = tree;
     }
 
     /// `t`, minimized by the `focus` mode of `ws`, can still come back there.
@@ -1048,8 +1130,9 @@ impl Wm {
             self.take_off(w, true);
             self.windows.get_mut(&w).unwrap().minimized = true;
             // A tile minimized by hand in `focus` mode goes under the others (another one came
-            // back): minimizing goes through them all. (Not when none came: the mode ended.)
-            if let Some(f) = self.workspaces.get_mut(&st.ws).and_then(|x| x.focus.as_mut()) {
+            // back): minimizing goes through them all. (Not when none came: it stays minimized.)
+            let x = self.workspaces.get_mut(&st.ws).filter(|x| !x.tree.is_empty());
+            if let Some(f) = x.and_then(|x| x.focus.as_mut()) {
                 if tiled && !f.minimized.contains(&w) {
                     f.minimized.insert(0, w);
                 }
@@ -1172,9 +1255,6 @@ impl Wm {
         let Some((minimized, saved)) = focus else { return };
         let minimized: Vec<WinId> = minimized.into_iter().filter(|t| tile(self, *t, true)).collect();
         let current = &self.workspaces[&ws].tree;
-        if minimized.is_empty() || current.is_empty() {
-            return;
-        }
         // The tiling to come back to: the one saved, else the tile shown and those it keeps.
         let saved = saved
             .and_then(|s| Some(self.up_to_date(ws, base.with_shape(s)?)))
@@ -1185,7 +1265,12 @@ impl Wm {
                 }
                 t
             });
+        // (Several were restored while Wixen-Shell was not there: a single one stays.)
+        let kept = current.windows().first().copied();
         self.workspaces.get_mut(&ws).unwrap().focus = Some(FocusMode { minimized, saved });
+        if let Some(w) = kept {
+            self.focus_take(w);
+        }
     }
 
     /// Floating window moved/resized by the user (no longer enlarged by `focus`).
@@ -1605,53 +1690,23 @@ impl Wm {
                 fx.focus = Some(w);
             }
             Action::Focus => {
-                let Some(w) = focused else { return fx };
-                let st = self.windows.get_mut(&w).unwrap();
+                let st = focused.and_then(|w| self.windows.get_mut(&w));
                 // A floating window: enlarged, or as it was before; the others are left alone.
-                if st.floating {
+                if let Some(st) = st.filter(|s| s.floating) {
                     st.zoomed = !st.zoomed;
                     fx.relayout = true;
-                    fx.focus = Some(w);
+                    fx.focus = focused;
                     return fx;
                 }
-                let ws = st.ws;
-                match self.workspaces.get_mut(&ws).unwrap().focus.take() {
-                    // Off: the windows it minimized come back, in the tiling as it was (without the
-                    // tiles gone since, with those that came).
-                    Some(f) => {
-                        let back: Vec<WinId> = f
-                            .minimized
-                            .into_iter()
-                            .filter(|t| self.focus_restorable(*t, ws))
-                            .collect();
-                        for t in &back {
-                            self.windows.get_mut(t).unwrap().minimized = false;
-                            self.to_restore.push(*t);
-                        }
-                        let mut tree = self.up_to_date(ws, f.saved);
-                        tree.preserve_split = self.preserve_split;
-                        tree.split_width_multiplier = self.split_width_multiplier;
-                        let wsr = self.workspaces.get_mut(&ws).unwrap();
-                        // (Came meanwhile: shown, or minimized since by the mode.)
-                        for t in wsr.tree.windows().into_iter().chain(back) {
-                            tree.insert_toward(t, None, None);
-                        }
-                        wsr.tree = tree;
-                        // (Too many may have come meanwhile. Not a window just opened.)
-                        self.recheck.insert(ws);
-                        self.opened = None;
-                    }
-                    None => {
-                        let wsr = self.workspaces.get_mut(&ws).unwrap();
-                        wsr.focus = Some(FocusMode {
-                            minimized: Vec::new(),
-                            saved: wsr.tree.clone(),
-                        });
-                        self.focus_take(w);
-                    }
-                }
-                fx.relayout = true;
-                fx.focus = Some(w);
+                let ws = focused.map_or_else(|| self.current_ws(), |w| self.windows[&w].ws);
+                let wsr = &self.workspaces[&ws];
+                let mode = if wsr.focus.is_some() { wsr.tiling() } else { Mode::Focus };
+                fx = self.set_mode(ws, mode);
+            }
+            Action::Layout(mode) => {
+                let ws = self.current_ws();
+                let mode = mode.unwrap_or_else(|| self.workspaces[&ws].mode().next());
+                fx = self.set_mode(ws, mode);
             }
             Action::ToggleSplit => {
                 let Some(w) = focused else { return fx };
@@ -3108,23 +3163,114 @@ mod tests {
     }
 
     #[test]
-    fn focus_mode_ends_with_its_last_window() {
+    fn focus_mode_stays_without_windows() {
         let mut wm = two_monitors();
         wm.add_window(1, false, Rect::default(), AddPlace::Focused);
         wm.add_window(2, false, Rect::default(), AddPlace::Focused);
         wm.on_focus(2);
         d(&mut wm, "focus", "");
-        // Minimized by hand: 1 comes back, then 2 when 1 closes; then nothing is left.
+        // Minimized by hand: 1 comes back, then 2 when 1 closes; then nothing is left to come back.
         wm.set_minimized(2, true);
         assert!(!wm.windows[&1].minimized && wm.workspaces[&1].focus.is_some());
         wm.remove_window(1);
         assert!(!wm.windows[&2].minimized && wm.workspaces[&1].focus.is_some());
         wm.set_minimized(2, true);
-        assert!(wm.workspaces[&1].focus.is_none());
-        // Restored, 2 tiles as usual.
+        assert_eq!(wm.workspaces[&1].mode(), Mode::Focus);
+        // 3 opens then closes: 2, minimized by hand, stays so.
+        wm.add_window(3, false, Rect::default(), AddPlace::Focused);
+        wm.remove_window(3);
+        assert!(wm.windows[&2].minimized);
+        // Restored, it takes the place of the one there.
         wm.add_window(3, false, Rect::default(), AddPlace::Focused);
         wm.set_minimized(2, false);
-        assert_eq!(wm.workspaces[&1].tree.len(), 2);
+        assert!(wm.windows[&3].minimized && !wm.windows[&2].minimized);
+    }
+
+    #[test]
+    fn a_workspace_goes_through_the_modes() {
+        let mut wm = two_monitors();
+        let mode = |wm: &Wm| wm.workspaces[&wm.current_ws()].mode();
+        for w in 1..=3 {
+            wm.add_window(w, false, Rect::default(), AddPlace::Focused);
+            wm.on_focus(w);
+            wm.placements();
+        }
+        let before = by_window(&mut wm);
+        // The large one resized, the others in the stack.
+        d(&mut wm, "layout", "");
+        wm.on_focus(1);
+        d(&mut wm, "resizeactive", "96 0");
+        let master = by_window(&mut wm);
+        assert_eq!(mode(&wm), Mode::Master);
+        assert_eq!(vis(&master, 1), Some(Rect::new(0, 0, 1152, 1080)));
+        assert_eq!(vis(&master, 3), Some(Rect::new(1152, 540, 768, 540)));
+        // `focus` from there, and back to it as it was; the same mode again changes nothing.
+        d(&mut wm, "focus", "");
+        assert_eq!((mode(&wm), wm.take_requests().0), (Mode::Focus, vec![2, 3]));
+        assert!(!d(&mut wm, "layout", "focus").relayout);
+        d(&mut wm, "focus", "");
+        assert_eq!((mode(&wm), by_window(&mut wm)), (Mode::Master, master));
+        // Round to `dwindle`: its splits as they were, and only on this workspace.
+        d(&mut wm, "layout", "focus");
+        d(&mut wm, "layout", "");
+        assert_eq!((mode(&wm), by_window(&mut wm)), (Mode::Dwindle, before));
+        d(&mut wm, "layout", "master");
+        assert_eq!(wm.workspaces[&wm.monitors[1].active_ws].mode(), Mode::Dwindle);
+        // A floating window keeps the focus.
+        wm.add_window(9, true, FLOAT, AddPlace::Focused);
+        wm.on_focus(9);
+        assert_eq!(d(&mut wm, "layout", "focus").focus, Some(9));
+        assert!(wm.windows[&2].minimized && !wm.windows[&1].minimized);
+    }
+
+    #[test]
+    fn a_new_workspace_takes_the_default_mode() {
+        let mut wm = two_monitors();
+        let first = wm.current_ws();
+        wm.add_window(9, false, Rect::default(), AddPlace::Focused);
+        wm.add_window(1, false, Rect::default(), AddPlace::Focused);
+        wm.on_focus(1);
+        for mode in [Mode::Master, Mode::Focus] {
+            wm.default_mode = mode;
+            d(&mut wm, "movetoworkspace", "+1");
+            assert_eq!(wm.workspaces[&wm.current_ws()].mode(), mode);
+            d(&mut wm, "movetoworkspace", "1");
+        }
+        // Those there keep theirs, and an empty one can change too.
+        assert_eq!(wm.workspaces[&first].mode(), Mode::Dwindle);
+        wm.remove_window(1);
+        wm.remove_window(9);
+        d(&mut wm, "focus", "");
+        assert_eq!(wm.workspaces[&first].mode(), Mode::Focus);
+        open(&mut wm, 2..=3);
+        assert!(wm.windows[&2].minimized);
+        d(&mut wm, "focus", "");
+        assert_eq!(wm.workspaces[&first].tree.len(), 2);
+    }
+
+    #[test]
+    fn in_master_a_window_without_room_floats_until_there_is() {
+        let mut wm = two_monitors();
+        d(&mut wm, "layout", "master");
+        // 400 px high at least: two in the stack.
+        open(&mut wm, 1..=4);
+        let waiting = |wm: &Wm| {
+            wm.windows
+                .iter()
+                .filter(|(_, s)| s.waiting)
+                .map(|(w, _)| *w)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(waiting(&wm), [4]);
+        // There is room for it with the splits, and none back in the stack.
+        d(&mut wm, "layout", "dwindle");
+        assert_eq!(waiting(&wm), []);
+        d(&mut wm, "layout", "master");
+        assert_eq!(waiting(&wm), [4]);
+        wm.remove_window(2);
+        wm.settle();
+        assert_eq!(waiting(&wm), []);
+        assert!(all_fit(&mut wm));
     }
 
     /// 1 tiled, 2 floating at `FLOAT` and enlarged by `focus`, the work area with 10 px gaps.

@@ -452,6 +452,15 @@ impl<'a> Canvas<'a> {
 
 /// Segoe Fluent Icons glyphs of the bar and its panels (one place, so both show the same).
 pub mod glyph {
+    /// The `layout` module and its menu.
+    pub fn layout(mode: wixen_core::layout::Mode) -> char {
+        use wixen_core::layout::Mode::*;
+        match mode {
+            Dwindle => TILES,
+            Master => '\u{E90D}',
+            Focus => '\u{E890}',
+        }
+    }
     pub const WIFI: [char; 4] = ['\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
     pub const ETHERNET: char = '\u{E839}';
     pub const OFFLINE: char = '\u{F384}';
@@ -481,9 +490,7 @@ pub mod glyph {
     pub const PHOTO: char = '\u{E91B}';
     /// The `share` module.
     pub const SCREEN: char = '\u{E7F4}';
-    /// The `layout` module: tiled as usual, `focus` mode.
     pub const TILES: char = '\u{E8A9}';
-    pub const FOCUS: char = '\u{E890}';
     /// The `power` module's panel: brightness, energy saver, the power modes from the least power
     /// to the most, the screen kept on, the battery's health.
     pub const BRIGHTNESS: char = '\u{E706}';

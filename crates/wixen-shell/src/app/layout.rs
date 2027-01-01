@@ -248,7 +248,8 @@ impl App {
                     title_win,
                     focused: self.wm.focused_monitor == i,
                     fullscreen: ws.is_some_and(|w| w.fullscreen.is_some()),
-                    focus: ws.and_then(|w| w.focus.as_ref()).map(|f| {
+                    mode: ws.map(|w| w.mode()).unwrap_or_default(),
+                    put_away: ws.and_then(|w| w.focus.as_ref()).map_or(0, |f| {
                         f.minimized
                             .iter()
                             .filter(|t| self.wm.windows.get(t).is_some_and(|s| s.minimized))

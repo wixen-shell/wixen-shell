@@ -71,6 +71,8 @@ pub enum Kind {
     Menu(usize),
     /// The `wallpaper` module's menu.
     Wallpaper,
+    /// The `layout` module's menu.
+    Layout,
     /// The calendar and how busy the computer is, on tabs.
     Dashboard,
     /// The open windows of the monitor.
@@ -80,7 +82,7 @@ pub enum Kind {
 impl Kind {
     /// A menu, or used as one.
     fn is_menu(self) -> bool {
-        matches!(self, Kind::Menu(_) | Kind::Wallpaper | Kind::Windows)
+        matches!(self, Kind::Menu(_) | Kind::Wallpaper | Kind::Layout | Kind::Windows)
     }
 }
 
@@ -613,7 +615,9 @@ fn build(kind: Kind) -> Vec<Row> {
             }
             rows
         }
-        Kind::Menu(_) | Kind::Wallpaper | Kind::Windows => with(|st| menu_rows(&st.levels)).unwrap_or_default(),
+        Kind::Menu(_) | Kind::Wallpaper | Kind::Layout | Kind::Windows => {
+            with(|st| menu_rows(&st.levels)).unwrap_or_default()
+        }
         Kind::Dashboard => {
             let time_format = with(|st| st.bar.time_format.clone());
             dashboard::rows(&time_format.unwrap_or_default())
@@ -867,6 +871,7 @@ fn open(kind: Kind, icon: &Icon, hovered: bool) {
     let source = match kind {
         Kind::Menu(i) => bar.menus.get(i).map(|m| Source::Menu(m.items.clone())),
         Kind::Wallpaper => Some(Source::Wallpaper),
+        Kind::Layout => Some(Source::Layout(crate::ui::bar::mode_on(icon.on))),
         Kind::Windows => Some(Source::Windows),
         _ => None,
     };

@@ -5,7 +5,7 @@
 //! Each window: its monitor, workspace and rank there, tiled or floating (waiting for room or
 //! not), pinned, enlarged by `focus` or not, its floating frame and the invisible borders it had
 //! shown. Each workspace: the shape of its tiling (with the place kept for its minimized windows),
-//! its fullscreen window and its `focus` mode.
+//! its fullscreen window and its mode.
 //! Each monitor: the workspace it shows. Each snapshot (`savesnapshot`): the workspaces it shows.
 //!
 //! Saved on exit and every few seconds (in case Wixen-Shell is killed), in
@@ -45,6 +45,8 @@ pub struct SavedWs {
     pub monitor: String,
     pub ws: i32,
     pub tree: Option<Shape>,
+    /// `master` mode: the share of its large window.
+    pub master: Option<f64>,
     pub fullscreen: Option<u64>,
     /// `focus` mode: the tiles it keeps minimized and the tiling to come back to.
     pub focus: Option<(Vec<u64>, Option<Shape>)>,
@@ -120,6 +122,7 @@ pub fn capture(wm: &Wm) -> Value {
                 "monitor": m.key,
                 "ws": i + 1,
                 "tree": ws.tree.shape().as_ref().map(shape_json),
+                "master": ws.tree.master,
                 "fullscreen": ws.fullscreen,
                 "focus": ws.focus.as_ref().map(|f| json!({
                     "minimized": f.minimized,
@@ -220,6 +223,7 @@ pub fn parse(v: &Value) -> Session {
             monitor: monitor.to_string(),
             ws: ws as i32,
             tree: shape_of(&x["tree"]),
+            master: x["master"].as_f64(),
             fullscreen: x["fullscreen"].as_u64(),
             focus: ids(&x["focus"]["minimized"]).map(|m| (m, shape_of(&x["focus"]["saved"]))),
         });
@@ -279,6 +283,7 @@ mod tests {
         wm.windows.get_mut(&4).unwrap().zoomed = true;
         wm.monitors[0].active_ws = wm.monitors[0].channel[1];
         wm.workspaces.get_mut(&wm.monitors[0].channel[0]).unwrap().fullscreen = Some(2);
+        wm.workspaces.get_mut(&wm.monitors[0].channel[0]).unwrap().tree.master = Some(0.7);
         wm.focused_monitor = 1;
         wm.dispatch(&wixen_core::actions::Action::SaveSnapshot(3));
         let s = parse(&capture(&wm));
@@ -299,6 +304,6 @@ mod tests {
         assert!(s.active.contains(&("right".to_string(), 1)));
         let left1 = s.workspaces.iter().find(|w| w.monitor == "left" && w.ws == 1).unwrap();
         assert_eq!(left1.tree, wm.workspaces[&wm.monitors[0].channel[0]].tree.shape());
-        assert_eq!(left1.fullscreen, Some(2));
+        assert_eq!((left1.fullscreen, left1.master), (Some(2), Some(0.7)));
     }
 }

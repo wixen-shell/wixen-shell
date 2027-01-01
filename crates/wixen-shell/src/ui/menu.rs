@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use windows::core::{w, PCWSTR};
 use wixen_core::actions::{Action, WallpaperCmd};
 use wixen_core::config::{FolderSort, MenuEntry, MenuFolder, MenuIcon};
+use wixen_core::layout::Mode;
 
 use crate::i18n::tr;
 use crate::sys::win32::wide;
@@ -65,6 +66,8 @@ pub enum Source {
     /// The wallpapers to come, then what can be done with one (its id).
     Upcoming,
     Picture(String),
+    /// The `layout` module's menu: the modes, the one in use checked.
+    Layout(Mode),
     /// The open windows (the panel lists them itself), then what can be done with one (its id).
     Windows,
     Window(u64),
@@ -83,6 +86,7 @@ impl Source {
                 wallpaper_line(WallpaperCmd::Show(id.clone()), false, glyph::PHOTO),
                 wallpaper_line(WallpaperCmd::Ban(Some(id.clone())), false, glyph::BLOCKED),
             ],
+            Source::Layout(current) => Mode::ALL.into_iter().map(|m| layout_line(m, m == *current)).collect(),
             Source::Windows => Vec::new(),
             Source::Window(id) => crate::ui::panel::window_actions(*id),
         }
@@ -176,6 +180,19 @@ fn wallpaper_line(cmd: WallpaperCmd, on: bool, icon: char) -> Entry {
         keys: String::new(),
         icon: Some(MenuIcon::Glyph(icon)),
         then: Then::Run(Action::Wallpaper(cmd)),
+    })
+}
+
+fn layout_line(mode: Mode, current: bool) -> Entry {
+    Entry::Item(Item {
+        label: (tr().layout)(mode).into(),
+        keys: String::new(),
+        icon: Some(MenuIcon::Glyph(if current {
+            glyph::CHECK
+        } else {
+            glyph::layout(mode)
+        })),
+        then: Then::Run(Action::Layout(Some(mode))),
     })
 }
 

@@ -10,6 +10,10 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Added
 
+- **Layouts**: each workspace has its own, `dwindle`, `focus`, or the new `master`: a large window, the
+  others stacked beside it at equal heights. `Win+T` goes to the next one, and a click on the bar's
+  `layout` module lists them; its icon shows the one in use. `layout`, in the `general` section, is the
+  one of a new workspace, `dwindle` by default. A workspace keeps its own through a restart.
 - **Windows of the monitor**: a left click on the `title` module lists the windows of all the workspaces
   of the monitor, minimized ones included. A click goes to one; with the mouse on it, two buttons
   minimize or restore it and close it, and the list stays open to do so with several. A right click on
@@ -67,6 +71,10 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Changed
 
+- **The focus mode is a layout**: a workspace stays in it once its windows are closed, and through a
+  restart with a single window, where it ended by itself. `Win+F` still goes to it, then back to the
+  layout before. A click on the `layout` module, which toggled it, lists the layouts, and a right click
+  there no longer turns the section to its menus.
 - **A lighter launcher**: its footer no longer shows every prefix. `?` alone lists them, each with its
   name, and `Enter` chooses one; followed by text, it still searches the web. While you type, only the
   keys that do something with the selected result are shown.
