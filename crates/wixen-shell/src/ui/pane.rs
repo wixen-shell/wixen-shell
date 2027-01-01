@@ -16,12 +16,13 @@ use windows::Graphics::Effects::{
 use windows::System::DispatcherQueueController;
 use windows::Win32::Foundation::{E_INVALIDARG, E_NOTIMPL, HMODULE, HWND, POINT};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BORDER_MODE_HARD, D2D1_PIXEL_FORMAT, D2D_RECT_F,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BORDER_MODE_HARD, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_RECT_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    CLSID_D2D1GaussianBlur, ID2D1Device, ID2D1DeviceContext, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-    D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
-    D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    CLSID_D2D1GaussianBlur, ID2D1Device, ID2D1DeviceContext, ID2D1RenderTarget, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+    D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_GAMMA_2_2, D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::{
@@ -65,6 +66,9 @@ use crate::ui::gfx;
 pub struct Look {
     /// What is behind it is blurred by that much (pixels at 100 % scaling; 0: not blurred).
     pub blur: i32,
+    /// That blur comes little by little from the top of the window, whole from that part of its height
+    /// (0..1) on; not there before the first [`Pane::fade_blur`].
+    pub rise: Option<f32>,
     /// A thin border of that colour, along the round corners of the window.
     pub border: Option<u32>,
     /// That colour at that opacity (0..1) over what is behind it, under its picture: the compositor
@@ -78,6 +82,7 @@ impl Look {
     pub fn new(bar: &BarConfig, glass: Glass, square: bool) -> Look {
         Look {
             blur: blur_size(glass),
+            rise: None,
             border: (!square).then(|| gfx::mix(bar.background, bar.text, 0.18)),
             ground: None,
         }
@@ -203,8 +208,8 @@ pub struct Backdrop {
     target: DesktopWindowTarget,
     root: ContainerVisual,
     blur: Option<SpriteVisual>,
-    /// The blur it has, in pixels.
-    deviation: f32,
+    /// The blur it has, in pixels, and from where it is whole ([`Look::rise`]).
+    blurred: (f32, Option<f32>),
     /// The colour over it, with its visual.
     ground: Option<((u32, f32), SpriteVisual)>,
     /// The border over that, with its visual.
@@ -232,7 +237,7 @@ impl Backdrop {
             target,
             root,
             blur: None,
-            deviation: 0.0,
+            blurred: (0.0, None),
             ground: None,
             border: None,
             bare: false,
@@ -286,10 +291,11 @@ impl Backdrop {
         unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32 / 96.0
     }
 
-    /// Blur what is behind by `size` (pixels at 100 % scaling; 0: not at all).
-    pub fn set_blur(&mut self, size: i32) -> Result<()> {
+    /// Blur what is behind by `size` (pixels at 100 % scaling; 0: not at all), little by little from the
+    /// top with `rise` ([`Look::rise`]).
+    pub fn set_blur(&mut self, size: i32, rise: Option<f32>) -> Result<()> {
         let deviation = size as f32 * self.scale();
-        if self.deviation == deviation {
+        if self.blurred == (deviation, rise) {
             return Ok(());
         }
         if let Some(v) = self.blur.take() {
@@ -303,12 +309,23 @@ impl Backdrop {
             let brush = c.CreateEffectFactory(&effect)?.CreateBrush()?;
             brush.SetSourceParameter(&behind, &c.CreateBackdropBrush()?)?;
             let v = self.sprite()?;
-            v.SetBrush(&brush)?;
+            match rise {
+                Some(whole) => {
+                    let mask = self.picture((1, RISE), |rt| draw_rise(rt, whole))?;
+                    mask.SetStretch(CompositionStretch::Fill)?;
+                    let masked = c.CreateMaskBrush()?;
+                    masked.SetSource(&brush)?;
+                    masked.SetMask(&mask)?;
+                    v.SetBrush(&masked)?;
+                    v.SetOpacity(0.0)?;
+                }
+                None => v.SetBrush(&brush)?,
+            }
             v.SetIsVisible(!self.bare)?;
             self.root.Children()?.InsertAtBottom(&v)?;
             self.blur = Some(v);
         }
-        self.deviation = deviation;
+        self.blurred = (deviation, rise);
         self.commit()
     }
 
@@ -417,7 +434,7 @@ impl Pane {
     pub fn new(hwnd: HWND, size: (i32, i32), look: Look) -> Result<Pane> {
         let size = pixels(size);
         let mut back = Backdrop::new(hwnd)?;
-        back.set_blur(look.blur)?;
+        back.set_blur(look.blur, look.rise)?;
         back.set_ground(look.ground)?;
         back.set_border(look.ground.and(look.border), size)?;
         // SAFETY: COM calls with initialised arguments, alive for the calls.
@@ -548,7 +565,7 @@ impl Pane {
     pub fn fit(&mut self, size: (i32, i32), look: Look) -> Result<()> {
         let size = pixels(size);
         self.look = look;
-        self.back.set_blur(look.blur)?;
+        self.back.set_blur(look.blur, look.rise)?;
         self.back.set_ground(look.ground)?;
         self.back.set_border(look.ground.and(look.border), size)?;
         if self.size != size {
@@ -600,6 +617,34 @@ impl Pane {
             release_graphics();
         }
     }
+}
+
+/// Height of the picture that says where a blur shows, stretched to the window's.
+const RISE: u32 = 256;
+
+/// Nothing at the top, to all of it from `whole` (part of its height) on: fast, then slower, else a
+/// line shows where it is whole.
+fn draw_rise(rt: &ID2D1DeviceContext, whole: f32) -> Result<()> {
+    let stops = [0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0].map(|t: f32| D2D1_GRADIENT_STOP {
+        position: t * whole,
+        color: gfx::color(0, 1.0 - (1.0 - t) * (1.0 - t)),
+    });
+    let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+        startPoint: Vector2::default(),
+        endPoint: Vector2 { X: 0.0, Y: RISE as f32 },
+    };
+    // SAFETY: drawing calls with initialised arguments, alive for the calls.
+    unsafe {
+        rt.Clear(None);
+        let stops = rt.cast::<ID2D1RenderTarget>()?.CreateGradientStopCollection(
+            &stops,
+            D2D1_GAMMA_2_2,
+            D2D1_EXTEND_MODE_CLAMP,
+        )?;
+        let brush = rt.CreateLinearGradientBrush(&props, None, &stops)?;
+        rt.FillRectangle(&gfx::rect(0.0, 0.0, 1.0, RISE as f32), &brush);
+    }
+    Ok(())
 }
 
 /// `0xRRGGBB` at `opacity` (0..1), for the compositor.
@@ -699,6 +744,39 @@ fn the_blur_comes_little_by_little() {
 
 #[cfg(test)]
 #[test]
+fn a_rising_blur_waits_to_be_shown() {
+    use windows::core::w;
+    use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+    // (Never shown.)
+    let h = win32::create_tool_popup(w!("Static"), w!("")).unwrap();
+    let look = |rise| Look {
+        blur: 3,
+        rise,
+        ..Default::default()
+    };
+    let mut pane = Pane::new(h, (40, 30), look(Some(0.8))).unwrap();
+    let opacity = |pane: &Pane| pane.back.blur.as_ref().map(|b| b.Opacity().unwrap());
+    let masked = |pane: &Pane| {
+        let brush = pane.back.blur.as_ref().unwrap().Brush().unwrap();
+        brush.cast::<windows::UI::Composition::CompositionMaskBrush>().is_ok()
+    };
+    assert!(masked(&pane));
+    assert_eq!(opacity(&pane), Some(0.0));
+    pane.fade_blur(0.5).unwrap();
+    // The same at the next image: still on its way.
+    pane.fit((50, 30), look(Some(0.8))).unwrap();
+    assert_eq!(opacity(&pane), Some(0.5));
+    // The same everywhere.
+    pane.fit((50, 30), look(None)).unwrap();
+    assert!(!masked(&pane));
+    assert_eq!(opacity(&pane), Some(1.0));
+    drop(pane);
+    // SAFETY: a window of this test.
+    let _ = unsafe { DestroyWindow(h) };
+}
+
+#[cfg(test)]
+#[test]
 fn a_bare_window_keeps_its_ground_for_later() {
     use windows::core::w;
     use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
@@ -706,6 +784,7 @@ fn a_bare_window_keeps_its_ground_for_later() {
     let h = win32::create_tool_popup(w!("Static"), w!("")).unwrap();
     let look = |blur, opacity| Look {
         blur,
+        rise: None,
         border: Some(0x444444),
         ground: Some((0x1C1C1C, opacity)),
     };

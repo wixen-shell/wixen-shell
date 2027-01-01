@@ -319,6 +319,16 @@ impl Gallery {
         self.room.bottom() as f32 + (slide - MARGIN - TITLE_H) * self.scale
     }
 
+    /// What is behind is blurred as it darkens (see [`shade`]).
+    fn look(&self) -> pane::Look {
+        let title = self.room.bottom() as f32 - (MARGIN + TITLE_H) * self.scale;
+        pane::Look {
+            blur: pane::blur_size(self.bar.panels),
+            rise: Some((title / self.rect.h.max(1) as f32).clamp(0.5, 1.0)),
+            ..Default::default()
+        }
+    }
+
     /// Where picture `i` is in the window.
     fn tile(&self, i: usize) -> D2D_RECT_F {
         let s = self.scale;
@@ -668,8 +678,9 @@ fn key(h: HWND, vk: VIRTUAL_KEY) {
 fn take(h: HWND) {
     let read = std::mem::take(&mut reading().read);
     with(|g| {
+        let look = g.look();
         let Some(gfx) = g.gfx.as_mut() else { return };
-        let Some((rt, false)) = gfx.target(g.hwnd, (g.rect.w, g.rect.h), pane::Look::default()) else {
+        let Some((rt, false)) = gfx.target(g.hwnd, (g.rect.w, g.rect.h), look) else {
             return;
         };
         for (id, (px, width, height)) in read {
@@ -795,16 +806,17 @@ fn paint(h: HWND) {
         })?;
         let size = (g.rect.w, g.rect.h);
         let surface = gfx.as_mut()?;
-        let (rt, fresh) = surface.target(h, size, pane::Look::default())?;
+        let (rt, fresh) = surface.target(h, size, g.look())?;
         if fresh {
             g.pictures.clear();
         }
+        let shown = ease(g.shown);
+        surface.fade_blur(shown);
         // SAFETY: drawing calls between BeginDraw and EndDraw on a live target.
         let (ok, missing) = unsafe {
             rt.BeginDraw();
             rt.Clear(Some(&gfx::color(0, 0.0)));
             let p = Canvas::new(rt.clone(), &surface.dw);
-            let shown = ease(g.shown);
             let missing = if shown > 0.0 {
                 g.draw(&p.faded(shown), surface, size)
             } else {

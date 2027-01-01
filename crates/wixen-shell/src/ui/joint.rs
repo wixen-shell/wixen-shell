@@ -501,7 +501,7 @@ impl Sheet {
                 }
             }
         }
-        self.back.set_blur(look.blur)?;
+        self.back.set_blur(look.blur, None)?;
         let line = self.back.scale().floor();
         let (c, _, blur) = self.back.parts();
         if let Some(blur) = blur {
@@ -713,6 +713,7 @@ mod tests {
         let rect = Rect::new(-20000, -20000, 1000, 32);
         let look = Look {
             blur: 16,
+            rise: None,
             border: Some(0x444444),
             ground: Some((0x1C1C1C, 0.85)),
         };

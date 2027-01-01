@@ -326,7 +326,8 @@ blur.
 The gallery shows all the pictures, in a strip laid on the wallpaper itself: the pictures already shown on
 the left, the one on the desktop in the middle, those to come on the right, with a ring on the one
 being downloaded. The strip opens above the windows, and folds a moment after the mouse has left it, or
-with a click elsewhere. The wheel moves along it, and more pictures are downloaded as you go towards
+with a click elsewhere. What is under it darkens towards the bottom, and blurs with it (`panels_blur` and
+`panels_blur_size`, in `general`). The wheel moves along it, and more pictures are downloaded as you go towards
 those to come, up to 20 of them. A click shows a picture, which comes in from there (`grow`); those to
 come before it are passed over, and stay on its left. Over a picture, two buttons add it to the
 favorites or exclude it: it is never shown again. Above the strip, the favorites alone, or the

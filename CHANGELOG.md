@@ -49,7 +49,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   opaque as the dock (`dock:opacity`), without its blur.
 - **Wallpapers gallery**: a strip laid on the wallpaper, without a frame, with the pictures already
   shown, the one on the desktop and those to come, opened by the button of the desktop; it opens above
-  the windows and folds a moment after the mouse has left. More pictures are downloaded as you go
+  the windows and folds a moment after the mouse has left. What is under it darkens towards the bottom,
+  and blurs with it (`panels_blur`). More pictures are downloaded as you go
   towards those to come, up to 20 of them. A click shows a picture,
   which comes in from there; those to come before it are passed over and stay on its left. Two
   buttons over it add it to the favorites or exclude it. The favorites alone and the excluded pictures

@@ -191,7 +191,7 @@ impl Dimmer {
             }
             if let Some(b) = &mut v.back {
                 // (Again on a monitor of another scaling.)
-                let _ = b.set_blur(look.blur);
+                let _ = b.set_blur(look.blur, None);
             }
             v.rect = r;
             v.look = look;

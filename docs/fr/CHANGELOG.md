@@ -55,7 +55,8 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   Ils ont l'opacité du dock (`dock:opacity`), sans son flou.
 - **Galerie des fonds d'écran** : une bande posée sur le fond d'écran, sans cadre, avec les images déjà
   affichées, celle du bureau et celles à venir, ouverte par le bouton du bureau ; elle s'ouvre au-dessus
-  des fenêtres et se replie un instant après le départ de la souris. D'autres images sont téléchargées à
+  des fenêtres et se replie un instant après le départ de la souris. Ce qui est dessous s'assombrit vers le
+  bas, et devient flou à mesure (`panels_blur`). D'autres images sont téléchargées à
   mesure que vous avancez vers celles à venir, jusqu'à 20. Un clic affiche une
   image, qui arrive depuis cet endroit ; celles à venir avant elle sont passées et restent à sa gauche ;
   deux boutons l'ajoutent aux favoris ou l'excluent. Les favoris seuls et les images exclues ont leur

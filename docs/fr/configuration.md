@@ -337,7 +337,8 @@ afficher, et la galerie. Ils restent là tant que la souris est proche. Ils ont 
 La galerie montre toutes les images, dans une bande posée sur le fond d'écran lui-même : à gauche les images
 déjà affichées, au milieu celle du bureau, à droite celles à venir, avec un anneau sur celle en cours
 de téléchargement. La bande s'ouvre au-dessus des fenêtres, et se replie un instant après le départ de
-la souris, ou d'un clic ailleurs. La molette la fait défiler, et d'autres images sont téléchargées à
+la souris, ou d'un clic ailleurs. Ce qui est dessous s'assombrit vers le bas, et devient flou à mesure
+(`panels_blur` et `panels_blur_size`, dans `general`). La molette la fait défiler, et d'autres images sont téléchargées à
 mesure que vous avancez vers celles à venir, jusqu'à 20. Un clic affiche une image, qui arrive depuis
 cet endroit (`grow`) ; celles à venir avant elle sont passées, et restent à sa gauche. Sur une image, deux
 boutons l'ajoutent aux favoris ou l'excluent : elle ne sera plus jamais affichée. Au-dessus de la
