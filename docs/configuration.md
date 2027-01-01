@@ -190,8 +190,8 @@ It has four tabs, and opens on the one it was on:
   last minute; how busy each core is; the memory left, the processes and other figures. The processor's
   speed, the graphics card's memory and what goes through the disks are under the dials.
 - **Applications**: the six that use the most of the processor, or of the memory: click the name of the
-  column. All the processes of an application count together. A click on one with a window brings it to
-  the front.
+  column. All the processes of an application count together. Wixen-Shell is left out: it would mostly be
+  there for drawing the dashboard. A click on one with a window brings it to the front.
 - **Network and disks**: what is received and sent, now and since the tab was opened, the room left on
   each disk, and what is read and written.
 

@@ -196,8 +196,9 @@ Il a quatre onglets, et s'ouvre sur le dernier affiché :
   d'autres valeurs. La fréquence du processeur, la mémoire de la carte graphique et le débit des disques
   sont sous les jauges.
 - **Applications** : les six qui utilisent le plus le processeur, ou la mémoire : cliquez sur le nom de
-  la colonne. Tous les processus d'une application comptent ensemble. Un clic sur l'une d'elles, si elle
-  a une fenêtre, la met au premier plan.
+  la colonne. Tous les processus d'une application comptent ensemble. Wixen-Shell n'y figure pas : il y
+  serait surtout parce qu'il dessine le tableau de bord. Un clic sur l'une d'elles, si elle a une
+  fenêtre, la met au premier plan.
 - **Réseau et disques** : ce qui est reçu et envoyé, en ce moment et depuis l'ouverture de l'onglet,
   l'espace libre de chaque disque, et ce qui est lu et écrit.
 

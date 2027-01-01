@@ -1,5 +1,6 @@
 //! The applications that ask the most of the computer, for the dashboard: what Windows tells of every
-//! process, those of a same executable counted together.
+//! process, those of a same executable counted together. This program is left out: drawing the
+//! dashboard is most of what it does then, it would be there for being looked at.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -105,7 +106,10 @@ impl Reader for Processes {
         if processes.is_empty() {
             return false;
         }
-        let used = self.count(&processes, executable);
+        let mut used = self.count(&processes, executable);
+        if let Some(own) = self.executable_of(std::process::id(), &processes) {
+            used.remove(&own);
+        }
         let Some(before) = self.at.replace(now) else {
             return false;
         };
@@ -149,16 +153,18 @@ impl Processes {
         used
     }
 
+    /// The executable of process `pid`, one of `processes`, once they are counted.
+    fn executable_of(&self, pid: u32, processes: &[Process]) -> Option<Arc<str>> {
+        let p = processes.iter().find(|p| p.pid == pid)?;
+        self.seen.get(&(p.pid, p.created)).map(|(_, path)| path.clone())
+    }
+
     /// The window the most in front of each application that has one.
     fn windows(&self, processes: &[Process]) -> HashMap<Arc<str>, u64> {
-        let path = |pid: u32| {
-            let p = processes.iter().find(|p| p.pid == pid)?;
-            self.seen.get(&(p.pid, p.created)).map(|(_, path)| path.clone())
-        };
         let mut windows = HashMap::new();
         for w in win::enum_windows() {
             if w.is_app_window_once_shown() {
-                if let Some(path) = path(owner(w)) {
+                if let Some(path) = self.executable_of(owner(w), processes) {
                     windows.entry(path).or_insert(w.id());
                 }
             }
@@ -361,6 +367,30 @@ mod tests {
         while begun.elapsed().as_millis() < 60 {}
         let later = running().into_iter().find(|p| p.pid == own).unwrap();
         assert!(later.cpu > me.cpu);
+    }
+
+    #[test]
+    fn this_program_is_not_told() {
+        let me = std::env::current_exe().unwrap();
+        let mut read = Processes::default();
+        // All those running, not the greediest only.
+        let processes = running();
+        let all = read.count(&processes, executable);
+        let own = read.executable_of(std::process::id(), &processes).unwrap();
+        assert_eq!(own.to_lowercase(), me.to_string_lossy().to_lowercase());
+        assert!(all.contains_key(&own));
+        assert_eq!(read.executable_of(0, &processes), None);
+
+        let mut told = Greediest::default();
+        assert!(!read.read(&mut told), "nothing to compare with yet");
+        // This one asks for a processor meanwhile: it would be told.
+        let begun = Instant::now();
+        while begun.elapsed().as_millis() < 300 {}
+        assert!(read.read(&mut told));
+        for by in [By::Processor, By::Memory] {
+            assert_eq!(told.by(by).len(), SHOWN);
+            assert!(told.by(by).iter().all(|a| *a.path != *own), "{by:?}");
+        }
     }
 
     #[test]

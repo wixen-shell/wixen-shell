@@ -24,11 +24,11 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   nothing itself, opens a panel with four tabs, out of that section. The calendar: time, date, number
   of the week, any month, how long you have been signed in. Performance: the processor, the memory,
   the graphics card and the disk on dials and over the last minute, each core, and other figures.
-  Applications: the six that use the most of the processor or of the memory; a click brings their
-  window to the front. Network and disks: what is received and sent, the room left on each disk, what
-  is read and written. A tab only reads while it is open. What it reads fades in, and goes to its next
-  value little by little, unless `animate = false`. The module is in the default configuration; in
-  yours, add `dashboard` to `modules_center` for example.
+  Applications: the six that use the most of the processor or of the memory, Wixen-Shell aside; a click
+  brings their window to the front. Network and disks: what is received and sent, the room left on each
+  disk, what is read and written. A tab only reads while it is open. What it reads fades in, and goes to
+  its next value little by little, unless `animate = false`. The module is in the default configuration;
+  in yours, add `dashboard` to `modules_center` for example.
 - **Wallpapers too small for the screen**: a new picture is left out if its width or its height is
   below `min_size` percent of the main monitor's, 75 by default, also in a configuration without it
   (`wallpaper` section; 0: whatever its size). Some GitHub repositories hold a thumbnail of each

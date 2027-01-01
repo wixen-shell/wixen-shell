@@ -27,11 +27,11 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   calendrier : heure, date, numéro de la semaine, n'importe quel mois, durée depuis l'ouverture de votre session.
   Les performances : processeur, mémoire, carte graphique et disque sur des jauges et pendant la
   dernière minute, activité de chaque cœur, et d'autres valeurs. Les applications : les six qui
-  utilisent le plus le processeur ou la mémoire ; un clic met leur fenêtre au premier plan. Le réseau
-  et les disques : ce qui est reçu et envoyé, l'espace libre de chaque disque, ce qui est lu et écrit.
-  Un onglet ne lit que quand il est ouvert. Ce qu'il lit apparaît en fondu et passe peu à peu à sa
-  valeur suivante, sauf avec `animate = false`. Le module est dans la configuration par défaut ; dans
-  la vôtre, ajoutez `dashboard` à `modules_center` par exemple.
+  utilisent le plus le processeur ou la mémoire, Wixen-Shell mis à part ; un clic met leur fenêtre au
+  premier plan. Le réseau et les disques : ce qui est reçu et envoyé, l'espace libre de chaque disque, ce
+  qui est lu et écrit. Un onglet ne lit que quand il est ouvert. Ce qu'il lit apparaît en fondu et passe
+  peu à peu à sa valeur suivante, sauf avec `animate = false`. Le module est dans la configuration par
+  défaut ; dans la vôtre, ajoutez `dashboard` à `modules_center` par exemple.
 - **Fonds d'écran trop petits pour l'écran** : une nouvelle image est écartée si sa largeur ou sa
   hauteur est inférieure à `min_size` pour cent de celle de l'écran principal, 75 par défaut, même dans
   une configuration qui ne le contient pas (section `wallpaper` ; 0 : quelle que soit sa taille).
