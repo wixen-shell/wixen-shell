@@ -145,11 +145,12 @@ fn download_and_run(version: &str, url: &str) -> Result<()> {
 }
 
 /// `curl.exe` from System32 (never one found on the PATH: Wixen-Shell may run as
-/// administrator): its output, or an error for an HTTP error or no network.
+/// administrator): its output, or an error for an HTTP error or no network. `-q`, only obeyed first:
+/// without the user's `.curlrc`, where any program could have the setup come from elsewhere.
 fn curl(args: &[&str]) -> Result<String> {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let out = Command::new(system32().join("curl.exe"))
-        .args(["-sSfL", "--max-time", "30", "-H"])
+        .args(["-q", "-sSfL", "--max-time", "30", "-H"])
         .arg(format!("User-Agent: Wixen-Shell/{VERSION}"))
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)

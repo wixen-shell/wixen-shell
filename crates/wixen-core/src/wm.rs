@@ -1438,13 +1438,15 @@ impl Wm {
             self.gc_ws(from);
         }
         // The window being moved with the mouse goes along (it is held under the cursor; it is
-        // in no layout until dropped, which then happens on the workspace now shown).
-        if let Some((l, _, _)) = &self.lift {
-            let l = *l;
-            if let Some(s) = self.windows.get_mut(&l) {
-                if s.ws == old {
-                    s.ws = ws;
-                    self.workspaces.get_mut(&old).unwrap().tree.remove(l);
+        // in no layout until dropped, which then happens on the workspace now shown). Made floating
+        // or fullscreen meanwhile, it leaves the old one as such too.
+        if let Some(l) = self.lift.as_ref().map(|l| l.0) {
+            if self.windows.get(&l).is_some_and(|s| s.ws == old) {
+                self.detach(l);
+                let s = self.windows.get_mut(&l).unwrap();
+                s.ws = ws;
+                if s.floating {
+                    self.attach(l);
                 }
             }
         }
@@ -1588,10 +1590,14 @@ impl Wm {
     }
 
     fn show_ws(&mut self, id: WsId, fx: &mut Effects) {
-        if self.is_ws_visible(id) && self.workspaces[&id].monitor == self.focused_monitor {
+        // (Gone: empty, it was dropped when a snapshot showed another one just before.)
+        let Some(monitor) = self.workspaces.get(&id).map(|x| x.monitor) else {
+            return;
+        };
+        if self.is_ws_visible(id) && monitor == self.focused_monitor {
             return;
         }
-        self.focused_monitor = self.workspaces[&id].monitor;
+        self.focused_monitor = monitor;
         self.activate(id, &mut fx.slides);
         // The window held with the mouse came along: it keeps the focus.
         let held = self
@@ -2330,6 +2336,8 @@ impl Wm {
         let Some(st) = self.windows.get(&w).cloned() else {
             return Effects::default();
         };
+        // (A tile when it was taken, made floating since.)
+        self.lift.take_if(|l| st.floating && l.0 == w);
         if !st.floating || st.zoomed {
             return Effects::default();
         }
@@ -2577,6 +2585,21 @@ mod tests {
         assert_eq!((wm.monitors[0].active_ws, wm.monitors[1].active_ws), (shown.0, m1));
         d(&mut wm, "deletesnapshot", "1");
         assert!(wm.snapshots.is_empty());
+    }
+
+    #[test]
+    fn a_snapshot_shown_after_an_unplug() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::new(100, 100, 500, 500), AddPlace::ByRect);
+        // Saved from m1, empty; then m0 is unplugged: its workspace joins m1's.
+        d(&mut wm, "movefocus", "r");
+        d(&mut wm, "savesnapshot", "1");
+        let b = Rect::new(1920, 0, 1920, 1080);
+        wm.set_monitors(&[MonitorArea::new("m1", b, b)], 0);
+        assert_eq!(wm.snapshots[&1].len(), 2);
+        // Showing one drops the other, empty.
+        d(&mut wm, "snapshot", "1");
+        assert!(vis(&wm.placements(), 1).is_some());
     }
 
     #[test]
@@ -4092,6 +4115,26 @@ mod tests {
         d(&mut wm, "workspace", "1");
         wm.end_move(1, 0, 0, true);
         assert!(vis(&wm.placements(), 1).is_some());
+    }
+
+    #[test]
+    fn a_held_tile_made_floating_follows_a_workspace_switch() {
+        let mut wm = two_monitors();
+        for w in 1..=2 {
+            wm.add_window(w, false, Rect::new(10, 10, 400, 300), AddPlace::ByRect);
+            wm.on_focus(w);
+            wm.placements();
+        }
+        let first = wm.current_ws();
+        wm.begin_move(2);
+        d(&mut wm, "togglefloating", "");
+        d(&mut wm, "workspace", "2");
+        assert!(vis(&wm.placements(), 2).is_some());
+        wm.drop_floating(2, Rect::new(500, 500, 400, 300));
+        assert!(vis(&wm.placements(), 2).is_some() && !wm.is_lifted(2));
+        // Closed: nothing of it is left where it came from.
+        wm.remove_window(2);
+        assert_eq!(wm.ws_layout(first).len(), 1);
     }
 
     #[test]

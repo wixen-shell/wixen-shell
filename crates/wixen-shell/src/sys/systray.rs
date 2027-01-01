@@ -329,6 +329,15 @@ pub fn click(key: &str, button: Button, x: i32, y: i32) {
     let Some(icon) = with(|st| st.icons.iter().find(|i| i.key() == key).cloned()).flatten() else {
         return;
     };
+    // Any program can register an icon for a window that is not its own, an administrator's too, which
+    // only Wixen-Shell can reach: not with a message of Windows' own (WM_COMMAND...).
+    if icon.callback < WM_USER {
+        tracing::warn!(
+            "systray: click on {key} not sent, its message {:#x} is not an application's",
+            icon.callback
+        );
+        return;
+    }
     let h = HWND(icon.hwnd as *mut c_void);
     unsafe {
         // The application may open a menu / window: let it come to the foreground.
@@ -998,6 +1007,48 @@ mod tests {
         .unwrap();
         apply(&mut st, m, p);
         assert!(st.icons.is_empty());
+    }
+
+    #[test]
+    fn a_click_sends_no_message_of_windows_own() {
+        // (Window 0: the messages go to this thread.)
+        let sent = |callback| {
+            let icon = TrayIcon {
+                hwnd: 0,
+                uid: 0xFFF1,
+                guid: None,
+                callback,
+                version: 0,
+                pixels: None,
+                tip: String::new(),
+                hidden: false,
+                stamp: 0,
+            };
+            let key = icon.key();
+            ST.with(|s| {
+                *s.borrow_mut() = Some(State {
+                    hwnd: HWND::default(),
+                    band: None,
+                    icons: vec![icon],
+                    stamp: 0,
+                    broadcast_at: None,
+                    dirty: false,
+                    saved_at: None,
+                    overlays: HashMap::new(),
+                })
+            });
+            click(&key, Button::Left, 0, 0);
+            let mut msg = MSG::default();
+            // SAFETY: reads this thread's own messages.
+            std::iter::from_fn(|| {
+                unsafe { PeekMessageW(&mut msg, None, callback, callback, PM_REMOVE) }
+                    .as_bool()
+                    .then_some(())
+            })
+            .count()
+        };
+        assert_eq!(sent(WM_USER + 1), 2);
+        assert_eq!(sent(WM_COMMAND), 0);
     }
 
     #[test]

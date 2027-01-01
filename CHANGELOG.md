@@ -207,6 +207,17 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   colour as soon as Wixen-Shell starts, no longer the inactive one until the focus changes.
 - **Launcher**: an icon asked for while Windows was busy with others could be missing for half a
   minute. It is asked for again right away.
+- **Snapshots**: showing one saved with an empty workspace on a monitor no longer stops Wixen-Shell once
+  the other monitor is unplugged.
+- **Window held with the mouse**: made floating with `togglefloating`, then taken to another workspace, it
+  no longer vanishes where it is dropped. Wixen-Shell could also stop once it was closed.
+
+### Security
+
+- **Updates**: the download no longer follows `curl`'s settings in your user folder (`.curlrc`), where a
+  program without administrator rights could have it come from elsewhere, and so get these rights.
+- **Icons of the notification area**: a click no longer sends a message of Windows' own, such as a menu
+  command. A program without administrator rights could name the window of one that has them.
 
 ## [0.6.2] - 2026-12-24
 

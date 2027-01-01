@@ -236,6 +236,20 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   jusqu'au premier changement de focus.
 - **Lanceur** : une icône demandée pendant que Windows en préparait d'autres pouvait manquer une
   demi-minute. Elle est redemandée aussitôt.
+- **Instantanés** : en rappeler un, enregistré avec un espace vide sur un écran, n'arrête plus
+  Wixen-Shell une fois l'autre écran débranché.
+- **Fenêtre tenue à la souris** : rendue flottante avec `togglefloating`, puis emmenée sur un autre
+  espace, elle ne disparaît plus là où elle est lâchée. Wixen-Shell pouvait aussi s'arrêter une fois
+  cette fenêtre fermée.
+
+### Sécurité
+
+- **Mises à jour** : le téléchargement ne suit plus les réglages de `curl` de votre dossier utilisateur
+  (`.curlrc`), où un programme sans droits administrateur pouvait le faire venir d'ailleurs, et obtenir
+  ainsi ces droits.
+- **Icônes de la zone de notification** : un clic n'envoie plus de message propre à Windows, comme une
+  commande de menu. Un programme sans droits administrateur pouvait désigner la fenêtre d'un programme
+  qui les a.
 
 ## [0.6.2] - 2026-12-24
 
