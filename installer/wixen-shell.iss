@@ -96,7 +96,9 @@ Filename: "{app}\wixen-shell.exe"; Description: "{cm:Launch}"; Flags: postinstal
 Type: files; Name: "{app}\Wixen-Shell-Setup.exe"
 
 [UninstallRun]
-Filename: "{app}\wixen-shell.exe"; Parameters: "autostart remove"; Flags: runhidden; RunOnceId: "AutostartRemove"
+; The uninstall also runs what the earlier versions' setups had here, but for a RunOnceId it has already met:
+; "AutostartOff", as in 0.6.2, or its "autostart off" would make the task again after this one.
+Filename: "{app}\wixen-shell.exe"; Parameters: "autostart remove"; Flags: runhidden; RunOnceId: "AutostartOff"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Wixen-Shell"""; Flags: runhidden; RunOnceId: "FirewallRule"
 
 [Code]

@@ -33,8 +33,6 @@ $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
-# Former installations with normal rights: only to remove them.
-$formerDest = Join-Path $env:LOCALAPPDATA 'Programs\Wixen-Shell'
 # From the shell, not $env:ProgramFiles, which a normal process can override.
 $dest = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wixen-Shell'
 
@@ -43,9 +41,8 @@ $current = @{
     Name     = 'Wixen-Shell'
     Process  = 'wixen-shell'
     Ctl      = 'wxm.exe'
-    # This account's, and the former one.
+    # This account's, and the single one of 0.6.2 and before.
     Tasks    = @("Wixen-Shell-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)", 'Wixen-Shell')
-    Dests    = @($dest, $formerDest)
     Shortcut = Join-Path $startMenu 'Wixen-Shell.lnk'
 }
 # Installed files and where they come from.
@@ -89,7 +86,7 @@ function Invoke-Elevated([string]$Command) {
 function Stop-App($App) {
     if (-not (Test-Running $App)) { return }
     Write-Host "Stopping the running $($App.Name)..."
-    $ctl = @($App.Dests | ForEach-Object { Join-Path $_ $App.Ctl }) + (Join-Path $repo "target\release\$($App.Ctl)") |
+    $ctl = (Join-Path $dest $App.Ctl), (Join-Path $repo "target\release\$($App.Ctl)") |
         Where-Object { Test-Path $_ } | Select-Object -First 1
     if ($ctl) {
         $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
@@ -113,8 +110,6 @@ function Stop-App($App) {
 # prompt.
 function Remove-Tasks($App, [string[]]$Also) {
     Remove-ItemProperty -Path $runKey -Name $App.Name -ErrorAction SilentlyContinue
-    # Tasks made by an elevated install need an elevated prompt to be removed: schtasks itself,
-    # never an installed wixen-shell.exe (one in %LOCALAPPDATA% could have been replaced).
     $steps = @($Also | Where-Object { $_ })
     $steps += Get-Tasks $App | ForEach-Object { "%SystemRoot%\System32\schtasks.exe /Delete /TN $(Format-Quoted $_) /F" }
     if ($steps) { $null = Invoke-Elevated ($steps -join ' & ') }
@@ -138,14 +133,11 @@ function Set-UserPath([string]$Folder, [switch]$Remove) {
 function Remove-App($App) {
     Stop-App $App
     Remove-Item $App.Shortcut -ErrorAction SilentlyContinue
-    foreach ($d in $App.Dests) {
-        Set-UserPath $d -Remove
-        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
-    }
+    Set-UserPath $dest -Remove
     # Program Files needs administrator rights: in the task's UAC prompt.
-    $folders = if (Test-Path $dest) { "rmdir /s /q $(Format-Quoted $dest)" }
-    Remove-Tasks $App $folders
-    foreach ($d in $App.Dests | Where-Object { Test-Path $_ }) { Write-Warning "Could not delete $d." }
+    $folder = if (Test-Path $dest) { "rmdir /s /q $(Format-Quoted $dest)" }
+    Remove-Tasks $App $folder
+    if (Test-Path $dest) { Write-Warning "Could not delete $dest." }
 }
 
 if ($Uninstall) {
@@ -180,16 +172,10 @@ $exe = Format-Quoted (Join-Path $dest 'wixen-shell.exe')
 $mode = if ($NoAutostart) { 'off' } else { 'on' }
 # Each step only if the previous one worked; the exit code is the last one's.
 if ((Invoke-Elevated ("(if not exist $dir mkdir $dir) && " + ($copy -join ' && ') + " && $exe autostart $mode")) -ne 0) {
-    $old = $current.Dests | ForEach-Object { Join-Path $_ 'wixen-shell.exe' } | Where-Object { Test-Path $_ } |
-        Select-Object -First 1
-    if ($old) { Start-Process $old }
+    $old = Join-Path $dest 'wixen-shell.exe'
+    if (Test-Path $old) { Start-Process $old }
     throw 'Elevation refused or failed: nothing was changed.'
 }
-# A former installation with normal rights.
-Set-UserPath $formerDest -Remove
-Remove-Item $formerDest -Recurse -Force -ErrorAction SilentlyContinue
-if (Test-Path $formerDest) { Write-Warning "Could not delete $formerDest." }
-
 Set-UserPath $dest
 
 $ws = New-Object -ComObject WScript.Shell

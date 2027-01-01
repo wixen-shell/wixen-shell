@@ -295,8 +295,6 @@ fn decode(b: &[u8]) -> String {
 #[derive(Debug, PartialEq)]
 struct Task {
     name: String,
-    /// It starts Wixen-Shell as administrator (an earlier version could make one that does not).
-    admin: bool,
     /// It starts it at logon, not only when asked to.
     logon: bool,
     exe: PathBuf,
@@ -316,16 +314,15 @@ impl Task {
         xml.contains(&format!("<UserId>{sid}</UserId>")).then_some(())?;
         Some(Task {
             name: name.to_string(),
-            admin: tag("RunLevel").is_some_and(|l| l == "HighestAvailable"),
             // (The trigger, or the whole task, turned off in the Task Scheduler.)
             logon: !xml.contains("<Enabled>false</Enabled>"),
             exe: PathBuf::from(tag("Command")?.trim_matches('"')),
         })
     }
 
-    /// Does it start this very program, as administrator?
+    /// Does it start this very program?
     fn is_ours(&self) -> bool {
-        self.admin && std::env::current_exe().is_ok_and(|me| same_file(&me, &self.exe))
+        std::env::current_exe().is_ok_and(|me| same_file(&me, &self.exe))
     }
 }
 
@@ -681,7 +678,7 @@ mod tests {
         for logon in [true, false] {
             let xml = task_xml(exe, SID, logon);
             let t = Task::parse("x", &xml, SID).unwrap();
-            assert_eq!((t.admin, t.logon, t.exe.as_path()), (true, logon, exe));
+            assert_eq!((t.logon, t.exe.as_path()), (logon, exe));
             assert_eq!(Task::parse("x", &xml, "S-1-5-21-1-2-3-1002"), None);
         }
     }
@@ -689,18 +686,13 @@ mod tests {
     /// As Windows gives it back: no default value, in another order, the trigger's user by its name.
     #[test]
     fn a_task_of_an_earlier_version() {
-        let xml = |level: &str| {
-            format!(
-                r"<Task><Principals><Principal id='Author'><UserId>{SID}</UserId>{level}</Principal></Principals>
-                <Triggers><LogonTrigger><UserId>PC\me</UserId></LogonTrigger></Triggers>
-                <Actions><Exec><Command>C:\x\wixen-shell.exe</Command></Exec></Actions></Task>"
-            )
-        };
-        let t = Task::parse(TASK, &xml("<RunLevel>HighestAvailable</RunLevel>"), SID).unwrap();
-        assert!(t.admin && t.logon);
-        // Normal rights, the default: still started at logon, which an update keeps.
-        let t = Task::parse(TASK, &xml(""), SID).unwrap();
-        assert!(!t.admin && t.logon && !t.is_ours());
+        let xml = format!(
+            r"<Task><Principals><Principal id='Author'><UserId>{SID}</UserId></Principal></Principals>
+            <Triggers><LogonTrigger><UserId>PC\me</UserId></LogonTrigger></Triggers>
+            <Actions><Exec><Command>C:\x\wixen-shell.exe</Command></Exec></Actions></Task>"
+        );
+        let t = Task::parse(TASK, &xml, SID).unwrap();
+        assert!(t.logon && !t.is_ours());
     }
 
     #[test]

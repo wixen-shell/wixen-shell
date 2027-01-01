@@ -68,8 +68,7 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   droits s'il ne peut pas les avoir autrement, une fois par compte. Une mise à jour convertit
   l'installation et garde votre choix. Un compte Windows qui n'est pas administrateur ne peut plus
   l'utiliser. Ce que Wixen-Shell lance garde des droits normaux. `wixen-shell autostart admin` et
-  `install.ps1 -NoAdmin` n'existent plus ; une installation faite avec `-NoAdmin` se met à jour avec
-  `install.ps1`.
+  `install.ps1 -NoAdmin` n'existent plus.
 - **Historique des fonds d'écran** : les 50 dernières images sont gardées par défaut, et non plus 100.
   Dans une configuration sans `keep` dans sa section `wallpaper`, les fichiers des plus anciennes sont
   supprimés ; les favoris restent.

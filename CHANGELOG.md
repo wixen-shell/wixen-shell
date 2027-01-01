@@ -60,8 +60,7 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   Windows. Started by hand, it asks for these rights if it cannot have them otherwise, once per
   account. An update converts the installation and keeps your choice. A Windows account that is not an
   administrator can no longer use it. What Wixen-Shell launches keeps normal rights.
-  `wixen-shell autostart admin` and `install.ps1 -NoAdmin` are gone; an installation made with
-  `-NoAdmin` is to be updated with `install.ps1`.
+  `wixen-shell autostart admin` and `install.ps1 -NoAdmin` are gone.
 - **Wallpapers history**: the last 50 pictures are kept by default, no longer 100. In a configuration
   without `keep` in its `wallpaper` section, the files of the older ones are deleted; the favorites stay.
 - **Clicks on `volume`, `network` and `power`**: the right click opens their panel, as a menu does. It
