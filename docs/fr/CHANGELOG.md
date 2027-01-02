@@ -7,7 +7,14 @@ attention.
 
 English: [CHANGELOG.md](../../CHANGELOG.md).
 
-## [Unreleased]
+## [0.7.0] - 2027-01-02
+
+**Théo, je te souhaite une très bonne année !** 🎉 Pour cette version, je te conseille **Remplacer ma
+config** plutôt que **Mettre à jour ma config** : la configuration par défaut a beaucoup changé. La tienne
+est gardée à côté de la nouvelle, dans `%APPDATA%\Wixen-Shell`, sous le nom
+`wixen-shell.conf.<date>-<heure>.bak` : tu pourras y reprendre tes réglages.
+
+---
 
 ### Ajouté
 

@@ -6,7 +6,13 @@ What changes from one version of Wixen-Shell to the next. Versions follow
 
 French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
-## [Unreleased]
+## [0.7.0] - 2027-01-02
+
+**Théo, I wish you a very happy new year!** 🎉 For this version, I suggest **Replace my config** rather
+than **Update my config**: the default configuration has changed a lot. Yours is kept next to the new one, in
+`%APPDATA%\Wixen-Shell`, as `wixen-shell.conf.<date>-<time>.bak`: you can take your settings back from it.
+
+---
 
 ### Added
 
