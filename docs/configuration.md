@@ -540,7 +540,8 @@ an IP address), and `:` has a *Share my screen* entry. Pick someone: they are as
 accept, then your screen (the monitor you are on, mouse pointer included) shows in a window of
 theirs, which Wixen-Shell tiles like any other. The bar's `share` module shows who you share
 with; a click on it stops, as does *Stop sharing* in the launcher (`&` or `:`) or in the tray
-icon's menu. Closing the window stops it too. `wixen:share_fps` (default 15, 1 to 30) is how many
+icon's menu. Closing the window stops it too, and so does unplugging the monitor shared, moving it
+or changing its resolution. `wixen:share_fps` (default 15, 1 to 30) is how many
 pictures a second it sends at most: more is smoother, but asks more of the network and of the
 computer sharing.
 

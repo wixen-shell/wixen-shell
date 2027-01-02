@@ -561,7 +561,8 @@ quelqu'un : on lui demande s'il accepte, puis votre écran (le moniteur où vous
 la souris compris) s'affiche dans une fenêtre chez lui, que Wixen-Shell range comme les autres. Le
 module de barre `share` indique avec qui vous partagez ; un clic dessus l'arrête, tout comme
 *Arrêter le partage* dans le lanceur (`&` ou `:`) ou dans le menu de l'icône de la zone de
-notification. Fermer la fenêtre l'arrête aussi. `wixen:share_fps` (15 par défaut, de 1 à 30) est
+notification. Fermer la fenêtre l'arrête aussi, comme débrancher l'écran partagé, le
+déplacer ou changer sa résolution. `wixen:share_fps` (15 par défaut, de 1 à 30) est
 le nombre maximal d'images envoyées par seconde : plus il est grand, plus c'est fluide, mais plus
 le réseau et l'ordinateur qui partage sont sollicités.
 

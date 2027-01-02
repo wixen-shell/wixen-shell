@@ -39,6 +39,7 @@ use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
 use wixen_core::layout::Mode;
 
+use crate::sys::autostart;
 use crate::sys::monitor::Monitor;
 use crate::sys::stats::Stats;
 use crate::sys::win::Win;
@@ -1996,7 +1997,7 @@ pub fn open_windows(bar: isize, span: (i32, i32)) {
 
 /// Open a Windows settings / shell page (never elevated).
 pub(crate) fn open_uri(uri: &str) {
-    if let Err(e) = crate::sys::autostart::launch(&format!("\"{uri}\"")) {
+    if let Err(e) = autostart::launch(&autostart::quoted(uri)) {
         tracing::warn!("bar: cannot open {uri}: {e:#}");
     }
 }

@@ -10,6 +10,7 @@ use wixen_core::config::{FolderSort, MenuEntry, MenuFolder, MenuIcon};
 use wixen_core::layout::Mode;
 
 use crate::i18n::tr;
+use crate::sys::autostart::quoted;
 use crate::sys::win32::wide;
 use crate::ui::bar::expand_env;
 use crate::ui::gfx::glyph;
@@ -331,10 +332,11 @@ fn file_ext(name: &str) -> &str {
 /// What opening file `path` from a menu runs: a PowerShell script in a PowerShell window that
 /// stays open after it, anything else as from the Explorer.
 fn open_file_command(path: &str) -> String {
+    let file = quoted(path);
     if file_ext(path).eq_ignore_ascii_case("ps1") {
-        format!("powershell.exe -NoProfile -ExecutionPolicy Bypass -NoExit -File \"{path}\"")
+        format!("powershell.exe -NoProfile -ExecutionPolicy Bypass -NoExit -File {file}")
     } else {
-        format!("\"{path}\"")
+        file
     }
 }
 
@@ -435,6 +437,10 @@ mod tests {
             r#"powershell.exe -NoProfile -ExecutionPolicy Bypass -NoExit -File "C:\s\Do it.PS1""#
         );
         assert_eq!(open_file_command(r"C:\s\a.txt"), r#""C:\s\a.txt""#);
+        // A name cmd would change goes through `quoted`, a script's too.
+        for path in [r"C:\s\%OS%.txt", r"C:\s\%OS%.ps1"] {
+            assert!(open_file_command(path).ends_with(&quoted(path)), "{path}");
+        }
     }
 
     #[test]

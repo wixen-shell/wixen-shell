@@ -135,8 +135,6 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
-- **Paths with a `%` in the launcher**: a file or address is opened exactly as it is written. Windows took
-  what is between two `%` for a variable, and a file named on purpose could run a command.
 - **Windows' taskbar when signing in**: it no longer shows for a few seconds before Wixen-Shell hides it.
 - **Updates**: Wixen-Shell stops at once. It could wait more than 10 s for other programs, and the setup
   then killed it. The setup also leaves more time to the version it replaces.
@@ -229,6 +227,12 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 - **Updates**: the download no longer follows `curl`'s settings in your user folder (`.curlrc`), where a
   program without administrator rights could have it come from elsewhere, and so get these rights.
+- **Files and addresses opened** from the launcher, a menu of the bar, the dock or a panel: exactly as they
+  are written. Windows took what is between two `%` for a variable, and a file or an address named on
+  purpose could run a command.
+- **Screen sharing**: it stops if the monitor shared is unplugged, moved or changes resolution. Another
+  monitor could take its place, and was shown instead.
+- **Wallpapers**: a picture above 100 MB is no longer downloaded whole into memory.
 - **Icons of the notification area**: a click no longer sends a message of Windows' own, such as a menu
   command. A program without administrator rights could name the window of one that has them.
 - **Setup**: the GitHub actions that build it are now set to an exact version, which nobody can replace

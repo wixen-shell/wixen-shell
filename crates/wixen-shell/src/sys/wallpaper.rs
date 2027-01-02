@@ -957,8 +957,12 @@ fn size_of(data: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
-/// What `url` holds, or its beginning only, as soon as that is `enough`.
+/// The most a download takes: all of it is in memory. (GitHub takes no larger file.)
+const MOST: usize = 100 << 20;
+
+/// What `url` holds, or its beginning only, as soon as that is `enough`. An error above [`MOST`].
 fn fetch(url: &str, enough: impl Fn(&[u8]) -> bool) -> windows::core::Result<Vec<u8>> {
+    use windows::Win32::Foundation::E_OUTOFMEMORY;
     use windows::Win32::System::Com::Urlmon::URLOpenBlockingStreamW;
     let mut stream = None;
     let mut data = Vec::new();
@@ -976,6 +980,9 @@ fn fetch(url: &str, enough: impl Fn(&[u8]) -> bool) -> windows::core::Result<Vec
                 return Ok(data);
             }
             data.extend_from_slice(&buf[..n as usize]);
+            if data.len() > MOST {
+                return Err(windows::core::Error::new(E_OUTOFMEMORY, "too large"));
+            }
             if enough(&data) {
                 return Ok(data);
             }
@@ -1188,6 +1195,18 @@ pub fn set_test_favorites(v: Vec<Picture>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_download_has_a_limit() {
+        let file = std::env::temp_dir().join(format!("wixen-most-{}", std::process::id()));
+        let url = format!("file:///{}", file.display());
+        let got = [100, MOST as u64 + 1].map(|size| {
+            std::fs::File::create(&file).unwrap().set_len(size).unwrap();
+            fetch(&url, |_| false).map(|data| data.len()).ok()
+        });
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(got, [Some(100), None]);
+    }
+
     #[test]
     fn waits_even_when_overdue() {
         let secs = |due| wait(due, 1000).as_secs();

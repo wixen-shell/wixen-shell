@@ -153,9 +153,6 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
-- **Chemins avec un `%` dans le lanceur** : un fichier ou une adresse est ouvert exactement comme il est
-  écrit. Windows prenait ce qui est entre deux `%` pour une variable, et un fichier nommé exprès pouvait
-  lancer une commande.
 - **Barre des tâches de Windows à l'ouverture de session** : elle ne s'affiche plus pendant quelques
   secondes avant que Wixen-Shell ne la masque.
 - **Mises à jour** : Wixen-Shell s'arrête aussitôt. Il pouvait attendre d'autres programmes pendant plus de
@@ -261,6 +258,12 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Mises à jour** : le téléchargement ne suit plus les réglages de `curl` de votre dossier utilisateur
   (`.curlrc`), où un programme sans droits administrateur pouvait le faire venir d'ailleurs, et obtenir
   ainsi ces droits.
+- **Fichiers et adresses ouverts** depuis le lanceur, un menu de la barre, le dock ou un panneau :
+  exactement comme ils sont écrits. Windows prenait ce qui est entre deux `%` pour une variable, et un
+  fichier ou une adresse nommés exprès pouvaient lancer une commande.
+- **Partage d'écran** : il s'arrête si l'écran partagé est débranché, déplacé ou change de résolution. Un
+  autre écran pouvait prendre sa place, et était montré à la place du premier.
+- **Fonds d'écran** : une image de plus de 100 Mo n'est plus téléchargée en entier en mémoire.
 - **Icônes de la zone de notification** : un clic n'envoie plus de message propre à Windows, comme une
   commande de menu. Un programme sans droits administrateur pouvait désigner la fenêtre d'un programme
   qui les a.

@@ -274,9 +274,11 @@ fn quote_arg(s: &str) -> String {
 
 /// A file, folder or address as one argument of [`launch`], exactly as it is: cmd replaces `%NAME%` even
 /// between quotes, and some variables hold a quote, after which the rest of a file's name would be run.
+/// A quote within an address, which would do the same, is written `%22`.
 pub fn quoted(target: &str) -> String {
+    let target = target.trim_matches('"').replace('"', "%22");
     // (`%cd:~,%` is always empty: it keeps the `%` before it from starting a name.)
-    format!("\"{}\"", target.trim_matches('"').replace('%', "%%cd:~,%"))
+    format!("\"{}\"", target.replace('%', "%%cd:~,%"))
 }
 
 /// Run a command line through `cmd /C start`, with the user's normal rights, in their folder (as
@@ -683,7 +685,9 @@ mod tests {
     #[test]
     fn a_file_name_is_never_a_command() {
         use std::os::windows::process::CommandExt;
+        // (A file's name holds no quote, an address may.)
         for name in [
+            "https://example.com/?a=\"b\"&c=\"d e\".",
             "C:\\x\\100% sure.txt",
             "C:\\x\\%OS%.txt",
             "C:\\x\\%CMDCMDLINE:~-1%&echo run&.txt",
@@ -694,7 +698,8 @@ mod tests {
             cmd.raw_arg(format!("/C echo {}", quoted(name)))
                 .creation_flags(NO_WINDOW);
             let out = cmd.output().unwrap().stdout;
-            assert_eq!(String::from_utf8_lossy(&out).trim(), format!("\"{name}\""));
+            let whole = format!("\"{}\"", name.replace('"', "%22"));
+            assert_eq!(String::from_utf8_lossy(&out).trim(), whole);
         }
     }
 

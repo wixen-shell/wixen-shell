@@ -41,7 +41,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::{BarConfig, DockSide, Glass, MenuIcon};
 use wixen_core::geom::{Direction, Insets, Rect};
 
-use crate::sys::win32;
+use crate::sys::{autostart, win32};
 use crate::ui::gfx::{self, Canvas, Surface};
 use crate::ui::joint::{Ground, Sheet};
 use crate::ui::label::Anchor;
@@ -1740,8 +1740,7 @@ unsafe fn show_menu(h: HWND, i: usize) {
         ID_CLOSE => OUT.with(|o| o.borrow_mut().push(DockCmd::Close(id))),
         ID_REVEAL => {
             if let Some(t) = target {
-                let cmd = format!("explorer.exe /select,\"{}\"", t.trim_matches('"'));
-                if let Err(e) = crate::sys::autostart::launch(&cmd) {
+                if let Err(e) = autostart::launch(&format!("explorer.exe /select,{}", autostart::quoted(&t))) {
                     tracing::warn!("dock: cannot show '{t}': {e:#}");
                 }
             }

@@ -27,9 +27,9 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, STREAM_SEEK_CUR,
 };
 use windows::Win32::System::Variant::VARIANT;
-use wixen_core::geom::Rect;
 
 use crate::i18n::tr;
+use crate::sys::monitor::{self, Monitor};
 
 pub const PORT: u16 = 52770;
 const HELLO: &[u8; 4] = b"WXS1";
@@ -172,9 +172,9 @@ pub fn stop() {
     notify(Event::Notice((tr().share_ended)(&o.name)));
 }
 
-/// Share monitor `area` with the Wixen-Shell at `ip` (in place of any share), at most `fps`
-/// pictures a second.
-pub fn share(ip: Ipv4Addr, area: Rect, fps: u32) {
+/// Share `mon` with the Wixen-Shell at `ip` (in place of any share), at most `fps` pictures a
+/// second.
+pub fn share(ip: Ipv4Addr, mon: Monitor, fps: u32) {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     stop();
     let name = peers()
@@ -194,7 +194,7 @@ pub fn share(ip: Ipv4Addr, area: Rect, fps: u32) {
     let _ = std::thread::Builder::new()
         .name("wixen-share-send".into())
         .spawn(move || {
-            let end = send(ip, area, id, fps);
+            let end = send(ip, &mon, id, fps);
             // Not ours any more: stopped by the user, who was told.
             let mine = OUT.lock().ok().and_then(|mut o| o.take_if(|o| o.id == id)).is_some();
             if !mine {
@@ -219,7 +219,7 @@ enum End {
     Failed(anyhow::Error),
 }
 
-fn send(ip: Ipv4Addr, area: Rect, id: u64, fps: u32) -> End {
+fn send(ip: Ipv4Addr, mon: &Monitor, id: u64, fps: u32) -> End {
     let mut s = match TcpStream::connect_timeout(&SocketAddr::from((ip, PORT)), Duration::from_secs(3)) {
         Ok(s) => s,
         Err(e) => return End::Failed(e.into()),
@@ -257,14 +257,21 @@ fn send(ip: Ipv4Addr, area: Rect, id: u64, fps: u32) -> End {
         None => return End::Closed,
     };
     notify(Event::Notice((tr().share_started)(&name)));
-    if let Err(e) = stream(&mut s, area, Duration::from_secs(1) / fps.max(1)) {
+    if let Err(e) = stream(&mut s, mon, Duration::from_secs(1) / fps.max(1)) {
         info!("screen sharing with {ip} ended: {e:#}");
     }
     End::Closed
 }
 
-/// Send `area`, a picture each `frame` at most, until the connection breaks.
-fn stream(s: &mut TcpStream, area: Rect, frame: Duration) -> Result<()> {
+/// Is `mon` among the monitors `now`, where it was? Else another one may be at its place.
+fn in_place(mon: &Monitor, now: &[Monitor]) -> bool {
+    now.iter().any(|m| m.key == mon.key && m.rect == mon.rect)
+}
+
+/// Send `mon`, a picture each `frame` at most, until the connection breaks or `mon` is unplugged,
+/// moved or resized.
+fn stream(s: &mut TcpStream, mon: &Monitor, frame: Duration) -> Result<()> {
+    let area = mon.rect;
     let (w, h) = (area.w as usize, area.h as usize);
     let wic = Wic::new()?;
     let mut msg = vec![b'S'];
@@ -276,6 +283,11 @@ fn stream(s: &mut TcpStream, area: Rect, frame: Duration) -> Result<()> {
     loop {
         let t = Instant::now();
         let px = crate::sys::capture::capture_with_cursor(area)?;
+        // After the capture: a change during it is seen before anything is sent.
+        ensure!(
+            in_place(mon, &monitor::enumerate()),
+            "the monitor shared is gone or has changed"
+        );
         let mut out = Vec::new();
         for (x, y, sw, sh) in changed(&prev, &px, w, h) {
             strip.clear();
@@ -588,6 +600,7 @@ impl Wic {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wixen_core::geom::Rect;
 
     #[test]
     fn changed_strips() {
@@ -601,6 +614,34 @@ mod tests {
         b[(3 * w + 100) * 4] = 1;
         b[(69 * w + 199) * 4] = 1;
         assert_eq!(changed(&a, &b, w, h), vec![(0, 0, 128, 64), (192, 64, 8, 6)]);
+    }
+
+    #[test]
+    fn only_the_monitor_chosen_is_shared() {
+        let mon = |key: &str, x| Monitor {
+            device: "D".into(),
+            key: key.into(),
+            rect: Rect::new(x, 0, 1920, 1080),
+            work: Rect::new(x, 0, 1920, 1040),
+            dpi: 96,
+            primary: x == 0,
+            refresh_hz: 60,
+        };
+        let chosen = mon("b", 1920);
+        assert!(in_place(&chosen, &[mon("a", 0), mon("b", 1920)]));
+        // Unplugged, another one at its place, or moved.
+        assert!(!in_place(&chosen, &[mon("a", 0)]));
+        assert!(!in_place(&chosen, &[mon("a", 0), mon("c", 1920)]));
+        assert!(!in_place(&chosen, &[mon("b", 0), mon("a", 1920)]));
+        // Then no picture is sent, only the header.
+        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut s = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        s.set_write_timeout(Some(Duration::from_secs(1))).unwrap();
+        let (mut got, mut sent) = (l.accept().unwrap().0, Vec::new());
+        assert!(stream(&mut s, &chosen, Duration::ZERO).is_err());
+        drop(s);
+        got.read_to_end(&mut sent).unwrap();
+        assert_eq!(sent.len(), 9);
     }
 
     #[test]
