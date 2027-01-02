@@ -21,14 +21,15 @@ use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows::Win32::Security::{
-    GetTokenInformation, TokenElevation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_ELEVATION,
-    TOKEN_QUERY, TOKEN_USER,
+    GetTokenInformation, TokenElevation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_DUPLICATE,
+    TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER,
 };
+use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 use windows::Win32::System::Threading::{
     CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, InitializeProcThreadAttributeList, OpenProcess,
-    OpenProcessToken, UpdateProcThreadAttribute, CREATE_NO_WINDOW, EXTENDED_STARTUPINFO_PRESENT,
-    LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_CREATE_PROCESS, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS,
-    STARTUPINFOEXW,
+    OpenProcessToken, UpdateProcThreadAttribute, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT,
+    EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_CREATE_PROCESS, PROCESS_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, STARTUPINFOEXW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
 
@@ -125,14 +126,24 @@ impl Drop for PipeSecurity {
 
 /// Start `cmdline` with the rights of the desktop shell (Explorer), i.e. not elevated, even
 /// from an elevated Wixen-Shell: the shell becomes the new process's parent, whose token it gets.
-pub fn spawn_unelevated(cmdline: &str, no_window: bool) -> Result<()> {
+/// A console program gets no window.
+fn spawn_unelevated(cmdline: &str) -> Result<()> {
     unsafe {
         let mut pid = 0u32;
         GetWindowThreadProcessId(GetShellWindow(), Some(&mut pid));
         if pid == 0 {
             bail!("no desktop shell (Explorer) to start it from");
         }
-        let shell = OpenProcess(PROCESS_CREATE_PROCESS, false, pid).context("open Explorer")?;
+        let access = PROCESS_CREATE_PROCESS | PROCESS_QUERY_LIMITED_INFORMATION;
+        let shell = OpenProcess(access, false, pid).context("open Explorer")?;
+        // The environment of the user as it is now: the one of Wixen-Shell, given without this, is as
+        // old as itself (a program installed since is not in its PATH).
+        let mut env = std::ptr::null_mut();
+        let mut tok = HANDLE::default();
+        if OpenProcessToken(shell, TOKEN_QUERY | TOKEN_DUPLICATE, &mut tok).is_ok() {
+            let _ = CreateEnvironmentBlock(&mut env, Some(tok), false);
+            let _ = CloseHandle(tok);
+        }
         let mut size = 0usize;
         let _ = InitializeProcThreadAttributeList(None, 1, None, &mut size);
         let mut list_buf = vec![0u64; size.div_ceil(8)];
@@ -155,20 +166,14 @@ pub fn spawn_unelevated(cmdline: &str, no_window: bool) -> Result<()> {
                 si.lpAttributeList = list;
                 let mut pi = PROCESS_INFORMATION::default();
                 let mut cmd = wide(cmdline);
-                let flags = EXTENDED_STARTUPINFO_PRESENT
-                    | if no_window {
-                        CREATE_NO_WINDOW
-                    } else {
-                        Default::default()
-                    };
                 CreateProcessW(
                     None,
                     Some(PWSTR(cmd.as_mut_ptr())),
                     None,
                     None,
                     false,
-                    flags,
-                    None,
+                    EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+                    Some(env),
                     None,
                     &si.StartupInfo,
                     &mut pi,
@@ -181,6 +186,9 @@ pub fn spawn_unelevated(cmdline: &str, no_window: bool) -> Result<()> {
             DeleteProcThreadAttributeList(list);
             Ok(r?)
         })();
+        if !env.is_null() {
+            let _ = DestroyEnvironmentBlock(env);
+        }
         let _ = CloseHandle(shell);
         r
     }
@@ -196,7 +204,7 @@ pub fn run_as_admin(file: &str, params: &str) -> Result<()> {
         .join(" ");
     // Its UAC prompt may come to the front.
     let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX) };
-    spawn_unelevated(&line, true)
+    spawn_unelevated(&line)
 }
 
 /// Start this program again as administrator, with the same arguments: the UAC prompt.
@@ -271,9 +279,10 @@ pub fn quoted(target: &str) -> String {
     format!("\"{}\"", target.trim_matches('"').replace('%', "%%cd:~,%"))
 }
 
-/// Run a command line through `cmd /C start`, with the user's normal rights.
+/// Run a command line through `cmd /C start`, with the user's normal rights, in their folder (as
+/// Win+R does; a `/D` of their own wins).
 pub fn launch(cmd: &str) -> Result<()> {
-    spawn_unelevated(&format!("cmd.exe /C start \"\" {cmd}"), true)
+    spawn_unelevated(&format!("cmd.exe /C start \"\" /D \"%USERPROFILE%\" {cmd}"))
 }
 
 fn schtasks(args: &[&str]) -> Result<std::process::Output> {
@@ -687,6 +696,31 @@ mod tests {
             let out = cmd.output().unwrap().stdout;
             assert_eq!(String::from_utf8_lossy(&out).trim(), format!("\"{name}\""));
         }
+    }
+
+    #[test]
+    fn a_launched_program_starts_as_from_the_desktop() {
+        // (None on a build server.)
+        if unsafe { GetShellWindow() }.is_invalid() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("wixen-launch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (script, out) = (dir.join("x.cmd"), dir.join("out.txt"));
+        let text = "@echo %CD%[%WIXEN_TEST_OLD%]> \"%~dp0tmp\"\r\n@move \"%~dp0tmp\" \"%~dp0out.txt\"\r\n@exit\r\n";
+        std::fs::write(&script, text).unwrap();
+        // In the environment of this process only.
+        std::env::set_var("WIXEN_TEST_OLD", "old");
+        launch(&format!("/B {}", quoted(&script.to_string_lossy()))).unwrap();
+        for _ in 0..100 {
+            if out.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let got = std::fs::read_to_string(&out).unwrap();
+        assert_eq!(got.trim(), format!("{}[]", std::env::var("USERPROFILE").unwrap()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

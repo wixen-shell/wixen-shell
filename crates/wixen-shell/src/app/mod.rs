@@ -291,7 +291,6 @@ struct App {
     /// Windows asking for attention (flashing, or see `self_activated`), oldest first, until they
     /// get the focus.
     urgent: Vec<Win>,
-    /// The action button of the notes window shown, if it has one.
     /// What the notes window's action buttons do, in order.
     notes_action: Vec<NotesAction>,
     /// The layout guide opens once the notes window is closed (after an update from a version
@@ -335,7 +334,6 @@ struct OpenHold {
 /// How long after a keyboard shortcut a new window counts as opened by it.
 const EXEC_WAIT: Duration = Duration::from_secs(10);
 
-/// Wakes the main loop (a message to its thread `tid`).
 /// Pixels a window may differ from its slot without counting as resized by the application.
 const SLACK: i32 = 2;
 
@@ -349,6 +347,7 @@ fn stop_timer(timer: &mut usize) {
     }
 }
 
+/// Wakes the main loop (a message to its thread `tid`).
 fn waker(tid: u32) -> impl Fn() + Send + Sync + Clone + 'static {
     move || unsafe {
         let _ = PostThreadMessageW(tid, WM_APP, WPARAM(0), LPARAM(0));
@@ -546,9 +545,8 @@ fn start_command_sources(
         info!("binds active (Win+M to exit)");
     }
     // A separate pipe for test runs, so they never talk to the real session.
-    let pipe = if opts.test > 0 { ipc::PIPE_TEST } else { ipc::PIPE };
     let (ipc_tx, ipc_wake) = (tx.clone(), wake.clone());
-    ipc::start(pipe, move |request| {
+    ipc::start(&ipc::pipe(opts.test > 0), move |request| {
         let _ = ipc_tx.send(Cmd::Ipc(request));
         ipc_wake();
     });

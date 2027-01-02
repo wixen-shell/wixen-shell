@@ -263,13 +263,9 @@ impl Drop for Tray {
 /// Open a file with its associated application, Notepad if it has none (`.conf`, `.log`).
 /// With the user's normal rights, as all that Wixen-Shell launches.
 pub fn open_file(path: &Path) {
-    let quoted = format!("\"{}\"", path.display());
-    let r = if has_association(path) {
-        crate::sys::autostart::launch(&quoted)
-    } else {
-        crate::sys::autostart::spawn_unelevated(&format!("notepad.exe {quoted}"), false)
-    };
-    if let Err(e) = r {
+    let quoted = crate::sys::autostart::quoted(&path.to_string_lossy());
+    let program = if has_association(path) { "" } else { "notepad.exe " };
+    if let Err(e) = crate::sys::autostart::launch(&format!("{program}{quoted}")) {
         tracing::warn!("open {}: {e:#}", path.display());
     }
 }

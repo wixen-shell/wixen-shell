@@ -447,7 +447,7 @@ lanceur (`:`) et `wxm dispatch` :
 
 | Dispatcher | Effet |
 |---|---|
-| `exec CMD` | Lance une commande. |
+| `exec CMD` | Lance une commande, dans votre dossier utilisateur. |
 | `launcher [TEXTE]` | Ouvre le lanceur, avec du texte déjà saisi (`#` raccourcis, `@` fenêtres ouvertes, `/` fichiers, `=` calculatrice…). |
 | `killactive`, `minimize` | Ferme / réduit la fenêtre active. Restaurée, une fenêtre en mosaïque retrouve sa place. |
 | `movefocus l\|r\|u\|d`, `movewindow DIR`, `swapwindow DIR` | Focus, déplacement, échange dans une direction. |

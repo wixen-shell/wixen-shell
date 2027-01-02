@@ -515,7 +515,6 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
     CallNextHookEx(None, code, wp, lp)
 }
 
-/// Install both hooks on their own thread. `sink` receives events (keep it fast).
 /// Tick count of the last call of a hook. Windows silently removes a low-level hook that once
 /// took longer than LowLevelHooksTimeout (paged out after a resume, system thrashing): input
 /// then arrives without any hook call, and every bind is dead.
@@ -536,6 +535,7 @@ fn missed(input: u32, hook: u32) -> bool {
     input.wrapping_sub(hook) as i32 > 1000
 }
 
+/// Install both hooks on their own thread. `sink` receives events (keep it fast).
 pub fn start(sink: impl Fn(InputEvent) + Send + Sync + 'static) -> Result<()> {
     SINK.set(Box::new(sink))
         .map_err(|_| anyhow!("input hooks already started"))?;

@@ -297,10 +297,6 @@ impl App {
         }
     }
 
-    /// A managed window that went fullscreen by itself (mstsc, a browser's F11, a borderless
-    /// game: no title bar nor border any more) is fullscreen on its workspace for Wixen-Shell too:
-    /// the whole monitor, over the bar, gone with its workspace. Back with its title bar, it is no
-    /// longer. Returns whether that changed.
     /// `w`, parked with its hidden workspace, came back on a monitor by itself (a browser in
     /// fullscreen, losing the focus off every monitor, goes back to the main one): parked again,
     /// not asked. Returns whether it was.
@@ -317,6 +313,10 @@ impl App {
         true
     }
 
+    /// A managed window that went fullscreen by itself (mstsc, a browser's F11, a borderless
+    /// game: no title bar nor border any more) is fullscreen on its workspace for Wixen-Shell too:
+    /// the whole monitor, over the bar, gone with its workspace. Back with its title bar, it is no
+    /// longer. Returns whether that changed.
     pub(super) fn check_app_fullscreen(&mut self, w: Win) -> bool {
         let on = w.has_fullscreen_style();
         // Shrunk under the cursor, it leaves its fullscreen (mstsc): it gets it back where dropped.

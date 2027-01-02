@@ -26,12 +26,12 @@ options:
 
 fn main() {
     let mut json = false;
-    let mut pipe = r"\\.\pipe\wixen-shell";
+    let mut test = false;
     let mut words = Vec::new();
     for a in std::env::args().skip(1) {
         match a.as_str() {
             "-j" | "--json" => json = true,
-            "--test" => pipe = r"\\.\pipe\wixen-shell-test",
+            "--test" => test = true,
             "-h" | "--help" | "help" => {
                 println!("{USAGE}");
                 return;
@@ -44,7 +44,7 @@ fn main() {
         std::process::exit(2);
     }
     let request = format!("{}{}", if json { "j/" } else { "" }, words.join(" "));
-    match send(pipe, &request) {
+    match send(&pipe(test), &request) {
         Ok(answer) => {
             println!("{answer}");
             if answer.starts_with("error") {
@@ -56,6 +56,18 @@ fn main() {
             std::process::exit(1);
         }
     }
+}
+
+/// The pipe of the Wixen-Shell of this session (same name in its `ipc.rs`).
+fn pipe(test: bool) -> String {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn ProcessIdToSessionId(pid: u32, session: *mut u32) -> i32;
+    }
+    let mut session = 0;
+    // SAFETY: a plain call, `session` outlives it.
+    unsafe { ProcessIdToSessionId(std::process::id(), &mut session) };
+    format!(r"\\.\pipe\wixen-shell{}-{session}", if test { "-test" } else { "" })
 }
 
 fn send(pipe: &str, request: &str) -> std::io::Result<String> {

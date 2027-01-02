@@ -4,6 +4,14 @@ use super::ui::exec;
 use super::*;
 use crate::sys::effects;
 
+/// What the configuration says of the tiling.
+fn set_wm_options(wm: &mut Wm, cfg: &Config) {
+    wm.gaps = cfg.gaps;
+    wm.set_layout_options(cfg.preserve_split, cfg.split_width_multiplier);
+    wm.default_mode = cfg.layout;
+    wm.overflow = cfg.overflow;
+}
+
 impl App {
     /// (Re)load the config file and apply it. `first`: startup (runs `exec-once`).
     pub(super) fn load_config(&mut self, first: bool) {
@@ -63,11 +71,7 @@ impl App {
                 a.duration_ms = ms;
             }
         }
-        self.wm.gaps = cfg.gaps;
-        self.wm
-            .set_layout_options(cfg.preserve_split, cfg.split_width_multiplier);
-        self.wm.default_mode = cfg.layout;
-        self.wm.overflow = cfg.overflow;
+        set_wm_options(&mut self.wm, &cfg);
         self.anim.spec = cfg.move_anim;
         self.anim.zoom = cfg.resized_zoom;
         self.anim.frozen_for = Duration::from_millis(cfg.resized_hold);
@@ -273,11 +277,7 @@ impl App {
         }
         let keyed = monitor::areas(&mons);
         self.wm = Wm::new(&keyed, Default::default());
-        self.wm.gaps = self.cfg.gaps;
-        self.wm
-            .set_layout_options(self.cfg.preserve_split, self.cfg.split_width_multiplier);
-        self.wm.default_mode = self.cfg.layout;
-        self.wm.overflow = self.cfg.overflow;
+        set_wm_options(&mut self.wm, &self.cfg);
         if mons.iter().map(|m| m.work).ne(self.mons.iter().map(|m| m.work)) {
             let areas: Vec<Rect> = mons.iter().map(|m| self.cover(m)).collect();
             if let Err(e) = self.anim.set_areas(&areas) {
@@ -289,8 +289,6 @@ impl App {
         self.mons = mons;
         self.monitor_watch.pending = None;
     }
-
-    // ── wxm ──────────────────────────────────────────────────────────────────────────────
 
     pub(super) fn check_config(&mut self) {
         // (Once the windows are in place: the disk takes its time, up to 30 ms now and then.)

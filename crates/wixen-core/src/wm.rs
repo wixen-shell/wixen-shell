@@ -1940,7 +1940,6 @@ impl Wm {
                 }
                 fx.focus = deck.last().copied();
             }
-            // Handled by the platform layer (a window of its own).
             Action::Pin => {
                 let Some(w) = focused else { return fx };
                 self.toggle_pin(w);
@@ -2170,8 +2169,14 @@ impl Wm {
                     .get(&w)
                     .is_some_and(|s| s.ws == ws && !s.floating && !s.minimized);
                 if cancelled && still_there {
-                    let tree = self.up_to_date(ws, saved);
+                    let mut tree = self.up_to_date(ws, saved);
                     if let Some(wsr) = self.workspaces.get_mut(&ws) {
+                        // (With the windows tiled there meanwhile.)
+                        for t in wsr.tree.windows() {
+                            if !tree.contains(t) {
+                                tree.insert(t, None);
+                            }
+                        }
                         wsr.tree = tree;
                     }
                     return Effects {
@@ -4115,6 +4120,18 @@ mod tests {
         d(&mut wm, "workspace", "1");
         wm.end_move(1, 0, 0, true);
         assert!(vis(&wm.placements(), 1).is_some());
+    }
+
+    #[test]
+    fn a_window_tiled_during_a_cancelled_move_stays() {
+        let mut wm = two_monitors();
+        wm.add_window(1, false, Rect::new(10, 10, 400, 300), AddPlace::ByRect);
+        wm.add_window(2, true, Rect::new(10, 10, 400, 300), AddPlace::ByRect);
+        wm.begin_move(1);
+        wm.toggle_floating(2);
+        wm.end_move(1, 0, 0, true);
+        let p = wm.placements();
+        assert!(vis(&p, 1).is_some() && vis(&p, 2).is_some());
     }
 
     #[test]

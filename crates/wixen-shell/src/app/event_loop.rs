@@ -353,9 +353,6 @@ impl App {
         }
     }
 
-    /// Animation over: note the tiled windows that are larger than their slot (an application
-    /// refusing to be that small: Teams, Outlook, Settings...). Confirmed a moment later (a slow
-    /// application may still be resizing), they become their minimum and the layout adapts.
     /// The card `cyclefloating` focused gets activated (unless the focus went elsewhere meanwhile).
     fn activate_after_shuffle(&mut self) {
         if let Some(w) = self.stacking.focus_after.take() {
@@ -365,6 +362,9 @@ impl App {
         }
     }
 
+    /// Animation over: note the tiled windows that are larger than their slot (an application
+    /// refusing to be that small: Teams, Outlook, Settings...). Confirmed a moment later (a slow
+    /// application may still be resizing), they become their minimum and the layout adapts.
     pub(super) fn on_anim_end(&mut self) {
         // (Ended early: by another animation, a workspace switch...)
         self.activate_after_shuffle();

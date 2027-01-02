@@ -7,10 +7,7 @@ use std::time::{Duration, Instant};
 
 use windows::core::{Interface, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{PROPERTYKEY, SIZE};
-use windows::Win32::Graphics::Gdi::{
-    DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    DIB_RGB_COLORS, HBITMAP,
-};
+use windows::Win32::Graphics::Gdi::{DeleteObject, GetDC, ReleaseDC, HBITMAP};
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, FOLDERID_CommonStartup, FOLDERID_Startup, IEnumShellItems, IShellItem,
@@ -308,43 +305,10 @@ unsafe fn bitmap_pixels(hbm: HBITMAP, size: u32) -> Option<Icon> {
 
 /// The pixels of a 32-bit HBITMAP, top-down premultiplied BGRA, its width and height.
 unsafe fn pixels(hbm: HBITMAP) -> Option<(Vec<u8>, usize, usize)> {
-    let mut bm = BITMAP::default();
-    if GetObjectW(
-        hbm.into(),
-        std::mem::size_of::<BITMAP>() as i32,
-        Some(&mut bm as *mut _ as *mut _),
-    ) == 0
-    {
-        return None;
-    }
-    let (w, h) = (bm.bmWidth.max(1) as usize, bm.bmHeight.unsigned_abs().max(1) as usize);
-    let mut bmi = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w as i32,
-            biHeight: -(h as i32),
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let mut px = vec![0u8; w * h * 4];
     let dc = GetDC(None);
-    let lines = GetDIBits(
-        dc,
-        hbm,
-        0,
-        h as u32,
-        Some(px.as_mut_ptr() as *mut _),
-        &mut bmi,
-        DIB_RGB_COLORS,
-    );
+    let read = crate::sys::systray::read_bitmap(dc, hbm);
     ReleaseDC(None, dc);
-    if lines == 0 {
-        return None;
-    }
+    let (w, h, mut px) = read?;
     // Icons without an alpha channel: opaque.
     if px.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
         px.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);

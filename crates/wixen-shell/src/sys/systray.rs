@@ -878,7 +878,11 @@ unsafe extern "system" fn band_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
 
 // ── Icon pixels ──────────────────────────────────────────────────────────────────────────────
 
-unsafe fn read_bitmap(dc: windows::Win32::Graphics::Gdi::HDC, hbm: HBITMAP) -> Option<(usize, usize, Vec<u8>)> {
+/// Width, height and pixels (top-down BGRA) of a bitmap.
+pub(crate) unsafe fn read_bitmap(
+    dc: windows::Win32::Graphics::Gdi::HDC,
+    hbm: HBITMAP,
+) -> Option<(usize, usize, Vec<u8>)> {
     let mut bm = BITMAP::default();
     if GetObjectW(
         hbm.into(),

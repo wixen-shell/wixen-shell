@@ -12,9 +12,15 @@ use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
     PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 
-pub const PIPE: &str = r"\\.\pipe\wixen-shell";
-pub const PIPE_TEST: &str = r"\\.\pipe\wixen-shell-test";
+/// The pipe of this session: each account signed in has its own Wixen-Shell. (Same name in wxm.)
+pub fn pipe(test: bool) -> String {
+    let mut session = 0;
+    // SAFETY: a plain call, `session` outlives it.
+    let _ = unsafe { ProcessIdToSessionId(std::process::id(), &mut session) };
+    format!(r"\\.\pipe\wixen-shell{}-{session}", if test { "-test" } else { "" })
+}
 
 /// A request from wxm and where to send the answer.
 pub struct Request {

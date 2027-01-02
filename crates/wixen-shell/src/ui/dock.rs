@@ -1173,21 +1173,7 @@ static APPBARS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 
 /// Give back the space kept by every dock always shown (exit / crash).
 pub fn remove_appbars() {
-    let hs: Vec<isize> = match APPBARS.lock() {
-        Ok(mut g) => g.drain(..).collect(),
-        Err(p) => p.into_inner().drain(..).collect(),
-    };
-    for h in hs {
-        let mut abd = APPBARDATA {
-            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
-            hWnd: HWND(h as *mut _),
-            ..Default::default()
-        };
-        // SAFETY: a plain shell call about our own window.
-        unsafe {
-            SHAppBarMessage(ABM_REMOVE, &mut abd);
-        }
-    }
+    super::bar::give_back(&APPBARS);
 }
 
 /// Explorer's taskbar window, looked for at most every 2 s (0: none, Explorer is not running).

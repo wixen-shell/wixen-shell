@@ -429,7 +429,7 @@ A dispatcher is an action. The same ones work in key binds, bar menus, the launc
 
 | Dispatcher | Effect |
 |---|---|
-| `exec CMD` | Run a command. |
+| `exec CMD` | Run a command, in your user folder. |
 | `launcher [TEXT]` | Open the launcher, with text already typed (`#` key binds, `@` open windows, `/` files, `=` calculator…). |
 | `killactive`, `minimize` | Close / minimize the focused window. Restored, a tiled window goes back to its place in the tiling. |
 | `movefocus l\|r\|u\|d`, `movewindow DIR`, `swapwindow DIR` | Focus, move, swap in a direction. |

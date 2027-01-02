@@ -1,5 +1,7 @@
 name: CI
 
+# The actions are pinned to a commit, as in release.yml, which shares its cache.
+
 on:
   push:
     branches: [main]
@@ -10,15 +12,13 @@ jobs:
     name: Format, lint, test and build
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+        run: rustup toolchain install stable --profile minimal --no-self-update --component rustfmt,clippy
 
       - name: Cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Format
         run: cargo fmt --all -- --check
@@ -33,7 +33,7 @@ jobs:
         run: cargo build --release --workspace
 
       - name: Upload binaries
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: wixen-shell-windows-x64
           path: |

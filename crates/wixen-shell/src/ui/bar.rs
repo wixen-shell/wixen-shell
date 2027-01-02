@@ -429,7 +429,12 @@ fn push(e: BarEvent) {
 
 /// Give back the space reserved by every bar (exit / crash).
 pub fn remove_all_appbars() {
-    let hs: Vec<isize> = match APPBARS.lock() {
+    give_back(&APPBARS);
+}
+
+/// Give back the space reserved by the windows of `appbars`.
+pub(super) fn give_back(appbars: &Mutex<Vec<isize>>) {
+    let hs: Vec<isize> = match appbars.lock() {
         Ok(mut g) => g.drain(..).collect(),
         Err(p) => p.into_inner().drain(..).collect(),
     };
@@ -439,6 +444,7 @@ pub fn remove_all_appbars() {
             hWnd: HWND(h as *mut _),
             ..Default::default()
         };
+        // SAFETY: a plain shell call about our own window.
         unsafe {
             SHAppBarMessage(ABM_REMOVE, &mut abd);
         }

@@ -122,8 +122,6 @@ impl App {
             text_format(&value)
         }
     }
-
-    // ── Launcher ─────────────────────────────────────────────────────────────────────────────
 }
 
 /// Human-readable wxm output: one `key: value` block per object.

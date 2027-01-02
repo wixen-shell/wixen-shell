@@ -3,6 +3,8 @@ name: Release
 # A tag vX.Y.Z (same version as Cargo.toml) builds the installer and makes a draft GitHub
 # release with it, its notes taken from CHANGELOG.md: check it, then publish it on GitHub.
 # Run by hand (workflow_dispatch), it only builds the installer (an artifact of the run).
+# The actions are pinned to a commit (a tag can be moved to another one): what they run could change
+# the installer.
 # Either way the installer gets a GitHub build attestation (gh attestation verify).
 on:
   push:
@@ -19,27 +21,27 @@ jobs:
     name: Build the installer
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        run: rustup toolchain install stable --profile minimal --no-self-update
 
       - name: Cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Inno Setup
-        run: choco install innosetup -y --no-progress
+        run: choco install innosetup --version 6.7.1 -y --no-progress
 
       - name: Build
         run: ./installer/build.ps1
 
       - name: Attest the installer
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: target/installer/*.exe
 
       - name: Upload the installer
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: wixen-shell-setup
           path: target/installer/*.exe

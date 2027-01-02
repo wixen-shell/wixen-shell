@@ -210,7 +210,20 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Snapshots**: showing one saved with an empty workspace on a monitor no longer stops Wixen-Shell once
   the other monitor is unplugged.
 - **Window held with the mouse**: made floating with `togglefloating`, then taken to another workspace, it
-  no longer vanishes where it is dropped. Wixen-Shell could also stop once it was closed.
+  no longer vanishes where it is dropped. Wixen-Shell could also stop once it was closed. And a window
+  that opens while another one is held no longer vanishes when that one is put back where it was.
+- **Configuration file gone for a moment** (an editor that saves, a synchronization): it is no longer
+  replaced by the default one. Wixen-Shell keeps the configuration in use, says so, and loads the file
+  once it is back. A file named by `source` and created afterwards is loaded as well.
+- **Programs started by Wixen-Shell** (`exec`, launcher, dock): they get the `PATH` and the other
+  environment variables as they are now, no longer as they were when Wixen-Shell started: a program
+  installed since was not found in a terminal. They also start in your user folder, no longer in the
+  one of Wixen-Shell.
+- **Two accounts signed in at the same time**: `wxm` always talks to the Wixen-Shell of its own session.
+- **Screen sharing**: when another program uses its port, Wixen-Shell tries again every few seconds,
+  where sharing stayed off until the next start.
+- **Session**: the file that keeps the place of the windows is written only when something changed,
+  no longer every ten seconds.
 
 ### Security
 
@@ -218,6 +231,8 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   program without administrator rights could have it come from elsewhere, and so get these rights.
 - **Icons of the notification area**: a click no longer sends a message of Windows' own, such as a menu
   command. A program without administrator rights could name the window of one that has them.
+- **Setup**: the GitHub actions that build it are now set to an exact version, which nobody can replace
+  by another one.
 
 ## [0.6.2] - 2026-12-24
 

@@ -97,15 +97,22 @@ pub fn set_enabled(on: bool) {
     }
 }
 
-/// Run `f` whenever sharing is on (it returns once it is off), until it fails.
+/// Run `f` whenever sharing is on (it returns once it is off). When it fails (port taken by another
+/// program), it is tried again a moment later, and told once.
 fn while_enabled(f: impl Fn() -> std::io::Result<()>) {
+    let mut failing = false;
     loop {
         while !ENABLED.load(Ordering::SeqCst) {
             std::thread::sleep(ANNOUNCE_EVERY);
         }
-        if let Err(e) = f() {
-            return warn!("screen sharing: port {PORT} not available ({e})");
+        let r = f();
+        if let Err(e) = &r {
+            if !failing {
+                warn!("screen sharing: port {PORT} not available ({e}), trying again every few seconds");
+            }
+            std::thread::sleep(ANNOUNCE_EVERY);
         }
+        failing = r.is_err();
     }
 }
 

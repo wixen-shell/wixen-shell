@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use serde_json::{json, Value};
 use wixen_core::geom::{Insets, Rect};
@@ -184,9 +185,18 @@ pub fn capture(wm: &Wm) -> Value {
 }
 
 pub fn save(wm: &Wm) {
-    if crate::conf::write_atomic(&path(), capture(wm).to_string()).is_err() {
-        tracing::debug!("session: cannot save {}", path().display());
+    /// What the file holds: not written again every few seconds while nothing changes.
+    static SAVED: Mutex<String> = Mutex::new(String::new());
+    let Ok(mut saved) = SAVED.lock() else { return };
+    let text = capture(wm).to_string();
+    if *saved == text {
+        return;
     }
+    if crate::conf::write_atomic(&path(), &text).is_err() {
+        tracing::debug!("session: cannot save {}", path().display());
+        return;
+    }
+    *saved = text;
 }
 
 pub fn parse(v: &Value) -> Session {

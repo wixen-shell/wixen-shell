@@ -275,9 +275,9 @@ fn mtime(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
-/// Load `path` (writing the default config there first if it does not exist),
+/// Load `path` (writing the default config there first if it does not exist, at the start only),
 /// or the built-in default when `path` is None. `last`, on a reload: the configuration in use, kept
-/// if a file cannot be read (locked, not in UTF-8), rather than losing its binds and rules.
+/// if a file cannot be read (locked, not in UTF-8, gone), rather than losing its binds and rules.
 pub fn load(path: Option<&Path>, last: Option<&Config>) -> Loaded {
     let unreadable = Cell::new(false);
     let read = |p: &Path| {
@@ -291,7 +291,8 @@ pub fn load(path: Option<&Path>, last: Option<&Config>) -> Loaded {
     let mut parsed = match path {
         None => config::parse(&default_text(), Path::new("<built-in>"), &read),
         Some(p) => {
-            if !p.exists() {
+            // (On a reload, its editor or a synchronization may be about to put it back.)
+            if last.is_none() && !p.exists() {
                 if let Some(dir) = p.parent() {
                     let _ = std::fs::create_dir_all(dir);
                 }
@@ -323,12 +324,8 @@ pub fn load(path: Option<&Path>, last: Option<&Config>) -> Loaded {
     if let Some(last) = last.filter(|_| unreadable.get()) {
         parsed.config = last.clone();
     }
-    let stamps = parsed
-        .files
-        .iter()
-        .filter(|f| f.exists())
-        .map(|f| (f.clone(), mtime(f)))
-        .collect();
+    // (Missing ones too: loaded once they are there.)
+    let stamps = parsed.files.iter().map(|f| (f.clone(), mtime(f))).collect();
     Loaded { parsed, stamps }
 }
 
@@ -416,6 +413,16 @@ mod tests {
         assert_eq!(fps(Some(&last)), (25, 1));
         std::fs::write(&sourced, b"# \xe9t\xe9\n").unwrap();
         assert_eq!((fps(Some(&last)), fps(None)), ((20, 1), (25, 1)));
+        // Gone: not written again, and loaded as soon as it is back. At the start, the default one.
+        std::fs::remove_file(&p).unwrap();
+        let gone = super::load(Some(&p), Some(&last));
+        assert_eq!((gone.parsed.config.share_fps, gone.parsed.diags.len()), (20, 1));
+        assert!(!p.exists() && !gone.changed());
+        std::fs::write(&p, "wixen:share_fps = 25\n").unwrap();
+        assert!(gone.changed());
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(fps(None), (15, 0));
+        assert!(p.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

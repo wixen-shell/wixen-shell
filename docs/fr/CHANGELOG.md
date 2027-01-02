@@ -240,7 +240,21 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   Wixen-Shell une fois l'autre écran débranché.
 - **Fenêtre tenue à la souris** : rendue flottante avec `togglefloating`, puis emmenée sur un autre
   espace, elle ne disparaît plus là où elle est lâchée. Wixen-Shell pouvait aussi s'arrêter une fois
-  cette fenêtre fermée.
+  cette fenêtre fermée. Et une fenêtre qui s'ouvre pendant qu'une autre est tenue ne disparaît plus
+  quand celle-ci est remise là où elle était.
+- **Fichier de configuration absent un instant** (éditeur qui enregistre, synchronisation) : il n'est
+  plus remplacé par celui par défaut. Wixen-Shell garde la configuration en cours, le signale, et
+  charge le fichier dès qu'il est revenu. Un fichier nommé par `source` et créé après coup est chargé
+  lui aussi.
+- **Programmes lancés par Wixen-Shell** (`exec`, lanceur, dock) : ils reçoivent le `PATH` et les autres
+  variables d'environnement tels qu'ils sont maintenant, et non plus tels qu'ils étaient au démarrage
+  de Wixen-Shell : un programme installé depuis restait introuvable dans un terminal. Ils démarrent
+  aussi dans votre dossier utilisateur, et non plus dans celui de Wixen-Shell.
+- **Deux comptes ouverts en même temps** : `wxm` parle toujours au Wixen-Shell de sa propre session.
+- **Partage d'écran** : quand un autre programme occupe son port, Wixen-Shell réessaie toutes les
+  quelques secondes, alors que le partage restait coupé jusqu'au démarrage suivant.
+- **Session** : le fichier qui garde la place des fenêtres n'est écrit que si quelque chose a changé, et
+  non plus toutes les dix secondes.
 
 ### Sécurité
 
@@ -250,6 +264,8 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Icônes de la zone de notification** : un clic n'envoie plus de message propre à Windows, comme une
   commande de menu. Un programme sans droits administrateur pouvait désigner la fenêtre d'un programme
   qui les a.
+- **Installateur** : les actions GitHub qui le fabriquent sont désormais fixées à une version exacte,
+  que personne ne peut remplacer par une autre.
 
 ## [0.6.2] - 2026-12-24
 
