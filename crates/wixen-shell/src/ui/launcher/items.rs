@@ -787,7 +787,8 @@ fn everything(q: &str, ctx: &Ctx) -> Vec<Item> {
             top.push(calc_item(r));
         }
     }
-    if core::looks_like_url(q) {
+    let address = core::looks_like_url(q);
+    if address {
         let url = if q.contains("://") {
             q.to_string()
         } else {
@@ -831,16 +832,20 @@ fn everything(q: &str, ctx: &Ctx) -> Vec<Item> {
     v.extend(rank(custom_items(ctx.entries), q, ctx, |_| 8));
     v.extend(rank(commands(), q, ctx, |_| -4));
     v.extend(rank(system(), q, ctx, |_| -4));
-    // A few files, once there is enough to tell them apart.
-    if top.is_empty() && q.chars().count() >= 3 {
-        v.extend(file_items(q, 3, false, -4));
+    // A few files, once there is enough to tell them apart. One with that very name (slides.pptx) goes
+    // before the address it looks like.
+    if (top.is_empty() || address) && q.chars().count() >= 3 {
+        let named = |f: &Item| address && f.title.eq_ignore_ascii_case(q);
+        let (same, others): (Vec<_>, Vec<_>) = file_items(q, 3, false, -4).into_iter().partition(named);
+        top.splice(0..0, same);
+        v.extend(others);
     }
     // Short queries match almost anything: keep the good ones.
     let floor = if q.chars().count() <= 2 { 8 } else { -20 };
     v.retain(|i| i.score >= floor);
     sort(&mut v);
     top.extend(v);
-    if !q.is_empty() && !core::looks_like_url(q) {
+    if !q.is_empty() && !address {
         let (name, url) = web("g", q).unwrap();
         top.push(web_item(&name, url, q));
     }
@@ -919,6 +924,13 @@ mod tests {
         assert_eq!(found.clone().count(), 3);
         assert!(found.clone().all(|i| i.act != open(&link)));
         assert!(search("wi", &ctx).iter().all(|i| !i.key.starts_with("file:")));
+        // Its whole name looks like an address: it comes first. A real one does before other files.
+        let (slides, notes) = (format!("{home}\\Slides.pptx"), format!("{home}\\github.com notes.txt"));
+        files::set_test_files(&[&slides, &notes]);
+        let acts = |q: &str| search(q, &ctx).into_iter().map(|i| i.act).collect::<Vec<_>>();
+        assert_eq!(acts("slides.pptx")[..2], [open(&slides), open("https://slides.pptx")]);
+        let site = acts("github.com");
+        assert!(site[0] == open("https://github.com") && site.contains(&open(&notes)));
     }
 
     #[test]

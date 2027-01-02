@@ -694,7 +694,10 @@ impl App {
         let mine = self.pinned_windows(id);
         if by_key
             && mine.iter().all(|w| Win::from_id(*w).is_minimized())
-            && mine.first().is_some_and(|w| self.restore_animated(Win::from_id(*w)))
+            && self
+                .wm
+                .focused_last(&mine)
+                .is_some_and(|w| self.restore_animated(Win::from_id(w)))
         {
             return;
         }

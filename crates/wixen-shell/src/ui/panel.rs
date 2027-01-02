@@ -1731,12 +1731,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16;
-            let step = if delta > 0 { 0.02 } else { -0.02 };
+            let notches = delta as f32 / WHEEL_DELTA as f32;
             match open_kind() {
-                Some(Kind::Volume) => crate::sys::audio::step(step),
-                Some(Kind::Power) => power::step_brightness(delta as f32 / WHEEL_DELTA as f32),
+                Some(Kind::Volume) => crate::sys::audio::wheel(notches, None),
+                Some(Kind::Power) => power::step_brightness(notches),
                 Some(Kind::Media) => match media_app() {
-                    Some(app) => crate::sys::audio::step_app(&app, step),
+                    Some(app) => crate::sys::audio::wheel(notches, Some(&app)),
                     None => return LRESULT(0),
                 },
                 Some(Kind::Dashboard) => {
@@ -1748,7 +1748,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 Some(k) if k.is_menu() => {
                     // Three lines a notch.
-                    scroll_menu(-3.0 * 32.0 * delta as f32 / WHEEL_DELTA as f32);
+                    scroll_menu(-3.0 * 32.0 * notches);
                     return LRESULT(0);
                 }
                 _ => return LRESULT(0),

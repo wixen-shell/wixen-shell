@@ -719,7 +719,9 @@ fn open(
         };
         let fit = (((wide as f32 / ds - PAD) / (CARD_W + PAD)).floor() as usize).max(1);
         let windows: Vec<u64> = windows.iter().copied().take(fit).collect();
-        if st.shown && st.app == app && st.windows == windows && st.expanded == view.is_some() && st.plus == plus {
+        // (Slid out, the pictures come back in: to another application and back, before they were out.)
+        let same = st.app == app && st.windows == windows && st.expanded == view.is_some() && st.plus == plus;
+        if st.shown && same && entry == Entry::Cards {
             return None;
         }
         Surface::ensure(&mut st.gfx, ds, &bar.font, |dw, font, s| {
@@ -1364,6 +1366,33 @@ mod tests {
         assert_eq!((l.x, l.y + l.h / 2), (80, 540));
         let r = frame(2, 1.0, at(1840, 1070, Direction::Left), Rect::new(0, 0, 1920, 1080));
         assert_eq!((r.right(), r.bottom()), (1840, 1080));
+    }
+
+    /// (Nothing shows: its window stays transparent without its timer.)
+    #[test]
+    fn two_quick_notches_lead_back_to_the_view() {
+        let (at, area) = (
+            Anchor {
+                x: 500,
+                y: 900,
+                toward: Direction::Up,
+            },
+            Rect::new(0, 0, 1000, 900),
+        );
+        let to = |view, entry| open("a", &[1], at, area, &BarConfig::default(), 96, view, entry);
+        let leaving = || with(|st| st.leaving.is_some()).unwrap();
+        to(None, Entry::Cards);
+        with(|st| {
+            st.expanded = true;
+            st.leaving = Some((1, Instant::now(), "a".into()));
+        });
+        // The dock counts its windows meanwhile: the slide goes on.
+        to(Some(false), Entry::Cards);
+        assert!(leaving());
+        // It ends where it started: the pictures come back in.
+        to(Some(false), Entry::Slide(1));
+        assert!(!leaving());
+        release_graphics();
     }
 
     #[test]

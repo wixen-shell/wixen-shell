@@ -489,7 +489,7 @@ pub fn step_brightness(notches: f32) {
 }
 
 /// Add `by` to `rest` and take the whole part out of it. Turning back starts from nothing.
-fn whole_steps(rest: &mut f32, by: f32) -> i32 {
+pub fn whole_steps(rest: &mut f32, by: f32) -> i32 {
     if *rest * by < 0.0 {
         *rest = 0.0;
     }

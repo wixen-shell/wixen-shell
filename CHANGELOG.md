@@ -145,6 +145,22 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   as it was with its monitor.
 - **Dock, "Close all windows"**: it closes the windows of that icon only, where it also closed those of
   another program with the same file name, such as `javaw.exe`. It closes those of a web app too.
+- **Monitor plugged back**: it shows the workspace you used last there, no longer its first one, and its
+  workspaces keep their order.
+- **`Win+1` to `Win+9`**: when all the windows of the application are minimized, the one used last comes
+  back, no longer any of them.
+- **View of an application's windows (`Win+A`)**: two quick notches of the wheel that led back to the
+  same application left it empty.
+- **Calculator of the launcher**: no more false digits at the end of a result, `1234567,1*2` gave
+  `2469134,2000000002`. It gives 15 digits at most, and 0 for `0,1+0,2-0,3`.
+- **Volume and launcher with a touchpad**: a light gesture no longer changes the volume, nor moves the
+  selection, as much as many notches of a wheel.
+- **Very long text pasted into the launcher**: it no longer freezes Wixen-Shell for seconds. The
+  launcher takes 8191 characters, as many as a Windows command.
+- **Pins of the dock, wallpapers, history of the launcher**: if their file cannot be read (damaged, held
+  by another program), it is kept next to the new one, as `<name>.<date>-<time>.bak`, no longer
+  overwritten.
+- **Graphics driver restarted** (update, crash): the launcher and the panels no longer stay invisible.
 - **Windows' taskbar when signing in**: it no longer shows for a few seconds before Wixen-Shell hides it.
 - **Updates**: Wixen-Shell stops at once. It could wait more than 10 s for other programs, and the setup
   then killed it. The setup also leaves more time to the version it replaces.

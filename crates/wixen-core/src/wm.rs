@@ -435,11 +435,12 @@ impl Wm {
         // A monitor that came back gets its own workspaces back.
         for ni in 0..self.monitors.len() {
             let key = self.monitors[ni].key.clone();
+            // (In their order.)
             let homed: Vec<WsId> = self
-                .workspaces
-                .values()
-                .filter(|w| w.home == key && w.monitor != ni)
-                .map(|w| w.id)
+                .monitors
+                .iter()
+                .flat_map(|m| m.channel.iter().copied())
+                .filter(|ws| self.workspaces[ws].home == key && self.workspaces[ws].monitor != ni)
                 .collect();
             for ws in homed {
                 let from = self.workspaces[&ws].monitor;
@@ -452,14 +453,16 @@ impl Wm {
                 self.monitors[ni].channel.push(ws);
             }
         }
-        // Every monitor shows a workspace.
+        // Every monitor shows a workspace: for one that came back, the one it did, that of the window
+        // focused last.
         for ni in 0..self.monitors.len() {
             if self.monitors[ni].channel.is_empty() {
                 self.create_ws(ni);
             }
             let m = &mut self.monitors[ni];
             if !m.channel.contains(&m.active_ws) {
-                m.active_ws = m.channel[0];
+                let mut used = self.history.iter().rev().filter_map(|w| Some(self.windows.get(w)?.ws));
+                m.active_ws = used.find(|ws| m.channel.contains(ws)).unwrap_or(m.channel[0]);
             }
         }
         // The pinned windows of a workspace no longer shown go to the one that is.
@@ -598,6 +601,12 @@ impl Wm {
                     .chain(if tiled_only { Vec::new() } else { wsr.floating.clone() })
                     .find(|w| Some(*w) != except)
             })
+    }
+
+    /// The one of `windows` focused last; the first one if none was.
+    pub fn focused_last(&self, windows: &[WinId]) -> Option<WinId> {
+        let last = self.history.iter().rev().find(|w| windows.contains(w));
+        last.or(windows.first()).copied()
     }
 
     /// The mouse comes back on monitor `m`, the focus being on another one: the window that had it
@@ -3169,6 +3178,33 @@ mod tests {
         wm.set_monitors(&three, 0);
         assert_eq!(wm.monitors[2].channel.len(), 1);
         assert!(wm.is_ws_empty(wm.monitors[2].active_ws));
+    }
+
+    #[test]
+    fn a_monitor_plugged_back_is_as_it_was() {
+        let (a, b) = (Rect::new(0, 0, 1920, 1080), Rect::new(1920, 0, 1920, 1080));
+        let both = [MonitorArea::new("m0", a, a), MonitorArea::new("m1", b, b)];
+        let mut wm = Wm::new(&both, Gaps { inner: 0, outer: 0 });
+        wm.add_window(1, false, a, AddPlace::ByRect);
+        wm.add_window(2, false, b, AddPlace::ByRect);
+        wm.on_focus(2);
+        let first = wm.monitors[1].active_ws;
+        // A third workspace between its two first ones, which it shows.
+        for w in [3, 4] {
+            let ws = wm.create_ws_after(first);
+            wm.show_ws(ws, &mut Effects::default());
+            wm.add_window(w, false, b, AddPlace::ByRect);
+            wm.on_focus(w);
+        }
+        let (order, shown) = (wm.monitors[1].channel.clone(), wm.monitors[1].active_ws);
+        assert!(order.len() == 3 && order[1] == shown && !order.is_sorted());
+        wm.set_monitors(&both[..1], 0);
+        wm.on_focus(1);
+        wm.set_monitors(&both, 0);
+        assert_eq!((&wm.monitors[1].channel, wm.monitors[1].active_ws), (&order, shown));
+        // (Focused in that order: 2, 3, 4, 1.)
+        assert_eq!(wm.focused_last(&[2, 3]), Some(3));
+        assert_eq!((wm.focused_last(&[8, 9]), wm.focused_last(&[])), (Some(8), None));
     }
 
     #[test]

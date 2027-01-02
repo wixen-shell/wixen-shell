@@ -4,6 +4,7 @@
 //! Main thread only (COM apartment of the bar windows).
 
 use std::ffi::c_void;
+use std::sync::Mutex;
 
 use windows::core::{Interface, GUID, HRESULT, PCWSTR};
 use windows::Win32::Foundation::PROPERTYKEY;
@@ -63,6 +64,21 @@ pub fn step(delta: f32) {
                 let _ = v.SetMasterVolumeLevelScalar(next, std::ptr::null());
                 let _ = v.SetMute(false, std::ptr::null());
             }
+        }
+    }
+}
+
+/// Change the volume, or `app`'s, by 2 % per notch of the wheel; a touchpad sends fractions of one,
+/// which add up.
+pub fn wheel(notches: f32, app: Option<&str>) {
+    static REST: Mutex<f32> = Mutex::new(0.0);
+    let Ok(mut rest) = REST.lock() else { return };
+    let by = super::power::whole_steps(&mut rest, notches);
+    for _ in 0..by.abs() {
+        let delta = 0.02 * by.signum() as f32;
+        match app {
+            Some(app) => step_app(app, delta),
+            None => step(delta),
         }
     }
 }
@@ -154,7 +170,7 @@ pub fn toggle_app_mute(app: &str) {
 }
 
 /// Change `app`'s volume by `delta` (0..1 scale), unmuting.
-pub fn step_app(app: &str, delta: f32) {
+fn step_app(app: &str, delta: f32) {
     if let Some((cur, _)) = app_state(app) {
         set_app(app, ((cur + delta) / delta.abs()).round() * delta.abs());
     }

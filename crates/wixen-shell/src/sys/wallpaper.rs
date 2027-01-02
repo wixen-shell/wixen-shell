@@ -160,9 +160,13 @@ impl State {
     }
 
     fn load() -> State {
-        std::fs::read_to_string(dir().join("wallpapers.json"))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
+        let file = dir().join("wallpapers.json");
+        let text = crate::conf::read_own(&file);
+        if text.is_empty() {
+            return State::default();
+        }
+        serde_json::from_str(&text)
+            .inspect_err(|e| crate::conf::unreadable(&file, e))
             .map(|v| State::from_json(&v))
             .unwrap_or_default()
     }

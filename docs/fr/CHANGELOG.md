@@ -164,6 +164,23 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **« Fermer toutes les fenêtres » dans le dock** : seules celles de cette icône se ferment, alors que celles
   d'un autre programme au même nom de fichier, comme `javaw.exe`, se fermaient aussi. Celles d'une
   application web se ferment également.
+- **Écran rebranché** : il affiche l'espace que vous y avez utilisé en dernier, et non plus le premier,
+  et ses espaces gardent leur ordre.
+- **`Win+1` à `Win+9`** : quand toutes les fenêtres de l'application sont réduites, c'est la dernière
+  utilisée qui revient, et non plus n'importe laquelle.
+- **Vue des fenêtres d'une application (`Win+A`)** : deux crans de molette rapides qui ramenaient à la
+  même application la laissaient vide.
+- **Calculatrice du lanceur** : plus de faux chiffres à la fin d'un résultat, `1234567,1*2` donnait
+  `2469134,2000000002`. Elle donne 15 chiffres au plus, et 0 pour `0,1+0,2-0,3`.
+- **Volume et lanceur au pavé tactile** : un geste léger ne change plus le volume, ni ne déplace la
+  sélection, autant que de nombreux crans de molette.
+- **Texte très long collé dans le lanceur** : il ne fige plus Wixen-Shell pendant des secondes. Le lanceur
+  prend 8191 caractères, autant qu'une commande de Windows.
+- **Épingles du dock, fonds d'écran, historique du lanceur** : si leur fichier est illisible (abîmé, tenu
+  par un autre programme), il est gardé à côté du nouveau, sous le nom `<nom>.<date>-<heure>.bak`, au lieu
+  d'être écrasé.
+- **Pilote graphique redémarré** (mise à jour, plantage) : le lanceur et les panneaux ne restent plus
+  invisibles.
 - **Barre des tâches de Windows à l'ouverture de session** : elle ne s'affiche plus pendant quelques
   secondes avant que Wixen-Shell ne la masque.
 - **Mises à jour** : Wixen-Shell s'arrête aussitôt. Il pouvait attendre d'autres programmes pendant plus de

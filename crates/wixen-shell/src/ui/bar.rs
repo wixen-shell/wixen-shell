@@ -2742,6 +2742,7 @@ fn tray_popup_open() -> bool {
 /// over the media one, the workspaces anywhere else.
 unsafe fn on_wheel(h: HWND, wp: WPARAM, lp: LPARAM) {
     let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16;
+    let notches = delta as f32 / WHEEL_DELTA as f32;
     // Wheel coordinates are on the screen.
     let mut pt = windows::Win32::Foundation::POINT {
         x: (lp.0 & 0xFFFF) as i16 as i32,
@@ -2750,11 +2751,11 @@ unsafe fn on_wheel(h: HWND, wp: WPARAM, lp: LPARAM) {
     let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt);
     match hit_at(h, pt.x as f32) {
         Some((_, Hit::Module("volume"))) => {
-            crate::sys::audio::step(if delta > 0 { 0.02 } else { -0.02 });
+            crate::sys::audio::wheel(notches, None);
             refresh_soon();
         }
         Some((_, Hit::Module("power"))) => {
-            crate::sys::power::step_brightness(delta as f32 / WHEEL_DELTA as f32);
+            crate::sys::power::step_brightness(notches);
             // In place of the battery's tooltip, until the mouse moves.
             let tip = crate::sys::power::brightness().map(crate::i18n::tr().brightness_tip);
             if let (Some(tip), Some((_, _, span))) = (tip, hit_span(h, pt.x as f32)) {

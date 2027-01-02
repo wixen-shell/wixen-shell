@@ -144,6 +144,8 @@ struct State {
     pos: (i32, i32),
     size: (i32, i32),
     last_mouse: (i32, i32),
+    /// The part of a notch the wheel has turned (touchpad).
+    wheel: f32,
     joined: Option<Joined>,
 }
 
@@ -260,7 +262,7 @@ pub fn open(ctx: OpenCtx) {
             tracing::warn!("launcher: cannot create the window");
             return;
         };
-        let history = History::parse(&std::fs::read_to_string(history_path()).unwrap_or_default());
+        let history = History::parse(&crate::conf::read_own(&history_path()));
         ST.with(|s| {
             *s.borrow_mut() = Some(State {
                 hwnd: h,
@@ -295,6 +297,7 @@ pub fn open(ctx: OpenCtx) {
                 pos: (0, 0),
                 size: (0, 0),
                 last_mouse: (i32::MIN, i32::MIN),
+                wheel: 0.0,
                 joined: None,
             })
         });
@@ -867,7 +870,10 @@ fn insert(st: &mut State, s: &str) {
         st.caret = 0;
         st.all_selected = false;
     }
-    for c in s.chars().filter(|c| !c.is_control()) {
+    // (All of it is compared with each entry. No command is longer.)
+    const MOST: usize = 8191;
+    let room = MOST.saturating_sub(st.text.len());
+    for c in s.chars().filter(|c| !c.is_control()).take(room) {
         st.text.insert(st.caret, c);
         st.caret += 1;
     }
@@ -1305,8 +1311,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16;
-            let down = with(|st| st.down()).unwrap_or(1);
-            move_sel(if delta < 0 { down } else { -down });
+            let notches = -f32::from(delta) / WHEEL_DELTA as f32;
+            let by = with(|st| crate::sys::power::whole_steps(&mut st.wheel, notches) * st.down());
+            if let Some(by) = by.filter(|by| *by != 0) {
+                move_sel(by);
+            }
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_ACTIVATE as isize),

@@ -611,9 +611,12 @@ impl Pane {
     }
 
     /// Something failed (sleep, driver update): this window's next [`Pane::new`] starts afresh, on
-    /// a new device if this one is gone.
+    /// a new device if the shared one is gone (not this window's: another one may have made it again,
+    /// and draws with it).
     pub fn lost(self) {
-        if self.gone() {
+        // SAFETY: a plain query.
+        let gone = |g: &Gpu| unsafe { g.d3d.GetDeviceRemovedReason() }.is_err();
+        if GPU.with(|g| g.borrow().as_ref().is_some_and(gone)) {
             release_graphics();
         }
     }

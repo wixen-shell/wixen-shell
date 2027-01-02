@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::SystemTime;
 
 use wixen_core::config::{self, Config, Parsed};
@@ -65,7 +66,39 @@ pub fn write_atomic(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()> 
     f.write_all(data.as_ref())?;
     f.sync_all()?;
     drop(f);
+    if let Ok(mut unread) = UNREAD.lock() {
+        if let Some(i) = unread.iter().position(|p| p == path) {
+            if path.symlink_metadata().is_ok() {
+                // (Moved, not copied: a link there is not followed either.)
+                std::fs::rename(path, backup_path(path, now()))?;
+            }
+            unread.swap_remove(i);
+        }
+    }
     std::fs::rename(&tmp, path)
+}
+
+/// Files that could not be read, and were taken for empty: `write_atomic` keeps what is there.
+static UNREAD: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// The text of `path`, a file only Wixen-Shell writes; empty if there is none, or if it cannot be read
+/// ([`unreadable`]).
+pub fn read_own(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| {
+        if e.kind() != ErrorKind::NotFound {
+            unreadable(path, &e);
+        }
+        String::new()
+    })
+}
+
+/// `path` (locked, damaged) is taken for empty: rather than lost, it is renamed to
+/// `<name>.<date>-<time>.bak` when it is next written.
+pub fn unreadable(path: &Path, why: &dyn std::fmt::Display) {
+    tracing::warn!("cannot read {}: {why}", path.display());
+    if let Ok(mut unread) = UNREAD.lock() {
+        unread.push(path.into());
+    }
 }
 
 /// The file configuration `path` is, which may be a link (to a dotfiles folder): read and written
@@ -77,9 +110,12 @@ fn real(path: &Path) -> PathBuf {
 /// Replace configuration `path` with the default one, after copying it next to it as
 /// `wixen-shell.conf.<date>-<time>.bak`; returns that copy. Never overwrites a copy.
 pub fn replace_with_default(path: &Path) -> std::io::Result<PathBuf> {
+    replace_with_default_at(path, now())
+}
+
+fn now() -> windows::Win32::Foundation::SYSTEMTIME {
     // SAFETY: no arguments, returns the local time.
-    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    replace_with_default_at(path, t)
+    unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }
 }
 
 /// `replace_with_default` at time `t` (the tests give a fixed one).
@@ -89,14 +125,18 @@ fn replace_with_default_at(path: &Path, t: windows::Win32::Foundation::SYSTEMTIM
     Ok(backup)
 }
 
-/// Copy `path` next to it as `<name>.<date>-<time>.bak` (time `t`); returns that copy. Never
-/// overwrites a copy.
-fn back_up(path: &Path, t: windows::Win32::Foundation::SYSTEMTIME) -> std::io::Result<PathBuf> {
+/// `<name>.<date>-<time>.bak` (time `t`), next to `path`.
+fn backup_path(path: &Path, t: windows::Win32::Foundation::SYSTEMTIME) -> PathBuf {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let backup = path.with_file_name(format!(
+    path.with_file_name(format!(
         "{name}.{:04}-{:02}-{:02}-{:02}{:02}{:02}.bak",
         t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
-    ));
+    ))
+}
+
+/// Copy `path` next to it (`backup_path`); returns that copy. Never overwrites a copy.
+fn back_up(path: &Path, t: windows::Win32::Foundation::SYSTEMTIME) -> std::io::Result<PathBuf> {
+    let backup = backup_path(path, t);
     if backup.exists() {
         return Err(std::io::ErrorKind::AlreadyExists.into());
     }
@@ -435,6 +475,48 @@ mod tests {
         super::write_atomic(&p, "new").unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
         assert!(!p.with_extension("tmp").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_file_is_kept_aside_when_written() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("wixen-kept-aside-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("pins.txt");
+        let kept = || -> Vec<Vec<u8>> {
+            let files = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().path());
+            let bak = files.filter(|f| f.extension().is_some_and(|e| e == "bak"));
+            bak.map(|f| std::fs::read(f).unwrap()).collect()
+        };
+        // None yet: nothing to keep.
+        assert_eq!(super::read_own(&p), "");
+        super::write_atomic(&p, "a").unwrap();
+        assert_eq!((super::read_own(&p).as_str(), kept().len()), ("a", 0));
+        // Held by another program, then no longer: not written over meanwhile, kept afterwards.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&p).unwrap();
+        assert_eq!(super::read_own(&p), "");
+        assert!(super::write_atomic(&p, "b").is_err());
+        drop(held);
+        assert_eq!(std::fs::read(&p).unwrap(), b"a");
+        super::write_atomic(&p, "b").unwrap();
+        assert_eq!(kept(), [b"a"]);
+        // Once only.
+        super::write_atomic(&p, "c").unwrap();
+        assert_eq!((super::read_own(&p).as_str(), kept().len()), ("c", 1));
+        // Damaged.
+        std::fs::remove_file(
+            std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|f| f.unwrap().path())
+                .find(|f| *f != p)
+                .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(&p, b"\xff\xfe").unwrap();
+        assert_eq!(super::read_own(&p), "");
+        super::write_atomic(&p, "d").unwrap();
+        assert_eq!(kept(), [b"\xff\xfe"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

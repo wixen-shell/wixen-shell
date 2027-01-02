@@ -130,7 +130,7 @@ thread_local! {
 fn entries() -> Vec<Vec<String>> {
     PINS.with(|p| {
         p.borrow_mut()
-            .get_or_insert_with(|| parse(&std::fs::read_to_string(pins_path()).unwrap_or_default()))
+            .get_or_insert_with(|| parse(&crate::conf::read_own(&pins_path())))
             .clone()
     })
 }
@@ -221,7 +221,7 @@ pub fn is_single(id: &str) -> bool {
     SINGLES.with(|s| {
         s.borrow_mut()
             .get_or_insert_with(|| {
-                let text = std::fs::read_to_string(singles_path()).unwrap_or_default();
+                let text = crate::conf::read_own(&singles_path());
                 text.lines()
                     .map(str::trim)
                     .filter(|l| !l.is_empty())

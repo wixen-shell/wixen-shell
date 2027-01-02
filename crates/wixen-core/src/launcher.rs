@@ -242,20 +242,16 @@ impl Calc {
 
     fn expr(&mut self) -> Option<f64> {
         let mut v = self.term()?;
-        while let Some(c) = self.peek() {
-            match c {
-                '+' => {
-                    self.i += 1;
-                    v += self.term()?;
-                }
-                '-' => {
-                    self.i += 1;
-                    v -= self.term()?;
-                }
-                _ => break,
-            }
+        let mut largest = v.abs();
+        while let Some(c) = self.peek().filter(|c| "+-".contains(*c)) {
+            self.i += 1;
+            let t = self.term()?;
+            v += if c == '+' { t } else { -t };
+            largest = largest.max(t.abs());
         }
-        Some(v)
+        // (0.1 + 0.2 - 0.3: all that is left is rounding.)
+        let rounding = v.fract() != 0.0 && v.abs() < largest * 1e-15;
+        Some(if rounding { 0.0 } else { v })
     }
 
     fn term(&mut self) -> Option<f64> {
@@ -399,12 +395,15 @@ pub fn format_number(v: f64) -> String {
     }
 }
 
-/// `1234,5` (comma, no grouping): what gets copied.
+/// `1234,5` (comma, no grouping): what gets copied. 15 digits at most: those after are rounding
+/// (1234567.1 * 2 would end in ...,2000000002).
 pub fn format_plain(v: f64) -> String {
+    let v: f64 = format!("{v:.14e}").parse().unwrap_or(v);
     if v.abs() >= 1e15 || (v != 0.0 && v.abs() < 1e-9) {
         return format!("{v:e}").replace('.', ",");
     }
-    let s = format!("{:.10}", v);
+    let decimals = (14.0 - v.abs().log10().floor()).clamp(1.0, 10.0) as usize;
+    let s = format!("{v:.decimals$}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     let s = if s == "-0" { "0" } else { s };
     s.replace('.', ",")
@@ -581,6 +580,24 @@ mod tests {
         assert!(!format_number(1e-10).contains('\u{202f}'));
         assert_eq!(format_plain(2.0 / 3.0), "0,6666666667");
         assert_eq!(format_plain(-0.0), "0");
+    }
+
+    #[test]
+    fn results_have_no_digits_of_rounding() {
+        let shown = |e: &str| format_plain(calc(e).unwrap());
+        assert_eq!(shown("1234567,1*2"), "2469134,2");
+        assert_eq!(shown("999999,99+0,01"), "1000000");
+        assert_eq!(shown("3*0,0000000001"), "3e-10");
+        assert_eq!(shown("1100000000000000,1*3"), "3,3e15");
+        // As many as there are, whole numbers too.
+        assert_eq!(shown("123456,789012345*1"), "123456,789012345");
+        assert_eq!(shown("10^14"), "100000000000000");
+        assert_eq!(shown("999999999999999-1"), "999999999999998");
+        // All that is left is rounding, or not.
+        assert_eq!(shown("0,1+0,2-0,3"), "0");
+        assert_eq!(shown("1000000,1-1000000-0,1"), "0");
+        assert_eq!(shown("4000000000000001-4000000000000000"), "1");
+        assert_eq!(shown("0,0000000003-0,0000000001"), "2e-10");
     }
 
     #[test]
