@@ -11,7 +11,8 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
@@ -19,6 +20,7 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows_numerics::Vector2;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
 
@@ -485,7 +487,11 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Surface<Fonts>) -> bool {
                 let _ = item.layout.SetDrawingEffect(brush, range);
             }
         }
-        p.draw_text(&item.layout, (item.x, y), item.rgb, 1.0);
+        // (Not `draw_text`: emoji in colour, which would stay opaque in the texts that fade elsewhere.)
+        if let Some(brush) = p.brush(item.rgb, 1.0) {
+            let options = D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
+            rt.DrawTextLayout(Vector2 { X: item.x, Y: y }, &item.layout, &brush, options);
+        }
     }
     for &r in &st.rules {
         let y = (st.top + r - st.scroll).round();

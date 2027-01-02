@@ -174,6 +174,9 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Windows' taskbar when signing in**: it no longer shows for a few seconds before Wixen-Shell hides it.
 - **Updates**: Wixen-Shell stops at once. It could wait more than 10 s for other programs, and the setup
   then killed it. The setup also leaves more time to the version it replaces.
+- **Updates on a public network**: Windows no longer asks each time whether its firewall should let
+  Wixen-Shell through. The setup erased the answer; it now blocks public networks, where screen sharing
+  does not work anyway.
 - **Installation on a new Windows**: Wixen-Shell and `wxm` no longer need the Visual C++
   Redistributable (`vc_redist.x64.exe`). On a computer where no other program had installed it, they
   did not start: `VCRUNTIME140.dll` was missing.
@@ -190,7 +193,7 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
   edges of the window, and the room it opens is filled with the background found there, whatever the
   application: plain under text, softened from a photo. That picture then fades into the window as it
   is, which grows or shrinks on the way. `animations:resized_hold` sets how long it is shown first
-  (50 ms by default; more suits slow applications better). `animations:resized = true_size` keeps what
+  (75 ms by default; more suits slow applications better). `animations:resized = true_size` keeps what
   the windows show at its true size all the way.
 - **Window closed or minimized**: the windows that take its place grow at their own pace
   (`windowsMove`), no longer in the time of its closing (`windowsOut`), too short to see them do so. A

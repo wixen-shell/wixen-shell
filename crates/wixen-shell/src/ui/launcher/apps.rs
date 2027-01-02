@@ -225,7 +225,15 @@ pub fn icon_soon(parsing: &str, size: u32, then: fn()) -> Option<Option<Icon>> {
         std::thread::spawn(move || {
             // SAFETY: COM is set up for this thread only, and released before it ends.
             let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
-            self::icon(&key.0, key.1);
+            let mut got = self::icon(&key.0, key.1);
+            // Windows may stay busy for longer than `icon` waits (0.2 s): nothing waits here, so up to 4 s more.
+            for _ in 0..20 {
+                if got.is_some() {
+                    break;
+                }
+                got = unsafe { load_icon(&key.0, key.1) };
+                icons().insert(key.clone(), (got.clone(), Instant::now()));
+            }
             if init {
                 unsafe { CoUninitialize() };
             }

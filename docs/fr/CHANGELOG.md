@@ -196,6 +196,9 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Mises à jour** : Wixen-Shell s'arrête aussitôt. Il pouvait attendre d'autres programmes pendant plus de
   10 s, et l'installeur finissait par le tuer. L'installeur laisse aussi plus de temps à la version qu'il
   remplace.
+- **Mises à jour sur un réseau public** : Windows ne demande plus à chaque fois si son pare-feu doit laisser
+  passer Wixen-Shell. L'installeur effaçait la réponse ; il bloque maintenant les réseaux publics, où le
+  partage d'écran ne fonctionne de toute façon pas.
 - **Installation sur un Windows neuf** : Wixen-Shell et `wxm` n'ont plus besoin des paquets
   redistribuables Visual C++ (`vc_redist.x64.exe`). Sur un ordinateur où aucun autre programme ne les
   avait installés, ils ne démarraient pas : `VCRUNTIME140.dll` manquait.
@@ -213,7 +216,7 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
   barre de défilement et ses coins suivent les bords de la fenêtre, et la place ainsi ouverte prend le
   fond trouvé à ces bords, quelle que soit l'application : uni sous du texte, adouci à partir d'une
   photo. Cette image laisse ensuite place en fondu à la fenêtre telle qu'elle est, qui grossit ou
-  rétrécit en chemin. `animations:resized_hold` règle combien de temps elle est montrée d'abord (50 ms
+  rétrécit en chemin. `animations:resized_hold` règle combien de temps elle est montrée d'abord (75 ms
   par défaut ; plus convient mieux aux applications lentes). `animations:resized = true_size` garde ce
   qu'affichent les fenêtres à sa taille réelle jusqu'au bout.
 - **Fenêtre fermée ou réduite** : celles qui prennent sa place s'agrandissent à leur propre rythme

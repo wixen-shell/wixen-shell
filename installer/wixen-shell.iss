@@ -84,9 +84,11 @@ Filename: "{app}\wixen-shell.exe"; Parameters: "autostart on"; Tasks: autostart;
 Filename: "{app}\wixen-shell.exe"; Parameters: "autostart off"; Tasks: not autostart; Check: not SilentUpdate; Flags: runhidden
 Filename: "{app}\wixen-shell.exe"; Parameters: "autostart keep"; Check: SilentUpdate; Flags: runhidden
 ; Screen sharing (port 52770) from private and domain networks only; deleted first: no duplicate on update.
+; Public ones are blocked: without a rule for them, Windows asks at each update, as its answer is deleted too.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Wixen-Shell"""; Flags: runhidden
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Wixen-Shell"" dir=in action=allow program=""{app}\wixen-shell.exe"" protocol=tcp localport=52770 profile=private,domain enable=yes"; Flags: runhidden
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Wixen-Shell"" dir=in action=allow program=""{app}\wixen-shell.exe"" protocol=udp localport=52770 profile=private,domain enable=yes"; Flags: runhidden
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Wixen-Shell"" dir=in action=block program=""{app}\wixen-shell.exe"" profile=public enable=yes"; Flags: runhidden
 ; Started with normal rights, Wixen-Shell restarts itself through its task.
 ; Not skipped when silent: a silent update starts it again.
 Filename: "{app}\wixen-shell.exe"; Description: "{cm:Launch}"; Flags: postinstall nowait runasoriginaluser

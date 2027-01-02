@@ -836,7 +836,7 @@ impl Default for Config {
             cycle_anim: a,
             ws_anim: a,
             resized_zoom: true,
-            resized_hold: 50,
+            resized_hold: 75,
             dim_inactive: false,
             dim_strength: 0.5,
             dim_blur: true,
@@ -2760,7 +2760,7 @@ mod tests {
         assert_eq!(r.config.ws_style, WsAnimStyle::SlideVert);
         assert_eq!(r.config.gaps, Gaps { inner: 5, outer: 10 });
         assert!((r.config.move_anim.duration_ms - 479.0).abs() < 1e-6);
-        assert_eq!((r.config.resized_zoom, r.config.resized_hold), (true, 50));
+        assert_eq!((r.config.resized_zoom, r.config.resized_hold), (true, 75));
         // Colours follow Windows: there is no colour option.
         assert_eq!(r.config.active_border, None);
         assert_eq!(p("bar {\n col.accent = rgb(33ccff)\n}\n").diags.len(), 1);
@@ -2847,7 +2847,7 @@ mod tests {
 ");
         assert!((r.config.cycle_anim.duration_ms - 800.0).abs() < 1e-6);
         assert_eq!(r.config.cycle_anim.curve, CubicBezier::new(0.1, 0.2, 0.3, 1.0));
-        assert_eq!((r.config.resized_zoom, r.config.resized_hold), (true, 50));
+        assert_eq!((r.config.resized_zoom, r.config.resized_hold), (true, 75));
         let r = p("animations {\n enabled = no\n resized = true_size\n resized_hold = 0\n}\n");
         assert!(r.diags.is_empty() && !r.config.move_anim.enabled);
         assert_eq!((r.config.resized_zoom, r.config.resized_hold), (false, 0));
