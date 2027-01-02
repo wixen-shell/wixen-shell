@@ -83,6 +83,10 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Modifié
 
+- **Une nouvelle couleur d'accent arrive en fondu** : une fois que Windows l'a tirée du nouveau fond
+  d'écran, la barre, le dock, la bordure de la fenêtre active, la galerie et les panneaux y passent en une
+  demi-seconde, au lieu de changer d'un coup. Les pointeurs de la souris la prennent à la fin ; les barres de
+  titre et les autres programmes sont colorés par Windows, d'un coup.
 - **Le focus est un mode comme les autres** : un espace y reste une fois ses fenêtres fermées, et après
   un redémarrage avec une seule fenêtre, alors qu'il s'arrêtait de lui-même. `Win+F` y passe toujours,
   puis revient au mode d'avant. Un clic sur le module `layout`, qui l'activait ou l'arrêtait, liste les

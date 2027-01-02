@@ -157,7 +157,8 @@ The modules: `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`,
 `ram`, `disks`, `tray`, `network`, `volume`, `power`, `notifications`, `media`, `user`, `wallpaper`,
 `share` (who you share your screen with, see [Screen sharing](#screen-sharing)), `menus`, `dashboard`
 (see [Dashboard](#dashboard)), and `space` to add a gap (repeat it for a wider one). Colours follow Windows: the
-accent colour, light or dark mode.
+accent colour, which comes little by little when it changes (at once with `animate = false`), light or dark
+mode.
 
 A `primary` block gives the main monitor's bar its own lists, a `secondary` block the other
 monitors' bars; a list they do not give is the one of `bar`:

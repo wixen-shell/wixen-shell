@@ -16,6 +16,7 @@ use crate::ui::joint::{self, Out, Sheet};
 use crate::ui::menu::{self, Entry, Source, Then};
 use crate::ui::pane::{self, Look, Pane};
 use crate::ui::panel::{self, Kind};
+use crate::ui::recolor;
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_FORMAT_FLAGS};
@@ -217,7 +218,7 @@ fn square(cfg: &BarConfig) -> bool {
 /// How a bar looks around its picture.
 fn look(cfg: &BarConfig) -> Look {
     Look {
-        ground: Some((cfg.background, cfg.glass.opacity)),
+        ground: Some((recolor::shown(cfg.background), cfg.glass.opacity)),
         ..Look::new(cfg, cfg.glass, square(cfg))
     }
 }
@@ -1641,6 +1642,7 @@ unsafe fn paint(h: HWND, at_once: bool) {
                     face.to_bits(),
                     ICONS_LOADED.load(Ordering::Relaxed),
                     bar.open_menu,
+                    recolor::shown(sh.cfg.accent),
                     &sh.cfg.menus.iter().map(|m| &m.title).collect::<Vec<_>>(),
                 )
                     .hash(&mut hs);

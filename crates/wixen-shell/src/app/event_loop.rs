@@ -1,6 +1,7 @@
 //! The main loop: commands from the hooks, wxm and timers, and the periodic checks.
 
 use super::*;
+use crate::ui::recolor;
 
 /// Tiled windows that stayed larger than their slot after an animation.
 #[derive(Default)]
@@ -91,6 +92,7 @@ impl App {
                     || self.borders.ring_moving
                     || self.dimmer.fading()
                     || overview::animating()
+                    || recolor::running()
                 {
                     loop {
                         // (What other programs send to our windows is dealt with in this call.)
@@ -285,6 +287,10 @@ impl App {
             }
             self.tick_border_fades();
             self.lap("the borders");
+            if recolor::running() {
+                self.recolor_frame();
+                self.lap("the new colours");
+            }
             // Not under an animation: the overlay may hide the veils (one made after it started),
             // their fade would be over, unseen, when it goes. Except while a floating window
             // changes size: a resize key held down, that animation lasts as long, and its size is
@@ -325,6 +331,7 @@ impl App {
                 || self.borders.ring_moving
                 || self.dimmer.fading()
                 || overview_moving
+                || recolor::running()
             {
                 compositor::wait_vblank();
             }

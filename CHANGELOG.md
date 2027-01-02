@@ -74,6 +74,10 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Changed
 
+- **A new accent colour comes little by little**: once Windows has taken it from the new wallpaper, the
+  bar, the dock, the border of the focused window, the gallery and the panels go to it in half a second, in
+  place of all at once. The mouse pointers take it at the end; title bars and other programs are
+  coloured by Windows, at once.
 - **The focus mode is a layout**: a workspace stays in it once its windows are closed, and through a
   restart with a single window, where it ended by itself. `Win+F` still goes to it, then back to the
   layout before. A click on the `layout` module, which toggled it, lists the layouts, and a right click

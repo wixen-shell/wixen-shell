@@ -2,7 +2,7 @@
 //! accent colour or a thicker border, `general:active_border`) and dimming of inactive windows.
 
 use super::*;
-use crate::ui::ring;
+use crate::ui::{recolor, ring};
 
 /// Window borders: which window has the active colour, and the colour fades running.
 #[derive(Default)]
@@ -26,6 +26,15 @@ pub(super) struct BorderFade {
     from: u32,
     to: u32,
     start: Instant,
+}
+
+/// The border of `window` in `color`, or what shows for now in its place ([`recolor`]).
+fn set_border(window: Win, color: BorderColor) {
+    let color = match color {
+        BorderColor::Rgb(rgb) => BorderColor::Rgb(recolor::shown(rgb)),
+        other => other,
+    };
+    win::set_border_color(window, color);
 }
 
 /// Ring `request` (window, style): where the overlay draws it during an animation, above that
@@ -77,7 +86,7 @@ impl App {
         self.borders.fades.retain(|fade| fade.window != window);
         let (BorderColor::Rgb(to), true) = (&target, active && self.cfg.active_border_size >= 1) else {
             self.borders.colors.remove(&window);
-            win::set_border_color(window, target);
+            set_border(window, target);
             return;
         };
         let to = *to;
@@ -106,11 +115,11 @@ impl App {
             let color = if done {
                 fade.to
             } else {
-                crate::ui::gfx::mix(fade.from, fade.to, progress.clamp(0.0, 1.0) as f32)
+                crate::ui::gfx::mix(fade.from, recolor::shown(fade.to), progress.clamp(0.0, 1.0) as f32)
             };
             let exists = fade.window.exists();
             if exists {
-                win::set_border_color(fade.window, BorderColor::Rgb(color));
+                set_border(fade.window, BorderColor::Rgb(color));
             }
             colors.insert(fade.window, color);
             !done && exists
@@ -305,7 +314,7 @@ impl App {
         if let BorderColor::Rgb(rgb) = color {
             self.borders.colors.insert(window, rgb);
         }
-        win::set_border_color(window, color);
+        set_border(window, color);
         // Windows' own open / close fade would play after Wixen-Shell's animation.
         win::set_transitions_disabled(window, true);
         if self.cfg.corners.is_some() || self.ring_on() || self.borders.square.contains(&window) {
@@ -353,7 +362,7 @@ impl App {
         // At 1, the border is Windows' own.
         let thickness = Some(self.cfg.active_border_size).filter(|t| *t > 1).unwrap_or(0);
         let style = ring::Style {
-            color: self.cfg.active_border.unwrap_or(self.cfg.bar.accent),
+            color: recolor::shown(self.cfg.active_border.unwrap_or(self.cfg.bar.accent)),
             thickness: thickness * dpi / 96,
             radius: radius * dpi / 96,
             glow: self.cfg.active_border_glow * dpi / 96,
@@ -410,7 +419,7 @@ impl App {
         };
         // (A fade still running sets it with each frame.)
         if self.borders.fades.iter().all(|fade| fade.window != window) {
-            win::set_border_color(window, self.border_color_for(window, true));
+            set_border(window, self.border_color_for(window, true));
         }
     }
 

@@ -44,6 +44,7 @@ use crate::ui::gfx::{self, Canvas, Surface};
 use crate::ui::joint::{Ground, Sheet};
 use crate::ui::label::Anchor;
 use crate::ui::pane;
+use crate::ui::recolor;
 
 const CLASS: PCWSTR = w!("WixenDock");
 const TIMER_ANIM: usize = 1;
@@ -2204,7 +2205,7 @@ fn paint(h: HWND) {
             })
         });
         let look = pane::Look {
-            ground: Some((st.bar.background, st.glass.opacity)),
+            ground: Some((recolor::shown(st.bar.background), st.glass.opacity)),
             ..pane::Look::new(&st.bar, st.glass, st.bar.margin == (0, 0))
         };
         let Some((rt, fresh)) = surface.and_then(|g| g.target(st.hwnd, st.size, look)) else {

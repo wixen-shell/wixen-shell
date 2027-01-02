@@ -166,8 +166,18 @@ impl Ring {
 
     /// Have the window show the ring in `style`.
     fn paint(&mut self, hwnd: HWND, style: Style) {
-        if self.painted == Some(style) && !self.pane.as_ref().is_some_and(Pane::gone) {
+        let gone = self.pane.as_ref().is_some_and(Pane::gone);
+        if self.painted == Some(style) && !gone {
             return;
+        }
+        // Another colour: in its place.
+        let color = style.color;
+        let same_shape = self.painted.is_some_and(|s| Style { color, ..s } == style);
+        if let Some(pane) = self.pane.as_ref().filter(|_| same_shape && !gone) {
+            if fill(pane, style).is_ok() {
+                self.painted = Some(style);
+                return;
+            }
         }
         // (Before the next one: a window has one at a time.)
         if let Some(p) = self.pane.take() {
@@ -250,8 +260,16 @@ fn picture(s: Style) -> (i32, Vec<u8>) {
 
 /// The ring in `style` on `hwnd`, at any size.
 fn draw(hwnd: HWND, style: Style) -> Result<Pane> {
-    let (size, px) = picture(style);
+    let size = 2 * style.corner() + 1;
     let pane = Pane::new(hwnd, (size, size), Look::default())?;
+    fill(&pane, style)?;
+    pane.stretch(style.corner())?;
+    Ok(pane)
+}
+
+/// The picture of the ring in `style` on its `pane`.
+fn fill(pane: &Pane, style: Style) -> Result<()> {
+    let (size, px) = picture(style);
     let rt: ID2D1RenderTarget = pane.rt.clone().into();
     // SAFETY: drawing calls on our own target.
     unsafe {
@@ -262,9 +280,7 @@ fn draw(hwnd: HWND, style: Style) -> Result<Pane> {
         }
         rt.EndDraw(None, None)?;
     }
-    pane.present()?;
-    pane.stretch(style.corner())?;
-    Ok(pane)
+    pane.present()
 }
 
 /// The quick fade in of the focused window's border (this ring, or Windows' 1 px border turning
@@ -328,6 +344,29 @@ mod tests {
             glow: 0,
         });
         assert_eq!(px[((size / 2 * size + 1) * 4) as usize..][..4], [0, 0x80, 0xFF, 0xFF]);
+    }
+
+    #[test]
+    fn another_colour_is_painted_in_its_place() {
+        use windows::core::Interface;
+        // (Never shown.)
+        let mut ring = Ring::default();
+        let h = ring.window().unwrap();
+        let style = |color, thickness| Style {
+            color,
+            thickness,
+            radius: 8,
+            glow: 12,
+        };
+        let pane = |ring: &Ring| ring.pane.as_ref().unwrap().rt.as_raw();
+        ring.paint(h, style(0xFF0000, 2));
+        let first = pane(&ring);
+        ring.paint(h, style(0x00FF00, 2));
+        assert_eq!((pane(&ring), ring.painted), (first, Some(style(0x00FF00, 2))));
+        // Another shape: afresh.
+        ring.paint(h, style(0x00FF00, 5));
+        assert_eq!(ring.painted, Some(style(0x00FF00, 5)));
+        assert!(ring.pane.is_some());
     }
 
     #[test]

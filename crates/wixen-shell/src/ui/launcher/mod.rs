@@ -505,7 +505,7 @@ fn step() {
         let glass = st.ctx.cfg.glass;
         let opacity = at.glass.opacity + (glass.opacity - at.glass.opacity) * out;
         let look = Look {
-            ground: Some((st.ctx.bar.background, opacity)),
+            ground: Some((crate::ui::recolor::shown(st.ctx.bar.background), opacity)),
             ..Look::new(&st.ctx.bar, glass, at.corner == 0.0)
         };
         let moved = |r: Rect| r.translate(at.away.0, at.away.1);

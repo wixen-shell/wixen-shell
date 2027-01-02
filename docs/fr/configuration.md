@@ -162,7 +162,8 @@ Les modules : `workspaces`, `layout`, `snapshots`, `minimized`, `title`, `clock`
 `ram`, `disks`, `tray`, `network`, `volume`, `power`, `notifications`, `media`, `user`, `wallpaper`,
 `share` (avec qui vous partagez votre écran, voir [Partage d'écran](#partage-décran)), `menus`, `dashboard`
 (voir [Tableau de bord](#tableau-de-bord)), et `space` pour ajouter un espace (répétez-le pour l'élargir). Les couleurs suivent
-Windows : couleur d'accent, mode clair ou sombre.
+Windows : couleur d'accent, qui arrive en fondu quand elle change (d'un coup avec `animate = false`), mode
+clair ou sombre.
 
 Un bloc `primary` donne ses propres listes à la barre de l'écran principal, un bloc `secondary` à
 celles des autres écrans ; une liste qu'ils ne donnent pas est celle de `bar` :

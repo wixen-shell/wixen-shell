@@ -23,12 +23,14 @@ use windows_numerics::Vector2;
 
 use crate::sys::win32::wide;
 use crate::ui::pane::{Look, Pane};
+use crate::ui::recolor;
 
 /// The icon font of Windows 11 (glyphs of the bar, panels, launcher and overview).
 pub const ICON_FONT: &str = "Segoe Fluent Icons";
 
-/// `0xRRGGBB` with opacity `alpha` as a Direct2D colour.
+/// `0xRRGGBB` with opacity `alpha` as a Direct2D colour, or what shows for now in its place ([`recolor`]).
 pub fn color(rgb: u32, alpha: f32) -> D2D1_COLOR_F {
+    let rgb = recolor::shown(rgb);
     D2D1_COLOR_F {
         r: ((rgb >> 16) & 0xFF) as f32 / 255.0,
         g: ((rgb >> 8) & 0xFF) as f32 / 255.0,

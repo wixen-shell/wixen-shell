@@ -23,6 +23,7 @@ pub mod panel;
 pub mod peek;
 pub mod pointer_blur;
 pub mod preview;
+pub mod recolor;
 pub mod ring;
 pub mod scene;
 pub mod shelf;

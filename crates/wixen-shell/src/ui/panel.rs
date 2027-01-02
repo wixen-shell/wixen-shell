@@ -1114,6 +1114,11 @@ pub fn hide() {
 }
 
 /// Rebuild the rows (data changed) and resize if needed.
+/// The colours of `bar` changed, for an open panel too.
+pub fn recolor(bar: &BarConfig) {
+    with(|st| st.bar = bar.clone());
+}
+
 fn refresh() {
     let Some(kind) = open_kind().filter(|k| !k.is_menu()) else {
         return;

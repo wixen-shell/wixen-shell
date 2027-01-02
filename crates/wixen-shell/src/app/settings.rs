@@ -3,6 +3,7 @@
 use super::ui::exec;
 use super::*;
 use crate::sys::effects;
+use crate::ui::recolor;
 
 /// What the configuration says of the tiling.
 fn set_wm_options(wm: &mut Wm, cfg: &Config) {
@@ -315,30 +316,55 @@ impl App {
         }
     }
 
-    /// Windows' accent colour or light / dark mode changed: recolour the bars, banner, borders.
+    /// Windows' accent colour or light / dark mode changed: recolour the bars, banner, borders. An accent
+    /// colour comes little by little ([`recolor`]); not the other mode, half of it could not be read.
     pub(super) fn check_theme(&mut self) {
         let theme = crate::sys::theme::read();
         if theme == self.theme {
             return;
         }
         info!("Windows colours changed: {theme:?}");
+        let fades = self.cfg.bar.animate && !self.classic && theme.light == self.theme.light;
         self.theme = theme;
+        let colors = |c: &Config| [c.bar.accent, c.bar.background, c.active_border.unwrap_or(c.bar.accent)];
+        let before = colors(&self.cfg);
         if let Some(loaded) = &self.loaded {
             crate::sys::theme::apply(&mut self.cfg, &loaded.parsed.config, &theme);
         }
+        if fades {
+            let pairs: Vec<_> = before.into_iter().zip(colors(&self.cfg)).collect();
+            recolor::start(&pairs);
+        }
         notify::set_style(&self.cfg.bar);
+        crate::ui::panel::recolor(&self.cfg.bar);
         if self.bars_allowed && self.cfg.bar.enabled && self.bars.configure(&self.cfg.bar, &self.mons) {
             self.apply_monitors(self.monitors_now());
         }
-        // Border colours (no fade: everything changes at once).
+        // Border colours (not as on another window: all the colours change together).
         self.borders.fades.clear();
         self.borders.colors.clear();
         let ids: Vec<u64> = self.wm.windows.keys().copied().collect();
         for id in ids {
             self.decorate(Win::from_id(id), Some(id) == self.wm.focused);
         }
-        if self.cfg.breeze_cursor && !self.only_test {
-            crate::sys::cursors::apply(&theme, &self.cfg);
+        if !recolor::running() {
+            self.recolor_pointers();
+        }
+    }
+
+    /// The next image of the colours on their way ([`recolor`]).
+    pub(super) fn recolor_frame(&mut self) {
+        let over = recolor::frame();
+        self.recolor_focused();
+        // (Last: Windows takes them from files, long enough to hold an image up.)
+        if over {
+            self.recolor_pointers();
+        }
+    }
+
+    fn recolor_pointers(&self) {
+        if self.cfg.breeze_cursor && !self.only_test && !self.classic {
+            crate::sys::cursors::apply(&self.theme, &self.cfg);
         }
     }
 }
