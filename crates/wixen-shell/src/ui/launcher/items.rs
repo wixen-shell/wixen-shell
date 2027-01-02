@@ -93,7 +93,7 @@ pub enum Do {
 pub enum IconSrc {
     /// Shell parsing name: `shell:AppsFolder\...`, a file path...
     Shell(String),
-    /// The icon of this file, drawn once a thread has loaded it.
+    /// The icon of this file.
     File(String),
     /// The thumbnail of a picture file.
     Thumb(String),

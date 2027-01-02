@@ -1340,21 +1340,22 @@ fn make_gfx(dw: &IDWriteFactory, font: &str, scale: f32) -> Option<Gfx> {
     })
 }
 
+/// Picture `src` (`load` gives it), or nothing if it has none; None while it loads.
 fn icon_bitmap(
     st: &mut State,
     rt: &ID2D1RenderTarget,
     src: &str,
     px: u32,
-    load: fn(&str, u32) -> Option<apps::Icon>,
-) -> Option<ID2D1Bitmap> {
+    load: fn(&str, u32) -> Option<Option<apps::Icon>>,
+) -> Option<Option<ID2D1Bitmap>> {
     if let Some(b) = st.bitmaps.get(src) {
-        return b.clone();
+        return Some(b.clone());
     }
-    let bmp = load(src, px).and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
+    let bmp = load(src, px)?.and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
     if bmp.is_some() {
         st.bitmaps.insert(src.to_string(), bmp.clone());
     }
-    bmp
+    Some(bmp)
 }
 
 fn paint() {
@@ -1556,14 +1557,13 @@ unsafe fn draw_row(st: &mut State, frame: &Frame, rt: &ID2D1RenderTarget, index:
     let icon_y = (y + (row_h - icon_size) / 2.0).round();
     let icon_rect = gfx::rect(icon_x, icon_y, icon_x + icon_size, icon_y + icon_size);
     let bitmap = match &item.icon {
-        IconSrc::Shell(src) => icon_bitmap(st, rt, src, icon_size as u32, apps::icon),
-        IconSrc::Thumb(src) => icon_bitmap(st, rt, src, icon_size as u32, apps::thumbnail),
-        IconSrc::File(src) => icon_bitmap(st, rt, src, icon_size as u32, |src, px| {
-            apps::icon_soon(src, px, redraw).flatten()
+        IconSrc::Shell(src) | IconSrc::File(src) => icon_bitmap(st, rt, src, icon_size as u32, |src, px| {
+            apps::icon_soon(src, px, redraw)
         }),
-        IconSrc::Glyph(_) => None,
+        IconSrc::Thumb(src) => icon_bitmap(st, rt, src, icon_size as u32, |src, px| Some(apps::thumbnail(src, px))),
+        IconSrc::Glyph(_) => Some(None),
     };
-    if let Some(bitmap) = bitmap {
+    if let Some(Some(bitmap)) = bitmap {
         rt.DrawBitmap(
             &bitmap,
             Some(&icon_rect),
@@ -1571,7 +1571,8 @@ unsafe fn draw_row(st: &mut State, frame: &Frame, rt: &ID2D1RenderTarget, index:
             D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
             None,
         );
-    } else {
+    } else if bitmap.is_some() {
+        // (Not while it loads: it would show for an instant.)
         let glyph = match &item.icon {
             IconSrc::Glyph(ch) => *ch,
             IconSrc::Shell(_) if matches!(item.act, Do::Window(_)) => items::glyph::WINDOW,

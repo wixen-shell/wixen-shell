@@ -179,6 +179,12 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 - **Épingles du dock, fonds d'écran, historique du lanceur** : si leur fichier est illisible (abîmé, tenu
   par un autre programme), il est gardé à côté du nouveau, sous le nom `<nom>.<date>-<heure>.bak`, au lieu
   d'être écrasé.
+- **Icônes des applications** : le lanceur, le dock et la vue de `Win+A` ne s'arrêtent plus pour les lire,
+  ce qui les figeait un instant la première fois (0,14 s pour dix icônes du dock). Chaque icône s'affiche
+  dès qu'elle est lue.
+- **Mini-lecteur** : une application que Windows ne connaît que par un code, comme Firefox, y a son nom et
+  son volume, et un clic sur son nom retrouve sa fenêtre. Les autres ont leur nom complet : Microsoft
+  Edge, et non plus MSEdge.
 - **Pilote graphique redémarré** (mise à jour, plantage) : le lanceur et les panneaux ne restent plus
   invisibles.
 - **Barre des tâches de Windows à l'ouverture de session** : elle ne s'affiche plus pendant quelques

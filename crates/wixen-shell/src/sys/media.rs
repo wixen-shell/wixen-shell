@@ -2,6 +2,7 @@
 //! call current (Spotify, a browser tab, the Media Player...), its cover and its position.
 //! Sampled every second on a background thread, which also sends the play / skip commands.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, Once};
@@ -19,6 +20,7 @@ use windows::Media::Control::{
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
 use crate::sys::win::Win;
+use crate::ui::launcher::{self, App};
 
 /// Side of the cover, in pixels (drawn 1:1 in the bar).
 pub const ART: u32 = 20;
@@ -63,9 +65,16 @@ impl Media {
         Some(((pos + run).clamp(0.0, dur), dur))
     }
 
-    /// A short name for the application playing: "Spotify" for "Spotify.exe" or
+    /// A short name for the application playing: the launcher's, else "Spotify" for "Spotify.exe" or
     /// "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify".
     pub fn app_name(&self) -> String {
+        self.name_in(&launcher::app_list())
+    }
+
+    fn name_in(&self, apps: &[App]) -> String {
+        if let Some(a) = entry(&self.app, apps) {
+            return a.name.clone();
+        }
         let id = self.app.rsplit('!').next().unwrap_or_default();
         let id = id.strip_suffix(".exe").unwrap_or(id);
         id.rsplit('.').next().unwrap_or_default().to_string()
@@ -77,6 +86,22 @@ impl Media {
             == (o.active, o.playing, &o.title, &o.artist, &o.album)
             && self.art.as_ref().map(|a| a.0) == o.art.as_ref().map(|a| a.0)
     }
+}
+
+/// The launcher's entry for `app`, when Windows' id for what plays is its AppUserModelID.
+fn entry<'a>(app: &str, apps: &'a [App]) -> Option<&'a App> {
+    apps.iter().find(|a| a.id.eq_ignore_ascii_case(app))
+}
+
+/// The programs `app` may be, without ".exe": what its id says ("Spotify.exe", "Chrome"), and the one
+/// its entry in the launcher starts (the id may be a mere code: 308046B0AF4A39CB for Firefox).
+pub fn programs(app: &str, apps: &[App]) -> Vec<String> {
+    let target = entry(app, apps).and_then(|a| Path::new(a.target.as_deref()?).file_stem());
+    let named = app.strip_suffix(".exe").unwrap_or(app).to_string();
+    [Some(named), target.map(|t| t.to_string_lossy().into_owned())]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 enum Cmd {
@@ -146,13 +171,12 @@ fn candidates(m: &Media) -> Vec<Win> {
     if m.app.is_empty() {
         return Vec::new();
     }
-    // A desktop app's id is often its executable ("Spotify.exe") or its name ("Chrome").
-    let stem = m.app.strip_suffix(".exe").unwrap_or(&m.app);
+    let programs = programs(&m.app, &launcher::app_list());
     crate::sys::win::enum_windows()
         .into_iter()
         .filter(|w| {
             w.is_app_window_once_shown()
-                && (w.exe_stem().eq_ignore_ascii_case(stem)
+                && (programs.iter().any(|p| w.exe_stem().eq_ignore_ascii_case(p))
                     || w.app_id().is_some_and(|id| id.eq_ignore_ascii_case(&m.app)))
         })
         .collect()
@@ -478,13 +502,27 @@ mod tests {
 
     #[test]
     fn app_names_are_short() {
+        let entry = |name: &str, id: &str, target: Option<&str>| App {
+            name: name.into(),
+            id: id.into(),
+            target: target.map(String::from),
+        };
+        let apps = [
+            entry("Firefox", "308046B0AF4A39CB", Some("C:\\Mozilla Firefox\\firefox.exe")),
+            entry("A Store app", "Some.App_1234!App", None),
+        ];
         let name = |app: &str| {
             Media {
                 app: app.into(),
                 ..Default::default()
             }
-            .app_name()
+            .name_in(&apps)
         };
+        // An id that says nothing: as the launcher knows it.
+        assert_eq!(name("308046b0af4a39cb"), "Firefox");
+        assert_eq!(programs("308046B0AF4A39CB", &apps), ["308046B0AF4A39CB", "firefox"]);
+        assert_eq!(programs("Spotify.exe", &apps), ["Spotify"]);
+        assert_eq!(programs("Some.App_1234!App", &apps), ["Some.App_1234!App"]);
         assert_eq!(name("Spotify.exe"), "Spotify");
         assert_eq!(name("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"), "Spotify");
         assert_eq!(name("Chrome"), "Chrome");

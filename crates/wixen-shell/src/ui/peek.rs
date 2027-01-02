@@ -156,7 +156,7 @@ struct State {
     srcs: Vec<(i32, i32)>,
     /// Their executables (the icon of a card without picture), and those icons.
     exes: Vec<String>,
-    bitmaps: HashMap<String, Option<ID2D1Bitmap>>,
+    bitmaps: HashMap<String, ID2D1Bitmap>,
     /// The hovered card ("+" is the last), and whether on its close button; the one hovered
     /// before (shrinking back in the view), and when the hover changed.
     hover: Option<(usize, bool)>,
@@ -1021,7 +1021,7 @@ fn tick(h: HWND) {
 pub(crate) unsafe fn no_picture(
     p: &Canvas,
     rt: &ID2D1RenderTarget,
-    bitmaps: &mut HashMap<String, Option<ID2D1Bitmap>>,
+    bitmaps: &mut HashMap<String, ID2D1Bitmap>,
     exe: &str,
     minimized: bool,
     place: D2D_RECT_F,
@@ -1038,12 +1038,16 @@ pub(crate) unsafe fn no_picture(
     let size = (ICON * s).round();
     let icon_top = (place.top + (place.bottom - place.top - size - note_h) / 2.0).round();
     let left = (place.left + (width - size) / 2.0).round();
-    let bitmap = bitmaps
-        .entry(exe.to_string())
-        .or_insert_with_key(|exe| {
-            crate::ui::launcher::icon(exe, size as u32).and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra))
-        })
-        .clone();
+    let bitmap = bitmaps.get(exe).cloned().or_else(|| {
+        let there = || {
+            win32::redraw(CLASS);
+            win32::redraw(crate::ui::shelf::CLASS);
+        };
+        let icon = crate::ui::launcher::icon_soon(exe, size as u32, there)??;
+        let b = gfx::bitmap(rt, icon.size, &icon.bgra)?;
+        bitmaps.insert(exe.to_string(), b.clone());
+        Some(b)
+    });
     if let Some(b) = bitmap {
         let r = gfx::rect(left, icon_top, left + size, icon_top + size);
         rt.DrawBitmap(&b, Some(&r), p.opacity(), D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);

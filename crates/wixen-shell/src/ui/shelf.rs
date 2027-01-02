@@ -31,7 +31,7 @@ use crate::ui::gfx::{self, Canvas, Surface};
 use crate::ui::pane;
 use crate::ui::peek::{self, view_card, PeekCmd, MIN_THUMB_H, V_TITLE};
 
-const CLASS: PCWSTR = w!("WixenShelf");
+pub const CLASS: PCWSTR = w!("WixenShelf");
 const TIMER_FADE: usize = 1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const FADE_MS: f32 = 180.0;
@@ -64,7 +64,7 @@ struct Shelf {
     exes: Vec<String>,
     thumbs: Vec<isize>,
     pics: Vec<D2D_RECT_F>,
-    bitmaps: HashMap<String, Option<ID2D1Bitmap>>,
+    bitmaps: HashMap<String, ID2D1Bitmap>,
     /// The hovered card, and whether on its close button.
     hover: Option<(usize, bool)>,
     /// Shown, or fading in (false while fading out); content opacity eased from `from` to `to`.

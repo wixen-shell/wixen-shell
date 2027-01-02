@@ -160,6 +160,12 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 - **Pins of the dock, wallpapers, history of the launcher**: if their file cannot be read (damaged, held
   by another program), it is kept next to the new one, as `<name>.<date>-<time>.bak`, no longer
   overwritten.
+- **Icons of the applications**: the launcher, the dock and the `Win+A` view no longer stop to read them,
+  which froze them for an instant the first time (0.14 s for ten icons of the dock). Each icon shows
+  once it is read.
+- **Mini player**: an application that Windows knows by a mere code, such as Firefox, has its name and
+  its volume there, and a click on its name finds its window. Others have their full name: Microsoft
+  Edge, no longer MSEdge.
 - **Graphics driver restarted** (update, crash): the launcher and the panels no longer stay invisible.
 - **Windows' taskbar when signing in**: it no longer shows for a few seconds before Wixen-Shell hides it.
 - **Updates**: Wixen-Shell stops at once. It could wait more than 10 s for other programs, and the setup

@@ -417,7 +417,7 @@ struct State {
     drag: Option<(i32, i32)>,
     gfx: Option<Surface<Gfx>>,
     /// By parsing name and pixel size.
-    bitmaps: HashMap<(String, u32), Option<ID2D1Bitmap>>,
+    bitmaps: HashMap<(String, u32), ID2D1Bitmap>,
     /// The clicked application, pulsing since then.
     pulse: Option<(String, Instant)>,
     /// The slot whose name the label shows.
@@ -755,11 +755,6 @@ fn reshaped(st: &State, look: &Look) -> bool {
 fn create(key: &str, work: Rect, dpi: u32, look: Look) -> Option<HWND> {
     if ST.with(|s| s.borrow().is_empty()) {
         win32::register_class(CLASS, Some(wndproc));
-        // Application icons come from shell items (COM) on this thread.
-        // SAFETY: COM initialisation of the current thread, no pointers.
-        let _ = unsafe {
-            windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED)
-        };
     }
     let Some(h) = win32::create_tool_popup(CLASS, w!("Wixen-Shell dock")) else {
         tracing::warn!("dock: cannot create the window");
@@ -2365,6 +2360,30 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
     rt.EndDraw(None, None).is_ok()
 }
 
+/// Icon `name`, `full` pixels wide, or nothing if it has none; None while it loads. `grown`: the
+/// largest bitmap, to scale down (sharper than scaled up), or the other one until it is there.
+unsafe fn icon_bitmap(
+    st: &mut State,
+    rt: &ID2D1RenderTarget,
+    name: String,
+    full: f32,
+    grown: bool,
+) -> Option<Option<ID2D1Bitmap>> {
+    let px = if grown { (full * MAG).round() } else { full } as u32;
+    let key = (name, px);
+    if let Some(b) = st.bitmaps.get(&key) {
+        return Some(Some(b.clone()));
+    }
+    let Some(icon) = crate::ui::launcher::icon_soon(&key.0, px, || win32::redraw(CLASS)) else {
+        return st.bitmaps.get(&(key.0, full as u32)).map(|b| Some(b.clone()));
+    };
+    let b = icon.and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
+    if let Some(b) = &b {
+        st.bitmaps.insert(key, b.clone());
+    }
+    Some(b)
+}
+
 /// Application `id`'s icon in the cell starting at `x`, grown by `mag` away from the screen
 /// edge, on whole pixels (drawn 1:1 when not grown).
 #[allow(clippy::too_many_arguments)]
@@ -2389,21 +2408,10 @@ unsafe fn draw_icon(
         thickness(s) as f32,
         gfx::rect(left, bottom - size, left + size, bottom),
     );
-    // A grown icon comes from the largest bitmap, scaled down (sharper than scaled up).
-    let px = if size > full { (full * MAG).round() } else { full } as u32;
-    let key = (crate::ui::launcher::parsing_name(id), px);
-    let bitmap = match st.bitmaps.get(&key) {
-        Some(b) => b.clone(),
-        None => {
-            let b = crate::ui::launcher::icon(&key.0, px).and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
-            if b.is_some() {
-                st.bitmaps.insert(key, b.clone());
-            }
-            b
-        }
-    };
-    match bitmap {
-        Some(b) => rt.DrawBitmap(
+    match icon_bitmap(st, rt, crate::ui::launcher::parsing_name(id), full, size > full) {
+        // (It comes.)
+        None => {}
+        Some(Some(b)) => rt.DrawBitmap(
             &b,
             Some(&r),
             p.opacity() * alpha,
@@ -2411,7 +2419,7 @@ unsafe fn draw_icon(
             None,
         ),
         // Uninstalled application: a generic icon (drag it out to unpin it).
-        None => {
+        Some(None) => {
             let c = &st.bar;
             p.fill(r, 10.0 * s, c.accent, 0.16 * alpha);
             let glyph = crate::ui::launcher::items::glyph::APP.to_string();
@@ -2451,15 +2459,8 @@ unsafe fn draw_button(
     let c = match icon {
         MenuIcon::Glyph(c) => *c,
         MenuIcon::File(f) => {
-            let px = if size > full { (full * MAG).round() } else { full } as u32;
-            let key = (crate::ui::bar::expand_env(f), px);
-            let bitmap = match st.bitmaps.get(&key) {
-                Some(b) => b.clone(),
-                None => {
-                    let b = crate::ui::launcher::icon(&key.0, px).and_then(|ic| gfx::bitmap(rt, ic.size, &ic.bgra));
-                    st.bitmaps.insert(key, b.clone());
-                    b
-                }
+            let Some(bitmap) = icon_bitmap(st, rt, crate::ui::bar::expand_env(f), full, size > full) else {
+                return;
             };
             if let Some(b) = bitmap {
                 rt.DrawBitmap(&b, Some(&r), p.opacity(), D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
@@ -2506,6 +2507,40 @@ mod tests {
         // Gone from the dock: the first.
         assert_eq!(next("x", 1).as_deref(), Some("a"));
         assert_eq!(neighbour::<()>(&[], "a", 1), None);
+    }
+
+    /// (Its dock is transparent. Off-screen, it would not be drawn.)
+    #[test]
+    fn an_icon_shows_once_it_is_loaded() {
+        let program = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        PINS.with(|p| *p.borrow_mut() = Some(vec![vec![program]]));
+        let work = Rect::new(0, 0, 400, 100);
+        let look = Look {
+            side: DockSide::Bottom,
+            icon: 40,
+            extend: false,
+            per_monitor: false,
+            bar: &BarConfig::default(),
+            glass: Glass::default(),
+        };
+        let h = create("", work, 96, look).unwrap();
+        with(h, |st| (st.from, st.to, st.size) = (1.0, 1.0, (work.w, work.h)));
+        crate::ui::fade::set_opacity(h, 0.0);
+        win32::show_topmost(h, work.x, work.y, work.w, work.h);
+        // Drawn without it first, then again with it, by itself.
+        let start = Instant::now();
+        while with(h, |st| st.bitmaps.is_empty()).unwrap() {
+            assert!(start.elapsed().as_secs() < 10, "it never comes");
+            // SAFETY: the messages of this thread's windows.
+            unsafe {
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        release_graphics();
     }
 
     #[test]

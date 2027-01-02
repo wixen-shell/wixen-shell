@@ -108,6 +108,16 @@ pub fn broadcast_setting(area: PCWSTR, patience: u32) {
     tell_setting(area, None, patience);
 }
 
+/// Have the top-level windows of `class` drawn again, from any thread.
+pub fn redraw(class: PCWSTR) {
+    let mut after = None;
+    // SAFETY: `class` is a static, null-terminated string (`w!`); a window gone meanwhile is refused.
+    while let Ok(h) = unsafe { FindWindowExW(None, after, class, None) } {
+        let _ = unsafe { InvalidateRect(Some(h), None, false) };
+        after = Some(h);
+    }
+}
+
 /// WM_SETTINGCHANGE to the windows of the process `only`, or to all of them. Not HWND_BROADCAST, which waits
 /// for each window of a program that does not answer: here, once for all those of a thread. (It cannot be
 /// sent without waiting: the text it points to would be gone.)

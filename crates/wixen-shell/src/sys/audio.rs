@@ -97,7 +97,7 @@ pub fn set(level: f32) {
 /// `app` is Windows' media session id ("Spotify.exe", "Chrome", a packaged app's id): matched by
 /// executable, since a browser plays from a child process, or by package identity.
 fn app_sessions(app: &str) -> Vec<ISimpleAudioVolume> {
-    let stem = app.strip_suffix(".exe").unwrap_or(app);
+    let programs = super::media::programs(app, &crate::ui::launcher::app_list());
     let mut out = Vec::new();
     // (An empty id would match the processes whose executable cannot be read.)
     if app.is_empty() {
@@ -123,7 +123,7 @@ fn app_sessions(app: &str) -> Vec<ISimpleAudioVolume> {
             }
             let exe = crate::sys::win::pid_exe_path(pid);
             let exe_stem = std::path::Path::new(&exe).file_stem().unwrap_or_default();
-            let ours = exe_stem.to_string_lossy().eq_ignore_ascii_case(stem)
+            let ours = programs.iter().any(|p| exe_stem.eq_ignore_ascii_case(p))
                 || crate::sys::win::pid_app_id(pid).is_some_and(|id| id.eq_ignore_ascii_case(app));
             let Ok(v) = s.cast::<ISimpleAudioVolume>() else {
                 continue;
