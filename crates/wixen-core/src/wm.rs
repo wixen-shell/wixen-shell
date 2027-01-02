@@ -229,7 +229,8 @@ pub struct Wm {
     /// Smallest frame (w, h) each window accepted to be, learnt when it refused a smaller one:
     /// the layout gives it at least that much and takes the room from its neighbours.
     min_sizes: HashMap<WinId, (i32, i32)>,
-    /// Workspaces whose tiles or their minimum sizes changed: `settle` checks they have room.
+    /// Workspaces whose tiles or their minimum sizes changed: `settle` checks they have room, as it
+    /// does for those shown.
     recheck: BTreeSet<WsId>,
     /// Last `WindowState::arrived` given.
     arrivals: u64,
@@ -461,6 +462,17 @@ impl Wm {
                 m.active_ws = m.channel[0];
             }
         }
+        // The pinned windows of a workspace no longer shown go to the one that is.
+        let pinned: Vec<WinId> = self
+            .windows
+            .iter()
+            .filter(|(_, s)| s.pinned && !self.is_ws_visible(s.ws))
+            .map(|(w, _)| *w)
+            .collect();
+        for w in pinned {
+            let m = self.workspaces[&self.windows[&w].ws].monitor;
+            self.move_window_to_ws(w, self.monitors[m].active_ws);
+        }
         self.focused_monitor = old_focused_key
             .and_then(|k| self.monitors.iter().position(|m| m.key == k))
             .unwrap_or(primary);
@@ -659,10 +671,10 @@ impl Wm {
         self.notices.push(Notice { win, ws, kind });
     }
 
-    /// Before placing the windows: where the tiles or their minimum sizes changed, the last tiles
-    /// in that leave the others less than their minimum go elsewhere in the tiling, or out of it
-    /// (`overflow`). Then the windows waiting for room are tiled where there is some. Nothing
-    /// while a tile is held with the mouse: its place is not free.
+    /// Before placing the windows: on the workspaces shown, and where the tiles or their minimum
+    /// sizes changed, the last tiles in that leave the others less than their minimum go elsewhere in
+    /// the tiling, or out of it (`overflow`). Then the windows waiting for room are tiled where there
+    /// is some. Nothing while a tile is held with the mouse: its place is not free.
     pub fn settle(&mut self) -> Effects {
         let mut fx = Effects::default();
         if self.lift.is_some() {
@@ -676,7 +688,8 @@ impl Wm {
             if self.workspaces.get(&ws).is_none_or(|x| x.focus.is_some() || x.free) {
                 continue;
             }
-            if recheck.contains(&ws) {
+            // (Shown, its monitor may be another one. Hidden, its tiles keep their places until then.)
+            if recheck.contains(&ws) || self.is_ws_visible(ws) {
                 self.make_room(ws, &mut fx);
             }
             self.tile_waiting(ws);
@@ -1613,7 +1626,9 @@ impl Wm {
 
     fn move_to_workspace(&mut self, t: &WsTarget, silent: bool) -> Effects {
         let mut fx = Effects::default();
-        let Some(w) = self.focused.filter(|f| self.windows.contains_key(f)) else {
+        // (A pinned window stays on the workspace shown, as in `send_to_ws`.)
+        let can = |s: &WindowState| !(silent && s.pinned);
+        let Some(w) = self.focused.filter(|f| self.windows.get(f).is_some_and(can)) else {
             return fx;
         };
         let id = match self.resolve_ws(t, true) {
@@ -3154,6 +3169,60 @@ mod tests {
         wm.set_monitors(&three, 0);
         assert_eq!(wm.monitors[2].channel.len(), 1);
         assert!(wm.is_ws_empty(wm.monitors[2].active_ws));
+    }
+
+    #[test]
+    fn a_pinned_window_is_never_hidden() {
+        let (a, b) = (Rect::new(0, 0, 1920, 1080), Rect::new(1920, 0, 1920, 1080));
+        let mut wm = two_monitors();
+        wm.add_window(1, false, a, AddPlace::ByRect);
+        wm.add_window(2, false, b, AddPlace::ByRect);
+        wm.add_window(3, true, Rect::new(2100, 100, 400, 300), AddPlace::ByRect);
+        wm.on_focus(3);
+        d(&mut wm, "pin", "");
+        // Its monitor unplugged: on the workspace shown, unlike the window tiled beside it.
+        wm.set_monitors(&[MonitorArea::new("m0", a, a)], 0);
+        let p = wm.placements();
+        assert!(vis(&p, 3).is_some_and(|r| a.contains(r.x, r.y)) && vis(&p, 2).is_none());
+        // Not sent out of sight either.
+        wm.on_focus(3);
+        let before = wm.workspaces.len();
+        d(&mut wm, "movetoworkspacesilent", "+7");
+        assert!(vis(&wm.placements(), 3).is_some());
+        assert_eq!((wm.workspaces.len(), wm.focused), (before, Some(3)));
+    }
+
+    #[test]
+    fn tiles_keep_their_minimum_on_a_smaller_monitor() {
+        let (small, large) = (Rect::new(0, 0, 1920, 1200), Rect::new(1920, 0, 2560, 1440));
+        let both = [MonitorArea::new("S", small, small), MonitorArea::new("L", large, large)];
+        let mut wm = Wm::new(&both, Gaps { inner: 0, outer: 0 });
+        for w in [1, 2] {
+            wm.add_window(w, false, large, AddPlace::ByRect);
+            wm.set_min_size(w, (1100, 600));
+            wm.on_focus(w);
+        }
+        wm.settle();
+        let (ws, before) = (wm.windows[&1].ws, wm.placements());
+        // Hidden meanwhile, the workspace comes back as it was.
+        wm.set_monitors(&both[..1], 0);
+        wm.settle();
+        wm.set_monitors(&both, 0);
+        wm.settle();
+        assert_eq!(wm.placements(), before);
+        // Shown on the small monitor: no room side by side.
+        wm.set_monitors(&both[..1], 0);
+        wm.show_ws(ws, &mut Effects::default());
+        wm.settle();
+        let p = wm.placements();
+        for w in [1, 2] {
+            let r = vis(&p, w).unwrap();
+            assert!(r.w >= 1100 && r.h >= 600 && r.right() <= 1920, "{w}: {r:?}");
+        }
+        // Back on the large one, both are tiled again.
+        wm.set_monitors(&both, 0);
+        wm.settle();
+        assert!([1, 2].iter().all(|w| !wm.windows[w].floating));
     }
 
     #[test]

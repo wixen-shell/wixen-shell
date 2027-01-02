@@ -153,6 +153,17 @@ English: [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Corrigé
 
+- **Application qui ne répond plus** : Wixen-Shell ne se fige plus avec elle quand vous fermez sa
+  fenêtre (`Win+Q`, `Alt+F4`), ou quand cette fenêtre est flottante. Elle se ferme alors sans animation,
+  dès que l'application répond de nouveau.
+- **Fenêtre épinglée** : elle reste à l'écran quand son écran est débranché, et `movetoworkspacesilent`
+  ne l'envoie plus sur un espace caché.
+- **Écran débranché, ou plus petit** : les fenêtres qui refusent d'être étroites ne s'y chevauchent plus.
+  Celles qui n'ont pas de place flottent en attendant, comme à l'ouverture. Un espace qui n'a pas été
+  affiché entre-temps revient tel quel avec son écran.
+- **« Fermer toutes les fenêtres » dans le dock** : seules celles de cette icône se ferment, alors que celles
+  d'un autre programme au même nom de fichier, comme `javaw.exe`, se fermaient aussi. Celles d'une
+  application web se ferment également.
 - **Barre des tâches de Windows à l'ouverture de session** : elle ne s'affiche plus pendant quelques
   secondes avant que Wixen-Shell ne la masque.
 - **Mises à jour** : Wixen-Shell s'arrête aussitôt. Il pouvait attendre d'autres programmes pendant plus de

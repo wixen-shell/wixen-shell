@@ -12,12 +12,14 @@ impl App {
         }
         if let Some(c) = fx.close {
             let w = Win::from_id(c);
-            let shown = self.wm.is_shown(c);
+            // (Not for an application that does not answer: making its image would wait for it. It
+            // closes once it answers again.)
+            let animated = self.cfg.close_anim.enabled && self.wm.is_shown(c) && w.is_visible() && win::answers(w);
             let frame = self
                 .anim
                 .displayed(w)
                 .map_or_else(|| w.frame_rect(), |r| r.inset(w.invisible_borders()));
-            let ghost = (self.cfg.close_anim.enabled && shown && w.is_visible())
+            let ghost = animated
                 .then(|| compositor::ghost::capture(w, frame, self.park_x, frame.y))
                 .flatten();
             if let Some(g) = ghost {
@@ -40,7 +42,7 @@ impl App {
                     }
                 }
                 win::close_window(w);
-            } else if self.cfg.close_anim.enabled && shown && w.is_visible() {
+            } else if animated {
                 // Pop out through the overlay, then WM_CLOSE (sent by the animator at the end);
                 // the neighbours fill the space at the same time.
                 let shown = self.anim.displayed(w).unwrap_or_else(|| w.window_rect());

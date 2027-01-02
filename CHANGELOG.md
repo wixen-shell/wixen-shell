@@ -135,6 +135,16 @@ French translation: [docs/fr/CHANGELOG.md](docs/fr/CHANGELOG.md).
 
 ### Fixed
 
+- **Application that no longer answers**: Wixen-Shell no longer freezes with it when you close its
+  window (`Win+Q`, `Alt+F4`), or when that window floats. It then closes without an animation, once the
+  application answers again.
+- **Pinned window**: it stays on the screen when its monitor is unplugged, and
+  `movetoworkspacesilent` no longer sends it to a hidden workspace.
+- **Monitor unplugged, or smaller**: windows that cannot be made narrow no longer overlap on it. Those
+  without room float until there is some, as when one opens. A workspace not shown meanwhile comes back
+  as it was with its monitor.
+- **Dock, "Close all windows"**: it closes the windows of that icon only, where it also closed those of
+  another program with the same file name, such as `javaw.exe`. It closes those of a web app too.
 - **Windows' taskbar when signing in**: it no longer shows for a few seconds before Wixen-Shell hides it.
 - **Updates**: Wixen-Shell stops at once. It could wait more than 10 s for other programs, and the setup
   then killed it. The setup also leaves more time to the version it replaces.

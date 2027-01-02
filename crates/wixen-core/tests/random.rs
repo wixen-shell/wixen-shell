@@ -1,5 +1,5 @@
 //! Random actions on the window manager, in the order an application could send them: no panic, and
-//! every window in one place. A failure prints the shortest sequence that still gives it.
+//! every window in one place, large enough. A failure prints the shortest sequence that still gives it.
 
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -186,6 +186,18 @@ fn wrong(wm: &Wm) -> Option<&'static str> {
         };
         if other != 0 || right.len() != 1 || *right[0].0 != s.ws {
             return Some("a window is not in one place, its own");
+        }
+        if s.pinned && !wm.is_ws_visible(s.ws) {
+            return Some("a pinned window is hidden");
+        }
+    }
+    // (While a tile is held, its place is not free.)
+    let held = wm.windows.keys().any(|w| wm.is_lifted(*w));
+    for m in wm.monitors.iter().filter(|_| !held) {
+        let ws = &wm.workspaces[&m.active_ws];
+        let min = |w| wm.min_size(w).unwrap_or_default();
+        if ws.focus.is_none() && !ws.free && !ws.tree.fits(m.work, wm.gaps, &min) {
+            return Some("a tile shown is smaller than its minimum");
         }
     }
     None

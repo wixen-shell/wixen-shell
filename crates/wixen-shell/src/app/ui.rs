@@ -674,7 +674,7 @@ impl App {
     }
 
     /// Dock application `id`'s managed windows, in a stable order.
-    pub(super) fn pinned_windows(&self, id: &str) -> Vec<u64> {
+    fn pinned_windows(&self, id: &str) -> Vec<u64> {
         let exe = pin_exes(&launcher::app_list(), &[id.to_string()]).pop().flatten();
         let ids = dock::pin_ids(id);
         self.window_apps()

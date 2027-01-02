@@ -622,6 +622,12 @@ pub fn hit_test(w: Win, x: i32, y: i32) -> i64 {
     }
 }
 
+/// Does the application of `w` answer, within 30 ms? To ask before what waits for it: Windows only
+/// calls it hung (`IsHungAppWindow`) after 5 s.
+pub fn answers(w: Win) -> bool {
+    hit_test(w, 0, 0) != HIT_NO_ANSWER
+}
+
 /// The caption button Windows draws at (x, y) (HTMINBUTTON, HTMAXBUTTON, HTCLOSE), for a window
 /// with the standard title bar: some answer WM_NCHITTEST with narrower buttons than are drawn
 /// (mstsc: the left half of its maximize button said minimize). None for a title bar drawn by
@@ -735,11 +741,11 @@ pub fn panels_after() -> HWND {
 }
 
 /// Make `w` always-on-top (or not), without activating it. `async_pos`: posted to the window's
-/// thread (a busy app cannot block us); otherwise done now unless the app is hung.
+/// thread (a busy app cannot block us); otherwise done now unless the app does not answer.
 pub fn set_topmost(w: Win, on: bool, async_pos: bool) {
     let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
     let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-    if async_pos || unsafe { IsHungAppWindow(w.hwnd()).as_bool() } {
+    if async_pos || !answers(w) {
         flags |= SWP_ASYNCWINDOWPOS;
     }
     unsafe {
@@ -931,6 +937,32 @@ pub fn pid_app_id(pid: u32) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stuck_application_is_not_waited_for() {
+        use std::time::{Duration, Instant};
+        const STUCK: Duration = Duration::from_secs(2);
+        // (Off-screen.)
+        let window = || unsafe {
+            let (ex, style) = (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WS_POPUP | WS_VISIBLE);
+            let (class, at) = (windows::core::w!("STATIC"), -30000);
+            CreateWindowExW(ex, class, None, style, at, at, 100, 100, None, None, None, None).unwrap()
+        };
+        let mine = window();
+        assert!(answers(Win::from_hwnd(mine)));
+        let _ = unsafe { DestroyWindow(mine) };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let app = std::thread::spawn(move || {
+            tx.send(Win::from_hwnd(window())).unwrap();
+            std::thread::sleep(STUCK);
+        });
+        let w = rx.recv().unwrap();
+        let t = Instant::now();
+        assert!(!answers(w));
+        set_topmost(w, true, false);
+        assert!(t.elapsed() < STUCK / 2, "{:?}", t.elapsed());
+        app.join().unwrap();
+    }
 
     #[test]
     fn caption_buttons_in_thirds() {

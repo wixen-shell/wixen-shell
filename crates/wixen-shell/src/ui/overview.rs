@@ -604,8 +604,11 @@ fn wallpaper_key() -> WallpaperKey {
     (path, modified, color)
 }
 
-/// The desktop window drawn into memory by DWM.
+/// The desktop window drawn into memory by DWM. None if Explorer does not answer: it would wait.
 fn capture_desk(progman: HWND, rect: Rect) -> Option<Desk> {
+    if !crate::sys::win::answers(Win::from_hwnd(progman)) {
+        return None;
+    }
     let px = print_window(progman, rect.w, rect.h)?;
     // All black: nothing was drawn.
     let drawn = px
