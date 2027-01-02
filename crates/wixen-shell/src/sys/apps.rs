@@ -96,8 +96,8 @@ pub struct Processes {
 impl Reader for Processes {
     type Read = Greediest;
 
-    fn open() -> Option<Self> {
-        Some(Processes::default())
+    fn open() -> Self {
+        Processes::default()
     }
 
     fn read(&mut self, read: &mut Greediest) -> bool {

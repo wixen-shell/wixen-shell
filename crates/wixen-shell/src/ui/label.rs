@@ -158,11 +158,9 @@ fn paint() {
         let ok = unsafe {
             rt.BeginDraw();
             rt.Clear(Some(&gfx::color(0, 0.0)));
-            p.fill(gfx::rect(0.0, 0.0, w, h), 0.0, st.bar.background, st.bar.panels.opacity);
-            if let Some((layout, m)) = p.layout(&st.text, g, w) {
-                let at = (((w - m.width) / 2.0).round(), ((h - m.height) / 2.0).round());
-                p.draw_text(&layout, at, st.bar.text, 1.0);
-            }
+            let whole = gfx::rect(0.0, 0.0, w, h);
+            p.fill(whole, 0.0, st.bar.background, st.bar.panels.opacity);
+            p.text_in(&st.text, g, whole, st.bar.text, 1.0);
             rt.EndDraw(None, None).is_ok()
         };
         // (Device lost: recreated at the next paint.)

@@ -162,7 +162,8 @@ pub fn set_managed(w: Win, managed: bool) {
     });
 }
 
-fn near(a: Rect, b: Rect) -> bool {
+/// The same place, to a pixel.
+pub fn near(a: Rect, b: Rect) -> bool {
     (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1 && (a.w - b.w).abs() <= 1 && (a.h - b.h).abs() <= 1
 }
 

@@ -7,8 +7,9 @@ use std::cell::Cell;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::sys::win32;
 
 thread_local! {
     static WINDOW: Cell<Option<HWND>> = const { Cell::new(None) };
@@ -47,24 +48,14 @@ pub fn show(pointer: PCWSTR) {
     let h = match WINDOW.with(Cell::get) {
         Some(h) => h,
         None => {
-            crate::sys::win32::register_class(w!("WixenGrab"), Some(wndproc));
-            // SAFETY: plain window creation; a failure only leaves the pointer as it is.
-            let Ok(h) = (unsafe {
-                CreateWindowExW(
-                    WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
-                    w!("WixenGrab"),
-                    w!("Wixen-Shell grab"),
-                    WS_POPUP,
-                    0,
-                    0,
-                    0,
-                    0,
-                    None,
-                    None,
-                    GetModuleHandleW(None).ok().map(|h| h.into()),
-                    None,
-                )
-            }) else {
+            win32::register_class(w!("WixenGrab"), Some(wndproc));
+            // (A failure only leaves the pointer as it is.)
+            let Ok(h) = win32::popup(
+                WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+                w!("WixenGrab"),
+                w!("Wixen-Shell grab"),
+                wixen_core::geom::Rect::new(0, 0, 0, 0),
+            ) else {
                 return;
             };
             // Not 0: a fully transparent layered window is not under the cursor for Windows.

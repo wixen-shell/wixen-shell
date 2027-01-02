@@ -30,7 +30,6 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_LINE_METRICS,
 };
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::Vector2;
@@ -2415,14 +2414,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             // To fold the accordion, hide a label, or turn back to the modules when the mouse
             // leaves the bar.
             if TRAY_OPEN.load(Ordering::Relaxed) || LABELLED.with(|l| l.borrow().is_some()) || menus {
-                use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
-                let mut t = TRACKMOUSEEVENT {
-                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                    dwFlags: TME_LEAVE,
-                    hwndTrack: h,
-                    dwHoverTime: 0,
-                };
-                let _ = TrackMouseEvent(&mut t);
+                win32::track_leave(h);
             }
             LRESULT(0)
         }
@@ -3495,19 +3487,11 @@ impl Bars {
         for (i, m) in mons.iter().enumerate() {
             let r = place(m);
             unsafe {
-                let Ok(h) = CreateWindowExW(
+                let Ok(h) = win32::popup(
                     WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
                     w!("WixenBar"),
                     w!("Wixen-Shell bar"),
-                    WS_POPUP,
-                    r.x,
-                    r.y,
-                    r.w,
-                    r.h,
-                    None,
-                    None,
-                    GetModuleHandleW(None).ok().map(|h| h.into()),
-                    None,
+                    r,
                 ) else {
                     continue;
                 };

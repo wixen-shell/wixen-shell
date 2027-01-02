@@ -35,6 +35,7 @@ use wixen_core::anim::AnimSpec;
 use wixen_core::config::{BarConfig, Glass};
 use wixen_core::geom::Rect;
 
+use crate::compositor::ghost;
 use crate::i18n::tr;
 use crate::sys::win::{to_rect, Win};
 use crate::sys::win32;
@@ -225,7 +226,7 @@ struct Desk {
     /// Screen rect the pixels cover (the desktop window).
     rect: Rect,
     /// BGRA, `rect.w` × `rect.h`, until it becomes a bitmap of the render target.
-    pixels: Option<Vec<u8>>,
+    pixels: Option<Vec<u32>>,
     bitmap: Option<ID2D1Bitmap>,
     at: Instant,
 }
@@ -609,14 +610,9 @@ fn capture_desk(progman: HWND, rect: Rect) -> Option<Desk> {
     if !crate::sys::win::answers(Win::from_hwnd(progman)) {
         return None;
     }
-    let px = print_window(progman, rect.w, rect.h)?;
+    let px = ghost::print(Win::from_hwnd(progman), |_, px| Ok(px.to_vec())).ok()?;
     // All black: nothing was drawn.
-    let drawn = px
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .step_by(997)
-        .any(|p| p[0] | p[1] | p[2] != 0);
+    let drawn = px.iter().step_by(997).any(|p| p & 0xff_ffff != 0);
     drawn.then(|| Desk {
         rect,
         pixels: Some(px),
@@ -650,51 +646,6 @@ fn desk_bitmap(st: &mut State, rt: &ID2D1RenderTarget) -> Option<ID2D1Bitmap> {
         }
     }
     d.bitmap.clone()
-}
-
-/// `h` drawn into memory by DWM (PrintWindow, PW_RENDERFULLCONTENT): BGRA, `w` × `hgt`.
-pub(super) fn print_window(h: HWND, w: i32, hgt: i32) -> Option<Vec<u8>> {
-    use windows::Win32::Graphics::Gdi::{
-        CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject, BITMAPINFO,
-        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-    };
-    use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
-    const PW_RENDERFULLCONTENT: u32 = 2;
-    // Direct2D bitmaps are limited to 16384 px a side.
-    if w <= 0 || hgt <= 0 || w > 16384 || hgt > 16384 {
-        return None;
-    }
-    unsafe {
-        let screen = GetDC(None);
-        let dc = CreateCompatibleDC(Some(screen));
-        let bi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -hgt,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits: *mut c_void = std::ptr::null_mut();
-        let out = match CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
-            Ok(bmp) if !bits.is_null() => {
-                let old = SelectObject(dc, bmp.into());
-                let ok = PrintWindow(h, dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool();
-                let px = std::slice::from_raw_parts(bits as *const u8, w as usize * hgt as usize * 4).to_vec();
-                SelectObject(dc, old);
-                let _ = DeleteObject(bmp.into());
-                ok.then_some(px)
-            }
-            _ => None,
-        };
-        let _ = DeleteDC(dc);
-        ReleaseDC(None, screen);
-        out
-    }
 }
 
 // ── Layout ───────────────────────────────────────────────────────────────────────────────────
@@ -1419,14 +1370,10 @@ fn on_key(st: &mut State, vk: u32) -> bool {
     true
 }
 
-fn lparam_xy(lp: LPARAM) -> (i32, i32) {
-    ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32)
-}
-
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // Client coordinates -> screen coordinates.
     let screen = |lp: LPARAM| {
-        let (x, y) = lparam_xy(lp);
+        let (x, y) = win32::client_point(lp);
         with(|st| (x + st.model.area.x, y + st.model.area.y)).unwrap_or((x, y))
     };
     match msg {
@@ -1713,13 +1660,7 @@ unsafe fn draw_card(st: &State, frame: &Frame, index: usize, shown: &ShownCard, 
         // "New workspace": an empty frame with a plus.
         p.fill(rect, radius, c.text, 0.05 * alpha);
         p.stroke(grow(rect, -0.5 * s), radius, 1.5 * s, c.text, 0.22 * alpha);
-        if let Some((layout, m)) = p.layout("\u{E710}", &frame.gfx.glyph, shown.rect.w as f32) {
-            let at = (
-                (rect.left + (rect.right - rect.left - m.width) / 2.0).round(),
-                (rect.top + (rect.bottom - rect.top - m.height) / 2.0).round(),
-            );
-            p.draw_text(&layout, at, c.dim, label_alpha);
-        }
+        p.text_in("\u{E710}", &frame.gfx.glyph, rect, c.dim, label_alpha);
     } else if frame.desk.is_none() {
         p.fill(rect, radius, 0x000000, 0.5 * alpha);
     }

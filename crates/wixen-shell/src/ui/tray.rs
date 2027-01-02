@@ -15,7 +15,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::sys::win32::wide;
+use crate::sys::win32::{self, wide};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayCmd {
@@ -198,22 +198,14 @@ pub struct Tray {
 impl Tray {
     pub fn create() -> Option<Tray> {
         unsafe {
+            win32::register_class(w!("WixenTray"), Some(wndproc));
             let hinst = GetModuleHandleW(None).ok()?;
-            crate::sys::win32::register_class(w!("WixenTray"), Some(wndproc));
             TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
-            let hwnd = CreateWindowExW(
+            let hwnd = win32::popup(
                 WS_EX_TOOLWINDOW,
                 w!("WixenTray"),
                 w!("Wixen-Shell"),
-                WS_POPUP,
-                0,
-                0,
-                0,
-                0,
-                None,
-                None,
-                Some(hinst.into()),
-                None,
+                wixen_core::geom::Rect::new(0, 0, 0, 0),
             )
             .ok()?;
             // Elevated, Windows (UIPI) drops messages from Explorer unless they are allowed.

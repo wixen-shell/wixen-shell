@@ -16,9 +16,11 @@ use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetObjectW, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER,
     BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
 };
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, INFINITE};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use wixen_core::geom::Rect;
+
+use crate::sys::win32;
 
 /// How far back in time the blur reaches.
 const TRAIL: Duration = Duration::from_millis(25);
@@ -337,28 +339,12 @@ fn run() {
             return;
         };
         WAKE.store(wake.0 as isize, Ordering::Release);
-        let inst = GetModuleHandleW(None).unwrap_or_default().into();
-        let wc = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(wndproc),
-            hInstance: inst,
-            lpszClassName: w!("WixenPointerBlur"),
-            ..Default::default()
-        };
-        RegisterClassExW(&wc);
-        let Ok(hwnd) = CreateWindowExW(
+        win32::register_class(w!("WixenPointerBlur"), Some(wndproc));
+        let Ok(hwnd) = win32::popup(
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
             w!("WixenPointerBlur"),
             w!("Wixen-Shell pointer blur"),
-            WS_POPUP,
-            0,
-            0,
-            1,
-            1,
-            None,
-            None,
-            Some(inst),
-            None,
+            Rect::new(0, 0, 1, 1),
         ) else {
             return;
         };

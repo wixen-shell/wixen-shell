@@ -57,7 +57,7 @@ pub struct Gauges {
 impl Reader for Gauges {
     type Read = Load;
 
-    fn open() -> Option<Self> {
+    fn open() -> Self {
         let counters = Counters::open([
             w!("\\GPU Engine(*)\\Utilization Percentage"),
             w!("\\GPU Adapter Memory(*)\\Dedicated Usage"),
@@ -68,10 +68,10 @@ impl Reader for Gauges {
             w!("\\PhysicalDisk(_Total)\\Disk Read Bytes/sec"),
             w!("\\PhysicalDisk(_Total)\\Disk Write Bytes/sec"),
         ]);
-        Some(Gauges {
+        Gauges {
             counters,
             times: times(),
-        })
+        }
     }
 
     fn read(&mut self, read: &mut Load) -> bool {

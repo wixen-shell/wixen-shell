@@ -19,8 +19,6 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAK,
 };
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, UpdateWindow, PAINTSTRUCT};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::{BarConfig, VAlign};
 use wixen_core::geom::Rect;
@@ -146,24 +144,13 @@ fn update_thumbs(sh: &Shelf, a: f32) {
 
 fn create() -> Option<Shelf> {
     win32::register_class(CLASS, Some(wndproc));
-    // SAFETY: plain window creation; the class is registered.
-    let h = unsafe {
-        CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
-            CLASS,
-            w!("Wixen-Shell shelf"),
-            WS_POPUP,
-            0,
-            0,
-            10,
-            10,
-            None,
-            None,
-            GetModuleHandleW(None).ok().map(|h| h.into()),
-            None,
-        )
-        .ok()?
-    };
+    let h = win32::popup(
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
+        CLASS,
+        w!("Wixen-Shell shelf"),
+        Rect::new(0, 0, 10, 10),
+    )
+    .ok()?;
     pane::style_window(h, false);
     let now = Instant::now();
     Some(Shelf {
@@ -445,10 +432,6 @@ fn paint(h: HWND) {
     });
 }
 
-fn client_point(lp: LPARAM) -> (i32, i32) {
-    ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32)
-}
-
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => {
@@ -465,14 +448,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let (x, y) = client_point(lp);
-            let mut track = TRACKMOUSEEVENT {
-                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: h,
-                dwHoverTime: 0,
-            };
-            let _ = TrackMouseEvent(&mut track);
+            let (x, y) = win32::client_point(lp);
+            win32::track_leave(h);
             let changed = with(h, |sh| {
                 let hover = if sh.shown { card_at(sh, x, y) } else { None };
                 std::mem::replace(&mut sh.hover, hover) != hover
@@ -489,7 +466,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         // A click restores the window, or closes it on its button; a middle click closes it.
         WM_LBUTTONUP | WM_MBUTTONUP => {
-            let (x, y) = client_point(lp);
+            let (x, y) = win32::client_point(lp);
             let hit = with(h, |sh| {
                 sh.shown
                     .then(|| card_at(sh, x, y))

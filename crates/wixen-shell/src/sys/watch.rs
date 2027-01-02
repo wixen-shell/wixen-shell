@@ -14,8 +14,7 @@ const IDLE: Duration = Duration::from_secs(4);
 /// Something that can be read again and again. It lives on the thread that reads.
 pub trait Reader: Sized {
     type Read: Clone + Default + Send;
-    /// None: this computer does not tell.
-    fn open() -> Option<Self>;
+    fn open() -> Self;
     /// Bring `read` up to date. False: nothing to tell yet (a rate takes two readings).
     fn read(&mut self, read: &mut Self::Read) -> bool;
 }
@@ -24,13 +23,12 @@ struct State<T> {
     /// The last time someone asked.
     asked: Option<Instant>,
     running: bool,
-    missing: bool,
     read: Option<T>,
 }
 
 impl<T> State<T> {
     fn wanted(&self) -> bool {
-        !self.missing && self.asked.is_some_and(|t| t.elapsed() < IDLE)
+        self.asked.is_some_and(|t| t.elapsed() < IDLE)
     }
 }
 
@@ -49,7 +47,6 @@ impl<R: Reader + 'static> Watch<R> {
             state: Mutex::new(State {
                 asked: None,
                 running: false,
-                missing: false,
                 read: None,
             }),
             stopped: Condvar::new(),
@@ -57,19 +54,17 @@ impl<R: Reader + 'static> Watch<R> {
     }
 
     /// What was read last: nothing at first, it is read from now on, as long as this is called every
-    /// second or so. `then` is called after each reading, on the thread that reads. None when this
-    /// computer does not tell.
-    pub fn read(&'static self, then: fn()) -> Option<R::Read> {
-        let mut st = self.state.lock().ok()?;
-        if st.missing {
-            return None;
-        }
+    /// second or so. `then` is called after each reading, on the thread that reads.
+    pub fn read(&'static self, then: fn()) -> R::Read {
+        let Ok(mut st) = self.state.lock() else {
+            return Default::default();
+        };
         st.asked = Some(Instant::now());
         if !st.running {
             let thread = std::thread::Builder::new().name(self.name.into());
             st.running = thread.spawn(move || self.run(then)).is_ok();
         }
-        Some(st.read.clone().unwrap_or_default())
+        st.read.clone().unwrap_or_default()
     }
 
     /// No one looks any more: nothing is read until the next [`Watch::read`].
@@ -86,9 +81,8 @@ impl<R: Reader + 'static> Watch<R> {
         let mut wait = FIRST;
         loop {
             // (Not locked meanwhile: the panel does not wait for it.)
-            let known = reader.as_mut().is_some_and(|r| r.read(&mut read));
+            let known = reader.read(&mut read);
             let Ok(mut st) = self.state.lock() else { return };
-            st.missing = reader.is_none();
             if known {
                 (st.read, wait) = (Some(read.clone()), EVERY);
             }
@@ -125,25 +119,13 @@ mod tests {
 
     impl Reader for Count {
         type Read = u32;
-        fn open() -> Option<Self> {
-            Some(Count(0))
+        fn open() -> Self {
+            Count(0)
         }
         fn read(&mut self, read: &mut u32) -> bool {
             self.0 += 1;
             *read = self.0;
             self.0 > 1
-        }
-    }
-
-    struct Missing;
-
-    impl Reader for Missing {
-        type Read = u32;
-        fn open() -> Option<Self> {
-            None
-        }
-        fn read(&mut self, _: &mut u32) -> bool {
-            unreachable!()
         }
     }
 
@@ -165,22 +147,13 @@ mod tests {
             })
         };
         // Nothing known at first; then the second reading, said once.
-        assert_eq!(read(), Some(0));
-        until(|| read() == Some(2));
+        assert_eq!(read(), 0);
+        until(|| read() == 2);
         until(|| TOLD.load(Ordering::Relaxed) == 1);
         WATCH.stop();
         until(|| !WATCH.state.lock().unwrap().running);
         // From the beginning the next time.
-        assert_eq!(read(), Some(0));
+        assert_eq!(read(), 0);
         WATCH.stop();
-    }
-
-    #[test]
-    fn what_a_computer_does_not_tell_is_asked_once() {
-        static WATCH: Watch<Missing> = Watch::new("test-missing");
-        until(|| WATCH.read(|| ()).is_none());
-        until(|| !WATCH.state.lock().unwrap().running);
-        assert_eq!(WATCH.read(|| ()), None);
-        assert!(!WATCH.state.lock().unwrap().running);
     }
 }

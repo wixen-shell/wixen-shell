@@ -7,11 +7,11 @@ use std::cell::Cell;
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::geom::Rect;
 
 use crate::sys::win::Win;
+use crate::sys::win32;
 use crate::ui::fade::{self, Fade};
 
 /// Opacity of the whole preview (0-255).
@@ -103,7 +103,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 
 fn register() {
-    crate::sys::win32::register_class(w!("WixenDropPreview"), Some(wndproc));
+    win32::register_class(w!("WixenDropPreview"), Some(wndproc));
 }
 
 /// Is `w` the drop preview (never drawn in the animations)?
@@ -125,22 +125,12 @@ impl DropPreview {
         let h = match self.hwnd {
             Some(h) => h,
             None => {
-                let Ok(h) = (unsafe {
-                    CreateWindowExW(
-                        WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                        w!("WixenDropPreview"),
-                        w!("Wixen-Shell drop preview"),
-                        WS_POPUP,
-                        r.x,
-                        r.y,
-                        r.w,
-                        r.h,
-                        None,
-                        None,
-                        GetModuleHandleW(None).ok().map(|h| h.into()),
-                        None,
-                    )
-                }) else {
+                let Ok(h) = win32::popup(
+                    WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    w!("WixenDropPreview"),
+                    w!("Wixen-Shell drop preview"),
+                    r,
+                ) else {
                     return;
                 };
                 fade::set_opacity(h, 0.0);

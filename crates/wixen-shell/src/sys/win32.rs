@@ -12,12 +12,14 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, FindWindowExW, GetShellWindow, GetWindowThreadProcessId, IsWindow, IsWindowVisible, LoadCursorW,
     RegisterClassExW, SendMessageTimeoutW, SetWindowPos, IDC_ARROW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_SHOWWINDOW, WM_SETTINGCHANGE, WNDCLASSEXW, WNDPROC, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    SWP_NOSIZE, SWP_SHOWWINDOW, WINDOW_EX_STYLE, WM_SETTINGCHANGE, WNDCLASSEXW, WNDPROC, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
+use wixen_core::geom::Rect;
 
 /// Let the next popup menu of `owner` (tray, dock) follow the system's dark mode, as Explorer's
 /// menus do. Call it before each menu: it picks up a theme changed meanwhile.
@@ -170,24 +172,47 @@ pub fn register_class(class: PCWSTR, wndproc: WNDPROC) {
 /// registered with [`register_class`], drawn by a [`Pane`](crate::ui::pane::Pane). Positioned and
 /// sized when shown.
 pub fn create_tool_popup(class: PCWSTR, title: PCWSTR) -> Option<HWND> {
+    let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
+    popup(ex, class, title, Rect::new(0, 0, 10, 10)).ok()
+}
+
+/// A hidden window at `r`, without a frame, of a class registered with [`register_class`].
+pub fn popup(ex: WINDOW_EX_STYLE, class: PCWSTR, title: PCWSTR, r: Rect) -> windows::core::Result<HWND> {
     // SAFETY: plain window creation; the strings are static and the class is registered.
     unsafe {
+        let program = GetModuleHandleW(None)?.into();
         CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP,
+            ex,
             class,
             title,
             WS_POPUP,
-            0,
-            0,
-            10,
-            10,
+            r.x,
+            r.y,
+            r.w,
+            r.h,
             None,
             None,
-            GetModuleHandleW(None).ok().map(|h| h.into()),
+            Some(program),
             None,
         )
-        .ok()
     }
+}
+
+/// Have `h` told once the mouse leaves it (WM_MOUSELEAVE). To ask again at each move.
+pub fn track_leave(h: HWND) {
+    let mut track = TRACKMOUSEEVENT {
+        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: h,
+        dwHoverTime: 0,
+    };
+    // SAFETY: the structure is alive for the call.
+    let _ = unsafe { TrackMouseEvent(&mut track) };
+}
+
+/// The point of a mouse message, in its window.
+pub fn client_point(lp: LPARAM) -> (i32, i32) {
+    ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32)
 }
 
 /// Show popup `h` at `x`, `y` (`w` × `ht`), always on top (but under a window being moved) and inactive. Shown from hidden, it

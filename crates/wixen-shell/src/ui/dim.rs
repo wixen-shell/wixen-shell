@@ -15,6 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::geom::Rect;
 
 use crate::sys::win::Win;
+use crate::sys::win32;
 use crate::ui::pane::Backdrop;
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -145,21 +146,7 @@ impl Dimmer {
                 if look.blur > 0 {
                     ex |= WS_EX_NOREDIRECTIONBITMAP;
                 }
-                let h = CreateWindowExW(
-                    ex,
-                    w!("WixenDim"),
-                    w!("Wixen-Shell dim"),
-                    WS_POPUP,
-                    r.x,
-                    r.y,
-                    r.w,
-                    r.h,
-                    None,
-                    None,
-                    GetModuleHandleW(None).ok().map(|h| h.into()),
-                    None,
-                )
-                .unwrap_or_default();
+                let h = win32::popup(ex, w!("WixenDim"), w!("Wixen-Shell dim"), r).unwrap_or_default();
                 // (A layered window shows nothing until its opacity is set.)
                 let _ = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA);
                 crate::sys::win::never_fullscreen(Win::from_hwnd(h));

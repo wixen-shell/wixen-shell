@@ -134,9 +134,7 @@ impl App {
                 .filter(|w| mon.is_none() || self.win_monitor(*w) == mon)
                 .collect();
             self.anim.spec = self.cfg.move_anim;
-            if let Err(e) = self.anim.manual_begin(&wins) {
-                warn!("live resize overlay: {e:#}");
-            }
+            self.anim.manual_begin(&wins);
         }
         // The OS-dragged window is drawn live by the animator: don't override its rect.
         let shown: Vec<(Win, Rect)> = targets
@@ -395,12 +393,8 @@ impl App {
             self.anim.live_from = Some((moves.iter().map(|m| (m.win, m.from)).collect(), Instant::now()));
             self.anim.live_asked = wins.iter().copied().collect();
             let small = wins.clone();
-            if let Err(e) = self
-                .anim
-                .start(moves, &HashSet::new(), || win::set_window_rects(&small, true))
-            {
-                warn!("animation failed: {e:#}");
-            }
+            self.anim
+                .start(moves, &HashSet::new(), || win::set_window_rects(&small, true));
             // A fullscreen window keeps its monitor (a browser): its image follows the cursor.
             if self.anim.live.iter().any(|w| w.has_fullscreen_style()) {
                 self.anim.keep();
@@ -508,12 +502,8 @@ impl App {
         let shrink = vec![Move::new(w, from, to)];
         // Now, still at its place: later, it would show for a frame over its image.
         self.hold(w);
-        if let Err(e) = self
-            .anim
-            .start(shrink, &HashSet::new(), || win::set_window_rects(&[(w, to)], true))
-        {
-            warn!("animation failed: {e:#}");
-        }
+        self.anim
+            .start(shrink, &HashSet::new(), || win::set_window_rects(&[(w, to)], true));
     }
 
     /// The unmanaged windows `owners` own (mstsc's connection bar), parked while their workspace

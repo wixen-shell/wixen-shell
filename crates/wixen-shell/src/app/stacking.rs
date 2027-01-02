@@ -156,10 +156,7 @@ impl App {
             .map(|(o, to)| Move::new(o, self.anim.displayed(o).unwrap_or_else(|| o.window_rect()), to))
             .collect();
         self.anim.spec = self.shuffle_spec();
-        if let Err(e) = self.anim.start(moves, &HashSet::new(), || {}) {
-            warn!("cyclefloating animation: {e:#}");
-            return false;
-        }
+        self.anim.start(moves, &HashSet::new(), || {});
         for o in std::iter::once(w).chain(others.iter().map(|(o, _)| *o)) {
             if !self.stacking.shuffle.contains(&o) {
                 self.stacking.shuffle.push(o);
@@ -193,9 +190,7 @@ impl App {
         self.anim.order_hint = deck.into_iter().map(Win::from_id).collect();
         self.anim.order_wait = self.anim.order_hint.clone();
         self.anim.spec = self.shuffle_spec();
-        if let Err(e) = self.anim.start(moves, &HashSet::new(), || {}) {
-            warn!("cyclefloating animation: {e:#}");
-        }
+        self.anim.start(moves, &HashSet::new(), || {});
     }
 
     /// Each half of the shuffle (`windowsCycle`: the whole of it).

@@ -30,9 +30,7 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, DWRITE_FONT_WEIGHT_NORMAL};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABN_FULLSCREENAPP,
     ABN_POSCHANGED, APPBARDATA,
@@ -1833,7 +1831,7 @@ fn dragged_out(st: &State, y: i32) -> bool {
 /// The point of a mouse message to dock `h`: along it, and across it (from either side: only
 /// how far from its middle matters).
 fn client_point(h: HWND, lp: LPARAM) -> (i32, i32) {
-    let (x, y) = ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32);
+    let (x, y) = win32::client_point(lp);
     match with(h, |st| st.side) {
         Some(DockSide::Left | DockSide::Right) => (y, x),
         _ => (x, y),
@@ -2075,13 +2073,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_MOUSEMOVE => {
             let (x, y) = client_point(h, lp);
-            let mut track = TRACKMOUSEEVENT {
-                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: h,
-                dwHoverTime: 0,
-            };
-            let _ = TrackMouseEvent(&mut track);
+            win32::track_leave(h);
             let moved = with(h, |st| {
                 // (Only the pins are dragged: the others follow the windows.)
                 if let Some((_, px, py)) = st.press.filter(|p| p.0 < pins().len()) {
@@ -2326,10 +2318,7 @@ unsafe fn draw(st: &mut State, rt: &ID2D1RenderTarget, g: &Surface<Gfx>) -> bool
             let badge = on(cx - r, cy - r, cx + r, cy + r);
             let center = ((badge.left + badge.right) / 2.0, (badge.top + badge.bottom) / 2.0);
             canvas.fill_circle(center, r, c.accent, 1.0);
-            if let Some((layout, m)) = canvas.layout(&((slot + 1) % 10).to_string(), &g.text, 2.0 * r) {
-                let at = ((center.0 - m.width / 2.0).round(), (center.1 - m.height / 2.0).round());
-                canvas.draw_text(&layout, at, c.background, 1.0);
-            }
+            canvas.text_in(&((slot + 1) % 10).to_string(), &g.text, badge, c.background, 1.0);
         }
     }
     if clipped {
@@ -2423,13 +2412,7 @@ unsafe fn draw_icon(
             let c = &st.bar;
             p.fill(r, 10.0 * s, c.accent, 0.16 * alpha);
             let glyph = crate::ui::launcher::items::glyph::APP.to_string();
-            if let Some((layout, m)) = p.layout(&glyph, &g.glyph, size) {
-                let at = (
-                    (r.left + (size - m.width) / 2.0).round(),
-                    (r.top + (size - m.height) / 2.0).round(),
-                );
-                p.draw_text(&layout, at, c.accent, alpha);
-            }
+            p.text_in(&glyph, &g.glyph, r, c.accent, alpha);
         }
     }
 }
@@ -2470,9 +2453,6 @@ unsafe fn draw_button(
         }
     };
     p.fill(r, 10.0 * s * mag, accent, 0.16);
-    let Some((layout, m)) = p.layout(&c.to_string(), &g.glyph, full) else {
-        return;
-    };
     let (cx, cy) = (r.left + size / 2.0, r.top + size / 2.0);
     let scaled = |k: f32| windows_numerics::Matrix3x2 {
         M11: k,
@@ -2484,12 +2464,7 @@ unsafe fn draw_button(
     };
     // The glyph grows with its tile, around its centre.
     rt.SetTransform(&scaled(mag));
-    p.draw_text(
-        &layout,
-        ((cx - m.width / 2.0).round(), (cy - m.height / 2.0).round()),
-        accent,
-        1.0,
-    );
+    p.text_in(&c.to_string(), &g.glyph, r, accent, 1.0);
     rt.SetTransform(&scaled(1.0));
 }
 

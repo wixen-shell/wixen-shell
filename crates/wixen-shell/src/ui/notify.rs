@@ -7,12 +7,12 @@ use std::cell::RefCell;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::Rect;
 
+use crate::sys::win32;
 use crate::ui::fade::{self, Fade};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -233,7 +233,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 
 fn register() {
-    crate::sys::win32::register_class(w!("WixenNotify"), Some(wndproc));
+    win32::register_class(w!("WixenNotify"), Some(wndproc));
 }
 
 /// Show `lines` for `secs` seconds at the top of `area` (replaces any banner already shown).
@@ -251,19 +251,11 @@ pub fn show(lines: &[String], kind: Kind, area: Rect, secs: u32) {
         if let Some(h) = prev {
             let _ = DestroyWindow(h);
         }
-        let Ok(hwnd) = CreateWindowExW(
+        let Ok(hwnd) = win32::popup(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
             w!("WixenNotify"),
             w!("Wixen-Shell"),
-            WS_POPUP,
-            area.x,
-            area.y,
-            10,
-            10,
-            None,
-            None,
-            Some(GetModuleHandleW(None).unwrap_or_default().into()),
-            None,
+            Rect::new(area.x, area.y, 10, 10),
         ) else {
             return;
         };

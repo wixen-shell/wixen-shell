@@ -32,7 +32,7 @@ impl App {
                 // The image covers the window before it is asked to close: gone first, it would
                 // show what is behind for a few frames until the pop-out starts. (Held until it
                 // is gone, refuses with a "save changes?" or takes too long: `check_closing`.)
-                if !overview::is_open() && self.anim.manual_begin_at(&[(g, frame)]).is_ok() && self.anim.is_manual() {
+                if !overview::is_open() && self.anim.manual_begin_at(&[(g, frame)]) {
                     self.close_hold = Some((w, Instant::now()));
                     if self.wm.focused == Some(c) && self.leaves_focus(w) {
                         win::focus_desktop();
@@ -741,9 +741,7 @@ impl App {
         };
         if animate {
             self.anim.order_hint = self.pile().0.into_iter().map(Win::from_id).collect();
-            if let Err(e) = self.anim.start(moves, &hidden, commit) {
-                warn!("animation failed: {e:#}");
-            }
+            self.anim.start(moves, &hidden, commit);
             if leave_focus {
                 self.stacking.focus_after = self.wm.focused.map(Win::from_id);
             }

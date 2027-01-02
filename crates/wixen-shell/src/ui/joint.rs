@@ -21,7 +21,6 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_SWEEP_DIRECTION, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
 };
 use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Graphics::Direct2D::{IGeometrySource2DInterop, IGeometrySource2DInterop_Impl};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::UI::Composition::{
@@ -403,7 +402,7 @@ impl Sheet {
         win32::register_class(CLASS, Some(wndproc));
         // SAFETY: plain window creation; a layered window shows once its opacity is set.
         let popup = unsafe {
-            let h = CreateWindowExW(
+            let h = win32::popup(
                 WS_EX_LAYERED
                     | WS_EX_TRANSPARENT
                     | WS_EX_TOOLWINDOW
@@ -412,15 +411,7 @@ impl Sheet {
                     | WS_EX_NOREDIRECTIONBITMAP,
                 CLASS,
                 w!("Wixen-Shell bar and panel"),
-                WS_POPUP,
-                bar.x,
-                bar.y,
-                bar.w,
-                bar.h,
-                None,
-                None,
-                GetModuleHandleW(None).ok().map(|h| h.into()),
-                None,
+                bar,
             )?;
             let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
             Popup(h)

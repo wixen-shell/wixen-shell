@@ -698,7 +698,7 @@ pub fn rows(time_format: &str) -> Vec<Row> {
         Tab::Applications => {
             let by = SORT.get();
             rows.push(Row::Dashboard(Block::Sorted(by)));
-            let read = apps::WATCH.read(super::read_again).unwrap_or_default();
+            let read = apps::WATCH.read(super::read_again);
             let used = |app: &App| match by {
                 By::Processor => app.cpu,
                 By::Memory => app.memory as f32,
@@ -715,7 +715,7 @@ pub fn rows(time_format: &str) -> Vec<Row> {
             rows.push(task_manager());
         }
         Tab::Traffic => {
-            let read = traffic::WATCH.read(super::read_again).unwrap_or_default();
+            let read = traffic::WATCH.read(super::read_again);
             let graph = |name, history: History| Graph {
                 name,
                 value: history.last().map(|v| (t.rate)(v as u64)).unwrap_or_default(),
@@ -747,7 +747,7 @@ pub fn rows(time_format: &str) -> Vec<Row> {
 fn performance(rows: &mut Vec<Row>) {
     let t = tr();
     let stats = crate::ui::bar::stats().unwrap_or_default();
-    let load = load::WATCH.read(super::read_again).unwrap_or_default();
+    let load = load::WATCH.read(super::read_again);
     let (used, all) = stats.memory;
     let dial = |name, share, detail: Option<String>| Dial {
         name,

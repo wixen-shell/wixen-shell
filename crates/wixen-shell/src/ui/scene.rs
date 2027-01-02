@@ -28,7 +28,6 @@ use windows::Win32::Graphics::Imaging::{
     WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::UI::Composition::{CompositionEasingFunction, CompositionObject, Compositor, SpriteVisual};
 use windows_numerics::{Vector2, Vector3};
@@ -37,6 +36,7 @@ use wixen_core::config::WallpaperEffect;
 use wixen_core::geom::Rect;
 
 use super::pane::{self, Backdrop};
+use crate::compositor::ghost;
 use crate::sys::win::Win;
 use crate::sys::{monitor, wallpaper, win32};
 
@@ -219,19 +219,11 @@ impl Scene {
         unsafe {
             let progman = FindWindowW(w!("Progman"), None)?;
             let area = Win::from_hwnd(progman).window_rect();
-            let hwnd = CreateWindowExW(
+            let hwnd = win32::popup(
                 WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
                 CLASS,
                 w!("Wixen-Shell scene"),
-                WS_POPUP,
-                area.x,
-                area.y,
-                area.w,
-                area.h,
-                None,
-                None,
-                Some(GetModuleHandleW(None)?.into()),
-                None,
+                area,
             )?;
             let mut scene = Scene {
                 hwnd,
@@ -249,8 +241,8 @@ impl Scene {
     }
 
     /// What Explorer shows, all of it.
-    fn desktop(&self) -> Option<Vec<u8>> {
-        super::overview::print_window(self.progman, self.area.w, self.area.h)
+    fn desktop(&self) -> Option<Vec<u32>> {
+        ghost::print(Win::from_hwnd(self.progman), |_, px| Ok(px.to_vec())).ok()
     }
 
     /// `change` comes in over what shows. Returns when it is all there.

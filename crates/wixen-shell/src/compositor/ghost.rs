@@ -4,7 +4,6 @@
 //! really closed its window, never before a "save changes?".
 
 use std::ops::Range;
-use std::sync::Once;
 
 use windows::core::w;
 use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
@@ -12,16 +11,14 @@ use windows::Win32::Graphics::Dwm::{
     DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUpdateThumbnailProperties, DWM_THUMBNAIL_PROPERTIES,
     DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE, DWM_TNP_VISIBLE,
 };
-use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HDC,
-};
+use windows::Win32::Graphics::Gdi::{GdiFlush, BLENDFUNCTION, HDC};
 use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::geom::Rect;
 
 use crate::sys::win::{to_rect, Win};
+use crate::ui::pointer_blur::Canvas;
 
 const CLASS: windows::core::PCWSTR = w!("WixenGhost");
 
@@ -30,17 +27,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 
 fn register_class() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| unsafe {
-        let wc = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(wndproc),
-            hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
-            lpszClassName: CLASS,
-            ..Default::default()
-        };
-        RegisterClassExW(&wc);
-    });
+    crate::sys::win32::register_class(CLASS, Some(wndproc));
 }
 
 /// At the right of each picture of `freeze`, the background at each height of the right edge of its
@@ -54,25 +41,29 @@ pub fn edge(w: Win) -> i32 {
     crate::sys::win::hscroll_height(w) + 1
 }
 
-/// An empty window of ours at (`x`, `y`), for thumbnails. Closed with `owner`.
-fn blank(x: i32, y: i32, owner: Option<HWND>) -> windows::core::Result<HWND> {
+fn window(ex: WINDOW_EX_STYLE, r: Rect, owner: Option<HWND>) -> windows::core::Result<HWND> {
     register_class();
     unsafe {
         CreateWindowExW(
-            WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+            ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
             CLASS,
             w!("Wixen-Shell ghost"),
             WS_POPUP,
-            x,
-            y,
-            1,
-            1,
+            r.x,
+            r.y,
+            r.w,
+            r.h,
             owner,
             None,
             Some(GetModuleHandleW(None)?.into()),
             None,
         )
     }
+}
+
+/// An empty window of ours at (`x`, `y`), for thumbnails. Closed with `owner`.
+fn blank(x: i32, y: i32, owner: Option<HWND>) -> windows::core::Result<HWND> {
+    window(WS_EX_NOREDIRECTIONBITMAP, Rect::new(x, y, 1, 1), owner)
 }
 
 fn show(h: HWND, w: i32, height: i32) -> windows::core::Result<()> {
@@ -271,23 +262,7 @@ fn still(r: Rect, owner: Option<HWND>) -> windows::core::Result<HWND> {
     if r.is_empty() {
         return Err(E_INVALIDARG.into());
     }
-    register_class();
-    unsafe {
-        CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST,
-            CLASS,
-            w!("Wixen-Shell ghost"),
-            WS_POPUP,
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            owner,
-            None,
-            Some(GetModuleHandleW(None)?.into()),
-            None,
-        )
-    }
+    window(WS_EX_LAYERED | WS_EX_TOPMOST, r, owner)
 }
 
 /// Fill `to` (`still`), of the size of `size`, with the pixels of `dc` from `from` on. Opaque:
@@ -308,43 +283,22 @@ fn paint(to: HWND, dc: HDC, from: POINT, size: Rect) -> windows::core::Result<()
     }
 }
 
-/// `w` drawn into memory: `then` gets it, and its pixels.
-fn print<T>(w: Win, then: impl FnOnce(HDC, &mut [u32]) -> windows::core::Result<T>) -> windows::core::Result<T> {
+/// `w` drawn into memory: `then` gets it, and its pixels (BGRA).
+pub fn print<T>(w: Win, then: impl FnOnce(HDC, &mut [u32]) -> windows::core::Result<T>) -> windows::core::Result<T> {
     const PW_RENDERFULLCONTENT: u32 = 2;
     let wr = w.window_rect();
+    // (Direct2D bitmaps are limited to 16384 px a side.)
     if wr.w <= 0 || wr.h <= 0 || wr.w > 16384 || wr.h > 16384 {
         return Err(E_INVALIDARG.into());
     }
     unsafe {
-        let dc = CreateCompatibleDC(None);
-        let bi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: wr.w,
-                biHeight: -wr.h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits = std::ptr::null_mut();
-        let out = CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0).and_then(|bmp| {
-            let old = SelectObject(dc, bmp.into());
-            let out = if PrintWindow(w.hwnd(), dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool() {
-                let _ = GdiFlush();
-                let px = std::slice::from_raw_parts_mut(bits as *mut u32, (wr.w * wr.h) as usize);
-                then(dc, px)
-            } else {
-                Err(E_FAIL.into())
-            };
-            SelectObject(dc, old);
-            let _ = DeleteObject(bmp.into());
-            out
-        });
-        let _ = DeleteDC(dc);
-        out
+        let mut canvas = Canvas::new(wr.w, wr.h).ok_or(E_FAIL)?;
+        let dc = canvas.dc;
+        if !PrintWindow(w.hwnd(), dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool() {
+            return Err(E_FAIL.into());
+        }
+        let _ = GdiFlush();
+        then(dc, canvas.pixels())
     }
 }
 
@@ -396,7 +350,7 @@ mod tests {
         let w = Win::from_hwnd(w.unwrap());
         let mut ov = ThumbOverlay::new(r, true).unwrap();
         ov.show(HWND_TOPMOST);
-        ov.begin(&[(w, r)], &[], &[[255, 0, 0]]).unwrap();
+        ov.begin(&[(w, r)], &[], &[[255, 0, 0]]);
         let drawn = |ov: &ThumbOverlay| {
             // (Windows needs a frame or two to draw a window just made.)
             for _ in 0..3 {
@@ -440,7 +394,7 @@ mod tests {
         let mut ov = ThumbOverlay::new(r, true).unwrap();
         ov.show(HWND_TOPMOST);
         let mut drawn = |over, opacity| {
-            ov.begin(&[(w, r)], &[over], &[opacity]).unwrap();
+            ov.begin(&[(w, r)], &[over], &[opacity]);
             crate::compositor::wait_vblank();
             print(ov.hwnd(), |_, px| Ok(px.to_vec())).unwrap()
         };

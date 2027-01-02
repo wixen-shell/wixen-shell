@@ -25,7 +25,6 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::{Matrix3x2, Vector2};
@@ -401,24 +400,13 @@ const APPEAR: Duration = Duration::from_millis((APPEAR_TIME * 1000.0) as u64 + 5
 
 fn create() -> Option<HWND> {
     win32::register_class(CLASS, Some(wndproc));
-    // SAFETY: plain window creation; the class is registered.
-    let h = unsafe {
-        CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
-            CLASS,
-            w!("Wixen-Shell gallery"),
-            WS_POPUP,
-            0,
-            0,
-            10,
-            10,
-            None,
-            None,
-            GetModuleHandleW(None).ok().map(|h| h.into()),
-            None,
-        )
-        .ok()?
-    };
+    let h = win32::popup(
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
+        CLASS,
+        w!("Wixen-Shell gallery"),
+        Rect::new(0, 0, 10, 10),
+    )
+    .ok()?;
     pane::style_window(h, false);
     Some(h)
 }
@@ -1003,7 +991,7 @@ thread_local! {
 }
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let point = || ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32);
+    let point = || win32::client_point(lp);
     match msg {
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
@@ -1032,13 +1020,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             _ => fold(h),
         },
         WM_MOUSEMOVE => {
-            let mut track = TRACKMOUSEEVENT {
-                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: h,
-                dwHoverTime: 0,
-            };
-            let _ = TrackMouseEvent(&mut track);
+            win32::track_leave(h);
             let _ = KillTimer(Some(h), TIMER_FOLD);
             let hits = with(|g| {
                 let before = g.hit();

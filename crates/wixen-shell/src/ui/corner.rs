@@ -15,8 +15,6 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, DWRITE_FONT_WEIGHT_NORMAL};
 use windows::Win32::Graphics::Gdi::{BeginPaint, CreateRectRgn, EndPaint, InvalidateRect, SetWindowRgn, PAINTSTRUCT};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::actions::WallpaperCmd;
 use wixen_core::config::{BarConfig, ScreenCorner};
@@ -216,24 +214,13 @@ impl Corner {
 
 fn create() -> Option<HWND> {
     win32::register_class(CLASS, Some(wndproc));
-    // SAFETY: plain window creation; the class is registered.
-    let h = unsafe {
-        CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
-            CLASS,
-            w!("Wixen-Shell wallpapers button"),
-            WS_POPUP,
-            0,
-            0,
-            10,
-            10,
-            None,
-            None,
-            GetModuleHandleW(None).ok().map(|h| h.into()),
-            None,
-        )
-        .ok()?
-    };
+    let h = win32::popup(
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
+        CLASS,
+        w!("Wixen-Shell wallpapers button"),
+        Rect::new(0, 0, 10, 10),
+    )
+    .ok()?;
     pane::style_window(h, false);
     Some(h)
 }
@@ -480,7 +467,7 @@ fn paint(h: HWND) {
 }
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let point = || ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32);
+    let point = || win32::client_point(lp);
     match msg {
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
@@ -504,13 +491,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             open(h, false);
         }
         WM_MOUSEMOVE => {
-            let mut track = TRACKMOUSEEVENT {
-                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: h,
-                dwHoverTime: 0,
-            };
-            let _ = TrackMouseEvent(&mut track);
+            win32::track_leave(h);
             hover(h, Some(point()));
         }
         WM_MOUSELEAVE => hover(h, None),

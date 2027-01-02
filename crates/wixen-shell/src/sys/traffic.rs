@@ -35,14 +35,14 @@ pub struct Meters {
 impl Reader for Meters {
     type Read = Traffic;
 
-    fn open() -> Option<Self> {
-        Some(Meters {
+    fn open() -> Self {
+        Meters {
             disks: Counters::open([
                 w!("\\PhysicalDisk(_Total)\\Disk Read Bytes/sec"),
                 w!("\\PhysicalDisk(_Total)\\Disk Write Bytes/sec"),
             ]),
             ..Default::default()
-        })
+        }
     }
 
     fn read(&mut self, read: &mut Traffic) -> bool {

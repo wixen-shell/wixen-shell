@@ -13,12 +13,12 @@ use windows::Win32::Graphics::Dwm::{
     DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
 };
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::ScreenCorner;
 use wixen_core::geom::Rect;
 
 use crate::sys::win::{to_rect, Win};
+use crate::sys::win32;
 use crate::ui::fade::{self, Fade};
 use crate::ui::notify;
 
@@ -242,7 +242,7 @@ fn release(st: &mut State) {
 /// Show `w` in `corner` of `area` (a work area), replacing any popup already shown.
 /// Must be called from the thread running the message loop.
 pub fn show(w: Win, area: Rect, corner: ScreenCorner) {
-    crate::sys::win32::register_class(w!("WixenAlert"), Some(wndproc));
+    win32::register_class(w!("WixenAlert"), Some(wndproc));
     let prev = with(|st| {
         let prev = st.hwnd;
         release(st);
@@ -252,19 +252,11 @@ pub fn show(w: Win, area: Rect, corner: ScreenCorner) {
         if let Some(h) = prev {
             let _ = DestroyWindow(h);
         }
-        let Ok(hwnd) = CreateWindowExW(
+        let Ok(hwnd) = win32::popup(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
             w!("WixenAlert"),
             w!("Wixen-Shell"),
-            WS_POPUP,
-            area.x,
-            area.y,
-            10,
-            10,
-            None,
-            None,
-            Some(GetModuleHandleW(None).unwrap_or_default().into()),
-            None,
+            Rect::new(area.x, area.y, 10, 10),
         ) else {
             return;
         };

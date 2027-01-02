@@ -394,7 +394,7 @@ impl Animator {
 
     /// Enter manual mode: the overlay covers the monitors of `wins` (drawn where they are now)
     /// until `manual_end`; `manual_set` moves them instantly, with no animation.
-    pub fn manual_begin(&mut self, wins: &[Win]) -> Result<()> {
+    pub fn manual_begin(&mut self, wins: &[Win]) {
         let moves: Vec<Move> = wins
             .iter()
             .map(|w| {
@@ -404,19 +404,19 @@ impl Animator {
             .collect();
         // (Before: `freeze`.)
         self.manual = true;
-        let started = self.start(moves, &HashSet::new(), || {});
-        self.manual = started.is_ok() && self.active;
-        self.manual_release = None;
-        started
-    }
-
-    /// Show `items` (window, rect) as they are and keep the overlay up until `manual_end`.
-    pub fn manual_begin_at(&mut self, items: &[(Win, Rect)]) -> Result<()> {
-        let moves: Vec<Move> = items.iter().map(|(w, r)| Move::new(*w, *r, *r)).collect();
-        self.start(moves, &HashSet::new(), || {})?;
+        self.start(moves, &HashSet::new(), || {});
         self.manual = self.active;
         self.manual_release = None;
-        Ok(())
+    }
+
+    /// Show `items` (window, rect) as they are and keep the overlay up until `manual_end`. Returns
+    /// whether it is.
+    pub fn manual_begin_at(&mut self, items: &[(Win, Rect)]) -> bool {
+        let moves: Vec<Move> = items.iter().map(|(w, r)| Move::new(*w, *r, *r)).collect();
+        self.start(moves, &HashSet::new(), || {});
+        self.manual = self.active;
+        self.manual_release = None;
+        self.manual
     }
 
     /// Cover the place hidden window `w` is about to show at with an image of the screen, until
@@ -438,7 +438,8 @@ impl Animator {
         let there = |it: &Item| (it.af, it.at, it.to) == (0, 0, r);
         let mut covered = self.active && self.manual == hold && self.items.get(&w).is_some_and(there);
         if std::mem::take(&mut self.differed) || !covered {
-            covered = self.start(vec![unseen], &HashSet::new(), || {}).is_ok() && self.active;
+            self.start(vec![unseen], &HashSet::new(), || {});
+            covered = self.active;
             self.manual = covered && hold;
             if hold {
                 self.manual_release = None;
@@ -520,10 +521,7 @@ impl Animator {
                 continue;
             }
             scene.extend(missing.into_iter().map(|w| (w, w.window_rect())));
-            if let Err(e) = self.show_scene(i, &scene, now) {
-                tracing::warn!("overlay for the dragged windows: {e:#}");
-                continue;
-            }
+            self.show_scene(i, &scene, now);
             self.scenes[i] = scene;
         }
         self.raise_panels();
@@ -560,7 +558,7 @@ impl Animator {
 
     /// Start (or retarget) the transition of `moves`: cover the affected monitors with an image of
     /// the screen, let `commit` move the real windows under it, then animate the images.
-    pub fn start(&mut self, moves: Vec<Move>, hidden: &HashSet<Win>, commit: impl FnOnce()) -> Result<()> {
+    pub fn start(&mut self, moves: Vec<Move>, hidden: &HashSet<Win>, commit: impl FnOnce()) {
         let now = Instant::now();
         let n_moves = moves.len();
         // Up already, for a window about to show (`cover`): not held up by that wait.
@@ -579,7 +577,7 @@ impl Animator {
 
         let scan = self.scan(&fresh, hidden);
         let t_scan = now.elapsed();
-        let overlays = self.prepare_overlays(&scan, hidden, now)?;
+        let overlays = self.prepare_overlays(&scan, hidden, now);
         // (A window made always-on-top since went above them.)
         if covering {
             self.raise();
@@ -593,7 +591,7 @@ impl Animator {
             }
         }
         if appears && self.freeze(&fresh, now) {
-            self.prepare_overlays(&scan, hidden, now)?;
+            self.prepare_overlays(&scan, hidden, now);
             wait_vblank();
         }
         let t_wait = now.elapsed();
@@ -624,7 +622,6 @@ impl Animator {
                 close_window(w);
             }
         }
-        Ok(())
     }
 
     /// Keep the picture of the `fresh` windows about to change size, as they are `now`. Returns
@@ -804,7 +801,7 @@ impl Animator {
     }
 
     /// Build the scene of every overlay and show those of the monitors the transition affects.
-    fn prepare_overlays(&mut self, scan: &Scan, hidden: &HashSet<Win>, now: Instant) -> Result<PreparedOverlays> {
+    fn prepare_overlays(&mut self, scan: &Scan, hidden: &HashSet<Win>, now: Instant) -> PreparedOverlays {
         let mut any_shown = false;
         // An overlay that was hidden must be on screen before the real windows move under it;
         // one already showing hides them already: no need to wait for a composition.
@@ -822,14 +819,14 @@ impl Animator {
                     || scan.real_rects.iter().any(|r| r.intersects(&area))
             };
             if affected {
-                newly_shown |= self.show_scene(i, &scene, now)?;
+                newly_shown |= self.show_scene(i, &scene, now);
                 any_shown = true;
             }
             self.scenes[i] = scene;
         }
         // The dock is not in the scenes: it stays above them, from the first frame.
         self.raise_panels();
-        Ok(PreparedOverlays { any_shown, newly_shown })
+        PreparedOverlays { any_shown, newly_shown }
     }
 
     /// The windows of `z_order` an overlay covering `area` draws, with their rects at `now`, and
@@ -862,7 +859,7 @@ impl Animator {
 
     /// Load `scene` into overlay `i` (windows and their veils, as shown at `now`) and show it.
     /// Returns whether the overlay was hidden until now.
-    fn show_scene(&mut self, i: usize, scene: &[(Win, Rect)], now: Instant) -> Result<bool> {
+    fn show_scene(&mut self, i: usize, scene: &[(Win, Rect)], now: Instant) -> bool {
         let over = self.over(scene);
         let alphas: Vec<[u8; 3]> = scene
             .iter()
@@ -877,7 +874,7 @@ impl Animator {
             .collect();
         let top = self.is_top(i);
         let ov = &mut self.overlays[i];
-        ov.begin(scene, &over, &alphas)?;
+        ov.begin(scene, &over, &alphas);
         let newly_shown = !ov.is_visible();
         if newly_shown {
             // (The carried windows' goes above the bars.)
@@ -887,7 +884,7 @@ impl Animator {
                 crate::ui::bar::overlays_after()
             });
         }
-        Ok(newly_shown)
+        newly_shown
     }
 
     /// What is drawn over each window of `scene`.
@@ -1032,9 +1029,6 @@ impl Animator {
         // The real windows replace the images only once they have their slot (an application
         // resizing late would otherwise show its old size for a frame or two).
         let until = *self.settle_until.get_or_insert_with(|| Instant::now() + SETTLE_MAX);
-        let near = |a: Rect, b: Rect| {
-            (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1 && (a.w - b.w).abs() <= 1 && (a.h - b.h).abs() <= 1
-        };
         // Veiled windows (`sys::veil`) come back once at their slot, under the last frame: the
         // images go only after that (asked again each frame: a no-op once asked).
         let veiled: Vec<(Win, Rect)> = self
@@ -1047,10 +1041,9 @@ impl Animator {
             veil::lift(*w, Some(*to));
         }
         let unsettled = !veiled.is_empty()
-            || self
-                .items
-                .iter()
-                .any(|(w, it)| it.settle && !self.live.contains(w) && w.exists() && !near(w.window_rect(), it.to))
+            || self.items.iter().any(|(w, it)| {
+                it.settle && !self.live.contains(w) && w.exists() && !veil::near(w.window_rect(), it.to)
+            })
             || self
                 .topmost_wait
                 .iter()
@@ -1070,7 +1063,7 @@ impl Animator {
         if unsettled {
             for (w, it) in &self.items {
                 let real = w.window_rect();
-                if it.settle && !self.live.contains(w) && w.exists() && !near(real, it.to) {
+                if it.settle && !self.live.contains(w) && w.exists() && !veil::near(real, it.to) {
                     tracing::debug!("anim: {:?} '{}' asked {:?}, is at {real:?}", w, w.title(), it.to);
                 }
             }
@@ -1277,7 +1270,7 @@ mod tests {
             alpha: (0, 255),
             ..Move::new(w, r.scale_center(0.8), r)
         };
-        anim.start(vec![pop], &HashSet::new(), || {}).unwrap();
+        anim.start(vec![pop], &HashSet::new(), || {});
         assert!(anim.active() && !anim.is_manual() && anim.overlays[0].is_visible());
         // Held for something else too: it stays.
         anim.finish_now();
@@ -1341,10 +1334,10 @@ mod tests {
         let since = anim.items[&w].start;
         assert!(anim.cover(w) && anim.manual && anim.items[&w].start == since);
         // An animation starts, or was running: it ends, the cover with it.
-        anim.start(vec![pop(other)], &HashSet::new(), || {}).unwrap();
+        anim.start(vec![pop(other)], &HashSet::new(), || {});
         assert!(anim.active() && !anim.manual && over(&anim) && !anim.outdated());
         anim.finish_now();
-        anim.start(vec![pop(other)], &HashSet::new(), || {}).unwrap();
+        anim.start(vec![pop(other)], &HashSet::new(), || {});
         assert!(anim.cover(w) && anim.active() && !anim.manual);
         // (At its place from the start: it does not make it longer.)
         anim.items.remove(&other);
@@ -1355,7 +1348,7 @@ mod tests {
         assert!(anim.cover(other) && anim.manual && !anim.active());
         // What else holds the overlays still does.
         anim.finish_now();
-        anim.manual_begin_at(&[(other, r)]).unwrap();
+        anim.manual_begin_at(&[(other, r)]);
         assert!(anim.cover(w) && anim.manual && anim.active());
     }
 

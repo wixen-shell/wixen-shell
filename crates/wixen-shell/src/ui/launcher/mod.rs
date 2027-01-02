@@ -1280,7 +1280,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let (x, y) = ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32);
+            let (x, y) = win32::client_point(lp);
             let row = row_at(y);
             let changed = with(|st| {
                 // Ignore the "move" Windows reports when the window appears under the cursor.
@@ -1299,7 +1299,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let (x, y) = ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32);
+            let (x, y) = win32::client_point(lp);
             let pinnable = |r: usize| with(|st| st.items.get(r).is_some_and(|it| pin_id(it).is_some())) == Some(true);
             if let Some(r) = row_at(y).filter(|&r| on_star(x) && pinnable(r)) {
                 toggle_star(r);
@@ -1581,13 +1581,7 @@ unsafe fn draw_row(st: &mut State, frame: &Frame, rt: &ID2D1RenderTarget, index:
             IconSrc::File(_) => items::glyph::DOC,
         };
         p.fill(icon_rect, 8.0 * s, c.accent, 0.16);
-        if let Some((layout, m)) = p.layout(&glyph.to_string(), &g.glyph, ICON * s) {
-            let at = (
-                (icon_rect.left + (ICON * s - m.width) / 2.0).round(),
-                (icon_rect.top + (ICON * s - m.height) / 2.0).round(),
-            );
-            p.draw_text(&layout, at, c.accent, 1.0);
-        }
+        p.text_in(&glyph.to_string(), &g.glyph, icon_rect, c.accent, 1.0);
     }
 
     // Badge on the right (the window's workspace...), or the Enter hint on the selected row.

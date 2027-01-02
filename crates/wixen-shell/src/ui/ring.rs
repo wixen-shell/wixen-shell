@@ -7,19 +7,18 @@
 //! It is painted once, as small as can be: Windows' compositor stretches it to the window's size.
 //! (Painted at each new size, it made one frame out of three late on a slow computer.)
 
-use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct2D::{ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::geom::Rect;
 
 use super::gfx;
 use super::pane::{Look, Pane};
 use crate::sys::win::Win;
+use crate::sys::win32;
 
 /// Colour (0xRRGGBB), thickness, inner corner radius and width of the glow around it (0: none),
 /// in physical pixels.
@@ -182,35 +181,11 @@ impl Ring {
 
     fn window(&mut self) -> Option<HWND> {
         if self.hwnd.is_none() {
-            static REGISTER: Once = Once::new();
-            unsafe {
-                let inst = GetModuleHandleW(None).unwrap_or_default().into();
-                REGISTER.call_once(|| {
-                    let wc = WNDCLASSEXW {
-                        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-                        lpfnWndProc: Some(wndproc),
-                        hInstance: inst,
-                        lpszClassName: w!("WixenRing"),
-                        ..Default::default()
-                    };
-                    RegisterClassExW(&wc);
-                });
-                self.hwnd = CreateWindowExW(
-                    WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
-                    w!("WixenRing"),
-                    w!("Wixen-Shell focus ring"),
-                    WS_POPUP,
-                    0,
-                    0,
-                    1,
-                    1,
-                    None,
-                    None,
-                    Some(inst),
-                    None,
-                )
-                .ok();
-            }
+            win32::register_class(w!("WixenRing"), Some(wndproc));
+            let ex =
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
+            let title = w!("Wixen-Shell focus ring");
+            self.hwnd = win32::popup(ex, w!("WixenRing"), title, Rect::new(0, 0, 1, 1)).ok();
         }
         self.hwnd
     }

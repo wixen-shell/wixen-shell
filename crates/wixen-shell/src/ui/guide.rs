@@ -692,17 +692,6 @@ fn paint() {
     });
 }
 
-/// `text` centred in `r`.
-fn centered(p: &Canvas, text: &str, format: &IDWriteTextFormat, r: &D2D_RECT_F, rgb: u32, alpha: f32) {
-    if let Some((label, m)) = p.layout(text, format, r.right - r.left) {
-        let at = (
-            (r.left + (r.right - r.left - m.width) / 2.0).round(),
-            (r.top + (r.bottom - r.top - m.height) / 2.0).round(),
-        );
-        p.draw_text(&label, at, rgb, alpha);
-    }
-}
-
 unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Surface<Fonts>) -> bool {
     let s = g.scale;
     let c = &st.bar;
@@ -775,10 +764,10 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Surface<Fonts>) -> bool {
             let hovered = st.hover == Some(Hit::Option(i, o));
             if o == chosen {
                 p.fill(*r, 6.0 * s, c.accent, if moot.is_some() { 0.4 } else { 0.9 });
-                centered(&p, label, &g.text, r, c.background, 1.0);
+                p.text_in(label, &g.text, *r, c.background, 1.0);
             } else {
                 p.fill(*r, 6.0 * s, c.text, if hovered { 0.1 } else { 0.0 });
-                centered(&p, label, &g.text, r, c.text, ink);
+                p.text_in(label, &g.text, *r, c.text, ink);
             }
         }
         if st.row == Some(i) {
@@ -792,9 +781,9 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Surface<Fonts>) -> bool {
     let [apply, later] = &st.buttons;
     let hovered = |hit| st.hover == Some(hit);
     p.fill(*apply, 6.0 * s, c.accent, if hovered(Hit::Apply) { 1.0 } else { 0.85 });
-    centered(&p, t.apply, &g.text, apply, c.background, 1.0);
+    p.text_in(t.apply, &g.text, *apply, c.background, 1.0);
     p.fill(*later, 6.0 * s, c.text, if hovered(Hit::Later) { 0.16 } else { 0.08 });
-    centered(&p, t.later, &g.text, later, c.text, 1.0);
+    p.text_in(t.later, &g.text, *later, c.text, 1.0);
     rt.EndDraw(None, None).is_ok()
 }
 

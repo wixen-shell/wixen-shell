@@ -30,7 +30,6 @@ use windows::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     PAINTSTRUCT,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wixen_core::config::BarConfig;
 use wixen_core::geom::{Direction, Rect};
@@ -1076,14 +1075,7 @@ pub(crate) fn close_button(p: &Canvas, r: D2D_RECT_F, on: bool, fmt: &IDWriteTex
     if on {
         p.fill(r, 4.0 * s, c.warning, 1.0);
     }
-    let side = r.right - r.left;
-    if let Some((layout, m)) = p.layout(CLOSE_GLYPH, fmt, side) {
-        let at = (
-            (r.left + (side - m.width) / 2.0).round(),
-            (r.top + (side - m.height) / 2.0).round(),
-        );
-        p.draw_text(&layout, at, if on { c.background } else { c.text }, 1.0);
-    }
+    p.text_in(CLOSE_GLYPH, fmt, r, if on { c.background } else { c.text }, 1.0);
 }
 
 fn paint() {
@@ -1161,14 +1153,7 @@ fn paint() {
                     q.fill(r, 10.0 * s, c.background, V_CARD);
                     q.fill(r, 10.0 * s, rgb, fill);
                     q.stroke(r, 10.0 * s, 1.5 * s, rgb, edge);
-                    let side = r.right - r.left;
-                    if let Some((layout, m)) = q.layout(ADD_GLYPH, &g.add, side) {
-                        let at = (
-                            (r.left + (side - m.width) / 2.0).round(),
-                            (r.top + (side - m.height) / 2.0).round(),
-                        );
-                        q.draw_text(&layout, at, rgb, ink);
-                    }
+                    q.text_in(ADD_GLYPH, &g.add, r, rgb, ink);
                 }
             } else {
                 p.fill(whole, 0.0, c.background, opacity);
@@ -1208,10 +1193,6 @@ fn paint() {
     });
 }
 
-fn client_point(lp: LPARAM) -> (i32, i32) {
-    ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32)
-}
-
 /// The hovered card is now `hover`: whether it changed (to repaint). Another picture of the view
 /// starts its hover growth.
 fn set_hover(st: &mut State, hover: Option<(usize, bool)>) -> bool {
@@ -1246,14 +1227,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let (x, y) = client_point(lp);
-            let mut track = TRACKMOUSEEVENT {
-                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: h,
-                dwHoverTime: 0,
-            };
-            let _ = TrackMouseEvent(&mut track);
+            let (x, y) = win32::client_point(lp);
+            win32::track_leave(h);
             let _ = KillTimer(Some(h), TIMER_HIDE);
             if with(|st| set_hover(st, card_at(st, x, y))) == Some(true) {
                 let _ = InvalidateRect(Some(h), None, false);
@@ -1269,7 +1244,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         // A click goes to the window, or closes it on its button; a middle click closes it. On
         // "+", a new window; elsewhere in the view, the view goes.
         WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP => {
-            let (x, y) = client_point(lp);
+            let (x, y) = win32::client_point(lp);
             let Some((hit, app, expanded)) = with(|st| {
                 (
                     card_at(st, x, y).map(|(i, c)| (st.windows.get(i).copied(), c)),

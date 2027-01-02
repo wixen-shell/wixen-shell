@@ -448,6 +448,17 @@ impl<'a> Canvas<'a> {
         self.draw_text(&layout, (at.0, (at.1 - metrics.height / 2.0).round()), rgb, alpha);
         metrics.widthIncludingTrailingWhitespace
     }
+
+    /// `text` in the middle of `r` (on whole pixels), cut at its sides.
+    pub fn text_in(&self, text: &str, format: &IDWriteTextFormat, r: D2D_RECT_F, rgb: u32, alpha: f32) {
+        if let Some((layout, m)) = self.layout(text, format, r.right - r.left) {
+            let at = (
+                (r.left + (r.right - r.left - m.width) / 2.0).round(),
+                (r.top + (r.bottom - r.top - m.height) / 2.0).round(),
+            );
+            self.draw_text(&layout, at, rgb, alpha);
+        }
+    }
 }
 
 /// Segoe Fluent Icons glyphs of the bar and its panels (one place, so both show the same).

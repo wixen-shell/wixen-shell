@@ -508,13 +508,7 @@ unsafe fn draw(st: &State, rt: &ID2D1RenderTarget, g: &Surface<Fonts>) -> bool {
             _ => (c.text, 0.08, c.text),
         };
         p.fill(*b, 6.0 * s, fill, alpha);
-        if let Some((label, m)) = p.layout(text, &g.button, b.right - b.left) {
-            let at = (
-                (b.left + (b.right - b.left - m.width) / 2.0).round(),
-                (b.top + (b.bottom - b.top - m.height) / 2.0).round(),
-            );
-            p.draw_text(&label, at, ink, 1.0);
-        }
+        p.text_in(text, &g.button, *b, ink, 1.0);
     }
     rt.EndDraw(None, None).is_ok()
 }

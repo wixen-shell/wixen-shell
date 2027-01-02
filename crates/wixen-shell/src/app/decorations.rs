@@ -51,15 +51,6 @@ fn place_ring(ring: &mut ring::Ring, request: Option<(Win, ring::Style)>, anim: 
     ring.update(Some(target), style)
 }
 
-/// The colour between `from` and `to` (0xRRGGBB) at `progress` (0 to 1).
-fn blend(from: u32, to: u32, progress: f64) -> u32 {
-    let channel = |shift: u32| {
-        let (a, b) = (((from >> shift) & 0xFF) as f64, ((to >> shift) & 0xFF) as f64);
-        ((a + (b - a) * progress).round() as u32) << shift
-    };
-    channel(16) | channel(8) | channel(0)
-}
-
 impl App {
     /// Windows' border colour for `window`: the accent one on the focused window from
     /// `active_border = 1` (above 1, inside Wixen-Shell's thicker border), the inactive one else.
@@ -115,7 +106,7 @@ impl App {
             let color = if done {
                 fade.to
             } else {
-                blend(fade.from, fade.to, progress.clamp(0.0, 1.0))
+                crate::ui::gfx::mix(fade.from, fade.to, progress.clamp(0.0, 1.0) as f32)
             };
             let exists = fade.window.exists();
             if exists {

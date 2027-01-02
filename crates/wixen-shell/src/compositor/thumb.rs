@@ -24,6 +24,7 @@ use wixen_core::geom::{Insets, Rect};
 
 use super::ghost::{edge, FOOT, STRIP};
 use crate::sys::win::{to_rect, Win};
+use crate::sys::win32;
 
 const CLASS: windows::core::PCWSTR = w!("WixenOverlay");
 
@@ -237,23 +238,8 @@ impl ThumbOverlay {
     pub fn new(area: Rect, clear: bool) -> Result<Self> {
         register_class();
         let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
-        let hwnd = unsafe {
-            CreateWindowExW(
-                if clear { ex | WS_EX_NOREDIRECTIONBITMAP } else { ex },
-                CLASS,
-                w!("Wixen-Shell overlay"),
-                WS_POPUP,
-                area.x,
-                area.y,
-                area.w,
-                area.h,
-                None,
-                None,
-                Some(GetModuleHandleW(None)?.into()),
-                None,
-            )
-        }
-        .context("CreateWindowExW(overlay)")?;
+        let ex = if clear { ex | WS_EX_NOREDIRECTIONBITMAP } else { ex };
+        let hwnd = win32::popup(ex, CLASS, w!("Wixen-Shell overlay"), area).context("CreateWindowExW(overlay)")?;
         // Layered (needed for the click-through) but fully opaque.
         unsafe {
             let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
@@ -287,10 +273,10 @@ impl ThumbOverlay {
     /// what is drawn over item i, `alphas[i]` their opacities. Safe to call while visible: what
     /// was drawn goes once the new thumbnails are all in place over it, and an unchanged list
     /// only updates them.
-    pub fn begin(&mut self, scene: &[(Win, Rect)], over: &[Over], alphas: &[[u8; 3]]) -> Result<()> {
+    pub fn begin(&mut self, scene: &[(Win, Rect)], over: &[Over], alphas: &[[u8; 3]]) {
         if self.has(scene, over) && (!self.bg.is_empty() || self.clear) {
             self.place(scene, alphas);
-            return Ok(());
+            return;
         }
         let old_thumbs = std::mem::take(&mut self.thumbs);
         let old_bg = std::mem::take(&mut self.bg);
@@ -381,7 +367,6 @@ impl ThumbOverlay {
             }
             unregister(old_thumbs.into_iter().flat_map(|t| t.drawn).flatten());
         }
-        Ok(())
     }
 
     /// Whether the windows it shows are those of `scene`, in this order, with `over` over them.
@@ -548,7 +533,7 @@ mod tests {
         }
         .unwrap();
         let scene = [(painted, r), (Win::from_hwnd(blank), Rect::new(r.x, r.y, 16, 16))];
-        ov.begin(&scene, &[], &[]).unwrap();
+        ov.begin(&scene, &[], &[]);
         let drawn: Vec<bool> = ov.thumbs.iter().map(|t| !t.drawn[0].is_empty()).collect();
         unsafe {
             let _ = DestroyWindow(painted.hwnd());
@@ -608,7 +593,7 @@ mod tests {
         let r = Rect::new(-30000, -30000, 300, 200);
         let mut ov = ThumbOverlay::new(r, false).unwrap();
         let shown = ThumbOverlay::new(r, false).unwrap();
-        ov.begin(&[(shown.hwnd(), r)], &[], &[]).unwrap();
+        ov.begin(&[(shown.hwnd(), r)], &[], &[]);
         assert!(ov.set(0, r, [255, 0, 0]));
         // (Placed again each time another test hides a window meanwhile: `HIDDEN`.)
         assert!((0..50).any(|_| !ov.set(0, r, [255, 0, 0])));
